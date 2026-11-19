@@ -764,6 +764,9 @@ ChatWidget::ChatWidget(QWidget *parent)
     connect(&PluginManager::instance(), &PluginManager::pluginsChanged, this, &ChatWidget::refreshBrains);
     // Installing or removing a plugin adds or takes away the skills it brings.
     connect(&PluginManager::instance(), &PluginManager::pluginsChanged, this, &ChatWidget::refreshGuidance);
+    connect(&PluginManager::instance(), &PluginManager::jobCardStarted, this, &ChatWidget::startJobCard);
+    connect(&PluginManager::instance(), &PluginManager::jobCardProgress, this, &ChatWidget::updateJobProgress);
+    connect(&PluginManager::instance(), &PluginManager::jobCardEnded, this, &ChatWidget::finishJobCard);
 
     refreshGuidance();
     startNewSession(); // ends with applyBrain(), which decides the first page
@@ -809,6 +812,42 @@ void ChatWidget::externalToolEnd(const QString &id, bool isError, const QString 
 {
     m_model.updateTool(id, isError ? ChatMessage::ToolStatus::Failed : ChatMessage::ToolStatus::Done, 100, result);
     persistSession();
+}
+
+bool ChatWidget::isCurrentChat(const JobChat &chat) const
+{
+    return chat.sessionId == m_sessionId && chat.path == m_store->sessionPath(m_sessionId);
+}
+
+void ChatWidget::startJobCard(const QString &id, const QString &name)
+{
+    // Keep completed jobs while the manager can still report a late import.
+    m_jobChats.removeIf([](auto it) { return it.value().finished && PluginManager::instance().jobOutcome(it.key()).isEmpty(); });
+    m_jobChats.insert(id, {m_sessionId, m_store->sessionPath(m_sessionId)});
+    externalToolStart(id, name);
+    persistSession();
+}
+
+void ChatWidget::updateJobProgress(const QString &id, int percent)
+{
+    const auto chat = m_jobChats.constFind(id);
+    if (chat != m_jobChats.cend() && isCurrentChat(chat.value())) {
+        externalToolProgress(id, percent, QString());
+    }
+}
+
+void ChatWidget::finishJobCard(const QString &id, bool failed, const QString &message)
+{
+    auto chat = m_jobChats.find(id);
+    if (chat == m_jobChats.end()) {
+        return;
+    }
+    chat->finished = true;
+    if (isCurrentChat(chat.value())) {
+        externalToolEnd(id, failed, message);
+    } else {
+        ChatHistoryStore::finishToolCard(chat->path, id, failed, message);
+    }
 }
 
 QString ChatWidget::addGeneratorCard(const QString &pluginId, const QString &generatorId, const QJsonObject &values, bool byAssistant)
@@ -1576,8 +1615,22 @@ void ChatWidget::noteSessionChanged()
     }
 }
 
+void ChatWidget::prepareAcpSessionChange(const QString &nextId)
+{
+    auto *backend = qobject_cast<AcpChatBackend *>(m_backend);
+    if (!backend || nextId == m_sessionId) {
+        return;
+    }
+    if (m_persistTimer->isActive()) {
+        m_persistTimer->stop();
+        persistSession();
+    }
+    backend->setSession(nextId);
+}
+
 void ChatWidget::setProjectFolder(const QString &projectDataFolder)
 {
+    prepareAcpSessionChange(QString());
     refreshGuidance(); // per-project selection may differ
     m_store->setProjectFolder(projectDataFolder);
     // The project's last conversation comes back with it: the cards in it are
@@ -1588,19 +1641,14 @@ void ChatWidget::setProjectFolder(const QString &projectDataFolder)
         startNewSession();
         return;
     }
-    QString title;
-    const QJsonArray messages = m_store->loadSession(sessions.first().id, &title);
-    m_sessionId = sessions.first().id;
-    m_sessionTitle = title;
-    m_titleLabel->setText(title.isEmpty() ? i18n("New chat") : title);
-    m_model.loadJson(messages);
-    noteSessionChanged();
-    applyBrain();
+    loadSession(sessions.first().id);
 }
 
 void ChatWidget::startNewSession()
 {
-    m_sessionId = m_store->createSessionId();
+    const QString id = m_store->createSessionId();
+    prepareAcpSessionChange(id);
+    m_sessionId = id;
     m_sessionTitle.clear();
     m_titleLabel->setText(i18n("New chat"));
     m_model.clear();
@@ -1762,15 +1810,37 @@ void ChatWidget::showHistory()
 
 void ChatWidget::openSession(QListWidgetItem *item)
 {
-    if (!item) {
-        return;
+    if (item) {
+        const QString id = item->data(Qt::UserRole).toString();
+        if (id == m_sessionId && qobject_cast<AcpChatBackend *>(m_backend)) {
+            switchTab(0);
+        } else {
+            loadSession(id);
+        }
     }
+}
+
+void ChatWidget::loadSession(const QString &id)
+{
+    prepareAcpSessionChange(id);
     QString title;
-    const QJsonArray messages = m_store->loadSession(item->data(Qt::UserRole).toString(), &title);
-    m_sessionId = item->data(Qt::UserRole).toString();
+    const QJsonArray messages = m_store->loadSession(id, &title);
+    m_sessionId = id;
     m_sessionTitle = title;
     m_titleLabel->setText(title.isEmpty() ? i18n("New chat") : title);
-    m_model.loadJson(messages);
+    QSet<QString> runningJobs;
+    for (auto job = m_jobChats.cbegin(); job != m_jobChats.cend(); ++job) {
+        if (!job->finished && isCurrentChat(job.value())) {
+            runningJobs.insert(job.key());
+        }
+    }
+    m_model.loadJson(messages, runningJobs);
+    for (const QString &job : std::as_const(runningJobs)) {
+        const QJsonValue progress = PluginManager::instance().jobOutcome(job).value(QStringLiteral("percent"));
+        if (progress.isDouble()) {
+            externalToolProgress(job, progress.toInt(), QString());
+        }
+    }
     noteSessionChanged();
     applyBrain();
 }

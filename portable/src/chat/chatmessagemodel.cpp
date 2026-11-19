@@ -247,7 +247,7 @@ QJsonArray ChatMessageModel::toJson() const
     return array;
 }
 
-void ChatMessageModel::loadJson(const QJsonArray &array)
+void ChatMessageModel::loadJson(const QJsonArray &array, const QSet<QString> &runningJobs)
 {
     beginResetModel();
     m_messages.clear();
@@ -265,7 +265,7 @@ void ChatMessageModel::loadJson(const QJsonArray &array)
         m.payload = o.value(QStringLiteral("payload")).toObject();
         // A job does not survive the application closing. A card saved while
         // it ran would otherwise say "running" for ever.
-        if (m.kind == ChatMessage::Kind::ToolCard && m.toolStatus == ChatMessage::ToolStatus::Running) {
+        if (m.kind == ChatMessage::Kind::ToolCard && m.toolStatus == ChatMessage::ToolStatus::Running && !runningJobs.contains(m.toolId)) {
             m.toolStatus = ChatMessage::ToolStatus::Failed;
             m.text = i18n("interrupted");
         }

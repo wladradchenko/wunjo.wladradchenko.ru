@@ -9,6 +9,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QDateTime>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QSet>
 #include <QVector>
 
 /** @brief One entry of a chat session: a text bubble, a tool-run card, or the
@@ -91,7 +92,7 @@ public:
     void clear();
 
     QJsonArray toJson() const;
-    void loadJson(const QJsonArray &array);
+    void loadJson(const QJsonArray &array, const QSet<QString> &runningJobs = {});
 
 private:
     QVector<ChatMessage> m_messages;

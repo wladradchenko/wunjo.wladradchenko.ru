@@ -9,17 +9,21 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "wunjosettings.h"
 #include "layouts/layoutcollection.h"
 #include "layouts/layoutinfo.h"
-#include "utils/uiutils.h"
 #include <KLocalizedString>
 #include <KMessageBox>
 #include <KStandardGuiItem>
+#include <QDir>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QInputDialog>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QMessageBox>
 #include <QPainter>
-#include <QUrl>
+#include <QSaveFile>
+#include <QStandardPaths>
 
 LayoutManagerDialog::LayoutManagerDialog(QWidget *parent, LayoutCollection &layouts, const QString &currentLayoutId)
     : QDialog(parent)
@@ -202,71 +206,116 @@ void LayoutManagerDialog::resetToDefaults()
     }
 }
 
+namespace {
+QString writeLayoutFile(const QString &path, const QByteArray &data)
+{
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
+        return i18n("Could not write %1.\n%2", path, file.errorString());
+    }
+    return {};
+}
+} // namespace
+
 void LayoutManagerDialog::importLayout()
 {
-    QString fileName = QFileDialog::getOpenFileName(this, i18n("Import Layout"), QString(), i18n("Wunjo Layout (*.json)"));
-    if (fileName.isEmpty()) return;
+    const QString fileName = QFileDialog::getOpenFileName(this, i18n("Import Layout"), QString(), i18n("Wunjo Layout (*.json)"));
+    if (fileName.isEmpty()) {
+        return;
+    }
 
     QFile srcFile(fileName);
-    if (!srcFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        QMessageBox::critical(this, i18n("Import Layout"), i18n("Cannot open file %1", QUrl::fromLocalFile(fileName).fileName()));
+    if (!srcFile.open(QIODevice::ReadOnly)) {
+        QMessageBox::critical(this, i18n("Import Layout"), i18n("Could not read %1.\n%2", fileName, srcFile.errorString()));
         return;
     }
-
+    const QByteArray data = srcFile.readAll();
+    if (srcFile.error() != QFileDevice::NoError) {
+        QMessageBox::critical(this, i18n("Import Layout"), i18n("Could not read %1.\n%2", fileName, srcFile.errorString()));
+        return;
+    }
     srcFile.close();
 
-    QFileInfo fileInfo(fileName);
-    QString suggestedName = fileInfo.baseName();
-    bool isVertical = suggestedName.contains(QStringLiteral("_vertical"));
-    if (isVertical) {
-        suggestedName.replace(QStringLiteral("_vertical"), QString());
-    }
-    QString layoutName = QInputDialog::getText(this, i18n("Import Layout"), i18n("Layout name:"), QLineEdit::Normal, suggestedName);
-    if (layoutName.isEmpty()) return;
-
-    // Copy file to Layout folder
-    QDir layoutsFolder(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation));
-    layoutsFolder.mkdir(QStringLiteral("layouts"));
-    if (!layoutsFolder.cd(QStringLiteral("layouts"))) {
-        KMessageBox::information(this, i18n("Could not write in the layouts folder %1", layoutsFolder.absolutePath()));
+    QJsonParseError parseError;
+    QJsonObject document = QJsonDocument::fromJson(data, &parseError).object();
+    if (parseError.error != QJsonParseError::NoError) {
+        QMessageBox::critical(this, i18n("Import Layout"), i18n("Invalid JSON in %1.\n%2", fileName, parseError.errorString()));
         return;
     }
-    if (fileInfo.dir() == layoutsFolder) {
+    QJsonArray metadata = document.value(QStringLiteral("wunjoInfo")).toArray();
+    if (metadata.isEmpty() || !metadata.first().isObject() || !document.value(QStringLiteral("serializationVersion")).isDouble()
+        || !document.value(QStringLiteral("allDockWidgets")).isArray() || document.value(QStringLiteral("mainWindows")).toArray().isEmpty()) {
+        QMessageBox::critical(this, i18n("Import Layout"), i18n("%1 is not a Wunjo layout.", fileName));
+        return;
+    }
+
+    const QFileInfo fileInfo(fileName);
+    const QLatin1StringView verticalSuffix("_vertical");
+    QString suggestedName = fileInfo.completeBaseName();
+    const bool hasVerticalSuffix = suggestedName.endsWith(verticalSuffix);
+    if (hasVerticalSuffix) {
+        suggestedName.chop(verticalSuffix.size());
+    }
+    QJsonObject description = metadata.first().toObject();
+    const bool isVertical = description.value(QStringLiteral("vertical")).toBool(hasVerticalSuffix);
+    const QString layoutName = QInputDialog::getText(this, i18n("Import Layout"), i18n("Layout name:"), QLineEdit::Normal, suggestedName).trimmed();
+    if (layoutName.isEmpty()) {
+        return;
+    }
+    if (layoutName.contains(QLatin1Char('/')) || layoutName.contains(QLatin1Char('\\')) || layoutName == QLatin1String(".")
+        || layoutName == QLatin1String("..")) {
+        QMessageBox::critical(this, i18n("Import Layout"), i18n("Invalid layout name: %1", layoutName));
+        return;
+    }
+
+    const QDir layoutsFolder(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + QStringLiteral("/layouts"));
+    if (fileInfo.dir().canonicalPath() == layoutsFolder.canonicalPath()) {
         KMessageBox::information(this, i18n("Selected layout is already imported"));
         return;
     }
-    QString newFile = layoutsFolder.absoluteFilePath(layoutName + QStringLiteral(".json"));
-    // Sanity check
-    QFileInfo destFile(newFile);
-    if (destFile.dir() != layoutsFolder) {
-        KMessageBox::information(this, i18n("Invalid file selected: %1", newFile));
+    if (!QDir().mkpath(layoutsFolder.absolutePath())) {
+        QMessageBox::critical(this, i18n("Import Layout"), i18n("Could not create the layouts folder %1.", layoutsFolder.absolutePath()));
         return;
     }
-    if (destFile.exists()) {
-        int res = KMessageBox::questionTwoActions(this, i18n("The layout %1 already exists. Do you want to replace it?", layoutName), {},
-                                                  KStandardGuiItem::overwrite(), KStandardGuiItem::cancel());
-        if (res != KMessageBox::PrimaryAction) {
+    LayoutInfo info = m_previewCollection.hasLayout(layoutName) ? m_previewCollection.getLayout(layoutName) : LayoutInfo(layoutName, layoutName);
+    const QString newFile = layoutsFolder.absoluteFilePath(layoutName + (isVertical ? QStringLiteral("_vertical.json") : QStringLiteral(".json")));
+    const QFileInfo destFile(newFile);
+    if (destFile.exists() || destFile.isSymLink()) {
+        if (KMessageBox::questionTwoActions(this, i18n("The layout %1 already exists. Do you want to replace it?", layoutName), {},
+                                            KStandardGuiItem::overwrite(), KStandardGuiItem::cancel()) != KMessageBox::PrimaryAction) {
             return;
         }
-        QFile::remove(newFile);
     }
-    srcFile.copy(newFile);
 
-    // Add to list
-    auto *item = new QListWidgetItem(layoutName, m_listWidget);
-    item->setData(Qt::UserRole, layoutName); // Use name as ID for imported
-    item->setFlags(Qt::ItemIsEditable | Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+    // The layout scanner reads this metadata when the dialog closes and after a restart.
+    description.insert(QStringLiteral("id"), info.internalId);
+    description.insert(QStringLiteral("displayName"), info.displayName);
+    description.insert(QStringLiteral("vertical"), isVertical);
+    description.insert(QStringLiteral("default"), info.isDefault);
+    metadata.replace(0, description);
+    document.insert(QStringLiteral("wunjoInfo"), metadata);
+    const QString error = writeLayoutFile(newFile, QJsonDocument(document).toJson());
+    if (!error.isEmpty()) {
+        QMessageBox::critical(this, i18n("Import Layout"), error);
+        return;
+    }
 
-    // Store the layout data in m_previewCollection for export
-    LayoutInfo info(layoutName, layoutName);
     if (isVertical) {
         info.verticalPath = newFile;
     } else {
         info.path = newFile;
     }
     m_previewCollection.addLayout(info);
-    m_listWidget->setCurrentItem(item);
-    updateButtonStates();
+    for (int row = 0; row < m_listWidget->count(); ++row) {
+        if (m_listWidget->item(row)->data(Qt::UserRole).toString() == info.internalId) {
+            delete m_listWidget->takeItem(row);
+            addLayoutItem(info, row);
+            m_listWidget->setCurrentRow(row);
+            return;
+        }
+    }
+    addLayoutItem(info);
+    m_listWidget->setCurrentRow(m_listWidget->count() - 1);
 }
 
 void LayoutManagerDialog::exportLayout()
@@ -277,49 +326,77 @@ void LayoutManagerDialog::exportLayout()
     }
 
     const QString layoutId = m_listWidget->currentItem()->data(Qt::UserRole).toString();
-    LayoutInfo layout = m_previewCollection.getLayout(layoutId);
+    const LayoutInfo layout = m_previewCollection.getLayout(layoutId);
     if (!layout.isValid()) {
         QMessageBox::warning(this, i18n("Export Layout"), i18n("Cannot find layout file for %1.", layoutId));
         return;
     }
-    QString fileName = UiUtils::getSaveFileName(this, i18n("Export Layout"), layoutId + ".json", i18n("Wunjo Layout (*.json)"), QStringLiteral(".json"));
-    if (fileName.isEmpty()) return;
-
-    bool result = false;
-    if (QFile::exists(fileName)) {
-        QFile::remove(fileName);
-    }
-    // First export the horizontal layout
-    if (!layout.path.isEmpty()) {
-        QFile src(layout.path);
-        result = src.copy(fileName);
-    }
-    // Next export the vertical layout if any
-    QFileInfo info(fileName);
-    QDir folder = info.dir();
-    QString baseName = info.baseName();
-    fileName = folder.absoluteFilePath(baseName + QStringLiteral("_vertical.json"));
-    if (QFile::exists(fileName)) {
-        if (KMessageBox::warningContinueCancel(this, i18n("Overwrite existing file for vertical layout %1?", fileName)) != KMessageBox::Continue) {
-            if (result) {
-                QMessageBox::information(this, i18n("Export Layout"), i18n("Horizontal layout exported successfully."));
-            }
-            return;
-        }
-        QFile::remove(fileName);
-    }
-    if (!layout.verticalPath.isEmpty()) {
-        QFile src(layout.verticalPath);
-        result = src.copy(fileName);
-    }
-    if (!result) {
-        QMessageBox::critical(this, i18n("Export Layout"), i18n("Cannot write to file %1", QUrl::fromLocalFile(fileName).fileName()));
+    QFileDialog dialog(this, i18n("Export Layout"), QString(), i18n("Wunjo Layout (*.json)"));
+    dialog.setAcceptMode(QFileDialog::AcceptSave);
+    dialog.setDefaultSuffix(QStringLiteral("json"));
+    dialog.setOption(QFileDialog::DontConfirmOverwrite);
+    dialog.selectFile(layoutId + (layout.hasHorizontalData() ? QStringLiteral(".json") : QStringLiteral("_vertical.json")));
+    if (dialog.exec() != QDialog::Accepted) {
         return;
     }
-    QMessageBox::information(this, i18n("Export Layout"), i18n("Layout exported successfully."));
+    const QFileInfo target(dialog.selectedFiles().constFirst());
+    QList<QPair<QString, QString>> exports;
+    if (layout.hasHorizontalData()) {
+        exports.append({layout.path, target.absoluteFilePath()});
+    }
+    if (layout.hasVerticalData()) {
+        const QString destination = layout.hasHorizontalData()
+            ? target.dir().absoluteFilePath(target.completeBaseName() + QStringLiteral("_vertical.json"))
+            : target.absoluteFilePath();
+        exports.append({layout.verticalPath, destination});
+    }
+
+    QStringList existingFiles;
+    for (const auto &[source, destination] : std::as_const(exports)) {
+        const QFileInfo info(destination);
+        if (info.exists() || info.isSymLink()) {
+            existingFiles.append(destination);
+        }
+    }
+    if (!existingFiles.isEmpty()
+        && KMessageBox::warningContinueCancelList(this, i18n("Do you want to overwrite these layout files?"), existingFiles, i18n("Export Layout"),
+                                                   KStandardGuiItem::overwrite()) != KMessageBox::Continue) {
+        return;
+    }
+
+    // Read both sources before overwriting anything. A destination can be the other variant's source.
+    QStringList errors;
+    QList<QPair<QString, QByteArray>> pendingWrites;
+    for (const auto &[source, destination] : std::as_const(exports)) {
+        QFile input(source);
+        if (input.open(QIODevice::ReadOnly)) {
+            QByteArray data = input.readAll();
+            if (input.error() == QFileDevice::NoError) {
+                pendingWrites.append({destination, std::move(data)});
+                continue;
+            }
+        }
+        errors.append(i18n("Could not read %1 for export to %2.\n%3", source, destination, input.errorString()));
+    }
+    QStringList saved;
+    for (const auto &[destination, data] : std::as_const(pendingWrites)) {
+        const QString error = writeLayoutFile(destination, data);
+        if (error.isEmpty()) {
+            saved.append(destination);
+        } else {
+            errors.append(error);
+        }
+    }
+    if (errors.isEmpty()) {
+        QMessageBox::information(this, i18n("Export Layout"), i18n("Layout exported successfully."));
+    } else if (saved.isEmpty()) {
+        KMessageBox::errorList(this, i18n("Could not export the layout."), errors, i18n("Export Layout"));
+    } else {
+        KMessageBox::errorList(this, i18n("Exported %1. The other layout file could not be exported.", saved.constFirst()), errors, i18n("Export Layout"));
+    }
 }
 
-void LayoutManagerDialog::addLayoutItem(const LayoutInfo &layout)
+void LayoutManagerDialog::addLayoutItem(const LayoutInfo &layout, int row)
 {
     if (!layout.isValid()) {
         // Don't show items with no path
@@ -339,7 +416,8 @@ void LayoutManagerDialog::addLayoutItem(const LayoutInfo &layout)
         icon = m_verticalProfile;
         toolTip = i18nc("@info:tooltip", "This layout contains a vertical profile");
     }
-    auto *item = new QListWidgetItem(icon, layout.displayName, m_listWidget);
+    auto *item = new QListWidgetItem(icon, layout.displayName);
+    m_listWidget->insertItem(row < 0 ? m_listWidget->count() : row, item);
     item->setData(Qt::UserRole, layout.internalId);
     item->setToolTip(toolTip);
     /*if (!layout.isKDDockWidgetsLayout()) {

@@ -36,12 +36,14 @@ public:
     /** @brief All stored sessions, newest first. */
     QList<ChatSessionInfo> sessions() const;
     QString createSessionId() const;
+    QString sessionPath(const QString &id) const;
     /** @brief Load a session's messages; returns an empty array if missing. */
     QJsonArray loadSession(const QString &id, QString *title = nullptr) const;
     void saveSession(const QString &id, const QString &title, const QJsonArray &messages) const;
     void deleteSession(const QString &id) const;
+    /** @brief Update a card in a saved conversation without changing its place in history. */
+    static void finishToolCard(const QString &path, const QString &toolId, bool failed, const QString &text);
 
 private:
-    QString sessionPath(const QString &id) const;
     QString m_folder;
 };

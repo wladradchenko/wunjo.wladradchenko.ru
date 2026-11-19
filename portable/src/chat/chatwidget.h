@@ -169,6 +169,17 @@ private:
      *  when the work does, however long after the answer that is. */
     void endOrphanedCards();
     void persistSession();
+    void loadSession(const QString &id);
+    struct JobChat
+    {
+        QString sessionId;
+        QString path;
+        bool finished{false};
+    };
+    bool isCurrentChat(const JobChat &chat) const;
+    void startJobCard(const QString &id, const QString &name);
+    void updateJobProgress(const QString &id, int percent);
+    void finishJobCard(const QString &id, bool failed, const QString &message);
     /** @brief Absolute paths waiting to go with the next message. Cleared as
      *  soon as it is sent: they belong to that request, not to the session. */
     QStringList m_attachments;
@@ -196,6 +207,8 @@ private:
     void refreshSuggestions();
     /** @brief Tell an assistant plugin which conversation it is now in. */
     void noteSessionChanged();
+    /** @brief End an ACP turn while its original history is still open. */
+    void prepareAcpSessionChange(const QString &nextId);
     /** @brief Opens the create/edit dialog for a guidance document. */
     void editGuidanceDocument(bool loops, const QString &existingName);
     /** @brief Stores the checked items as the project selection. */
@@ -213,6 +226,7 @@ private:
     QString m_ownedMode;
     QString m_sessionId;
     QString m_sessionTitle;
+    QHash<QString, JobChat> m_jobChats;
 
     QLabel *m_titleLabel;
     QStackedWidget *m_stack;

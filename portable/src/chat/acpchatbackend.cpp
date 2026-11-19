@@ -284,8 +284,9 @@ void AcpChatBackend::cancel()
         notify(QStringLiteral("session/cancel"), QJsonObject{{QStringLiteral("sessionId"), m_session}});
         // The agent ends the turn itself, with stopReason "cancelled". One that
         // does not within a few seconds is stopped, with everything it started.
-        QTimer::singleShot(4000, this, [this]() {
-            if (m_busy && m_stopped) {
+        const QPointer<QProcess> process = m_process;
+        QTimer::singleShot(4000, this, [this, process]() {
+            if (process && m_process == process && m_busy && m_stopped) {
                 stopProcess();
                 endTurn();
             }
@@ -300,6 +301,13 @@ void AcpChatBackend::setSession(const QString &sessionId)
 {
     if (sessionId == m_chatSession) {
         return;
+    }
+    // A pending reply, permission or queued prompt belongs to the old chat.
+    if (m_busy || !m_replies.isEmpty() || sessionId.isEmpty()) {
+        release();
+    } else {
+        m_pending.clear();
+        m_questions.clear();
     }
     m_chatSession = sessionId;
     // another conversation: the agent's session for it is found again on the
@@ -319,6 +327,11 @@ void AcpChatBackend::release()
 {
     m_stopped = true;
     m_pending.clear();
+    if (auto *installer = m_installer.data()) {
+        m_installer = nullptr;
+        installer->disconnect(this);
+        installer->deleteLater();
+    }
     stopProcess();
     endTurn();
 }
@@ -347,6 +360,7 @@ void AcpChatBackend::install(const std::function<void()> &then)
             [this, card](int percent, const QString &line) { Q_EMIT toolProgress(card, percent, line); });
     connect(m_installer, &AcpAgents::Installer::finished, this, [this, card, then](bool ok, const QString &error) {
         m_installer->deleteLater();
+        m_installer = nullptr;
         Q_EMIT toolFinished(card, !ok, ok ? i18n("%1 is installed.", m_agentName) : error);
         if (!ok) {
             Q_EMIT errorOccurred(error);
@@ -779,9 +793,12 @@ void AcpChatBackend::handle(const QJsonObject &message)
     if (method == QLatin1String("session/update")) {
         const QJsonObject params = message.value(QStringLiteral("params")).toObject();
         const QJsonObject update = params.value(QStringLiteral("update")).toObject();
+        const QString session = params.value(QStringLiteral("sessionId")).toString();
         if (m_loadingSession.isEmpty()) {
-            onUpdate(update);
-        } else if (!m_pendingInstructions.isEmpty() && params.value(QStringLiteral("sessionId")).toString() == m_loadingSession
+            if (!m_session.isEmpty() && session == m_session) {
+                onUpdate(update);
+            }
+        } else if (!m_pendingInstructions.isEmpty() && session == m_loadingSession
                    && update.value(QStringLiteral("sessionUpdate")).toString() == QLatin1String("user_message_chunk")) {
             // A restored adapter can replay the first prompt in several text chunks.
             m_replayedText += update.value(QStringLiteral("content")).toObject().value(QStringLiteral("text")).toString();
@@ -851,6 +868,10 @@ void AcpChatBackend::onPermission(const QJsonValue &id, const QJsonObject &param
                                        : QJsonObject{{QStringLiteral("outcome"), QJsonObject{{QStringLiteral("outcome"), QStringLiteral("selected")},
                                                                                                {QStringLiteral("optionId"), optionId}}}});
     };
+    if (!m_busy || m_stopped || m_session.isEmpty() || params.value(QStringLiteral("sessionId")).toString() != m_session) {
+        select(QString());
+        return;
+    }
 
     // The editor's own tools are what the user picked this agent to use; a
     // paid one asks the price in its own window anyway. Asking before every

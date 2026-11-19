@@ -3363,10 +3363,17 @@ void Monitor::requestSeekIfVisible(int pos)
 
 void Monitor::updateTimelineProducer()
 {
-    const QUuid sequenceUuid = pCore->currentTimelineId();
-    int position = pCore->currentDoc()->getSequenceProperty(sequenceUuid, QStringLiteral("position"), QString::number(0)).toInt();
-    QMetaObject::invokeMethod(this, "setProducer", Q_ARG(QUuid, sequenceUuid),
-                              Q_ARG(std::shared_ptr<Mlt::Producer>, pCore->window()->getCurrentTimeline()->model()->producer()), Q_ARG(int, position));
+    auto *document = pCore->currentDoc();
+    if (locked || !document || document->isBusy()) {
+        return;
+    }
+    const auto timeline = pCore->projectManager()->getTimeline();
+    if (!timeline) {
+        return;
+    }
+    const QUuid sequenceUuid = timeline->uuid();
+    const int position = document->getSequenceProperty(sequenceUuid, QStringLiteral("position"), QStringLiteral("0")).toInt();
+    setProducer(sequenceUuid, timeline->producer(), position);
 }
 
 void Monitor::setProducer(const QUuid uuid, std::shared_ptr<Mlt::Producer> producer, int pos)

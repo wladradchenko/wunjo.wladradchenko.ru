@@ -32,7 +32,7 @@ public:
 
 private:
     void setupUi(const QString &currentLayoutId);
-    void addLayoutItem(const LayoutInfo &layout);
+    void addLayoutItem(const LayoutInfo &layout, int row = -1);
     void updateButtonStates();
 
     void deleteCurrentItem();

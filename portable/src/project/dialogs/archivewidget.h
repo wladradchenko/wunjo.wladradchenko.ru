@@ -18,6 +18,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QDomDocument>
 #include <QFuture>
 #include <memory>
+#include <vector>
 
 class KJob;
 class KArchive;
@@ -47,7 +48,6 @@ private Q_SLOTS:
     void slotArchivingProgress(KJob *, qulonglong);
     void done(int r) Q_DECL_OVERRIDE;
     bool closeAccepted();
-    void createArchive();
     void slotArchivingIntProgress(int);
     void slotArchivingBoolFinished(bool result, const QString &errorString);
     void slotStartExtracting();
@@ -75,9 +75,10 @@ private:
     QMap<QUrl, QUrl> m_duplicateFiles;
     QMap<QUrl, QUrl> m_replacementList;
     QString m_name;
+    QString m_sourceProjectPath;
     QString m_archiveName;
     QDomDocument m_doc;
-    QTemporaryFile *m_temp;
+    std::vector<std::unique_ptr<QTemporaryFile>> m_archiveTempFiles;
     bool m_abortArchive;
     QFuture<void> m_archiveThread;
     QStringList m_foldersList;
@@ -102,7 +103,10 @@ private:
     QString processPlaylistFile(const QString &filename);
     QString processTitleFile(const QString &filename);
     /** @brief Make urls in project file relative */
-    bool processProjectFile();
+    bool processProjectFile(QString &error);
+    QString prepareArchiveFile(const QByteArray &data, QString &error);
+    void createArchive(const QString &projectFile);
+    void finishArchiving(bool success, const QString &message);
     /** @brief Replace urls in mlt doc.
     * @param doc the xml document
     * @param destPrefix (optional) prefix to put before each new file path

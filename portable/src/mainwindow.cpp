@@ -6030,6 +6030,7 @@ void MainWindow::connectTimeline()
 
 void MainWindow::disconnectTimeline(TimelineWidget *timeline, bool onClose)
 {
+    m_projectMonitor->refreshMonitorTimer.stop();
     // Save current tab timeline position
     if (pCore->currentDoc()) {
         // pCore->currentDoc()->position = pCore->getTimelinePosition();

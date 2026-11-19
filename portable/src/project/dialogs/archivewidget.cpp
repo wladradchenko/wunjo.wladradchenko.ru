@@ -27,6 +27,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <KZip>
 
 #include <QMimeDatabase>
+#include <QSaveFile>
 #include <QStorageInfo>
 #include <QTreeWidget>
 #include <QtConcurrent/QtConcurrentRun>
@@ -38,7 +39,7 @@ ArchiveWidget::ArchiveWidget(const QString &projectName, const QString &xmlData,
     , m_subtitlesSize(0)
     , m_copyJob(nullptr)
     , m_name(projectName.section(QLatin1Char('.'), 0, -2))
-    , m_temp(nullptr)
+    , m_sourceProjectPath(pCore->currentDoc()->url().toLocalFile())
     , m_abortArchive(false)
     , m_extractMode(false)
     , m_progressTimer(nullptr)
@@ -285,7 +286,6 @@ ArchiveWidget::ArchiveWidget(QUrl url, QWidget *parent)
     : QDialog(parent)
     , m_requestedSize(0)
     , m_copyJob(nullptr)
-    , m_temp(nullptr)
     , m_abortArchive(false)
     , m_extractMode(true)
     , m_extractUrl(std::move(url))
@@ -633,6 +633,8 @@ bool ArchiveWidget::slotStartArchiving(bool firstPass)
         m_foldersList.clear();
         m_filesList.clear();
         m_processedFiles.clear();
+        m_archiveTempFiles.clear();
+        progressBar->setValue(0);
         slotDisplayMessage(QStringLiteral("system-run"), i18n("Archiving…"));
         repaint();
     }
@@ -692,7 +694,7 @@ bool ArchiveWidget::slotStartArchiving(bool firstPass)
                 m_infoMessage->setText(i18n("Copying %1", filename));
                 const QString playList = processTitleFile(item->text(0));
                 if (!writeTmpFile(isArchive, playList, destPath, destUrl, filename)) {
-                    return false;
+                    return true; // The failure has already ended the job.
                 }
             } else if (parentItem->data(0, Qt::UserRole).toString() == QLatin1String("playlist")) {
                 // Special case: playlists (mlt files) may contain urls that need to be replaced too
@@ -700,7 +702,7 @@ bool ArchiveWidget::slotStartArchiving(bool firstPass)
                 m_infoMessage->setText(i18n("Copying %1", filename));
                 const QString playList = processPlaylistFile(item->text(0));
                 if (!writeTmpFile(isArchive, playList, destPath, destUrl, filename)) {
-                    return false;
+                    return true; // The failure has already ended the job.
                 }
             } else if (isSlideshow) {
                 // Special case: slideshows
@@ -780,76 +782,70 @@ bool ArchiveWidget::slotStartArchiving(bool firstPass)
         connect(m_copyJob, &KJob::result, this, [this](KJob *jb) { slotArchivingFinished(jb, false); });
         connect(m_copyJob, &KJob::processedSize, this, &ArchiveWidget::slotArchivingProgress);
     }
-    if (firstPass) {
-        progressBar->setValue(0);
+    if (firstPass && !buttonBox->button(QDialogButtonBox::Close)->isEnabled()) {
         buttonBox->button(QDialogButtonBox::Apply)->setText(i18n("Abort"));
         buttonBox->button(QDialogButtonBox::Apply)->setEnabled(true);
     }
     return true;
 }
 
+QString ArchiveWidget::prepareArchiveFile(const QByteArray &data, QString &error)
+{
+    auto file = std::make_unique<QTemporaryFile>();
+    if (!file->open()) {
+        error = i18n("Cannot create temporary file. %1", file->errorString());
+        return {};
+    }
+    if (file->write(data) != data.size() || !file->flush()) {
+        error = i18n("Cannot write temporary file %1. %2", file->fileName(), file->errorString());
+        return {};
+    }
+    file->close();
+    const QString path = file->fileName();
+    m_archiveTempFiles.push_back(std::move(file));
+    return path;
+}
+
 bool ArchiveWidget::writeTmpFile(bool isArchive, const QString &playList, const QString &destPath, const QDir destUrl, const QString &filename)
 {
+    const QByteArray data = playList.toUtf8();
     if (isArchive) {
-        m_temp = new QTemporaryFile();
-        if (!m_temp->open()) {
-            KMessageBox::error(this, i18n("Cannot create temporary file"));
-        }
-        m_temp->write(playList.toUtf8());
-        m_temp->close();
-        m_filesList.insert(m_temp->fileName(), destPath + filename);
-    } else {
-        if (!destUrl.mkpath(QStringLiteral("."))) {
-            KMessageBox::error(this, i18n("Cannot create directory %1", destUrl.absolutePath()));
-        }
-        QFile file(destUrl.absoluteFilePath(filename));
-        if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-            qCWarning(WUNJO_LOG) << "//////  ERROR writing to file: " << file.fileName();
-            KMessageBox::error(this, i18n("Cannot write to file %1", file.fileName()));
-        }
-        file.write(playList.toUtf8());
-        if (file.error() != QFile::NoError) {
-            KMessageBox::error(this, i18n("Cannot write to file %1", file.fileName()));
-            file.close();
+        QString error;
+        const QString path = prepareArchiveFile(data, error);
+        if (path.isEmpty()) {
+            finishArchiving(false, i18n("Could not prepare %1 for the archive. %2", filename, error));
             return false;
         }
-        file.close();
+        m_filesList.insert(path, destPath + filename);
+        return true;
+    }
+    if (!destUrl.mkpath(QStringLiteral("."))) {
+        finishArchiving(false, i18n("Cannot create directory %1", destUrl.absolutePath()));
+        return false;
+    }
+    QSaveFile file(destUrl.absoluteFilePath(filename));
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text) || file.write(data) != data.size() || !file.commit()) {
+        finishArchiving(false, i18n("Cannot write to file %1. %2", file.fileName(), file.errorString()));
+        return false;
     }
     return true;
 }
 
 void ArchiveWidget::slotArchivingFinished(KJob *job, bool finished)
 {
-    if (job == nullptr || job->error() == 0) {
-        if (!finished && slotStartArchiving(false)) {
-            // We still have files to archive
-            return;
-        }
-        if (!compressed_archive->isChecked()) {
-            // Archiving finished
-            progressBar->setValue(100);
-            if (processProjectFile()) {
-                slotJobResult(true, i18n("Project was successfully archived."));
-            } else {
-                slotJobResult(false, i18n("There was an error processing project file"));
-            }
-            buttonBox->button(QDialogButtonBox::Close)->setEnabled(true);
-        } else {
-            processProjectFile();
-        }
-    } else {
+    if (job && job->error() != 0) {
         m_copyJob = nullptr;
-        slotJobResult(false, i18n("There was an error while copying the files: %1", job->errorString()));
-        buttonBox->button(QDialogButtonBox::Close)->setEnabled(true);
+        finishArchiving(false, i18n("There was an error while copying the files: %1", job->errorString()));
+        return;
     }
-
-    if (!compressed_archive->isChecked()) {
-        for (int i = 0; i < files_list->topLevelItemCount(); ++i) {
-            files_list->topLevelItem(i)->setDisabled(false);
-            for (int j = 0; j < files_list->topLevelItem(i)->childCount(); ++j) {
-                files_list->topLevelItem(i)->child(j)->setDisabled(false);
-            }
-        }
+    if (!finished && slotStartArchiving(false)) {
+        return;
+    }
+    QString error;
+    if (!processProjectFile(error)) {
+        finishArchiving(false, error.isEmpty() ? i18n("Archiving cancelled.") : error);
+    } else if (!compressed_archive->isChecked()) {
+        finishArchiving(true, i18n("Project was successfully archived."));
     }
 }
 
@@ -880,68 +876,70 @@ QString ArchiveWidget::processPlaylistFile(const QString &filename)
     return processMltFile(doc, QStringLiteral("../"));
 }
 
-bool ArchiveWidget::processProjectFile()
+bool ArchiveWidget::processProjectFile(QString &error)
 {
-    bool isArchive = compressed_archive->isChecked();
-
-    QString playList = processMltFile(m_doc);
-
+    const QDir destination(archive_url->url().toLocalFile());
+    // Keep the original paths available if preparation fails and the user retries.
+    const QByteArray playList = processMltFile(m_doc.cloneNode(true).toDocument()).toUtf8();
     m_archiveName.clear();
-    if (isArchive) {
-        m_temp = new QTemporaryFile;
-        if (!m_temp->open()) {
-            KMessageBox::error(this, i18n("Cannot create temporary file"));
-        }
-        m_temp->write(playList.toUtf8());
-        m_temp->close();
-        m_archiveName = QString(archive_url->url().toLocalFile() + QDir::separator() + m_name);
-        if (compression_type->currentIndex() == 1) {
-            m_archiveName.append(QStringLiteral(".zip"));
-        } else {
-            m_archiveName.append(QStringLiteral(".tar.gz"));
-        };
-        if (QFile::exists(m_archiveName) &&
-            KMessageBox::questionTwoActions(nullptr, i18n("File %1 already exists.\nDo you want to overwrite it?", m_archiveName), {},
-                                            KStandardGuiItem::overwrite(), KStandardGuiItem::cancel()) != KMessageBox::PrimaryAction) {
+    if (compressed_archive->isChecked()) {
+        m_archiveName = destination.absoluteFilePath(m_name + (compression_type->currentIndex() == 1 ? QStringLiteral(".zip") : QStringLiteral(".tar.gz")));
+        if (QFile::exists(m_archiveName)
+            && KMessageBox::questionTwoActions(this, i18n("File %1 already exists.\nDo you want to overwrite it?", m_archiveName), {},
+                                               KStandardGuiItem::overwrite(), KStandardGuiItem::cancel()) != KMessageBox::PrimaryAction) {
             return false;
         }
-        m_archiveThread = QtConcurrent::run(&ArchiveWidget::createArchive, this);
+        const QString projectFile = prepareArchiveFile(playList, error);
+        if (projectFile.isEmpty()) {
+            return false;
+        }
+        m_archiveThread = QtConcurrent::run(&ArchiveWidget::createArchive, this, projectFile);
         return true;
     }
 
-    // Make a copy of original project file for extra safety
-    QString path = archive_url->url().toLocalFile() + QDir::separator() + m_name + QStringLiteral("-backup.wmproj");
-    if (QFile::exists(path) && KMessageBox::warningTwoActions(this, i18n("File %1 already exists.\nDo you want to overwrite it?", path), {},
-                                                              KStandardGuiItem::overwrite(), KStandardGuiItem::cancel()) != KMessageBox::PrimaryAction) {
-        return false;
-    }
-    QFile::remove(path);
-    QFile source(pCore->currentDoc()->url().toLocalFile());
-    if (!source.copy(path)) {
-        // Error
-        KMessageBox::error(this, i18n("Cannot write to file %1", path));
-        return false;
+    const QString backupPath = destination.absoluteFilePath(m_name + QStringLiteral("-backup.wmproj"));
+    const QString projectPath = destination.absoluteFilePath(m_name + QStringLiteral(".wmproj"));
+    for (const QString &path : {backupPath, projectPath}) {
+        if (QFile::exists(path)
+            && KMessageBox::warningTwoActions(this, i18n("File %1 already exists.\nDo you want to overwrite it?", path), {},
+                                              KStandardGuiItem::overwrite(), KStandardGuiItem::cancel()) != KMessageBox::PrimaryAction) {
+            return false;
+        }
     }
 
-    path = archive_url->url().toLocalFile() + QDir::separator() + m_name + QStringLiteral(".wmproj");
-    QFile file(path);
-    if (file.exists() && KMessageBox::warningTwoActions(this, i18n("Output file already exists. Do you want to overwrite it?"), {},
-                                                        KStandardGuiItem::overwrite(), KStandardGuiItem::cancel()) != KMessageBox::PrimaryAction) {
+    QFile source(m_sourceProjectPath);
+    if (!source.open(QIODevice::ReadOnly)) {
+        error = i18n("Cannot read the original project file %1. %2", source.fileName(), source.errorString());
         return false;
     }
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        qCWarning(WUNJO_LOG) << "//////  ERROR writing to file: " << path;
-        KMessageBox::error(this, i18n("Cannot write to file %1", path));
+    QSaveFile backup(backupPath);
+    if (!backup.open(QIODevice::WriteOnly)) {
+        error = i18n("Cannot write to file %1. %2", backupPath, backup.errorString());
         return false;
     }
+    char buffer[64 * 1024];
+    qint64 count;
+    while ((count = source.read(buffer, sizeof(buffer))) > 0) {
+        if (backup.write(buffer, count) != count) {
+            error = i18n("Cannot write to file %1. %2", backupPath, backup.errorString());
+            return false;
+        }
+    }
+    if (count < 0) {
+        error = i18n("Cannot read the original project file %1. %2", source.fileName(), source.errorString());
+        return false;
+    }
+    source.close();
 
-    file.write(playList.toUtf8());
-    if (file.error() != QFile::NoError) {
-        KMessageBox::error(this, i18n("Cannot write to file %1", path));
-        file.close();
+    QSaveFile project(projectPath);
+    if (!project.open(QIODevice::WriteOnly | QIODevice::Text) || project.write(playList) != playList.size() || !project.commit()) {
+        error = i18n("Cannot write to file %1. %2", projectPath, project.errorString());
         return false;
     }
-    file.close();
+    if (!backup.commit()) {
+        error = i18n("Cannot write to file %1. %2", backupPath, backup.errorString());
+        return false;
+    }
     return true;
 }
 
@@ -1188,7 +1186,7 @@ void ArchiveWidget::propertyProcessUrl(const QDomElement &e, const QString &prop
     }
 }
 
-void ArchiveWidget::createArchive()
+void ArchiveWidget::createArchive(const QString &projectFile)
 {
     QFileInfo dirInfo(archive_url->url().toLocalFile());
     QString user = dirInfo.owner();
@@ -1238,14 +1236,8 @@ void ArchiveWidget::createArchive()
         return;
     }
 
-    // Add project file
-    if (!m_temp) {
-        success = false;
-    }
     if (success) {
-        success = m_archive->addLocalFile(m_temp->fileName(), m_name + QStringLiteral(".wmproj"));
-        delete m_temp;
-        m_temp = nullptr;
+        success = m_archive->addLocalFile(projectFile, m_name + QStringLiteral(".wmproj"));
     }
 
     errorString.append(m_archive->errorString());
@@ -1256,13 +1248,17 @@ void ArchiveWidget::createArchive()
 
 void ArchiveWidget::slotArchivingBoolFinished(bool result, const QString &errorString)
 {
-    if (result) {
-        slotJobResult(true, i18n("Project was successfully archived.\n%1", m_archiveName));
-        // buttonBox->button(QDialogButtonBox::Apply)->setEnabled(false);
-    } else {
-        slotJobResult(false, i18n("There was an error while archiving the project: %1", errorString.isEmpty() ? i18n("Unknown Error") : errorString));
-    }
-    progressBar->setValue(100);
+    finishArchiving(result, result ? i18n("Project was successfully archived.\n%1", m_archiveName)
+                                    : i18n("There was an error while archiving the project: %1",
+                                           errorString.isEmpty() ? i18n("Unknown Error") : errorString));
+}
+
+void ArchiveWidget::finishArchiving(bool success, const QString &message)
+{
+    m_archiveTempFiles.clear();
+    slotJobResult(success, message);
+    slotCheckSpace();
+    progressBar->setValue(success ? 100 : 0);
     for (int i = 0; i < files_list->topLevelItemCount(); ++i) {
         files_list->topLevelItem(i)->setDisabled(false);
         for (int j = 0; j < files_list->topLevelItem(i)->childCount(); ++j) {

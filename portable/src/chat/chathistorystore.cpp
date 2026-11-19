@@ -4,14 +4,27 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
 #include "chathistorystore.h"
+#include "chatmessagemodel.h"
 
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSaveFile>
 #include <QUuid>
 
 #include <algorithm>
+
+namespace {
+void writeSession(const QString &path, const QJsonObject &session)
+{
+    QSaveFile file(path);
+    const QByteArray data = QJsonDocument(session).toJson(QJsonDocument::Compact);
+    if (file.open(QIODevice::WriteOnly) && file.write(data) == data.size()) {
+        file.commit();
+    }
+}
+} // namespace
 
 ChatHistoryStore::ChatHistoryStore(QObject *parent)
     : QObject(parent)
@@ -34,7 +47,7 @@ bool ChatHistoryStore::isValid() const
 
 QString ChatHistoryStore::sessionPath(const QString &id) const
 {
-    return m_folder + QLatin1Char('/') + id + QStringLiteral(".json");
+    return isValid() && !id.isEmpty() ? QDir(m_folder).absoluteFilePath(id + QStringLiteral(".json")) : QString();
 }
 
 QList<ChatSessionInfo> ChatHistoryStore::sessions() const
@@ -94,9 +107,35 @@ void ChatHistoryStore::saveSession(const QString &id, const QString &title, cons
     o.insert(QStringLiteral("title"), title);
     o.insert(QStringLiteral("updatedAt"), QDateTime::currentDateTime().toString(Qt::ISODate));
     o.insert(QStringLiteral("messages"), messages);
-    QFile f(sessionPath(id));
-    if (f.open(QIODevice::WriteOnly)) {
-        f.write(QJsonDocument(o).toJson(QJsonDocument::Compact));
+    writeSession(sessionPath(id), o);
+}
+
+void ChatHistoryStore::finishToolCard(const QString &path, const QString &toolId, bool failed, const QString &text)
+{
+    if (path.isEmpty()) {
+        return;
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return;
+    }
+    QJsonObject session = QJsonDocument::fromJson(file.readAll()).object();
+    file.close();
+    QJsonArray messages = session.value(QStringLiteral("messages")).toArray();
+    for (qsizetype row = messages.size(); row > 0; --row) {
+        QJsonObject card = messages.at(row - 1).toObject();
+        if (card.value(QStringLiteral("kind")).toInt() == int(ChatMessage::Kind::ToolCard)
+            && card.value(QStringLiteral("toolId")).toString() == toolId) {
+            card.insert(QStringLiteral("toolStatus"), int(failed ? ChatMessage::ToolStatus::Failed : ChatMessage::ToolStatus::Done));
+            card.insert(QStringLiteral("toolProgress"), 100);
+            if (!text.isEmpty()) {
+                card.insert(QStringLiteral("text"), text);
+            }
+            messages.replace(row - 1, card);
+            session.insert(QStringLiteral("messages"), messages);
+            writeSession(path, session);
+            return;
+        }
     }
 }
 

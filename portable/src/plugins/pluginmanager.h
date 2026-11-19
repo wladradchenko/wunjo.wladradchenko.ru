@@ -318,6 +318,9 @@ Q_SIGNALS:
     void effectAnswerChanged(const ObjectId &owner, int effectItemId);
     /** @brief Job @p jobId ended, @p failed when it did not produce anything. */
     void jobFinished(const QString &jobId, bool failed);
+    void jobCardStarted(const QString &jobId, const QString &name);
+    void jobCardProgress(const QString &jobId, int percent);
+    void jobCardEnded(const QString &jobId, bool failed, const QString &message);
 
 private:
     PluginManager();
@@ -372,11 +375,9 @@ private:
     void noteJobEnded(const QString &jobId, bool isError, const QString &message);
     void noteResultImported(const QString &jobId, const QString &savedMessage, bool placed, bool wantedPlacement);
     void recordJob(const QString &jobId, const QString &state, int percent, const QString &message);
-    /** @brief What each job the editor started is doing or ended as, by job id.
-     *  Trimmed to the last @ref kRememberedJobs so a long session does not carry
-     *  every run it ever made. */
+    /** @brief Active and queued jobs, plus the last @ref kRememberedJobs completions. */
     QHash<QString, QJsonObject> m_jobOutcomes;
-    QStringList m_jobOrder;
+    QStringList m_completedJobOrder;
     static constexpr int kRememberedJobs = 64;
 
     /** @brief "<plugin id>/<model name>" of the weights this install has given

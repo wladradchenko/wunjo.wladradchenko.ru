@@ -251,13 +251,15 @@ QString PluginManager::modelPath(const QString &id, const PluginModel &model) co
 void PluginManager::recordJob(const QString &jobId, const QString &state, int percent, const QString &message)
 {
     QJsonObject entry = m_jobOutcomes.value(jobId);
+    const bool justFinished = state != QLatin1String("running")
+        && (entry.isEmpty() || entry.value(QStringLiteral("state")).toString() == QLatin1String("running"));
     entry.insert(QStringLiteral("state"), state);
     entry.insert(QStringLiteral("percent"), percent);
     entry.insert(QStringLiteral("message"), message);
-    if (!m_jobOutcomes.contains(jobId)) {
-        m_jobOrder.append(jobId);
-        while (m_jobOrder.size() > kRememberedJobs) {
-            m_jobOutcomes.remove(m_jobOrder.takeFirst());
+    if (justFinished) {
+        m_completedJobOrder.append(jobId);
+        while (m_completedJobOrder.size() > kRememberedJobs) {
+            m_jobOutcomes.remove(m_completedJobOrder.takeFirst());
         }
     }
     m_jobOutcomes.insert(jobId, entry);
@@ -274,9 +276,7 @@ void PluginManager::noteJobQueued(const QString &jobId, const QString &name)
 void PluginManager::noteJobStarted(const QString &jobId, const QString &name)
 {
     recordJob(jobId, QStringLiteral("running"), 0, name);
-    if (auto *window = pCore->window()) {
-        window->scriptChatToolStart(jobId, name);
-    }
+    Q_EMIT jobCardStarted(jobId, name);
 }
 
 void PluginManager::noteJobProgress(const QString &jobId, int percent)
@@ -286,9 +286,7 @@ void PluginManager::noteJobProgress(const QString &jobId, int percent)
         it->insert(QStringLiteral("percent"), percent);
     }
 
-    if (auto *window = pCore->window()) {
-        window->scriptChatToolProgress(jobId, percent, QString());
-    }
+    Q_EMIT jobCardProgress(jobId, percent);
 }
 
 void PluginManager::noteJobEnded(const QString &jobId, bool isError, const QString &message)
@@ -298,9 +296,7 @@ void PluginManager::noteJobEnded(const QString &jobId, bool isError, const QStri
     const QString said = m_cancelledJobs.remove(jobId) ? i18n("Cancelled.") : message;
     const int percent = isError ? m_jobOutcomes.value(jobId).value(QStringLiteral("percent")).toInt() : 100;
     recordJob(jobId, isError ? QStringLiteral("failed") : QStringLiteral("done"), percent, said);
-    if (auto *window = pCore->window()) {
-        window->scriptChatToolEnd(jobId, isError, said);
-    }
+    Q_EMIT jobCardEnded(jobId, isError, said);
     Q_EMIT jobFinished(jobId, isError);
 }
 
@@ -314,9 +310,7 @@ void PluginManager::noteResultImported(const QString &jobId, const QString &save
     if (outcome != m_jobOutcomes.end()) {
         const QString message = savedMessage + QLatin1Char(' ') + placement;
         outcome->insert(QStringLiteral("message"), message);
-        if (auto *window = pCore->window()) {
-            window->scriptChatToolEnd(jobId, false, message);
-        }
+        Q_EMIT jobCardEnded(jobId, false, message);
     }
 }
 
