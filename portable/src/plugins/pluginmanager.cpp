@@ -6,6 +6,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "pluginmanager.h"
 
 #include "filedownloader.h"
+#include "plugineffects.h"
 #include "pluginpythonenv.h"
 #include "pluginsetstore.h"
 
@@ -48,6 +49,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QStorageInfo>
 #include <QUuid>
@@ -300,6 +302,22 @@ void PluginManager::noteJobEnded(const QString &jobId, bool isError, const QStri
         window->scriptChatToolEnd(jobId, isError, said);
     }
     Q_EMIT jobFinished(jobId, isError);
+}
+
+void PluginManager::noteResultImported(const QString &jobId, const QString &savedMessage, bool placed, bool wantedPlacement)
+{
+    const QString placement = placed ? i18n("Added to the project bin and timeline.")
+        : wantedPlacement ? i18n("Added to the project bin. The file is available there for manual placement.")
+                          : i18n("Added to the project bin.");
+    pCore->displayMessage(placement, OperationCompletedMessage);
+    auto outcome = m_jobOutcomes.find(jobId);
+    if (outcome != m_jobOutcomes.end()) {
+        const QString message = savedMessage + QLatin1Char(' ') + placement;
+        outcome->insert(QStringLiteral("message"), message);
+        if (auto *window = pCore->window()) {
+            window->scriptChatToolEnd(jobId, false, message);
+        }
+    }
 }
 
 void PluginManager::trackJob(const QString &jobId, const QString &pluginId, const QString &handle)
@@ -652,29 +670,29 @@ QString PluginManager::resultsFolder(const QString &effectName)
  * the timeline to find an audio target track and to invent one if it cannot,
  * which is a conversation the user did not start.
  */
-static void placeResultOnTimeline(const ObjectId &owner, const QString &binId)
+static bool placeResultOnTimeline(const ObjectId &owner, const QString &binId)
 {
     // An effect sitting on a bin clip has no position to be placed at; the bin
     // is the whole answer there.
     if (binId.isEmpty() || owner.type != WunjoObjectType::TimelineClip) {
-        return;
+        return false;
     }
     WunjoDoc *doc = pCore->currentDoc();
     if (!doc) {
-        return;
+        return false;
     }
-    std::shared_ptr<TimelineItemModel> timeline = doc->getTimeline(owner.uuid);
+    std::shared_ptr<TimelineItemModel> timeline = doc->getTimeline(owner.uuid, true);
     if (!timeline || !timeline->isClip(owner.itemId)) {
-        return;
+        return false;
     }
     const int sourceTrack = timeline->getClipTrackId(owner.itemId);
     if (sourceTrack <= -1) {
-        return;
+        return false;
     }
     const int position = timeline->getClipPosition(owner.itemId);
     std::shared_ptr<ProjectClip> master = pCore->projectItemModel()->getClipByBinID(binId);
     if (!master) {
-        return;
+        return false;
     }
     const ClipType::ProducerType type = master->clipType();
     const bool wantsVideo = type != ClipType::Audio;
@@ -682,7 +700,8 @@ static void placeResultOnTimeline(const ObjectId &owner, const QString &binId)
 
     Fun undo = []() { return true; };
     Fun redo = []() { return true; };
-    bool placed = false;
+    int videoClip = -1;
+    int audioClip = -1;
 
     // A new track is spliced into the tractor while the monitor's consumer may
     // be reading it from its own thread: the result has just been written into
@@ -706,8 +725,9 @@ static void placeResultOnTimeline(const ObjectId &owner, const QString &binId)
     if (wantsVideo) {
         int videoTrack = -1;
         if (insertTrack(timeline->getTrackPosition(sourceTrack) + 1, videoTrack, false)) {
-            int clipId = -1;
-            placed = timeline->requestClipInsertion(QStringLiteral("V") + binId, videoTrack, position, clipId, true, true, false, undo, redo);
+            if (!timeline->requestClipInsertion(QStringLiteral("V") + binId, videoTrack, position, videoClip, true, true, false, undo, redo)) {
+                videoClip = -1;
+            }
         }
     }
     if (wantsAudio) {
@@ -715,11 +735,12 @@ static void placeResultOnTimeline(const ObjectId &owner, const QString &binId)
         // of the audio stack rather than above the source's video track.
         int audioTrack = -1;
         if (insertTrack(int(timeline->getTracksIds(true).count()), audioTrack, true)) {
-            int clipId = -1;
-            const bool ok = timeline->requestClipInsertion(QStringLiteral("A") + binId, audioTrack, position, clipId, true, true, false, undo, redo);
-            placed = placed || ok;
+            if (!timeline->requestClipInsertion(QStringLiteral("A") + binId, audioTrack, position, audioClip, true, true, false, undo, redo)) {
+                audioClip = -1;
+            }
         }
     }
+    const bool placed = (!wantsVideo || videoClip >= 0) && (!wantsAudio || audioClip >= 0);
     if (placed) {
         pCore->pushUndo(undo, redo, i18n("Add the rendered result to the timeline"));
     } else {
@@ -731,6 +752,7 @@ static void placeResultOnTimeline(const ObjectId &owner, const QString &binId)
         undo();
         tractor->unlock();
     }
+    return placed;
 }
 
 /** @brief Put a generated clip at @p frame of the timeline @p uuid.
@@ -745,16 +767,16 @@ static void placeResultOnTimeline(const ObjectId &owner, const QString &binId)
  * prompt) goes in as both halves, each on a track of its kind, grouped the way
  * a dropped A/V clip is — a picture placed without its sound looks like a
  * silent result, and halves that are not grouped drift apart on the first move. */
-static void placeAtFrame(const QUuid &uuid, int frame, const QString &binId)
+static bool placeAtFrame(const QUuid &uuid, int frame, const QString &binId)
 {
     WunjoDoc *doc = pCore->currentDoc();
-    if (binId.isEmpty() || frame < 0 || !doc) {
-        return;
+    if (binId.isEmpty() || frame < 0 || !doc || uuid.isNull() || !pCore->window()->getTimeline(uuid)) {
+        return false;
     }
-    std::shared_ptr<TimelineItemModel> timeline = doc->getTimeline(uuid.isNull() ? pCore->currentTimelineId() : uuid);
+    std::shared_ptr<TimelineItemModel> timeline = doc->getTimeline(uuid, true);
     std::shared_ptr<ProjectClip> master = pCore->projectItemModel()->getClipByBinID(binId);
     if (!timeline || !master) {
-        return;
+        return false;
     }
     const ClipType::ProducerType type = master->clipType();
     const bool wantsVideo = type != ClipType::Audio;
@@ -799,12 +821,48 @@ static void placeAtFrame(const QUuid &uuid, int frame, const QString &binId)
             timeline->requestClipsGroup({videoClip, audioClip}, undo, redo, GroupType::AVSplit);
         }
         pCore->pushUndo(undo, redo, i18n("Add the generated clip to the timeline"));
-        return;
+        return true;
     }
     Mlt::Tractor *tractor = timeline->tractor();
     tractor->lock();
     undo();
     tractor->unlock();
+    return false;
+}
+
+static bool isCurrentProject(const QPointer<WunjoDoc> &document)
+{
+    return document && pCore->currentDoc() == document.data() && !document->isBusy();
+}
+
+/** The file stays available if the project closes or the media loader rejects it. */
+static void importResult(const QPointer<WunjoDoc> &document, const QString &path, const QString &label,
+                         const std::function<void(const QString &)> &loaded)
+{
+    if (!isCurrentProject(document)) {
+        return;
+    }
+    const auto model = pCore->projectItemModel();
+    if (!model) {
+        return;
+    }
+    const auto ready = [document, path, loaded](const QString &binId) {
+        if (!isCurrentProject(document)) {
+            return;
+        }
+        const auto clip = pCore->projectItemModel()->getClipByBinID(binId);
+        if (clip && clip->statusReady() && QFileInfo(clip->url()) == QFileInfo(path)) {
+            loaded(binId);
+        }
+    };
+    const QStringList existing = model->getClipByUrl(QFileInfo(path));
+    if (!existing.isEmpty()) {
+        ready(existing.constFirst());
+        return;
+    }
+    Fun undo = []() { return true; };
+    Fun redo = []() { return true; };
+    ClipCreator::createClipFromFile(path, PluginManager::resultsFolder(label), model, undo, redo, ready);
 }
 
 /** @brief File the presets a run returned under `sets`, as an analysis would. */
@@ -831,11 +889,11 @@ static QStringList storeReturnedSets(const QString &pluginId, const QJsonObject 
 
 /** @brief Move a result out of the job's scratch folder into the project's own,
  *  under a name that says what made it and when. */
-static QString keepResult(const QString &label, const QString &produced)
+static QString keepResult(const QString &projectFolder, const QString &label, const QString &produced)
 {
     QString destination = produced;
-    if (auto *doc = pCore->currentDoc()) {
-        const QString folder = doc->projectDataFolder() + QStringLiteral("/plugin-results");
+    if (!projectFolder.isEmpty()) {
+        const QString folder = projectFolder + QStringLiteral("/plugin-results");
         if (QDir().mkpath(folder)) {
             const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH-mm-ss"));
             QString base = QStringLiteral("%1 %2").arg(label, stamp);
@@ -1424,12 +1482,11 @@ QString PluginManager::cancelJob(const QString &jobId)
     // a render still waiting for the plugin: it leaves the queue, nothing ran
     for (int i = 0; i < m_effectJobQueue.size(); ++i) {
         const QueuedJob &job = m_effectJobQueue.at(i);
-        const QString key = effectJobKey(job.owner, job.effectItemId);
-        if (QStringLiteral("render:") + key != jobId) {
+        if (job.id != jobId) {
             continue;
         }
         const QueuedJob dropped = m_effectJobQueue.takeAt(i);
-        m_effectJobs.remove(key);
+        m_effectJobs.remove(effectJobKey(dropped.owner, dropped.effectItemId));
         Q_EMIT effectJobProgressChanged(dropped.owner, dropped.effectItemId, JobNone);
         // it never had a card in the chat, so only the outcome is told
         recordJob(jobId, QStringLiteral("failed"), 0, i18n("Cancelled."));
@@ -1455,7 +1512,7 @@ QString PluginManager::cancelJob(const QString &jobId)
 
 int PluginManager::effectJobProgress(const ObjectId &owner, int effectItemId) const
 {
-    return m_effectJobs.value(effectJobKey(owner, effectItemId), JobNone);
+    return m_effectJobs.value(effectJobKey(owner, effectItemId)).progress;
 }
 
 double PluginManager::driverCudaVersion()
@@ -1887,12 +1944,11 @@ void PluginManager::installPlugin(const QString &id)
 QString PluginManager::runEffectJob(const QString &pluginId, const ObjectId &owner, int effectItemId, const QString &resultParam, const QJsonObject &input)
 {
     const QString key = effectJobKey(owner, effectItemId);
-    // The id a render answers to, here and in the chat: it names the effect, so
-    // asking about it again while it runs asks about the same job.
-    const QString jobId = QStringLiteral("render:") + key;
-    if (m_effectJobs.contains(key)) {
-        return jobId;
+    const auto existing = m_effectJobs.constFind(key);
+    if (existing != m_effectJobs.constEnd()) {
+        return existing->id;
     }
+    const QString jobId = QStringLiteral("render:") + QUuid::createUuid().toString(QUuid::WithoutBraces);
     const QString blocker = runBlocker(pluginId);
     if (!blocker.isEmpty()) {
         pCore->displayMessage(blocker, ErrorMessage);
@@ -1902,12 +1958,14 @@ QString PluginManager::runEffectJob(const QString &pluginId, const ObjectId &own
         noteJobEnded(jobId, true, blocker);
         return jobId;
     }
-    const QueuedJob job{pluginId, owner, effectItemId, resultParam, input};
+    QPointer<WunjoDoc> document = pCore->currentDoc();
+    const QueuedJob job{jobId, pluginId, owner, effectItemId, resultParam, input, document,
+                        document ? document->projectDataFolder() : QString(), pCore->getCurrentFps()};
     if (m_busyPlugins.contains(pluginId)) {
         // These models hold gigabytes on the GPU; a second one started next to
         // the first does not go faster, it goes out of memory. Wait instead.
         m_effectJobQueue.append(job);
-        m_effectJobs.insert(key, JobQueued);
+        m_effectJobs.insert(key, {jobId, JobQueued});
         Q_EMIT effectJobProgressChanged(owner, effectItemId, JobQueued);
         noteJobQueued(jobId, i18n("%1 — waiting for the plugin to be free", m_plugins.value(pluginId).name()));
         return jobId;
@@ -1916,10 +1974,71 @@ QString PluginManager::runEffectJob(const QString &pluginId, const ObjectId &own
     return jobId;
 }
 
-void PluginManager::startEffectJob(const QueuedJob &job)
+std::shared_ptr<EffectItemModel> PluginManager::effectTarget(const QueuedJob &job)
+{
+    if (!isCurrentProject(job.document) || !qFuzzyCompare(pCore->getCurrentFps(), job.fps)) {
+        return {};
+    }
+    const auto stack = pCore->getItemEffectStack(job.owner.uuid, int(job.owner.type), job.owner.itemId);
+    if (!stack) {
+        return {};
+    }
+    const QString effectId = job.input.value(QStringLiteral("effect_id")).toString();
+    auto effectParameters = [&job, &effectId](const QJsonObject &input) {
+        QJsonArray effects;
+        for (const auto &entry : input.value(QStringLiteral("effects")).toArray()) {
+            QJsonObject effect = entry.toObject();
+            if (!job.resultParam.isEmpty() && effect.value(QStringLiteral("id")).toString() == effectId) {
+                QJsonObject params = effect.value(QStringLiteral("params")).toObject();
+                params.remove(job.resultParam);
+                effect.insert(QStringLiteral("params"), params);
+            }
+            effects.append(effect);
+        }
+        return effects;
+    };
+    for (int row = 0; row < stack->rowCount(); ++row) {
+        auto effect = std::dynamic_pointer_cast<EffectItemModel>(stack->getEffectStackRow(row));
+        if (effect && effect->getId() == job.effectItemId && effect->getAssetId() == effectId) {
+            const QJsonObject current = PluginEffects::buildJob(effect, job.pluginId);
+            if (!current.isEmpty() && current.value(QStringLiteral("clips")) == job.input.value(QStringLiteral("clips"))
+                && effectParameters(current) == effectParameters(job.input)) {
+                return effect;
+            }
+            return {};
+        }
+    }
+    return {};
+}
+
+void PluginManager::startNextEffectJob(const QString &pluginId)
+{
+    while (!m_busyPlugins.contains(pluginId)) {
+        const auto next = std::find_if(m_effectJobQueue.cbegin(), m_effectJobQueue.cend(),
+                                       [&pluginId](const QueuedJob &job) { return job.pluginId == pluginId; });
+        if (next == m_effectJobQueue.cend()) {
+            return;
+        }
+        const QueuedJob job = m_effectJobQueue.takeAt(next - m_effectJobQueue.cbegin());
+        if (startEffectJob(job)) {
+            return;
+        }
+    }
+}
+
+bool PluginManager::startEffectJob(const QueuedJob &job)
 {
     const QString key = effectJobKey(job.owner, job.effectItemId);
     const QString name = m_plugins.value(job.pluginId).name();
+    const QString blocker = runBlocker(job.pluginId);
+    if (!blocker.isEmpty() || !effectTarget(job)) {
+        const QString message = blocker.isEmpty() ? i18n("Rendering skipped: the source clip, effect or project changed.") : blocker;
+        m_effectJobs.remove(key);
+        Q_EMIT effectJobProgressChanged(job.owner, job.effectItemId, JobNone);
+        pCore->displayMessage(message, ErrorMessage);
+        noteJobEnded(job.id, true, message);
+        return false;
+    }
     // Results are filed under the effect that made them, not the plugin: one
     // plugin can carry three ways of working on a face, and their outputs have
     // no business sharing a folder.
@@ -1933,128 +2052,75 @@ void PluginManager::startEffectJob(const QueuedJob &job)
         }
     }
     m_busyPlugins.insert(job.pluginId);
-    m_effectJobs.insert(key, 0);
+    m_effectJobs.insert(key, {job.id, 0});
     Q_EMIT effectJobProgressChanged(job.owner, job.effectItemId, 0);
     pCore->displayMessage(i18n("%1 is rendering…", name), InformationMessage);
-    // A render is the longest thing a plugin does and the one an assistant asks
-    // for and then walks away from: `generate_effect` returns at once and the
-    // clip appears minutes later. The card is the editor's, so it ends when the
-    // render does — with the reason when there is one.
-    const QString card = QStringLiteral("render:") + key;
-    noteJobStarted(card, label);
+    noteJobStarted(job.id, label);
     const QString handle = runPluginJob(
         job.pluginId, job.input, this,
-        [this, key, job, card](int progress) {
-            m_effectJobs.insert(key, progress);
-            noteJobProgress(card, progress);
+        [this, key, job](int progress) {
+            m_effectJobs[key].progress = progress;
+            noteJobProgress(job.id, progress);
             Q_EMIT effectJobProgressChanged(job.owner, job.effectItemId, progress);
         },
-        [this, key, job, name, label, card](const QJsonObject &result, const QString &error) {
+        [this, key, job, name, label](const QJsonObject &result, const QString &error) {
+            const auto startNext = qScopeGuard([this, &job]() {
+                QMetaObject::invokeMethod(this, [this, pluginId = job.pluginId]() {
+                    m_busyPlugins.remove(pluginId);
+                    startNextEffectJob(pluginId);
+                }, Qt::QueuedConnection);
+            });
             m_effectJobs.remove(key);
-            m_busyPlugins.remove(job.pluginId);
             Q_EMIT effectJobProgressChanged(job.owner, job.effectItemId, JobNone);
-            // whatever happened here, the next one in line may go now
-            for (int i = 0; i < m_effectJobQueue.size(); ++i) {
-                if (m_effectJobQueue.at(i).pluginId == job.pluginId) {
-                    const QueuedJob next = m_effectJobQueue.takeAt(i);
-                    m_effectJobs.remove(effectJobKey(next.owner, next.effectItemId));
-                    startEffectJob(next);
-                    break;
-                }
-            }
+
             if (!error.isEmpty()) {
                 pCore->displayMessage(error, ErrorMessage);
-                noteJobEnded(card, true, error);
+                noteJobEnded(job.id, true, error);
                 return;
             }
-            // A render may leave a preset behind as well as media: Voiceover
-            // keeps the voice it made up from a description, so that the next
-            // clip can be spoken by the same person instead of a new one. Each
-            // entry is filed exactly as an analysis would file it.
             const QStringList keptSets = storeReturnedSets(job.pluginId, result);
-            const QString keptNote = keptSets.isEmpty() ? QString() : QLatin1Char(' ') + i18n("Saved as the preset '%1'.", keptSets.join(QStringLiteral("', '")));
+            QString notes = result.value(QStringLiteral("message")).toString().trimmed();
+            if (!keptSets.isEmpty()) {
+                notes += QLatin1Char(' ') + i18n("Saved as the preset '%1'.", keptSets.join(QStringLiteral("', '")));
+            }
             const QJsonArray outputs = result.value(QStringLiteral("outputs")).toArray();
             const QJsonObject first = outputs.isEmpty() ? QJsonObject() : outputs.first().toObject();
             const QString produced = first.value(QStringLiteral("path")).toString();
-            if (produced.isEmpty() || !QFile::exists(produced)) {
+            if (produced.isEmpty() || !QFileInfo(produced).isFile()) {
                 const QString message = i18n("%1 produced nothing.", name);
                 pCore->displayMessage(message, ErrorMessage);
-                noteJobEnded(card, true, message);
+                noteJobEnded(job.id, true, message);
                 return;
             }
-            // Not every plugin answers with media. One that reports where a clip
-            // should be cut hands back a list of timings, and a list of timings
-            // is not a clip: importing it made a bin folder holding a file the
-            // bin can neither play nor show. The effect still gets told it has a
-            // result, so its button knows the analysis has been done.
-            const QString place = result.value(QStringLiteral("place")).toString(QStringLiteral("bin"));
-            const QString kind = first.value(QStringLiteral("type")).toString();
-            if (place == QLatin1String("none") || kind == QLatin1String("data")) {
-                if (!job.resultParam.isEmpty()) {
-                    std::shared_ptr<EffectStackModel> stack = pCore->getItemEffectStack(job.owner.uuid, int(job.owner.type), job.owner.itemId);
-                    if (stack) {
-                        for (int i = 0; i < stack->rowCount(); ++i) {
-                            auto item = std::static_pointer_cast<EffectItemModel>(stack->getEffectStackRow(i));
-                            if (item && item->getId() == job.effectItemId) {
-                                item->setParameter(job.resultParam, produced, true);
-                                break;
-                            }
-                        }
-                    }
-                }
-                const QString note = result.value(QStringLiteral("message")).toString();
-                const QString message = (note.isEmpty() ? i18n("%1 finished.", name) : note) + keptNote;
-                pCore->displayMessage(message, OperationCompletedMessage);
-                noteJobEnded(card, false, message);
-                return;
+
+            const bool media = result.value(QStringLiteral("place")).toString() != QLatin1String("none")
+                && first.value(QStringLiteral("type")).toString() != QLatin1String("data");
+            const auto target = effectTarget(job);
+            const QString destination = media || !target ? keepResult(job.projectFolder, label, produced) : produced;
+            if (target && !job.resultParam.isEmpty()) {
+                target->setParameter(job.resultParam, destination, true);
             }
-            // Out of the job's scratch folder and into the project's own, under a
-            // name of its own: rendering the same effect twice must not overwrite
-            // what the bin already points at.
-            const QString destination = keepResult(label, produced);
-            if (!job.resultParam.isEmpty()) {
-                // tell the effect it has a result, wherever its widget is now
-                std::shared_ptr<EffectStackModel> stack = pCore->getItemEffectStack(job.owner.uuid, int(job.owner.type), job.owner.itemId);
-                if (stack) {
-                    for (int i = 0; i < stack->rowCount(); ++i) {
-                        auto item = std::static_pointer_cast<EffectItemModel>(stack->getEffectStackRow(i));
-                        if (item && item->getId() == job.effectItemId) {
-                            item->setParameter(job.resultParam, destination, true);
-                            break;
-                        }
-                    }
-                }
+            QString message = target ? i18n("Result saved to %1.", destination)
+                                     : i18n("The source changed. The result was saved to %1.", destination);
+            if (!notes.trimmed().isEmpty()) {
+                message += QLatin1Char(' ') + notes.trimmed();
             }
-            // The bin clip is built here rather than through addProjectClip so
-            // that its id comes back and so that there is something to wait on:
-            // the producer loads in the background, and a clip with no duration
-            // yet cannot be put on a track.
-            const QString folderId = PluginManager::resultsFolder(label);
-            const ObjectId owner = job.owner;
-            QMetaObject::invokeMethod(
-                pCore->window(),
-                [destination, folderId, owner, name, label]() {
-                    const QStringList existing = pCore->projectItemModel()->getClipByUrl(QFileInfo(destination));
-                    if (!existing.isEmpty()) {
-                        placeResultOnTimeline(owner, existing.constFirst());
+            pCore->displayMessage(message, OperationCompletedMessage);
+            noteJobEnded(job.id, false, message);
+            if (target && media) {
+                QMetaObject::invokeMethod(this, [this, job, destination, label, message]() {
+                    if (!effectTarget(job)) {
                         return;
                     }
-                    Fun undo = []() { return true; };
-                    Fun redo = []() { return true; };
-                    ClipCreator::createClipFromFile(
-                        destination, folderId, pCore->projectItemModel(), undo, redo,
-                        [owner](const QString &binId) { placeResultOnTimeline(owner, binId); });
-                },
-                Qt::QueuedConnection);
-            QString done = i18n("%1 finished — on a new track, and in the '%2' bin folder", name, label) + keptNote;
-            const QString note = result.value(QStringLiteral("message")).toString().trimmed();
-            if (!note.isEmpty()) {
-                done += QStringLiteral(". ") + note;
+                    importResult(job.document, destination, label, [this, job, message](const QString &binId) {
+                        const bool placed = effectTarget(job) && placeResultOnTimeline(job.owner, binId);
+                        noteResultImported(job.id, message, placed, job.owner.type == WunjoObjectType::TimelineClip);
+                    });
+                }, Qt::QueuedConnection);
             }
-            pCore->displayMessage(done, OperationCompletedMessage);
-            noteJobEnded(card, false, done);
         });
-    trackJob(card, job.pluginId, handle);
+    trackJob(job.id, job.pluginId, handle);
+    return true;
 }
 
 void PluginManager::queryPlugin(const QString &pluginId, const QJsonObject &input, QObject *context,
@@ -2126,9 +2192,12 @@ QString PluginManager::runGenerator(const QString &pluginId, const QString &gene
     for (auto it = extra.constBegin(); it != extra.constEnd(); ++it) {
         input.insert(it.key(), it.value());
     }
+    const QPointer<WunjoDoc> document = pCore->currentDoc();
+    const QString projectFolder = document ? document->projectDataFolder() : QString();
+    const QUuid sequence = timelineUuid.isNull() && document ? pCore->currentTimelineId() : timelineUuid;
     const QString handle = runPluginJob(
         pluginId, input, this, [this, card](int percent) { noteJobProgress(card, percent); },
-        [this, pluginId, label, card, timelineUuid, frame](const QJsonObject &result, const QString &error) {
+        [this, pluginId, label, card, document, projectFolder, sequence, frame](const QJsonObject &result, const QString &error) {
             if (!error.isEmpty()) {
                 noteJobEnded(card, true, error);
                 return;
@@ -2141,26 +2210,20 @@ QString PluginManager::runGenerator(const QString &pluginId, const QString &gene
                 noteJobEnded(card, true, i18n("%1 produced nothing.", label));
                 return;
             }
-            const QString destination = keepResult(label, produced);
-            const QString folderId = PluginManager::resultsFolder(label);
-            QMetaObject::invokeMethod(
-                pCore->window(),
-                [destination, folderId, timelineUuid, frame]() {
-                    Fun undo = []() { return true; };
-                    Fun redo = []() { return true; };
-                    ClipCreator::createClipFromFile(destination, folderId, pCore->projectItemModel(), undo, redo,
-                                                    [timelineUuid, frame](const QString &binId) { placeAtFrame(timelineUuid, frame, binId); });
-                },
-                Qt::QueuedConnection);
-            QString done = frame < 0 ? i18n("%1 is ready in the '%2' bin folder.", label, label)
-                                     : i18n("%1 is ready on the timeline and in the '%2' bin folder.", label, label);
-            // what the plugin itself has to add: what it cost, what is left
+            const QString destination = keepResult(projectFolder, label, produced);
+            QString done = i18n("Result saved to %1.", destination);
             const QString note = result.value(QStringLiteral("message")).toString().trimmed();
             if (!note.isEmpty()) {
                 done += QLatin1Char(' ') + note;
             }
-            pCore->displayMessage(done + keptNote, OperationCompletedMessage);
-            noteJobEnded(card, false, done + keptNote);
+            done += keptNote;
+            pCore->displayMessage(done, OperationCompletedMessage);
+            noteJobEnded(card, false, done);
+            QMetaObject::invokeMethod(this, [this, document, destination, label, sequence, frame, card, done]() {
+                importResult(document, destination, label, [this, sequence, frame, card, done](const QString &binId) {
+                    noteResultImported(card, done, placeAtFrame(sequence, frame, binId), frame >= 0);
+                });
+            }, Qt::QueuedConnection);
         });
     trackJob(card, pluginId, handle);
     return card;
@@ -2185,9 +2248,10 @@ QString PluginManager::runPlugin(const QString &id, const QJsonObject &input, QW
     const QString action = input.value(QStringLiteral("action")).toString();
     const QString kind = input.value(QStringLiteral("kind")).toString();
     const QString source = input.value(QStringLiteral("source")).toString();
+    const QPointer<WunjoDoc> document = pCore->currentDoc();
     const QString handle = runPluginJob(
         id, input, this, [this, card](int percent) { noteJobProgress(card, percent); },
-        [this, id, name, action, kind, source, card](const QJsonObject &result, const QString &error) {
+        [this, id, name, action, kind, source, card, document](const QJsonObject &result, const QString &error) {
         if (!error.isEmpty()) {
             pCore->displayMessage(error, ErrorMessage);
             noteJobEnded(card, true, error);
@@ -2225,15 +2289,20 @@ QString PluginManager::runPlugin(const QString &id, const QJsonObject &input, QW
                 const QString path = output.toObject().value(QStringLiteral("path")).toString();
                 if (!path.isEmpty() && QFile::exists(path)) {
                     producedFiles << path;
-                    QMetaObject::invokeMethod(pCore->window(), "addProjectClip", Qt::QueuedConnection, Q_ARG(QString, path),
-                                              Q_ARG(QString, QStringLiteral("-1")));
+                    QMetaObject::invokeMethod(this, [document, path]() {
+                        if (isCurrentProject(document)) {
+                            pCore->window()->addProjectClip(path, QStringLiteral("-1"));
+                        }
+                    }, Qt::QueuedConnection);
                 }
             }
         }
         QString message = result.value(QStringLiteral("message")).toString();
         if (message.isEmpty()) {
-            message = producedFiles.isEmpty() ? i18n("%1 finished.", name)
-                                              : i18np("%2: %1 file added to the bin.", "%2: %1 files added to the bin.", producedFiles.size(), name);
+            message = i18n("%1 finished.", name);
+        }
+        if (!producedFiles.isEmpty()) {
+            message += QLatin1Char(' ') + i18n("Result files: %1", producedFiles.join(QStringLiteral(", ")));
         }
         pCore->displayMessage(message, OperationCompletedMessage);
         noteJobEnded(card, false, message);

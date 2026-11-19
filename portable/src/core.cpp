@@ -1488,18 +1488,20 @@ void Core::clearAssetPanel(int itemId)
 std::shared_ptr<EffectStackModel> Core::getItemEffectStack(const QUuid &uuid, int itemType, int itemId)
 {
     if (!m_guiConstructed) return nullptr;
+    const auto doc = currentDoc();
+    if (!doc) return nullptr;
     switch (itemType) {
     case int(WunjoObjectType::TimelineClip): {
-        auto tl = currentDoc()->getTimeline(uuid, true);
-        if (tl) {
+        auto tl = doc->getTimeline(uuid, true);
+        if (tl && tl->isClip(itemId)) {
             return tl->getClipEffectStack(itemId);
         } else {
             return nullptr;
         }
     }
     case int(WunjoObjectType::TimelineTrack): {
-        auto tl = currentDoc()->getTimeline(uuid, true);
-        if (tl) {
+        auto tl = doc->getTimeline(uuid, true);
+        if (tl && tl->isTrack(itemId)) {
             return tl->getTrackEffectStackModel(itemId);
         } else {
             return nullptr;
@@ -1508,7 +1510,7 @@ std::shared_ptr<EffectStackModel> Core::getItemEffectStack(const QUuid &uuid, in
     case int(WunjoObjectType::BinClip):
         return m_projectItemModel->getClipEffectStack(itemId);
     case int(WunjoObjectType::Master): {
-        auto tl = currentDoc()->getTimeline(uuid, true);
+        auto tl = doc->getTimeline(uuid, true);
         if (tl) {
             return tl->getMasterEffectStackModel();
         } else {

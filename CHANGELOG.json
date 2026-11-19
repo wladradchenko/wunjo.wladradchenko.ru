@@ -1,6 +1,11 @@
 {
-    "version": "3.2.0",
+    "version": "3.2.1",
     "history": {
+        "3.2.1": [
+            "A plugin can bring its own skills and loops for the assistant; they appear in Chat > Skills and Loops with the plugin's icon and leave when it is removed",
+            "The assistant sees where each skill and loop comes from: built in, from a plugin, or written by you",
+            "Built-in guidance keeps one face across generated pictures and shots: every frame refers to the approved character pictures, never to the frame before it"
+        ],
         "3.2.0": [
             "Agents in the chat: Claude, Codex, Gemini, Copilot, Grok and the rest of the ACP registry answer right in the Chat panel, with their replies streaming in and a card per tool they use",
             "Switch model opens one window with the models on this computer and every agent, searchable; an agent is installed with the first message sent to it",

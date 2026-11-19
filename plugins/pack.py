@@ -119,6 +119,79 @@ def validate_effects(plugin_dir, manifest, errors):
                           % (effect_id, requires))
 
 
+# The app's own skills and loops. A plugin document of the same name would never
+# be read (the built-in wins), so packing one is refused rather than shipped dead.
+BUILTIN_GUIDANCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, "portable", "data", "guidance")
+GUIDANCE_KINDS = (("skills", 450), ("loops", 700))  # README's upper word counts
+
+
+def _front_matter(text):
+    """The `name:` / `description:` header a guidance document opens with."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return None
+    for index in range(1, len(lines)):
+        if lines[index].strip() == "---":
+            meta = {}
+            for line in lines[1:index]:
+                key, separator, value = line.partition(":")
+                if separator:
+                    meta[key.strip().lower()] = value.strip()
+            return meta
+    return None
+
+
+def validate_guidance(plugin_dir, manifest, errors):
+    """Check the skills and loops a plugin brings to the assistant (``guidance``).
+
+    While the plugin is installed they appear in the chat's library next to the
+    built-in ones, so each needs the same header and must not collide with a
+    built-in name. Length is only warned about: the README's limits are advice.
+    """
+    guidance = manifest.get("guidance")
+    if guidance is None:
+        return
+    if not isinstance(guidance, dict) or not set(guidance) <= {"skills", "loops"}:
+        errors.append("'guidance' must be an object with 'skills' and/or 'loops'")
+        return
+    root = os.path.abspath(plugin_dir)
+    for kind, words in GUIDANCE_KINDS:
+        entries = guidance.get(kind, []) or []
+        if not isinstance(entries, list):
+            errors.append("'guidance.%s' must be a list of paths" % kind)
+            continue
+        names = set()
+        for entry in entries:
+            if not isinstance(entry, str) or not entry.endswith(".md"):
+                errors.append("every 'guidance.%s' entry must be the path of a .md file" % kind)
+                continue
+            path = os.path.abspath(os.path.join(root, entry))
+            if os.path.commonpath([root, path]) != root:
+                errors.append("guidance '%s' must live inside the plugin folder" % entry)
+                continue
+            if not os.path.isfile(path):
+                errors.append("guidance '%s' was not found" % entry)
+                continue
+            name = os.path.basename(entry)[:-3]
+            if not name or name.startswith("."):
+                errors.append("guidance '%s' needs a file name" % entry)
+                continue
+            if name in names:
+                errors.append("guidance.%s names '%s' twice" % (kind, name))
+            names.add(name)
+            if os.path.isfile(os.path.join(BUILTIN_GUIDANCE, kind, name + ".md")):
+                errors.append("guidance '%s' has the name of a built-in %s and would never be read" % (entry, kind[:-1]))
+            with open(path, "r", encoding="utf-8") as handle:
+                text = handle.read()
+            meta = _front_matter(text)
+            if meta is None or meta.get("name") != name or not meta.get("description"):
+                errors.append("guidance '%s' must open with a header giving name: %s and a description" % (entry, name))
+            count = len(text.split())
+            if count > words + 50:
+                print("  WARNING: guidance '%s' is %d words; the README asks for at most %d" % (entry, count, words),
+                      file=sys.stderr)
+
+
 def validate(plugin_dir):
     """Return (manifest_dict, errors_list). manifest is None if unreadable."""
     errors = []
@@ -355,6 +428,7 @@ def validate(plugin_dir):
                 errors.append("'sets.%s' must be a string" % field)
 
     validate_effects(plugin_dir, manifest, errors)
+    validate_guidance(plugin_dir, manifest, errors)
 
     return manifest, errors
 

@@ -762,6 +762,8 @@ ChatWidget::ChatWidget(QWidget *parent)
     // A plugin finishing its setup is what turns a greyed-out choice into a
     // usable one, so the panel follows that rather than asking on every click.
     connect(&PluginManager::instance(), &PluginManager::pluginsChanged, this, &ChatWidget::refreshBrains);
+    // Installing or removing a plugin adds or takes away the skills it brings.
+    connect(&PluginManager::instance(), &PluginManager::pluginsChanged, this, &ChatWidget::refreshGuidance);
 
     refreshGuidance();
     startNewSession(); // ends with applyBrain(), which decides the first page
@@ -1048,10 +1050,24 @@ QWidget *ChatWidget::buildBrainPage()
     hint->setWordWrap(true);
     layout->addWidget(hint);
 
+    // The cards scroll. There is one per agent of the ACP registry — dozens —
+    // and a stack is as tall as its tallest page, shown or not: laid out flat,
+    // the first refresh after a plugin install made the whole window taller
+    // than the screen.
+    auto *scroll = new QScrollArea(page);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto *cards = new QWidget(scroll);
+    auto *cardsLayout = new QVBoxLayout(cards);
+    cardsLayout->setContentsMargins(0, 0, 0, 0);
+    cardsLayout->setSpacing(0);
     m_brainLayout = new QVBoxLayout;
     m_brainLayout->setSpacing(8);
-    layout->addLayout(m_brainLayout);
-    layout->addStretch(1);
+    cardsLayout->addLayout(m_brainLayout);
+    cardsLayout->addStretch(1);
+    scroll->setWidget(cards);
+    layout->addWidget(scroll, 1);
     return page;
 }
 
@@ -1455,6 +1471,17 @@ void ChatWidget::refreshGuidance()
         case ChatGuidanceStore::Origin::BuiltinEdited:
             item->setToolTip(i18n("Built in, edited by you — your version is the one used."));
             break;
+        case ChatGuidanceStore::Origin::Plugin:
+        case ChatGuidanceStore::Origin::PluginEdited: {
+            // The plugin's own icon says where it came from, and that it goes
+            // when the plugin does.
+            const PluginManifest plugin = PluginManager::instance().plugin(ChatGuidanceStore::pluginOf(kind, name));
+            item->setIcon(plugin.icon());
+            item->setToolTip(ChatGuidanceStore::origin(kind, name) == ChatGuidanceStore::Origin::Plugin
+                                 ? i18n("From %1. Editing it keeps your version; deleting it hides it.", plugin.name())
+                                 : i18n("From %1, edited by you — your version is the one used.", plugin.name()));
+            break;
+        }
         case ChatGuidanceStore::Origin::User:
             break;
         }

@@ -17,6 +17,7 @@ exactly these fields.
   main.py              # entry point (required)
   requirements.txt     # pip deps, one per line (optional; empty ⇒ no venv)
   effects/             # optional effect XMLs the plugin adds to the editor
+  guidance/            # optional skills/ and loops/ for the assistant
   assets/              # optional bundled files
   models/              # created on the user machine; NEVER shipped in the archive
 ```
@@ -54,6 +55,7 @@ install from the `models` URLs (keeps archives small and licensing clean).
 | `max_app_version` | string | no | Newest Wunjo Make this plugin works with. |
 | `params` | array | no | UI form spec (see *Parameters*). |
 | `effects` | array | no | Paths of effect XMLs the plugin adds to the effect list (see *Effects*). |
+| `guidance` | object | no | `{ "skills": [...], "loops": [...] }`: markdown the plugin adds to the assistant's library (see *Skills and loops for the assistant*). |
 | `input` | object | yes | What the plugin consumes (see *Targets*). |
 | `result` | object | yes | `{ "type": video\|audio\|image\|subtitle\|none, "place": bin\|timeline\|replace-zone\|none }`. |
 
@@ -510,6 +512,36 @@ A model that cannot run while MLT plays (LivePortrait, diffusion, …) still get
 an effect: build it on a neutral service (e.g. `brightness` with a fixed
 `level=1`, which leaves the image untouched) and use it to hold the parameters
 and keyframes the plugin reads when it renders.
+
+### Skills and loops for the assistant (`guidance`)
+
+A plugin knows best how its own cards and effects are used, so it can teach the
+assistant: markdown skills (one piece of craft each) and loops (a whole job as
+numbered steps), in the same format as the editor's built-in ones
+(`portable/data/guidance/README.md`).
+
+```json
+"guidance": {
+  "skills": ["guidance/skills/ugc-script.md"],
+  "loops":  ["guidance/loops/ugc-ad.md"]
+}
+```
+
+Each file opens with a header whose `name` is the file name:
+
+```markdown
+---
+name: ugc-script
+description: One line saying when to use it — the assistant picks by this line.
+---
+```
+
+While the plugin is installed they are in the chat's *Skills* and *Loops* lists
+with the plugin's icon, and over MCP `list_skills` / `list_loops` show them with
+`source: plugin <id>`. Editing one keeps the user's own copy; deleting one hides
+it; uninstalling the plugin takes them away. A built-in of the same name always
+wins, so `pack.py` refuses such a name. An editor that predates this field
+ignores it: the plugin works, its guidance just does not appear.
 
 ## Application version range
 

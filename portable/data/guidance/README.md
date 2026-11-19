@@ -68,6 +68,27 @@ pinned. Pinned skills and the selected loop (Chat ▸ Skills / Loops, per projec
 are standing instructions: they are pasted in front of the local `qwen35` model
 too, which is why they must stay short.
 
+## Guidance a plugin brings
+
+A plugin knows best how its own tools are used, so it can ship skills and loops
+in its folder instead of waiting for an app release:
+
+```json
+"guidance": {
+  "skills": ["guidance/skills/ugc-script.md"],
+  "loops":  ["guidance/loops/ugc-ad.md"]
+}
+```
+
+They join the library while the plugin is installed and leave with it; the
+chat panel marks them with the plugin's icon and MCP lists them with
+`source: plugin <id>`. Editing one keeps the user's copy, deleting one hides it,
+exactly as for a built-in. A built-in of the same name always wins, so
+`plugins/pack.py` refuses such a name. The same header and rules as above
+apply, and one more: a plugin's loop may assume its own plugin is installed,
+but must still check `plugin_status` before a step that needs another one.
+Licensing follows the plugin, not this directory.
+
 These files are original text, CC0-1.0 (see `../../REUSE.toml`). Keep it that way
 — do not paste in guidance copied from another project, whose licence would then
 travel with the app.

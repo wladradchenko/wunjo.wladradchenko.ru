@@ -7,12 +7,14 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "core.h"
 #include "doc/wunjodoc.h"
+#include "plugins/pluginmanager.h"
 
 #include <KConfigGroup>
 #include <KSharedConfig>
 
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QStandardPaths>
@@ -63,7 +65,7 @@ QString hiddenKey(ChatGuidanceStore::Kind kind)
     return kind == ChatGuidanceStore::Kind::Skill ? QStringLiteral("hiddenSkills") : QStringLiteral("hiddenLoops");
 }
 
-/** Built-ins the user deleted. Global, like the library itself. */
+/** Built-ins and plugin documents the user deleted. Global, like the library itself. */
 QStringList hiddenBuiltins(ChatGuidanceStore::Kind kind)
 {
     KConfigGroup group(KSharedConfig::openConfig(), QLatin1String(CONFIG_GROUP));
@@ -90,6 +92,45 @@ QStringList documentNamesIn(const QString &dir)
     return names;
 }
 
+/** The markdown paths an installed plugin lists for @p kind. */
+QStringList pluginEntries(const PluginManifest &manifest, ChatGuidanceStore::Kind kind)
+{
+    return kind == ChatGuidanceStore::Kind::Skill ? manifest.guidanceSkills() : manifest.guidanceLoops();
+}
+
+/** Path of document @p name an installed plugin brings, or empty. Plugins are
+    asked in the order the manager lists them, so a clash between two of them
+    resolves the same way on every launch. */
+QString pluginFilePath(ChatGuidanceStore::Kind kind, const QString &name, QString *pluginId = nullptr)
+{
+    const QList<PluginManifest> plugins = PluginManager::instance().installedPlugins();
+    for (const PluginManifest &manifest : plugins) {
+        const QStringList entries = pluginEntries(manifest, kind);
+        for (const QString &entry : entries) {
+            if (QFileInfo(entry).completeBaseName() == name) {
+                if (pluginId) {
+                    *pluginId = manifest.id();
+                }
+                return QDir::cleanPath(manifest.rootDir() + QLatin1Char('/') + entry);
+            }
+        }
+    }
+    return QString();
+}
+
+QStringList pluginDocumentNames(ChatGuidanceStore::Kind kind)
+{
+    QStringList names;
+    const QList<PluginManifest> plugins = PluginManager::instance().installedPlugins();
+    for (const PluginManifest &manifest : plugins) {
+        const QStringList entries = pluginEntries(manifest, kind);
+        for (const QString &entry : entries) {
+            names << QFileInfo(entry).completeBaseName();
+        }
+    }
+    return names;
+}
+
 } // namespace
 
 namespace ChatGuidanceStore {
@@ -105,10 +146,12 @@ QStringList list(Kind kind)
 {
     QStringList names = documentNamesIn(directory(kind));
     const QStringList suppressed = hiddenBuiltins(kind);
-    const QStringList builtins = documentNamesIn(builtinDirectory(kind));
-    for (const QString &name : builtins) {
-        // A user document of the same name shadows the built-in, so it is
-        // already listed; a deleted built-in stays gone.
+    // Built-ins first, so a plugin document of the same name is simply the
+    // duplicate (pack.py refuses to pack one; this keeps an old plugin harmless).
+    const QStringList shipped = documentNamesIn(builtinDirectory(kind)) + pluginDocumentNames(kind);
+    for (const QString &name : shipped) {
+        // A user document of the same name shadows the shipped one, so it is
+        // already listed; a deleted one stays gone.
         if (!names.contains(name) && !suppressed.contains(name)) {
             names << name;
         }
@@ -125,6 +168,9 @@ QString read(Kind kind, const QString &name)
     QString path = userFilePath(kind, name);
     if (!QFile::exists(path)) {
         path = builtinFilePath(kind, name);
+    }
+    if (path.isEmpty()) {
+        path = pluginFilePath(kind, name);
     }
     if (path.isEmpty()) {
         return QString();
@@ -173,9 +219,10 @@ bool remove(Kind kind, const QString &name)
     if (hadUserCopy && !QFile::remove(userPath)) {
         return false;
     }
-    if (!builtinFilePath(kind, name).isEmpty()) {
-        // Built-ins are read-only; remember the deletion instead of failing,
-        // otherwise deleting one would appear to work and come back next launch.
+    if (!builtinFilePath(kind, name).isEmpty() || !pluginFilePath(kind, name).isEmpty()) {
+        // Built-ins and plugin documents are read-only; remember the deletion
+        // instead of failing, otherwise deleting one would appear to work and
+        // come back next launch.
         QStringList suppressed = hiddenBuiltins(kind);
         if (!suppressed.contains(name)) {
             suppressed << name;
@@ -197,10 +244,27 @@ bool remove(Kind kind, const QString &name)
 
 Origin origin(Kind kind, const QString &name)
 {
-    if (!isValidName(name) || builtinFilePath(kind, name).isEmpty()) {
+    if (!isValidName(name)) {
         return Origin::User;
     }
-    return QFile::exists(userFilePath(kind, name)) ? Origin::BuiltinEdited : Origin::Builtin;
+    const bool edited = QFile::exists(userFilePath(kind, name));
+    if (!builtinFilePath(kind, name).isEmpty()) {
+        return edited ? Origin::BuiltinEdited : Origin::Builtin;
+    }
+    if (!pluginFilePath(kind, name).isEmpty()) {
+        return edited ? Origin::PluginEdited : Origin::Plugin;
+    }
+    return Origin::User;
+}
+
+QString pluginOf(Kind kind, const QString &name)
+{
+    if (!isValidName(name) || !builtinFilePath(kind, name).isEmpty()) {
+        return QString();
+    }
+    QString pluginId;
+    pluginFilePath(kind, name, &pluginId);
+    return pluginId;
 }
 
 QStringList selectedSkills()

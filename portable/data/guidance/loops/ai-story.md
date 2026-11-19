@@ -34,7 +34,8 @@ for the drafts.
 
 Read `ai-image-prompts`. One character sheet per character (step 1 there), from
 the user's photos with `reference-to-image`, or from a description with
-`text-to-image`. The image cards go to the bin. **Gate:** the user approves
+`text-to-image`; a real person's face with `gpt-image-2`. The image cards go to
+the bin. **Gate:** the user approves
 every sheet — nothing later can fix a face they do not like.
 
 ## 4. Style frame and locations
@@ -45,7 +46,8 @@ The style frame (step 2 in `ai-image-prompts`), then the empty locations (step
 ## 5. Storyboard
 
 One frame per shot (step 4 in `ai-image-prompts`): the style frame as `@image1`,
-a framing reference as `@image2`. Get a bin picture's file with
+the character sheet as `@image2`, a framing reference as `@image3` — never the
+previous frame as the source of a face. Get a bin picture's file with
 `get_bin_clip_properties`. **Gate:** all frames, in script order
 (`render_bin_frame` each).
 
@@ -56,7 +58,8 @@ duration, `place="bin"`, one at a time — look at each (`describe_media`,
 `render_bin_frame`) before the next. A scene longer than one shot continues
 from the last frame of the part before: `render_frame(last_frame,
 max_short_side=1080)` on the timeline before titles or subtitles are on it,
-that file as the next card's `image`. **Gate:** the drafts in order; then
+that file as the next card's `image`; from the second hop on, a
+`reference-to-video` with that frame and the character sheet. **Gate:** the drafts in order; then
 remake the approved ones at the agreed resolution, price first.
 
 ## 7. Assembly

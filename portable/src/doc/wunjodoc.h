@@ -68,7 +68,7 @@ public:
                 const QMap<QString, QString> &metadata, const std::pair<int, int> &tracks, int audioChannels, MainWindow *parent = nullptr);
     /** @brief Open an existing Wunjo project, returning nothing if the project cannot be opened. */
     static DocOpenResult Open(const QUrl &url, const QString &projectFolder, QUndoGroup *undoGroup,
-                bool recoverCorruption, MainWindow *parent = nullptr);
+                bool recoverCorruption, MainWindow *parent = nullptr, bool allowDialogs = true);
     /** @brief Create a dummy project, used for testing. */
     WunjoDoc(std::shared_ptr<DocUndoStack> undoStack, std::pair<int, int> tracks = {2, 2}, MainWindow *parent = nullptr);
     ~WunjoDoc() override;
@@ -134,7 +134,7 @@ public:
     /** @brief Returns the project file xml. */
     QDomDocument xmlSceneList(const QString &scene);
     /** @brief Saves the project file xml to a file. */
-    bool saveSceneList(const QString &path, const QString &scene, bool saveOverExistingFile = true);
+    bool saveSceneList(const QString &path, const QString &scene, bool saveOverExistingFile = true, bool allowDialogs = true);
     void setProjectFolder(const QUrl &url);
     void setZone(const QUuid &uuid, int start, int end);
     QPoint zone(const QUuid &uuid) const;
@@ -173,7 +173,7 @@ public:
     /** @brief Read the display ratio from an xml project file. */
     static double getDisplayRatio(const QString &path);
     /** @brief Backup the project file */
-    void backupLastSavedVersion(const QString &path);
+    void backupLastSavedVersion(const QString &path, bool allowDialogs = true);
     /** @brief Returns the document metadata (author, copyright, ...) */
     const QMap<QString, QString> metadata() const;
     /** @brief Set the document metadata (author, copyright, ...) */
@@ -412,7 +412,7 @@ private Q_SLOTS:
     /** @brief Save the project guide categories in the document properties. */
     void saveGuideCategories();
     /** @brief Only keep some backup files, delete some */
-    void cleanupBackupFiles();
+    static void cleanupBackupFiles(const QString &projectName, const QString &documentId);
 
 Q_SIGNALS:
     void resetProjectList();

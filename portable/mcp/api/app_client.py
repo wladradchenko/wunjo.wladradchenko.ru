@@ -13,13 +13,16 @@ from __future__ import annotations
 import json
 import os
 import socket
-import subprocess
 import sys
 import tempfile
 import time
 from typing import Any
 
-from api.constants import SOCKET_ENV_VAR, SOCKET_NAME
+from api.constants import INSTANCE_ENV_VAR, SOCKET_ENV_VAR, SOCKET_NAME
+
+
+class CommandOutcomeUnknown(RuntimeError):
+    """The editor may have executed a command whose reply was lost."""
 
 
 def _runtime_dir() -> str:
@@ -33,7 +36,8 @@ def _runtime_dir() -> str:
         qstandardpaths_mac.mm it shares a case with GenericDataLocation — so the
         socket lands in ~/Library/Application Support, nowhere near a temp
         directory.
-      * Linux and the other Unixes give XDG_RUNTIME_DIR.
+      * Linux and the other Unixes use XDG_RUNTIME_DIR or Qt's per-user
+        runtime directory under the temp directory.
       * When Qt has no answer at all the editor passes a bare name to
         QLocalServer, which turns it into a file in QDir::tempPath().
 
@@ -47,7 +51,19 @@ def _runtime_dir() -> str:
     if sys.platform == "darwin":
         return os.path.expanduser("~/Library/Application Support")
     runtime = os.environ.get("XDG_RUNTIME_DIR")
-    return runtime if runtime else tempfile.gettempdir()
+    if runtime and os.path.isabs(runtime):
+        return runtime
+    temp = tempfile.gettempdir()
+    if os.name == "posix":
+        import pwd
+
+        uid = os.geteuid()
+        try:
+            user = pwd.getpwuid(uid).pw_name
+        except KeyError:
+            user = str(uid)
+        return os.path.join(temp, "runtime-" + user)
+    return temp
 
 
 def _socket_candidates() -> list[str]:
@@ -101,6 +117,7 @@ class WunjoMakeClient:
 
     def _connect(self) -> None:
         errors = []
+        expected_instance = os.environ.get(INSTANCE_ENV_VAR)
         for path in _socket_candidates():
             try:
                 if os.name == "nt":
@@ -111,14 +128,24 @@ class WunjoMakeClient:
                     self._file = sock
                 else:
                     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                    self._sock = sock
                     sock.settimeout(self.TIMEOUT)
                     sock.connect(path)
-                    self._sock = sock
                     self._file = sock.makefile("rwb")
                 self._path = path
+                if expected_instance:
+                    if self._send("__instance__", ()) != expected_instance:
+                        raise RuntimeError("a different editor instance is listening here")
                 return
-            except OSError as error:
+            except (OSError, RuntimeError, ValueError) as error:
                 errors.append(f"{path}: {error}")
+                self._close()
+        if expected_instance:
+            raise RuntimeError(
+                "Cannot reach the Wunjo Make instance that generated this MCP configuration. "
+                "Open External MCP in the editor again to refresh the configuration. "
+                "(tried: " + "; ".join(errors) + ")"
+            )
         raise RuntimeError(
             "Wunjo Make is not running, or its scripting socket is not reachable "
             "(tried: " + "; ".join(errors) + ")"
@@ -138,12 +165,19 @@ class WunjoMakeClient:
     def _send(self, method: str, args: tuple) -> Any:
         self._next_id += 1
         request = {"id": self._next_id, "method": method, "args": list(args)}
-        self._file.write((json.dumps(request) + "\n").encode("utf-8"))
+        payload = (json.dumps(request) + "\n").encode("utf-8")
+        if self._file.write(payload) != len(payload):
+            raise ConnectionError("incomplete write to the editor")
         self._file.flush()
         line = self._file.readline()
         if not line:
             raise ConnectionError("the editor closed the connection")
-        reply = json.loads(line.decode("utf-8"))
+        try:
+            reply = json.loads(line)
+        except ValueError as error:
+            raise ConnectionError("invalid reply from the editor") from error
+        if not isinstance(reply, dict) or reply.get("id") != request["id"] or type(reply.get("ok")) is not bool:
+            raise ConnectionError("unexpected reply from the editor")
         if not reply.get("ok"):
             raise RuntimeError(f"{method}: {reply.get('error', 'unknown error')}")
         return reply.get("result")
@@ -151,18 +185,26 @@ class WunjoMakeClient:
     def _call(self, method: str, *args) -> Any:
         """Call one scriptable method and return its result.
 
-        Retries once on a dead connection and no more: the editor restarting is
-        worth reconnecting for, an editor that is gone is worth an error rather
-        than a hang.
+        A missing reply can follow a successful edit. Retry only queries.
         """
         if self._file is None:
             self._connect()
         try:
             return self._send(method, args)
-        except (ConnectionError, OSError, json.JSONDecodeError):
+        except OSError as error:
             self._close()
+            read_only = method.startswith(("scriptGet", "scriptList", "scriptIs")) or method in ("__ping__", "__methods__", "__instance__")
+            if not read_only:
+                raise CommandOutcomeUnknown(
+                    f"{method}: the editor's reply was lost. The command may have completed. "
+                    "Check the project before trying again."
+                ) from error
             self._connect()
-            return self._send(method, args)
+            try:
+                return self._send(method, args)
+            except OSError:
+                self._close()
+                raise
 
     # ── introspection, useful when a call fails ────────────────────────
 
@@ -204,16 +246,7 @@ class WunjoMakeClient:
         return self._call("scriptNewProject", name)
 
     def open_project(self, file_path: str) -> bool:
-        delay = 0.5
-        for attempt in range(10):
-            try:
-                return bool(self._call("scriptOpenProject", file_path))
-            except (subprocess.CalledProcessError, Exception):
-                if attempt == 9:
-                    raise
-                time.sleep(delay)
-                delay = min(delay * 1.5, 3.0)
-        return False
+        return bool(self._call("scriptOpenProject", file_path))
 
     def save_project(self) -> bool:
         return bool(self._call("scriptSaveProject"))

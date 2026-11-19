@@ -521,8 +521,8 @@ bool ProjectManager::closeCurrentDocument(bool saveChanges, bool quit)
 bool ProjectManager::saveFileAs(const QString &outputFileName, bool saveOverExistingFile, bool saveACopy)
 {
     // Disable autosave while saving
+    const bool restartAutoSaveOnFailure = m_autoSaveTimer.isActive();
     m_autoSaveTimer.stop();
-    m_autoSaveChangeCount = 0;
     pCore->monitorManager()->pauseActiveMonitor();
     QString oldProjectFolder =
         m_project->url().isEmpty() ? QString() : QFileInfo(m_project->url().toLocalFile()).absolutePath() + QStringLiteral("/cachefiles");
@@ -551,10 +551,14 @@ bool ProjectManager::saveFileAs(const QString &outputFileName, bool saveOverExis
         }
     }
     m_project->updateWorkFilesAfterSave();
-    if (!m_project->saveSceneList(outputFileName, scene, saveOverExistingFile)) {
+    if (!m_project->saveSceneList(outputFileName, scene, saveOverExistingFile, m_prompting)) {
+        if (restartAutoSaveOnFailure) {
+            m_autoSaveTimer.start();
+        }
         KNotification::event(QStringLiteral("ErrorMessage"), i18n("Saving project file <br><b>%1</B> failed", outputFileName), QPixmap());
         return false;
     }
+    m_autoSaveChangeCount = 0;
     QUrl url = QUrl::fromLocalFile(outputFileName);
     // Save timeline thumbnails
     std::unordered_map<QString, std::vector<int>> thumbKeys = pCore->window()->getCurrentTimeline()->controller()->getThumbKeys();
@@ -596,7 +600,7 @@ bool ProjectManager::saveFileAs(const QString &outputFileName, bool saveOverExis
         m_fileRevert->setEnabled(true);
         pCore->window()->m_undoView->stack()->setClean();
         QString newProjectFolder(saveFolder + QStringLiteral("/cachefiles"));
-        if (((oldProjectFolder.isEmpty() && m_project->m_sameProjectFolder) || m_project->projectTempFolder() == oldProjectFolder) &&
+        if (m_prompting && ((oldProjectFolder.isEmpty() && m_project->m_sameProjectFolder) || m_project->projectTempFolder() == oldProjectFolder) &&
             newProjectFolder != m_project->projectTempFolder()) {
             KMessageBox::ButtonCode answer = KMessageBox::warningContinueCancel(
                 pCore->window(), i18n("The location of the project file changed. You selected to use the location of the project file to save temporary files. "
@@ -680,7 +684,9 @@ bool ProjectManager::saveFile()
         return saveFileAs();
     }
     bool result = saveFileAs(m_project->url().toLocalFile());
-    m_project->m_autosave->resize(0);
+    if (result && m_project->m_autosave) {
+        m_project->m_autosave->resize(0);
+    }
     return result;
 }
 
@@ -832,6 +838,9 @@ void ProjectManager::openFile(const QUrl &url)
     }
 
     if (!QFile::exists(url.toLocalFile())) {
+        if (!m_prompting) {
+            return;
+        }
         Q_EMIT pCore->GUISetupDone();
         KMessageBox::error(pCore->window(), i18n("File %1 does not exist", url.toLocalFile()));
         Q_EMIT pCore->loadingMessageHide();
@@ -888,7 +897,9 @@ void ProjectManager::abortLoading()
         pCore->closeApp();
         return;
     }
-    KMessageBox::error(pCore->window(), i18n("Could not recover corrupted file."));
+    if (m_prompting) {
+        KMessageBox::error(pCore->window(), i18n("Could not recover corrupted file."));
+    }
     Q_EMIT pCore->loadingMessageHide();
     // Don't propose to save corrupted doc
     m_project->setModified(false);
@@ -919,10 +930,11 @@ void ProjectManager::doOpenFile(const QUrl &url, KAutoSaveFile *stale, bool isBa
     }
 
     DocOpenResult openResult =
-        WunjoDoc::Open(stale ? QUrl::fromLocalFile(stale->fileName()) : url, QString(), pCore->window()->m_commandStack, false, pCore->window());
+        WunjoDoc::Open(stale ? QUrl::fromLocalFile(stale->fileName()) : url, QString(), pCore->window()->m_commandStack, false, pCore->window(),
+                       m_prompting);
 
     WunjoDoc *doc = nullptr;
-    if (!openResult.isSuccessful() && !openResult.isAborted()) {
+    if (!openResult.isSuccessful() && !openResult.isAborted() && m_prompting) {
         if (!isBackup) {
             KMessageBox::ButtonCode answer = KMessageBox::warningTwoActionsCancel(
                 pCore->window(), i18n("Cannot open the project file. Error:\n%1\nDo you want to open a backup file?", openResult.getError()),
@@ -1201,8 +1213,10 @@ void ProjectManager::abortProjectLoad(const QUrl &url)
     m_project->setModified(false);
     Q_EMIT pCore->loadingMessageHide();
     pCore->monitorManager()->projectMonitor()->locked = false;
-    int answer = KMessageBox::warningContinueCancelList(pCore->window(), i18n("Error opening file"), m_mltWarnings, i18n("Error opening file"),
-                                                        KGuiItem(i18n("Open Backup")), KStandardGuiItem::cancel(), QString(), KMessageBox::Notify);
+    const int answer = m_prompting
+        ? KMessageBox::warningContinueCancelList(pCore->window(), i18n("Error opening file"), m_mltWarnings, i18n("Error opening file"),
+                                                KGuiItem(i18n("Open Backup")), KStandardGuiItem::cancel(), QString(), KMessageBox::Notify)
+        : KMessageBox::Cancel;
     if (answer == KMessageBox::Continue) {
         // Open Backup
         m_mltWarnings.clear();

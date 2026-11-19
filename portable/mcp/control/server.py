@@ -18,7 +18,7 @@ from mcp.server.fastmcp import FastMCP
 # Instructions — injected into agent context at MCP handshake (~200 tokens)
 # ---------------------------------------------------------------------------
 INSTRUCTIONS = """\
-Wunjo Make MCP gives you full NLE control over a running Wunjo Make instance via D-Bus.
+Wunjo Make MCP controls a running Wunjo Make instance through the editor's local IPC endpoint.
 
 MENTAL MODEL — identical to DaVinci Resolve API:
   Resolve → ProjectManager → Project → MediaPool → Timeline → TimelineItem
@@ -129,12 +129,19 @@ NARRATE INTO THE CHAT (do this on every task, in the USER'S LANGUAGE):
   language. This is feedback only; it never blocks editing.
 
 RULES:
-  - Wunjo Make must be running (D-Bus runtime, not file-based)
+  - Wunjo Make must be running and its scripting endpoint must be reachable.
   - State is text (get_timeline_summary) AND visual (preview tools)
   - Frames on input, timecodes on output
   - Prefer composite tools — they handle full workflows in one call
   - After replace_scene or build_timeline: ALWAYS render_frame to visually verify the result
   - When evaluating clips: use render_bin_frame or render_contact_sheet before deciding
+
+CODEX ON LINUX:
+  If the Wunjo Unix socket returns "Operation not permitted", check the active
+  Codex permission profile. Disabled networking can also block local Unix
+  sockets. With the user's authorization, enable networking for that profile,
+  preserve its filesystem restrictions, and retry get_project_info from a new
+  Codex session. See https://learn.chatgpt.com/docs/permissions#network-permissions
 
 WHEN IN DOUBT: call get_timeline_summary to see current state.
 For detailed recipes and preview workflow: read the wunjo://cookbook resource.

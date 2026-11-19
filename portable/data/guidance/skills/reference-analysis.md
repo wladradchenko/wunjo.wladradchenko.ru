@@ -18,11 +18,19 @@ Watch or analyse the reference and write down what is actually happening:
 - **Type** — how much on-screen text, where it sits, how long it holds.
 - **Sound** — music presence under speech, effects, use of silence.
 - **Colour** — warmth, contrast, saturation, and whether shots match.
+- **Energy** — cuts, flashes, shakes and zooms, second by second. Generated
+  shots come out calmer than any reference, so this is the movement you will
+  have to add in the edit.
 
-If the reference is in the project, `describe_media`, `detect_scenes` and
-`render_contact_sheet` give you shot lengths and the visual grammar directly.
+If the reference is in the project, `detect_scenes` gives every cut; look at a
+frame of each shot (`render_bin_frame`), not a sample, or a two-frame flash is
+missed. `describe_media` and `render_contact_sheet` give the visual grammar.
 `transcribe_media` gives the script structure and how quickly it gets to the
 point.
+
+Then one line for the trick: what the reference does, to what, and why it
+works — "every claim lands on a hard cut to the product close-up, so the eye
+checks the claim".
 
 ## Separate what transfers from what does not
 

@@ -20,6 +20,11 @@ Every rule below keeps one of these out.
 
 - **One shot per approved frame.** `image-to-video` with the frame as `image`;
   the prompt only says what happens in it — the frame already holds the look.
+  When a face must stay recognisable, `reference-to-video` instead: the frame,
+  the character sheet and the location as `@image1…3`, "starting from @image1".
+- **Continuing a shot** from its last frame is fine once. Every hop redraws
+  the face from a generated one, so from the second hop on put the character
+  sheet back in beside that frame.
 - **A technical prompt, not a wish.** Open with the camera and the light, then
   the action: "Cinematography: naturalistic master cinematography, shot as if
   on a RED cinema camera, high dynamic range, filmic highlight rolloff. Lens:

@@ -67,6 +67,13 @@ TEST_CASE("Effects stack", "[Effects]")
         REQUIRE(model->rowCount() == 1);
     }
 
+    SECTION("A deleted bin clip has no effect stack")
+    {
+        REQUIRE(binModel->getClipEffectStack(binId.toInt()) == model);
+        REQUIRE(binModel->requestBinClipDeletionById(binId));
+        REQUIRE_FALSE(binModel->getClipEffectStack(binId.toInt()));
+    }
+
     SECTION("Create cut with fade in")
     {
         auto clipModel = timeline->getClipEffectStackModel(cid1);

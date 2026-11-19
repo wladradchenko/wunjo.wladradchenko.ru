@@ -12,6 +12,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "mainwindow.h"
 #include "mcppythonenv.h"
 #include "plugins/pluginmanager.h"
+#include "scripting/scriptingserver.h"
 #include "wunjosettings.h"
 
 #include <KLocalizedString>
@@ -75,20 +76,33 @@ bool writeFile(const QString &path, const QString &content, QString *errorOut)
     return true;
 }
 
+QJsonObject socketEnvironment()
+{
+    const auto *window = pCore ? pCore->window() : nullptr;
+    const QString socket = window ? window->scriptingSocketName() : QString();
+    if (socket.isEmpty()) {
+        return {};
+    }
+    return {{QStringLiteral("WUNJO_SOCKET"), socket}, {QStringLiteral("WUNJO_EDITOR_INSTANCE"), ScriptingServer::instanceId()}};
+}
+
 /** @brief How an outside agent should start the MCP server.
  *
- * Inside the sandbox this re-enters it. That looks like a detour and is not:
- * the environment the server needs is built by the app, in the sandbox, against
- * the runtime's interpreter — a path that does not exist on the host at all, so
- * naming it directly in .mcp.json would fail on the first call.
+ * Flatpak builds the venv against the runtime's interpreter. External agents
+ * launch another Flatpak process to reach that interpreter and the socket.
  */
-QJsonObject serverInvocation()
+QJsonObject serverInvocation(const QJsonObject &env)
 {
     QJsonObject server;
     const QString launcher = QStandardPaths::locate(QStandardPaths::AppDataLocation, QStringLiteral("mcp/start"));
     QJsonArray arguments;
     if (sandboxed() && !launcher.isEmpty()) {
         arguments.append(QStringLiteral("run"));
+        // These paths belong to the application sandbox. A second Flatpak
+        // launch for this app sees its runtime directory under the same name.
+        for (auto it = env.constBegin(); it != env.constEnd(); ++it) {
+            arguments.append(QStringLiteral("--env=%1=%2").arg(it.key(), it.value().toString()));
+        }
         arguments.append(QString(QStringLiteral("--command=") + launcher));
         arguments.append(QStringLiteral("online.wunjo.make"));
         server.insert(QStringLiteral("command"), QStringLiteral("flatpak"));
@@ -99,6 +113,7 @@ QJsonObject serverInvocation()
     arguments.append(QString(PluginManager::mcpServerDir() + QStringLiteral("/run.py")));
     server.insert(QStringLiteral("command"), python.isEmpty() ? QStringLiteral("python3") : python);
     server.insert(QStringLiteral("args"), arguments);
+    server.insert(QStringLiteral("env"), env);
     return server;
 }
 
@@ -106,9 +121,8 @@ QJsonObject serverInvocation()
  *  (a Windows path is full of backslashes). */
 QString tomlString(const QString &text)
 {
-    QString escaped = text;
-    escaped.replace(QLatin1Char('\\'), QStringLiteral("\\\\")).replace(QLatin1Char('"'), QStringLiteral("\\\""));
-    return QLatin1Char('"') + escaped + QLatin1Char('"');
+    const QByteArray array = QJsonDocument(QJsonArray{text}).toJson(QJsonDocument::Compact);
+    return QString::fromUtf8(array.sliced(1, array.size() - 2)).replace(QChar(0x7f), QStringLiteral("\\u007f"));
 }
 
 /** @brief The server as Codex registers one: `[mcp_servers.<name>]` in TOML. */
@@ -119,8 +133,16 @@ QString codexRegistration(const QJsonObject &server)
     for (const QJsonValue &argument : arguments) {
         args << tomlString(argument.toString());
     }
-    return QStringLiteral("[mcp_servers.wunjo-make]\ncommand = %1\nargs = [%2]\n")
+    QString result = QStringLiteral("[mcp_servers.wunjo-make]\ncommand = %1\nargs = [%2]\n")
         .arg(tomlString(server.value(QStringLiteral("command")).toString()), args.join(QStringLiteral(", ")));
+    const QJsonObject env = server.value(QStringLiteral("env")).toObject();
+    if (!env.isEmpty()) {
+        result += QStringLiteral("\n[mcp_servers.wunjo-make.env]\n");
+        for (auto it = env.constBegin(); it != env.constEnd(); ++it) {
+            result += QStringLiteral("%1 = %2\n").arg(it.key(), tomlString(it.value().toString()));
+        }
+    }
+    return result;
 }
 
 /** @brief The briefing an agent reads when it opens the folder.
@@ -201,6 +223,38 @@ instead of a black box.
                          QStringLiteral("the `wunjo-make` MCP server. The user is talking to you from the editor's own\nChat panel and watches what you do to their project."));
     }
     return document;
+}
+
+QString codexInstructionsDocument(const QString &instructions)
+{
+    return instructions + QStringLiteral(R"(
+## Troubleshooting MCP in Codex on Linux
+
+Call `get_project_info` first to verify that the editor is reachable. When
+connecting to the editor's Unix socket or starting the Flatpak MCP launcher
+fails with `Operation not permitted`, check whether the active Codex permission
+profile disables networking. Linux Codex can block local Unix sockets under
+that policy even though the editor is running and the socket path is correct.
+
+If the user authorizes network access for this local Codex profile, set
+`enabled = true` in its network section in `~/.codex/config.toml`. For example,
+if the active profile named by `default_permissions` is `project-no-secrets`:
+
+```toml
+[permissions.project-no-secrets.network]
+enabled = true
+```
+
+Use the actual active profile name and preserve its filesystem restrictions.
+This setting grants network access to commands subject to the applicable
+network policy. Start a new Codex session with that profile and retry
+`get_project_info`. If the environment is managed, respect its access rules.
+
+An ACP `session/new` error mentioning `bwrap` while loading `AGENTS.md` is a
+separate Flatpak startup failure. Report the stage and the exact error.
+
+[Codex permission profiles](https://learn.chatgpt.com/docs/permissions#network-permissions)
+)");
 }
 
 /** @brief The note for the person who opens the folder. English, like the
@@ -332,8 +386,16 @@ QString prepareAgentFolder(QString *errorOut)
         return {};
     }
 
+    const QJsonObject env = socketEnvironment();
+    if (env.isEmpty()) {
+        if (errorOut) {
+            *errorOut = i18n("The editor's scripting socket is unavailable. Restart Wunjo Make and try again.");
+        }
+        return {};
+    }
+    const QJsonObject server = serverInvocation(env);
     QJsonObject servers;
-    servers.insert(QStringLiteral("wunjo-make"), serverInvocation());
+    servers.insert(QStringLiteral("wunjo-make"), server);
     QJsonObject root;
     root.insert(QStringLiteral("mcpServers"), servers);
     const QString registration = QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Indented));
@@ -352,9 +414,9 @@ QString prepareAgentFolder(QString *errorOut)
     // user who switches from one to the other should not have to notice.
     if (!writeFile(folder + QStringLiteral("/.mcp.json"), registration, errorOut) ||
         !writeFile(folder + QStringLiteral("/.cursor/mcp.json"), registration, errorOut) ||
-        !writeFile(folder + QStringLiteral("/.codex/config.toml"), codexRegistration(serverInvocation()), errorOut) ||
+        !writeFile(folder + QStringLiteral("/.codex/config.toml"), codexRegistration(server), errorOut) ||
         !writeFile(folder + QStringLiteral("/CLAUDE.md"), instructions, errorOut) ||
-        !writeFile(folder + QStringLiteral("/AGENTS.md"), instructions, errorOut) ||
+        !writeFile(folder + QStringLiteral("/AGENTS.md"), codexInstructionsDocument(instructions), errorOut) ||
         !writeFile(folder + QStringLiteral("/README.md"), readmeDocument(folder), errorOut)) {
         return {};
     }
@@ -366,24 +428,46 @@ QString launchCommand()
     return QStringLiteral("cd \"%1\" && claude").arg(agentFolder());
 }
 
+QString chatAgentInstructions(bool forCodex)
+{
+    const QString instructions = instructionsDocument(true);
+    return forCodex ? codexInstructionsDocument(instructions) : instructions;
+}
+
 QString prepareChatAgentFolder(QString *errorOut)
 {
     const QString folder = agentFolder() + QStringLiteral("-chat");
     if (!QDir().mkpath(folder)) {
-        if (errorOut) {
-            *errorOut = i18n("Could not create %1.", folder);
-        }
+        *errorOut = i18n("Could not create %1.", folder);
         return {};
     }
-    const QString instructions = instructionsDocument(true);
-    if (!writeFile(folder + QStringLiteral("/CLAUDE.md"), instructions, errorOut) || !writeFile(folder + QStringLiteral("/AGENTS.md"), instructions, errorOut)) {
-        return {};
+    // Earlier releases put these exact templates in the embedded workspace.
+    // Leave personal files and symlinks for the agent's usual discovery.
+    const QByteArray base = chatAgentInstructions(false).toUtf8();
+    const QByteArray codex = chatAgentInstructions(true).toUtf8();
+    for (const QString &name : {QStringLiteral("CLAUDE.md"), QStringLiteral("AGENTS.md")}) {
+        QFile file(QDir(folder).filePath(name));
+        const QFileInfo info(file);
+        if (info.isSymLink() || !info.isFile() || !file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            continue;
+        }
+        const QByteArray text = file.read(codex.size() + 1);
+        if (file.error() == QFileDevice::NoError && file.atEnd() && (text == base || (name == QLatin1String("AGENTS.md") && text == codex))) {
+            if (!file.remove()) {
+                *errorOut = file.errorString();
+                return {};
+            }
+        }
     }
     return folder;
 }
 
 QJsonObject acpMcpServer()
 {
+    const QJsonObject socket = socketEnvironment();
+    if (socket.isEmpty()) {
+        return {};
+    }
     QJsonObject server{{QStringLiteral("name"), QStringLiteral("wunjo-make")}};
     const QString launcher = QStandardPaths::locate(QStandardPaths::AppDataLocation, QStringLiteral("mcp/start"));
     QJsonArray arguments;
@@ -413,12 +497,8 @@ QJsonObject acpMcpServer()
             env.append(QJsonObject{{QStringLiteral("name"), QString::fromLatin1(name)}, {QStringLiteral("value"), value}});
         }
     }
-    if (auto *window = pCore ? pCore->window() : nullptr) {
-        // this instance, not whichever copy of the editor answers first
-        const QString socket = window->scriptingSocketName();
-        if (!socket.isEmpty()) {
-            env.append(QJsonObject{{QStringLiteral("name"), QStringLiteral("WUNJO_SOCKET")}, {QStringLiteral("value"), socket}});
-        }
+    for (auto it = socket.constBegin(); it != socket.constEnd(); ++it) {
+        env.append(QJsonObject{{QStringLiteral("name"), it.key()}, {QStringLiteral("value"), it.value()}});
     }
     server.insert(QStringLiteral("env"), env);
     return server;

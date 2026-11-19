@@ -390,6 +390,15 @@
     </ul>
   </description>
   <releases>
+    <release version="3.2.1" date="2026-10-27">
+      <description>
+        <p>Plugins can teach the assistant.</p>
+        <ul>
+          <li>A plugin brings its own skills and loops to the chat</li>
+          <li>Generated pictures and shots keep the same face</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.2.0" date="2026-10-21">
       <description>
         <p>Agents in the chat: Claude, Codex, Gemini and others answer right in the editor.</p>

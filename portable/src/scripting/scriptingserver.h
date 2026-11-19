@@ -64,6 +64,7 @@ public:
     /** @brief The name this instance actually listens on, empty before
      *  @ref start succeeds. */
     QString name() const { return m_name; }
+    static QString instanceId();
 
     /** @brief The name a client should try first. Under `XDG_RUNTIME_DIR` when
      *  there is one, so it dies with the login session rather than lingering in

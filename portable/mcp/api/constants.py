@@ -7,6 +7,7 @@ import os
 # absolute path to talk to one particular copy.
 SOCKET_NAME = "online.wunjo.make.scripting"
 SOCKET_ENV_VAR = "WUNJO_SOCKET"
+INSTANCE_ENV_VAR = "WUNJO_EDITOR_INSTANCE"
 
 # Track types (Resolve uses these strings)
 TRACK_VIDEO = "video"

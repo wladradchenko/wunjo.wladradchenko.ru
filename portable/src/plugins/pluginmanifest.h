@@ -326,6 +326,13 @@ public:
      *  face: three ways of working on it that share a single detection, rather
      *  than three unrelated entries. */
     bool appliesEffectsTogether() const { return m_effectsTogether; }
+    /** @brief Skills and loops this plugin adds to the assistant's library while
+     *  it is installed (`"guidance": {"skills": [...], "loops": [...]}`):
+     *  markdown paths relative to @ref rootDir, the document's name being the
+     *  file name. A plugin knows how its own tools are best used, and saying so
+     *  in its folder means a new skill ships with the plugin, not the app. */
+    QStringList guidanceSkills() const { return m_guidanceSkills; }
+    QStringList guidanceLoops() const { return m_guidanceLoops; }
     /** @brief How its preset panel should read for presets of @p kind. A plugin
      *  that does one thing declares the wording flat; one that does three
      *  declares a block per kind. Empty fields fall back to wording that fits a
@@ -412,6 +419,8 @@ private:
     QList<PluginGenerator> m_generators;
     QHash<QString, PluginSetsUi> m_setsUi;
     bool m_effectsTogether{false};
+    QStringList m_guidanceSkills;
+    QStringList m_guidanceLoops;
     QString m_inputClip;
     bool m_inputMultiple = false;
     QString m_rootDir;

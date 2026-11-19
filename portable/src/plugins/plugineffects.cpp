@@ -301,11 +301,13 @@ QJsonObject buildJob(const std::shared_ptr<AssetParameterModel> &model, const QS
         // The bond tells one pair from another when the clip carries two faces.
         QString bond;
         QJsonObject askedParams;
+        bool found = false;
         for (int i = 0; i < stack->rowCount(); ++i) {
             auto item = std::static_pointer_cast<EffectItemModel>(stack->getEffectStackRow(i));
             if (item == nullptr || item.get() != model.get()) {
                 continue;
             }
+            found = true;
             askedParams = readParams(item);
             for (const QString &param : asked.regionParams) {
                 if (askedParams.contains(param)) {
@@ -313,6 +315,9 @@ QJsonObject buildJob(const std::shared_ptr<AssetParameterModel> &model, const QS
                 }
             }
             break;
+        }
+        if (!found) {
+            return {};
         }
         if (!region.id.isEmpty()) {
             for (int i = 0; i < stack->rowCount(); ++i) {
@@ -341,6 +346,8 @@ QJsonObject buildJob(const std::shared_ptr<AssetParameterModel> &model, const QS
             effect.insert(QStringLiteral("params"), askedParams);
             effects.append(effect);
         }
+    } else {
+        return {};
     }
 
     QJsonObject input;

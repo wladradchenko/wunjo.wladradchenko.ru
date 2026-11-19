@@ -11,14 +11,18 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QHash>
 #include <QJsonObject>
 #include <QObject>
+#include <QPointer>
 #include <QSet>
 #include <QSharedPointer>
 #include <QTemporaryDir>
 
 #include <functional>
+#include <memory>
 
+class EffectItemModel;
 class QProcess;
 class QWidget;
+class WunjoDoc;
 
 /** @class PluginManager
     @brief Registry and runner for user-loadable Python plugins.
@@ -335,14 +339,20 @@ private:
     QSet<QString> m_bundledIds;
     /** @brief A render waiting for its plugin to be free. */
     struct QueuedJob {
+        QString id;
         QString pluginId;
         ObjectId owner;
         int effectItemId;
         QString resultParam;
         QJsonObject input;
+        QPointer<WunjoDoc> document;
+        QString projectFolder;
+        double fps;
     };
+    static std::shared_ptr<EffectItemModel> effectTarget(const QueuedJob &job);
     /** @brief Start @p job now and follow it through. */
-    void startEffectJob(const QueuedJob &job);
+    bool startEffectJob(const QueuedJob &job);
+    void startNextEffectJob(const QString &pluginId);
 
     /** @brief Fetch the weights of @p manifest that are not here yet, one after
      *  another; @p onDone runs when the last of them has landed. */
@@ -360,6 +370,7 @@ private:
     void noteJobQueued(const QString &jobId, const QString &name);
     void noteJobProgress(const QString &jobId, int percent);
     void noteJobEnded(const QString &jobId, bool isError, const QString &message);
+    void noteResultImported(const QString &jobId, const QString &savedMessage, bool placed, bool wantedPlacement);
     void recordJob(const QString &jobId, const QString &state, int percent, const QString &message);
     /** @brief What each job the editor started is doing or ended as, by job id.
      *  Trimmed to the last @ref kRememberedJobs so a long session does not carry
@@ -383,7 +394,11 @@ private:
     QSet<QString> m_cancelledJobs;
     void trackJob(const QString &jobId, const QString &pluginId, const QString &handle);
     /** @brief Renders in flight or waiting: "owner/effect" -> percent. */
-    QHash<QString, int> m_effectJobs;
+    struct EffectRun {
+        QString id;
+        int progress = JobNone;
+    };
+    QHash<QString, EffectRun> m_effectJobs;
     QHash<QString, EffectAnswer> m_effectAnswers;
     /** @brief One heavy model at a time per plugin: two of them on the same GPU
      *  only take each other's memory. */

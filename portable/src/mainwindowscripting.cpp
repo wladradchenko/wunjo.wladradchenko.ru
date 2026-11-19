@@ -10,11 +10,14 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "mainwindow.h"
 #include <QDir>
+#include <QDomDocument>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPointer>
+#include <QScopeGuard>
+#include <QScopedValueRollback>
 #include <QTemporaryFile>
 #include <QTimer>
 #include "assets/assetpanel.hpp"
@@ -34,6 +37,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "chat/chatguidancestore.h"
 #include "chat/chatwidget.h"
 #include "core.h"
+#include "doc/documentvalidator.h"
 #include "dialogs/speechdialog.h"
 #include "jobs/facedetecttask.h"
 #include "assets/keyframes/model/automask/automaskhelper.hpp"
@@ -323,22 +327,26 @@ bool MainWindow::scriptAbortRenderJob(const QString &outputPath)
 QString MainWindow::scriptNewProject(const QString &name)
 {
     Q_UNUSED(name)
-    // Deferred out of the D-Bus dispatch: newFile() tears the document down and
-    // calls qApp->processEvents(), and closing a modified project pops a modal
-    // "Save changes?" dialog — spinning a nested event loop inside a D-Bus
-    // method call reenters the dispatcher and crashes. So: hop to the next event
-    // loop tick, close the current document WITHOUT prompting, then create fresh.
-    QTimer::singleShot(0, this, [this]() {
-        // And no questions while it happens: an auto-save left by a previous
-        // run asks whether to recover it, and that dialog — opened with nobody
-        // there, in the middle of a document being torn down — took the editor
-        // down with it.
+    const QPointer<WunjoDoc> original = pCore->currentDoc();
+    if (m_scriptProjectOperation || (original && (original->isModified() || original->isBusy())) || hasRunningTask()) {
+        return {};
+    }
+    m_scriptProjectOperation = true;
+    // Document teardown processes events. Leave the socket callback before
+    // closing the document, and verify that it is still the one we accepted.
+    QTimer::singleShot(0, this, [this, original, hadDocument = bool(original)]() {
+        const auto finished = qScopeGuard([this] { m_scriptProjectOperation = false; });
+        if (pCore->closing || (hadDocument && !original) || pCore->currentDoc() != original.data()
+            || (original && (original->isModified() || original->isBusy()))) {
+            return;
+        }
         auto *manager = pCore->projectManager();
-        manager->setPrompting(false);
-        if (!pCore->currentDoc() || manager->closeCurrentDocument(false, false)) {
+        const bool prompting = manager->prompting();
+        const auto restore = qScopeGuard([manager, prompting] { manager->setPrompting(prompting); });
+        manager->setPrompting(false); // The interactive Backups dialog handles older autosaves.
+        if (!original || manager->closeCurrentDocument(false, false)) {
             manager->newFile(false);
         }
-        manager->setPrompting(true);
     });
     // Creation completes asynchronously; the caller polls get_project_info.
     return QStringLiteral("_untitled.wmproj");
@@ -346,32 +354,57 @@ QString MainWindow::scriptNewProject(const QString &name)
 
 bool MainWindow::scriptOpenProject(const QString &filePath)
 {
-    if (filePath.isEmpty()) return false;
-    // Same reason as scriptNewProject: opening a project can find an auto-save
-    // and ask about it, and there is nobody at this end to answer.
+    if (filePath.isEmpty() || m_scriptProjectOperation) return false;
+    const QFileInfo requested(filePath);
+    const QString canonical = requested.canonicalFilePath();
+    if (canonical.isEmpty() || !requested.isFile() || !requested.isReadable()) return false;
+    auto *doc = pCore->currentDoc();
+    if (doc && doc->isBusy()) return false;
+    if (doc && QFileInfo(doc->url().toLocalFile()).canonicalFilePath() == canonical) return true;
+    if (doc && doc->isModified()) return false;
+
+    const QUrl url = QUrl::fromLocalFile(requested.absoluteFilePath());
+    if (requested.suffix() != QLatin1String("wmproj") && !ProjectManager::isWunjoProjectFile(url)) return false;
+    {
+        // Reject broken XML or unrelated documents before closing the active project.
+        QFile file(requested.absoluteFilePath());
+        QDomDocument xml;
+        if (!file.open(QIODevice::ReadOnly) || !xml.setContent(&file) || !DocumentValidator(xml, url).isProject()) return false;
+    }
+    const QScopedValueRollback operation(m_scriptProjectOperation, true);
     auto *manager = pCore->projectManager();
+    const bool prompting = manager->prompting();
+    const auto restore = qScopeGuard([manager, prompting] { manager->setPrompting(prompting); });
     manager->setPrompting(false);
-    manager->openFile(QUrl::fromLocalFile(filePath));
-    // Put it back only once the open has finished with the event loops it spins
-    // on the way. Restoring it on the next line meant a recovery question asked
-    // from a queued continuation found prompting switched on again — a modal
-    // dialog with nobody at this end to answer it.
-    QTimer::singleShot(0, manager, [manager]() { manager->setPrompting(true); });
-    return pCore->currentDoc() != nullptr;
+    manager->openFile(url);
+    doc = pCore->currentDoc();
+    return doc && !doc->isBusy() && QFileInfo(doc->url().toLocalFile()).canonicalFilePath() == canonical;
 }
 
 bool MainWindow::scriptSaveProject()
 {
-    if (!pCore->currentDoc()) return false;
-    pCore->projectManager()->saveFile();
-    return true;
+    auto *doc = pCore->currentDoc();
+    if (!doc || doc->isBusy() || doc->url().isEmpty() || m_scriptProjectOperation) return false;
+    const QScopedValueRollback operation(m_scriptProjectOperation, true);
+    auto *manager = pCore->projectManager();
+    const bool prompting = manager->prompting();
+    const auto restore = qScopeGuard([manager, prompting] { manager->setPrompting(prompting); });
+    manager->setPrompting(false);
+    return manager->saveFile();
 }
 
 bool MainWindow::scriptSaveProjectAs(const QString &filePath)
 {
-    if (!pCore->currentDoc() || filePath.isEmpty()) return false;
-    pCore->projectManager()->saveFileAs(filePath);
-    return true;
+    auto *doc = pCore->currentDoc();
+    if (!doc || doc->isBusy() || filePath.isEmpty() || m_scriptProjectOperation) return false;
+    const QFileInfo target(filePath);
+    if (target.isDir() || !target.absoluteDir().exists()) return false;
+    const QScopedValueRollback operation(m_scriptProjectOperation, true);
+    auto *manager = pCore->projectManager();
+    const bool prompting = manager->prompting();
+    const auto restore = qScopeGuard([manager, prompting] { manager->setPrompting(prompting); });
+    manager->setPrompting(false);
+    return manager->saveFileAs(target.absoluteFilePath());
 }
 
 bool MainWindow::scriptUndo(int steps)
@@ -3660,6 +3693,24 @@ bool MainWindow::scriptSelectLoop(const QString &name)
         m_chatWidget->refreshGuidance();
     }
     return true;
+}
+
+QString MainWindow::scriptGuidanceSource(const QString &kind, const QString &name)
+{
+    const auto which = kind == QLatin1String("loop") ? ChatGuidanceStore::Kind::Loop : ChatGuidanceStore::Kind::Skill;
+    switch (ChatGuidanceStore::origin(which, name)) {
+    case ChatGuidanceStore::Origin::Builtin:
+        return QStringLiteral("built-in");
+    case ChatGuidanceStore::Origin::BuiltinEdited:
+        return QStringLiteral("built-in, edited");
+    case ChatGuidanceStore::Origin::Plugin:
+        return QStringLiteral("plugin ") + ChatGuidanceStore::pluginOf(which, name);
+    case ChatGuidanceStore::Origin::PluginEdited:
+        return QStringLiteral("plugin ") + ChatGuidanceStore::pluginOf(which, name) + QStringLiteral(", edited");
+    case ChatGuidanceStore::Origin::User:
+        break;
+    }
+    return QStringLiteral("user");
 }
 
 // ── AI plugins: enumerate + run headless (job.json + QProcess machinery) ──

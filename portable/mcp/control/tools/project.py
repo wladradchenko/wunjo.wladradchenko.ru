@@ -45,19 +45,16 @@ def register(mcp, helpers):
         """
         try:
             resolve = helpers.get_resolve(ctx)
-            resolve._app.new_project(name)
-            # Creation is asynchronous (runs on the next event-loop tick to stay
-            # out of the D-Bus dispatch); confirm with get_project_info.
+            if not resolve._app.new_project(name):
+                return "ERROR: Could not create a new project. Save any unsaved changes and wait for the current project operation to finish."
+            # Creation is scheduled on the next event-loop tick.
             return "New project is being created — confirm with get_project_info."
         except Exception as e:
             return f"ERROR: {e}"
 
     @mcp.tool()
     def open_project(ctx: Context, file_path: str) -> str:
-        """Open a Wunjo Make project file (with retry logic).
-
-        Unlike load_project, this uses the lower-level D-Bus scriptOpenProject
-        method which includes automatic retry for robustness.
+        """Open an existing Wunjo Make project file. Save current changes before switching projects.
 
         Args:
             file_path: Absolute path to .wmproj file.

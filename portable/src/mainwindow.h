@@ -262,6 +262,7 @@ private:
      *  what the assistant and the MCP server call. Replaces the D-Bus object
      *  this class used to register. */
     ScriptingServer *m_scriptingServer{nullptr};
+    bool m_scriptProjectOperation{false};
 
     /** @brief Sets up all the actions and attaches them to the collection. */
     void setupActions();
@@ -786,6 +787,10 @@ public Q_SLOTS:
     Q_SCRIPTABLE bool scriptDeleteLoop(const QString &name);
     Q_SCRIPTABLE QString scriptGetSelectedLoop();
     Q_SCRIPTABLE bool scriptSelectLoop(const QString &name);
+    /** @brief Where a skill (@p kind "skill") or loop ("loop") comes from:
+     *  "built-in", "plugin <id>" or "user", with ", edited" when the user's
+     *  copy shadows a shipped one. */
+    Q_SCRIPTABLE QString scriptGuidanceSource(const QString &kind, const QString &name);
 
 
 public Q_SLOTS:

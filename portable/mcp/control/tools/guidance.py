@@ -8,6 +8,10 @@ adds their own; several can be active per project. A loop is a start-to-finish
 scenario (script -> characters -> locations -> video -> edit -> voiceover ...)
 naming which tools and plugins to use at every step; at most one per project.
 
+Besides the editor's built-ins and the user's own documents, an installed
+plugin can bring skills and loops about its own tools; the listing's `source`
+column says which is which.
+
 The library and the selection live in the editor (same storage the chat UI
 uses), reached over its local scripting socket, so everything here is a thin
 wrapper.
@@ -98,10 +102,11 @@ def register(mcp, helpers):
     def _app(ctx: Context):
         return helpers.get_resolve(ctx)._app
 
-    def _library(app, call_list: str, call_get: str) -> list[tuple[str, str]]:
-        """Every document's name and description (one read per document)."""
+    def _library(app, kind: str, call_list: str, call_get: str) -> list[tuple[str, str, str]]:
+        """Every document's name, description and source (built-in, plugin <id>, user)."""
         names = list(app._call(call_list) or [])
-        return [(name, _description(app._call(call_get, name) or "")) for name in names]
+        return [(name, _description(app._call(call_get, name) or ""), app._call("scriptGuidanceSource", kind, name) or "")
+                for name in names]
 
     # ── Skills ──────────────────────────────────────────────────────────
 
@@ -112,16 +117,18 @@ def register(mcp, helpers):
         Call this at session start. Then read (get_skill) the ones whose
         description matches the work — an edit, subtitles, a grade, narration.
         Pinned skills are the user's standing instructions; the rest are craft
-        you should reach for yourself.
+        you should reach for yourself. A skill whose source is a plugin is the
+        way to use that plugin's tools — read it before using them.
         """
         try:
             app = _app(ctx)
             selected = set(app._call("scriptGetSelectedSkills") or [])
-            library = _library(app, "scriptListSkills", "scriptGetSkill")
+            library = _library(app, "skill", "scriptListSkills", "scriptGetSkill")
             if not library:
                 return "No skills in the library."
-            lines = ["| skill | what it is for | pinned |", "|-------|----------------|--------|"]
-            lines += [f"| {name} | {about} | {'yes' if name in selected else 'no'} |" for name, about in library]
+            lines = ["| skill | what it is for | source | pinned |", "|-------|----------------|--------|--------|"]
+            lines += [f"| {name} | {about} | {source} | {'yes' if name in selected else 'no'} |"
+                      for name, about, source in library]
             return "\n".join(lines)
         except Exception as e:  # noqa: BLE001
             return f"ERROR: {e}"
@@ -217,11 +224,12 @@ def register(mcp, helpers):
         try:
             app = _app(ctx)
             selected = app._call("scriptGetSelectedLoop") or ""
-            library = _library(app, "scriptListLoops", "scriptGetLoop")
+            library = _library(app, "loop", "scriptListLoops", "scriptGetLoop")
             if not library:
                 return "No loops in the library."
-            lines = ["| loop | what it produces | selected |", "|------|------------------|----------|"]
-            lines += [f"| {name} | {about} | {'yes' if name == selected else 'no'} |" for name, about in library]
+            lines = ["| loop | what it produces | source | selected |", "|------|------------------|--------|----------|"]
+            lines += [f"| {name} | {about} | {source} | {'yes' if name == selected else 'no'} |"
+                      for name, about, source in library]
             return "\n".join(lines)
         except Exception as e:  # noqa: BLE001
             return f"ERROR: {e}"

@@ -2069,8 +2069,7 @@ void ProjectItemModel::checkSequenceIntegrity(const QString activeSequenceId)
 std::shared_ptr<EffectStackModel> ProjectItemModel::getClipEffectStack(int itemId)
 {
     std::shared_ptr<ProjectClip> clip = getClipByBinID(QString::number(itemId));
-    Q_ASSERT(clip != nullptr);
-    return clip->getEffectStack();
+    return clip ? clip->getEffectStack() : nullptr;
 }
 
 const QString ProjectItemModel::getBinClipUuid(const QString &binId) const

@@ -155,7 +155,7 @@ WunjoDoc::WunjoDoc(std::shared_ptr<DocUndoStack> undoStack, std::pair<int, int> 
 }
 
 DocOpenResult WunjoDoc::Open(const QUrl &url, const QString &projectFolder, QUndoGroup *undoGroup,
-    bool recoverCorruption, MainWindow *parent)
+    bool recoverCorruption, MainWindow *parent, bool allowDialogs)
 {
 
     DocOpenResult result = DocOpenResult{};
@@ -254,6 +254,10 @@ DocOpenResult WunjoDoc::Open(const QUrl &url, const QString &projectFolder, QUnd
     DocumentChecker d(url, domDoc);
 
     if (d.hasErrorInProject()) {
+        if (!allowDialogs) {
+            result.setAborted();
+            return result;
+        }
         if (pCore->window() == nullptr) {
             qInfo() << "DocumentChecker found some problems in the project:";
             for (const auto &item : d.resourceItems()) {
@@ -290,12 +294,12 @@ DocOpenResult WunjoDoc::Open(const QUrl &url, const QString &projectFolder, QUnd
             // Project folder is not writable
             doc->m_projectFolder = doc->m_url.toString(QUrl::RemoveFilename | QUrl::RemoveScheme);
             folder.setPath(doc->m_projectFolder);
-            if (folder.exists()) {
+            if (allowDialogs && folder.exists()) {
                 KMessageBox::error(
                     parent,
                     i18n("The project directory %1, could not be created.\nPlease make sure you have the required permissions.\nDefaulting to system folders",
                          doc->m_projectFolder));
-            } else {
+            } else if (allowDialogs) {
                 KMessageBox::information(parent, i18n("Document project folder is invalid, using system default folders"));
             }
             doc->m_projectFolder.clear();
@@ -726,18 +730,20 @@ QDomDocument WunjoDoc::xmlSceneList(const QString &scene)
     return sceneList;
 }
 
-bool WunjoDoc::saveSceneList(const QString &path, const QString &scene, bool saveOverExistingFile)
+bool WunjoDoc::saveSceneList(const QString &path, const QString &scene, bool saveOverExistingFile, bool allowDialogs)
 {
     QDomDocument sceneList = xmlSceneList(scene);
     if (sceneList.isNull()) {
         // Make sure we don't save if scenelist is corrupted
-        KMessageBox::error(QApplication::activeWindow(), i18n("Cannot write to file %1, scene list is corrupted.", path));
+        if (allowDialogs) {
+            KMessageBox::error(QApplication::activeWindow(), i18n("Cannot write to file %1, scene list is corrupted.", path));
+        }
         return false;
     }
 
     // Backup current version
-    backupLastSavedVersion(path);
-    if (m_documentOpenStatus != CleanProject && saveOverExistingFile) {
+    backupLastSavedVersion(path, allowDialogs);
+    if (m_documentOpenStatus != CleanProject && saveOverExistingFile && QFileInfo::exists(path)) {
         // create visible backup file and warn user
         QString baseFile = path.section(QStringLiteral(".wmproj"), 0, 0);
         int ct = 0;
@@ -757,10 +763,15 @@ bool WunjoDoc::saveSceneList(const QString &path, const QString &scene, bool sav
         }
 
         KIO::FileCopyJob *copyjob = KIO::file_copy(QUrl::fromLocalFile(path), QUrl::fromLocalFile(backupFile));
+        if (!allowDialogs) {
+            copyjob->setUiDelegate(nullptr);
+        }
         if (copyjob->exec()) {
-            KMessageBox::information(QApplication::activeWindow(), message);
+            if (allowDialogs) {
+                KMessageBox::information(QApplication::activeWindow(), message);
+            }
             m_documentOpenStatus = CleanProject;
-        } else {
+        } else if (allowDialogs) {
             KMessageBox::information(
                 QApplication::activeWindow(),
                 i18n("Your project file was upgraded to the latest Wunjo document version, but it was not possible to create the backup copy %1.",
@@ -770,18 +781,22 @@ bool WunjoDoc::saveSceneList(const QString &path, const QString &scene, bool sav
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         qCWarning(WUNJO_LOG) << "//////  ERROR writing to file: " << path;
-        KMessageBox::error(QApplication::activeWindow(), i18n("Cannot write to file %1", path));
+        if (allowDialogs) {
+            KMessageBox::error(QApplication::activeWindow(), i18n("Cannot write to file %1", path));
+        }
         return false;
     }
 
     const QByteArray sceneData = sceneList.toString().toUtf8();
 
-    file.write(sceneData);
-    if (!file.commit()) {
-        KMessageBox::error(QApplication::activeWindow(), i18n("Cannot write to file %1", path));
+    if (file.write(sceneData) != sceneData.size() || !file.commit()) {
+        if (allowDialogs) {
+            KMessageBox::error(QApplication::activeWindow(), i18n("Cannot write to file %1", path));
+        }
         return false;
     }
-    (void)QtConcurrent::run(&WunjoDoc::cleanupBackupFiles, this);
+    (void)QtConcurrent::run(&WunjoDoc::cleanupBackupFiles, QFileInfo(path).completeBaseName(),
+                            m_documentProperties.value(QStringLiteral("documentid")));
     QFileInfo info(path);
     QString fileName = info.completeBaseName();
     const QString timeStamp = info.lastModified().toString(QStringLiteral("yyyy-MM-dd-hh-mm"));
@@ -1427,7 +1442,7 @@ double WunjoDoc::getDisplayRatio(const QString &path)
     return 0;
 }
 
-void WunjoDoc::backupLastSavedVersion(const QString &path)
+void WunjoDoc::backupLastSavedVersion(const QString &path, bool allowDialogs)
 {
     // Ensure backup folder exists
     if (path.isEmpty()) {
@@ -1445,7 +1460,10 @@ void WunjoDoc::backupLastSavedVersion(const QString &path)
         // delete previous backup if it was done less than 60 seconds ago
         QFile::remove(backupFile);
         if (!QFile::copy(path, backupFile)) {
-            KMessageBox::information(QApplication::activeWindow(), i18n("Cannot create backup copy:\n%1", backupFile));
+            qWarning() << "Cannot create backup copy:" << backupFile;
+            if (allowDialogs) {
+                KMessageBox::information(QApplication::activeWindow(), i18n("Cannot create backup copy:\n%1", backupFile));
+            }
         }
         // backup subtitle file in case we have one
         QStringList subFiles = getAllSubtitlesPath(true);
@@ -1462,7 +1480,10 @@ void WunjoDoc::backupLastSavedVersion(const QString &path)
                         QFile::remove(targetPath);
                     }
                     if (!QFile::copy(s, targetPath)) {
-                        KMessageBox::information(QApplication::activeWindow(), i18n("Cannot create backup copy:\n%1", targetPath));
+                        qWarning() << "Cannot create backup copy:" << targetPath;
+                        if (allowDialogs) {
+                            KMessageBox::information(QApplication::activeWindow(), i18n("Cannot create backup copy:\n%1", targetPath));
+                        }
                     }
                 }
             }
@@ -1470,11 +1491,10 @@ void WunjoDoc::backupLastSavedVersion(const QString &path)
     }
 }
 
-void WunjoDoc::cleanupBackupFiles()
+void WunjoDoc::cleanupBackupFiles(const QString &projectName, const QString &documentId)
 {
     QDir backupFolder(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/.backup"));
-    QString projectFile = url().fileName().section(QLatin1Char('.'), 0, -2);
-    projectFile.append(QLatin1Char('-') + m_documentProperties.value(QStringLiteral("documentid")));
+    QString projectFile = projectName + QLatin1Char('-') + documentId;
     projectFile.append(QStringLiteral("-??"));
     projectFile.append(QStringLiteral("??"));
     projectFile.append(QStringLiteral("-??"));

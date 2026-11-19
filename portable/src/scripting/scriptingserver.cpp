@@ -15,6 +15,7 @@
 #include <QMetaObject>
 #include <QMetaType>
 #include <QStandardPaths>
+#include <QUuid>
 
 namespace {
 
@@ -120,12 +121,22 @@ bool socketAlive(const QString &name)
 
 QString ScriptingServer::defaultSocketName()
 {
+    const QString name = QStringLiteral("online.wunjo.make.scripting");
+#if defined(Q_OS_WIN)
+    return name;
+#else
     // On Unix QLocalServer turns a bare name into a file in a temp directory.
     // XDG_RUNTIME_DIR is per user and cleaned up when the session ends, which
     // is what a socket that means "this user's editor" should follow.
     const QString runtime = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
-    const QString name = QStringLiteral("online.wunjo.make.scripting");
     return runtime.isEmpty() ? name : runtime + QLatin1Char('/') + name;
+#endif
+}
+
+QString ScriptingServer::instanceId()
+{
+    static const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    return id;
 }
 
 QString ScriptingServer::socketNameForPid(qint64 pid)
@@ -137,7 +148,7 @@ bool ScriptingServer::start()
 {
     const QString preferred = defaultSocketName();
     if (m_server.listen(preferred)) {
-        m_name = preferred;
+        m_name = m_server.fullServerName();
         return true;
     }
     // Taken. If nobody is behind it, a previous run died without cleaning up
@@ -146,7 +157,7 @@ bool ScriptingServer::start()
     if (!socketAlive(preferred)) {
         QLocalServer::removeServer(preferred);
         if (m_server.listen(preferred)) {
-            m_name = preferred;
+            m_name = m_server.fullServerName();
             qWarning() << "ScriptingServer: reclaimed a stale socket at" << preferred;
             return true;
         }
@@ -154,7 +165,7 @@ bool ScriptingServer::start()
     const QString own = socketNameForPid(QCoreApplication::applicationPid());
     QLocalServer::removeServer(own);
     if (m_server.listen(own)) {
-        m_name = own;
+        m_name = m_server.fullServerName();
         qWarning() << "ScriptingServer: another instance holds" << preferred << "— listening on" << own;
         return true;
     }
@@ -235,6 +246,9 @@ QJsonObject ScriptingServer::dispatch(const QJsonObject &request)
     // the application should not have to grow slots to describe itself.
     if (name == QLatin1String("__ping__")) {
         return succeed(true);
+    }
+    if (name == QLatin1String("__instance__")) {
+        return succeed(instanceId());
     }
     if (name == QLatin1String("__methods__")) {
         return succeed(QJsonArray::fromStringList(methodList()));

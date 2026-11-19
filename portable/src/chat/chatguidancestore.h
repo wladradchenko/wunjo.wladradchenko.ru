@@ -25,6 +25,11 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
     editing a built-in document shadows it instead of altering it and an
     app update ships better built-ins without touching the user's work.
     Deleting a built-in hides it (global config) rather than failing.
+
+    Installed plugins are a third, read-only source: a plugin lists skills and
+    loops in its manifest (`guidance`) and they are in the library for as long
+    as it is installed. They behave like built-ins — edit to shadow, delete to
+    hide — and lose to a built-in of the same name.
  */
 namespace ChatGuidanceStore {
 
@@ -35,12 +40,14 @@ enum class Kind { Skill, Loop };
 enum class Origin {
     User, ///< Written by the user; no built-in of that name.
     Builtin, ///< Shipped with the app, untouched.
-    BuiltinEdited ///< Shipped with the app, overridden by the user's copy.
+    BuiltinEdited, ///< Shipped with the app, overridden by the user's copy.
+    Plugin, ///< Brought by an installed plugin, untouched.
+    PluginEdited ///< Brought by an installed plugin, overridden by the user's copy.
 };
 
 /** @brief Names (file basenames) of all visible documents of @p kind, sorted. */
 QStringList list(Kind kind);
-/** @brief Content of document @p name (user copy first, then built-in). */
+/** @brief Content of document @p name (user copy first, then built-in, then plugin). */
 QString read(Kind kind, const QString &name);
 /** @brief Create or overwrite @p name in the user's library. False on bad name/IO. */
 bool write(Kind kind, const QString &name, const QString &content);
@@ -48,6 +55,9 @@ bool write(Kind kind, const QString &name, const QString &content);
 bool remove(Kind kind, const QString &name);
 /** @brief Where @p name comes from, for the UI to mark built-ins. */
 Origin origin(Kind kind, const QString &name);
+/** @brief Id of the installed plugin that brings @p name, or empty when a
+    plugin is not where it comes from (a built-in of that name wins). */
+QString pluginOf(Kind kind, const QString &name);
 
 /** @brief Skill names selected in the current project (may be empty). */
 QStringList selectedSkills();

@@ -20,6 +20,42 @@ WAIT_SECONDS = 600
 #: How long a paid run waits here for the user to answer the editor's question.
 CONFIRM_SECONDS = 180
 
+#: Plugins whose guidance this session has already been pointed at. The line
+#: is worth saying the first time a plugin is used, not on every card.
+_GUIDANCE_TOLD: set[str] = set()
+
+
+def _plugin_guidance(app, plugin_id: str) -> dict:
+    """The skills and loops a plugin brings that are in the library now.
+
+    Read from its manifest ("guidance"), less the ones the user deleted or a
+    built-in of the same name shadows — get_skill would answer with something
+    else, or nothing, for those.
+    """
+    manifest = next((p for p in app._call("scriptListPlugins") or [] if p.get("id") == plugin_id), None)
+    guidance = (manifest or {}).get("guidance") or {}
+    found = {}
+    for kind, call_list in (("skills", "scriptListSkills"), ("loops", "scriptListLoops")):
+        names = [path.rsplit("/", 1)[-1][:-3] for path in guidance.get(kind) or [] if path.endswith(".md")]
+        if not names:
+            continue
+        library = set(app._call(call_list) or [])
+        source = "plugin " + plugin_id
+        names = [n for n in names if n in library
+                 and str(app._call("scriptGuidanceSource", kind[:-1], n) or "").startswith(source)]
+        if names:
+            found[kind] = names
+    return found
+
+
+def _guidance_line(guidance: dict) -> str:
+    parts = []
+    if guidance.get("skills"):
+        parts.append("skills " + ", ".join(guidance["skills"]) + " (get_skill)")
+    if guidance.get("loops"):
+        parts.append("loops " + ", ".join(guidance["loops"]) + " (get_loop)")
+    return "This plugin brings " + " and ".join(parts) + ": read the ones that fit before using its cards."
+
 
 def _await_job(app, job_id: str, timeout: int) -> dict:
     """Follow a job until it ends, and answer with what the editor knows.
@@ -162,6 +198,9 @@ def register(mcp, helpers):
             card in the chat, with its own id and fields. generator_card_create
             puts one there filled in, generator_card_run presses its Generate.
           - only a plugin without effects is launched with run_plugin.
+          - a plugin with "guidance" brings skills and loops on how its cards
+            and effects are best used; read them (get_skill, get_loop) before
+            working with it.
         """
         try:
             plugins = helpers.get_resolve(ctx)._app._call("scriptListPlugins") or []
@@ -183,8 +222,16 @@ def register(mcp, helpers):
         will be made ready. Only an API key still has to come from the user.
         """
         try:
-            status = helpers.get_resolve(ctx)._app._call("scriptPluginStatus", plugin_id)
-            return json.dumps(dict(status), default=str) if status else "{}"
+            app = helpers.get_resolve(ctx)._app
+            status = app._call("scriptPluginStatus", plugin_id)
+            if not status:
+                return "{}"
+            status = dict(status)
+            guidance = _plugin_guidance(app, plugin_id)
+            if guidance:
+                status["guidance"] = guidance
+                _GUIDANCE_TOLD.add(plugin_id)
+            return json.dumps(status, default=str)
         except Exception as e:  # noqa: BLE001
             return f"ERROR: {e}"
 
@@ -274,7 +321,13 @@ def register(mcp, helpers):
                 if generator:
                     return f"ERROR: '{plugin_id}' has no card '{generator}' under \"generate\"."
                 return f"ERROR: '{plugin_id}' is not an installed generator."
-            return f"Card {card} is in the chat with these values. Run it with generator_card_run(\"{card}\")."
+            answer = f"Card {card} is in the chat with these values. Run it with generator_card_run(\"{card}\")."
+            if plugin_id not in _GUIDANCE_TOLD:
+                _GUIDANCE_TOLD.add(plugin_id)
+                guidance = _plugin_guidance(app, plugin_id)
+                if guidance:
+                    answer += "\n" + _guidance_line(guidance)
+            return answer
         except Exception as e:  # noqa: BLE001
             return f"ERROR: {e}"
 

@@ -359,6 +359,69 @@ PluginManifest PluginManifest::fromDir(const QString &dir, bool checkFolderName)
 
     m.m_effectsTogether = root.value(QStringLiteral("effects_apply")).toString() == QLatin1String("together");
 
+    // Skills and loops for the assistant. Checked here for the same reason as the
+    // effects: a document the library could not list should stop the import, not
+    // go missing silently after it.
+    const QJsonValue guidanceValue = root.value(QStringLiteral("guidance"));
+    const QJsonObject guidance = guidanceValue.toObject();
+    if (!guidanceValue.isUndefined() && !guidanceValue.isObject()) {
+        m.m_errors << i18n("'guidance' must be an object with 'skills' and/or 'loops'");
+    }
+    const auto readGuidance = [&m, &guidance, &cleanRoot](const QString &kind, QStringList &into) {
+        const QJsonArray entries = guidance.value(kind).toArray();
+        for (const QJsonValue &value : entries) {
+            const QString entry = value.toString();
+            if (!entry.endsWith(QLatin1String(".md"))) {
+                m.m_errors << i18n("every 'guidance.%1' entry must be the path of a .md file", kind);
+                continue;
+            }
+            const QString path = QDir::cleanPath(cleanRoot + QLatin1Char('/') + entry);
+            if (!path.startsWith(cleanRoot + QLatin1Char('/'))) {
+                m.m_errors << i18n("guidance '%1' must live inside the plugin folder", entry);
+                continue;
+            }
+            QFile file(path);
+            if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                m.m_errors << i18n("guidance '%1' was not found", entry);
+                continue;
+            }
+            const QString name = QFileInfo(path).completeBaseName();
+            if (name.isEmpty() || name.startsWith(QLatin1Char('.'))) {
+                m.m_errors << i18n("guidance '%1' needs a file name", entry);
+                continue;
+            }
+            // The header the library listing reads: name and description
+            // between two "---" lines.
+            const QStringList lines = QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'));
+            QString headerName;
+            bool described = false;
+            if (!lines.isEmpty() && lines.first().trimmed() == QLatin1String("---")) {
+                for (int i = 1; i < lines.size() && lines.at(i).trimmed() != QLatin1String("---"); ++i) {
+                    const QString line = lines.at(i);
+                    const int colon = line.indexOf(QLatin1Char(':'));
+                    const QString key = line.left(colon).trimmed().toLower();
+                    if (colon > 0 && key == QLatin1String("name")) {
+                        headerName = line.mid(colon + 1).trimmed();
+                    } else if (colon > 0 && key == QLatin1String("description")) {
+                        described = !line.mid(colon + 1).trimmed().isEmpty();
+                    }
+                }
+            }
+            if (headerName != name || !described) {
+                m.m_errors << i18n("guidance '%1' must open with a header giving name: %2 and a description", entry, name);
+                continue;
+            }
+            const bool twice = std::any_of(into.cbegin(), into.cend(), [&name](const QString &other) { return QFileInfo(other).completeBaseName() == name; });
+            if (twice) {
+                m.m_errors << i18n("guidance.%1 names '%2' twice", kind, name);
+                continue;
+            }
+            into << entry;
+        }
+    };
+    readGuidance(QStringLiteral("skills"), m.m_guidanceSkills);
+    readGuidance(QStringLiteral("loops"), m.m_guidanceLoops);
+
     const QJsonObject setsUi = root.value(QStringLiteral("sets")).toObject();
     const auto readSetsUi = [](const QJsonObject &source) {
         PluginSetsUi ui;
@@ -788,6 +851,19 @@ QString PluginManifest::summaryHtml(bool withTitle) const
             names << effect.name;
         }
         html += row(m_effects.count() > 1 ? i18n("Adds effects") : i18n("Adds effect"), names.join(QStringLiteral(", ")));
+    }
+    const auto guidanceNames = [](const QStringList &paths) {
+        QStringList names;
+        for (const QString &path : paths) {
+            names << QFileInfo(path).completeBaseName();
+        }
+        return names.join(QStringLiteral(", "));
+    };
+    if (!m_guidanceSkills.isEmpty()) {
+        html += row(i18n("Skills"), guidanceNames(m_guidanceSkills));
+    }
+    if (!m_guidanceLoops.isEmpty()) {
+        html += row(i18n("Loops"), guidanceNames(m_guidanceLoops));
     }
     html += row(i18n("Type"), m_kind == QLatin1String("api") ? i18n("Online API (%1)", m_providerName) : i18n("Local model"));
     if (!m_author.isEmpty()) {

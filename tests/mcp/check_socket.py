@@ -27,7 +27,9 @@ the only way one machine can check the arrangement for all of them.
 from __future__ import annotations
 
 import os
+import posixpath
 import sys
+from io import BytesIO
 import unittest.mock as mock
 from pathlib import Path
 
@@ -48,10 +50,12 @@ def check(name: str, condition: bool, detail: str = "") -> None:
 
 
 def candidates(platform: str, osname: str, environment: dict) -> list[str]:
-    clean = {k: v for k, v in os.environ.items() if k not in ("WUNJO_SOCKET", "XDG_RUNTIME_DIR")}
+    clean = {k: v for k, v in os.environ.items() if k not in ("WUNJO_SOCKET", "WUNJO_EDITOR_INSTANCE", "XDG_RUNTIME_DIR")}
+    clean.setdefault("HOME", "/home/wunjo-test")
     clean.update(environment)
     with mock.patch.object(sys, "platform", platform), \
          mock.patch.object(os, "name", osname), \
+         mock.patch.object(os, "path", posixpath), \
          mock.patch.dict(os.environ, clean, clear=True):
         return client._socket_candidates()
 
@@ -66,18 +70,23 @@ def main() -> int:
           all("Library/Application Support" in path for path in mac),
           f"got {mac}")
     check("macOS asks for an absolute path, not a bare name",
-          all(os.path.isabs(path) for path in mac),
+          all(posixpath.isabs(path) for path in mac),
           "a bare name resolves against the working directory and never connects")
 
     linux = candidates("linux", "posix", {"XDG_RUNTIME_DIR": "/run/user/1000"})
     check("Linux still uses XDG_RUNTIME_DIR",
           linux == ["/run/user/1000/" + client.SOCKET_NAME], f"got {linux}")
 
-    # With no RuntimeLocation the editor passes a bare name to QLocalServer,
-    # which turns it into a file in QDir::tempPath(). The client has to follow.
-    bare = candidates("linux", "posix", {})
-    check("a Unix without XDG_RUNTIME_DIR falls back to the temp directory",
-          all(os.path.isabs(path) for path in bare), f"got {bare}")
+    # Qt uses a per-user directory when XDG_RUNTIME_DIR is absent.
+    account_db = mock.Mock()
+    account_db.getpwuid.return_value.pw_name = "test-user"
+    with mock.patch.dict(sys.modules, {"pwd": account_db}), \
+         mock.patch.object(os, "geteuid", return_value=42, create=True), \
+         mock.patch.object(client.tempfile, "gettempdir", return_value="/tmp/wunjo-test-runtime"), \
+         mock.patch.object(os, "listdir", return_value=[]):
+        bare = candidates("linux", "posix", {})
+    check("Linux without XDG_RUNTIME_DIR uses Qt's per-user temp directory",
+          bare == ["/tmp/wunjo-test-runtime/runtime-test-user/" + client.SOCKET_NAME], f"got {bare}")
 
     # Named pipes are not files and cannot be enumerated; the plain name is
     # both correct and the only thing available there.
@@ -87,6 +96,54 @@ def main() -> int:
     explicit = candidates("darwin", "posix", {"WUNJO_SOCKET": "/tmp/chosen.sock"})
     check("an explicit WUNJO_SOCKET outranks every guess",
           explicit == ["/tmp/chosen.sock"], f"got {explicit}")
+
+    app = client.WunjoMakeClient()
+    with mock.patch.object(os, "name", "posix"), \
+         mock.patch.dict(os.environ, {"WUNJO_SOCKET": "/tmp/chosen.sock", "WUNJO_EDITOR_INSTANCE": "chosen-editor"}), \
+         mock.patch.object(client.socket, "socket"), \
+         mock.patch.object(app, "_send", return_value="another-editor") as send:
+        try:
+            app._call("scriptGetProjectName")
+        except RuntimeError as error:
+            check("a configuration refuses a different editor on the same address",
+                  "different editor instance" in str(error) and send.call_args_list == [mock.call("__instance__", ())])
+        else:
+            check("a configuration refuses a different editor on the same address", False)
+        check("a failed connection clears the socket", app._sock is None and app._file is None)
+
+    with mock.patch.object(os, "name", "posix"), \
+         mock.patch.dict(os.environ, {"WUNJO_SOCKET": "/tmp/chosen.sock", "WUNJO_EDITOR_INSTANCE": "chosen-editor"}), \
+         mock.patch.object(client.socket, "socket"), \
+         mock.patch.object(app, "_send", side_effect=["chosen-editor", "chosen-project"]) as send:
+        check("a matching editor receives the project request", app._call("scriptGetProjectName") == "chosen-project" and
+              send.call_args_list == [mock.call("__instance__", ()), mock.call("scriptGetProjectName", ())])
+        app._close()
+
+    app._file = BytesIO()
+    with mock.patch.object(app, "_connect") as connect, \
+         mock.patch.object(app, "_send", side_effect=[ConnectionError("lost reply"), "chosen-project"]) as send:
+        check("an interrupted query reconnects and retries once",
+              app.get_project_name() == "chosen-project" and connect.call_count == 1 and send.call_count == 2)
+
+    app._file = BytesIO()
+    with mock.patch.object(app, "_connect") as connect, \
+         mock.patch.object(app, "_send", side_effect=ConnectionError("lost reply")) as send:
+        try:
+            app.open_project("/tmp/example.wmproj")
+        except client.CommandOutcomeUnknown:
+            check("an open with a lost reply is sent once", send.call_count == 1 and not connect.called and app._file is None)
+        else:
+            check("an open with a lost reply is sent once", False)
+
+    app._file = mock.Mock()
+    app._file.write.side_effect = len
+    app._file.readline.return_value = b'{"id":999,"ok":true,"result":true}\n'
+    try:
+        app.save_project()
+    except client.CommandOutcomeUnknown:
+        check("a reply for a different request cannot confirm a save", app._file is None)
+    else:
+        check("a reply for a different request cannot confirm a save", False)
 
     print(f"\n{len(PASSED)} passed, {len(FAILED)} failed")
     return 1 if FAILED else 0

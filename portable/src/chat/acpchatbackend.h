@@ -60,6 +60,7 @@ private:
     void install(const std::function<void()> &then);
     void launch(const std::function<void()> &then);
     void openSession(const std::function<void()> &then);
+    void sessionError(const QString &message, const QJsonObject &error, const std::function<void()> &then);
     void askToSignIn(const std::function<void()> &then);
     /** @brief Sign in by running the agent's own login command (an auth method
      *  with "terminal-auth"): its output goes into the chat, the first link in
@@ -75,7 +76,7 @@ private:
     void sendPending();
 
     // JSON-RPC
-    void request(const QString &method, const QJsonObject &params, const Reply &reply);
+    void request(const QString &method, const QJsonObject &params, const Reply &reply, int timeoutMs = 0);
     void notify(const QString &method, const QJsonObject &params);
     void respond(const QJsonValue &id, const QJsonObject &result);
     void respondError(const QJsonValue &id, int code, const QString &message);
@@ -106,10 +107,13 @@ private:
     QHash<int, Reply> m_replies;
 
     bool m_initialized{false};
+    bool m_signInAttempted{false};
+    QString m_pendingInstructions;
+    QString m_replayedText;
     QJsonObject m_capabilities;
     QJsonArray m_authMethods;
     QString m_session;  ///< the agent's own session id, empty until one is open
-    bool m_loading{false}; ///< session/load replays history; it is not news
+    QString m_loadingSession; ///< session/load replays history; it is not news
 
     bool m_busy{false};
     bool m_stopped{false};

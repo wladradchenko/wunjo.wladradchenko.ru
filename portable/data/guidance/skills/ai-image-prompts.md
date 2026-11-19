@@ -7,7 +7,9 @@ description: Pictures for a generated cartoon or story — character sheet from 
 
 The pictures decide the film: a video model animates what its start frame
 shows and keeps its look. Make them in this order, each approved before the
-next, with `text-to-image` and `reference-to-image` (drafts at `0.5K`).
+next, with `text-to-image` and `reference-to-image` (Nano Banana 2, drafts at
+`0.5K`). A real person's face takes `gpt-image-2` instead, from `1K`: Nano
+Banana averages faces.
 
 ## 1. Character sheet
 
@@ -44,12 +46,14 @@ characters or living beings present, only the empty kitchen space."
 
 ## 4. Storyboard frames
 
-Every frame is a `reference-to-image` with the style frame as `@image1` (the
-characters, their look and light) and a framing reference as `@image2` — any
-picture whose camera angle and composition you want: "My two characters from
-@image1. An opening frame framed like @image2, as if looking at them from the
-next room. Same room as @image1 from another angle. The lighting exactly as in
-@image1."
+Every frame points at the same approved pictures, never at the frame before
+it — each hop of a chain redraws the faces and the characters drift. A
+`reference-to-image` with the style frame as `@image1` (look and light), the
+character sheet as `@image2` (faces and clothes) and a framing reference as
+`@image3` — any picture whose camera angle and composition you want: "My two
+characters from @image2, rendered and lit as @image1. An opening frame framed
+like @image3, as if looking at them from the next room. Same room as @image1
+from another angle." With `online-toolkit` installed, read `identity-keyframes`.
 
 Build each frame on purpose, not at random: the angle, the shot size, where
 everyone stands and where they look all serve the moment. Tools that work:
