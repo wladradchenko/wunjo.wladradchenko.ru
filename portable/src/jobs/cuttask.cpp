@@ -21,6 +21,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <KMessageBox>
 #include <QComboBox>
 #include <QObject>
+#include <QPointer>
 #include <QProcess>
 #include <QThread>
 
@@ -30,7 +31,6 @@ CutTask::CutTask(const ObjectId &owner, const QString &destination, const QStrin
     , m_outPoint(GenTime(out, pCore->getCurrentFps()))
     , m_destination(destination)
     , m_encodingParams(encodingParams)
-    , m_jobDuration(0)
     , m_addToProject(addToProject)
 {
     m_description = i18n("Extracting zone");
@@ -190,7 +190,6 @@ void CutTask::run()
         return;
     }
     QMutexLocker lock(&m_runMutex);
-    m_progress = 0;
     m_running = true;
     qDebug() << " + + + + + + + + STARTING STAB TASK";
 
@@ -216,8 +215,12 @@ void CutTask::run()
             m_errorMessage.append(i18n("You cannot overwrite original clip."));
             return;
         }
+        const double duration = (m_outPoint - m_inPoint).seconds();
+        const double durationUs = duration * 1'000'000.0;
         QStringList params = {QStringLiteral("-y"),
-                              QStringLiteral("-stats"),
+                              QStringLiteral("-nostats"),
+                              QStringLiteral("-progress"),
+                              QStringLiteral("pipe:1"),
                               QStringLiteral("-v"),
                               QStringLiteral("error"),
                               QStringLiteral("-noaccurate_seek"),
@@ -226,7 +229,7 @@ void CutTask::run()
                               QStringLiteral("-i"),
                               url,
                               QStringLiteral("-t"),
-                              QString::number((m_outPoint - m_inPoint).seconds()),
+                              QString::number(duration),
                               QStringLiteral("-avoid_negative_ts"),
                               QStringLiteral("make_zero"),
                               QStringLiteral("-sn"),
@@ -234,14 +237,47 @@ void CutTask::run()
                               QStringLiteral("-map"),
                               QStringLiteral("0")};
         params << m_encodingParams << m_destination;
-        m_jobProcess = new QProcess;
-        connect(m_jobProcess, &QProcess::readyReadStandardError, this, &CutTask::processLogInfo);
-        connect(this, &CutTask::jobCanceled, m_jobProcess, &QProcess::kill, Qt::DirectConnection);
+        const auto reportProgress = [this, clip = QPointer<ProjectClip>(binClip.get())](int percent) {
+            QMetaObject::invokeMethod(this, [this, clip, percent] {
+                m_progress = percent;
+                if (clip) {
+                    clip->updateJobProgress();
+                }
+            }, Qt::QueuedConnection);
+        };
+        reportProgress(0);
+
+        int lastProgress = 0;
+        QProcess process;
+        connect(&process, &QProcess::readyReadStandardError, &process, [&]() {
+            m_logDetails.append(QString::fromUtf8(process.readAllStandardError()));
+        });
+        // FFmpeg reports output timestamps in microseconds on the progress pipe.
+        connect(&process, &QProcess::readyReadStandardOutput, &process, [&]() {
+            constexpr QByteArrayView timestampKey("out_time_us=");
+            while (process.canReadLine()) {
+                const QByteArray line = process.readLine();
+                if (!line.startsWith(timestampKey) || durationUs <= 0) {
+                    continue;
+                }
+                bool ok;
+                const qint64 elapsed = line.sliced(timestampKey.size()).trimmed().toLongLong(&ok);
+                if (!ok || elapsed <= 0) {
+                    continue;
+                }
+                const int percent = int(qMin(99.0, 100.0 * elapsed / durationUs));
+                if (percent > lastProgress) {
+                    lastProgress = percent;
+                    reportProgress(percent);
+                }
+            }
+        });
+        connect(this, &CutTask::jobCanceled, &process, &QProcess::kill, Qt::DirectConnection);
         qDebug() << "=== STARTING CUT JOB: " << params;
-        m_jobProcess->start(WunjoSettings::ffmpegpath(), params, QIODevice::ReadOnly);
-        m_jobProcess->waitForFinished(-1);
-        bool result = m_jobProcess->exitStatus() == QProcess::NormalExit;
-        m_jobProcess->deleteLater();
+        process.start(WunjoSettings::ffmpegpath(), params, QIODevice::ReadOnly);
+        process.waitForFinished(-1);
+        bool result = process.exitStatus() == QProcess::NormalExit;
+        reportProgress(100);
         // remove temporary playlist if it exists
         if (result && !m_isCanceled) {
             if (QFileInfo(m_destination).size() == 0) {
@@ -260,44 +296,6 @@ void CutTask::run()
             QFile::remove(m_destination);
             QMetaObject::invokeMethod(pCore.get(), "displayBinLogMessage", Qt::QueuedConnection, Q_ARG(QString, i18n("Cut job failed.")),
                                       Q_ARG(int, int(KMessageWidget::Warning)), Q_ARG(QString, m_logDetails));
-        }
-    }
-}
-
-void CutTask::processLogInfo()
-{
-    const QString buffer = QString::fromUtf8(m_jobProcess->readAllStandardError());
-    m_logDetails.append(buffer);
-    int progress = 0;
-    // Parse FFmpeg output
-    if (m_jobDuration == 0) {
-        if (buffer.contains(QLatin1String("Duration:"))) {
-            QString data = buffer.section(QStringLiteral("Duration:"), 1, 1).section(QLatin1Char(','), 0, 0).simplified();
-            if (!data.isEmpty()) {
-                QStringList numbers = data.split(QLatin1Char(':'));
-                if (numbers.size() < 3) {
-                    return;
-                }
-                m_jobDuration = numbers.at(0).toInt() * 3600 + numbers.at(1).toInt() * 60 + numbers.at(2).toInt();
-            }
-        }
-    } else if (buffer.contains(QLatin1String("time="))) {
-        QString time = buffer.section(QStringLiteral("time="), 1, 1).simplified().section(QLatin1Char(' '), 0, 0);
-        if (!time.isEmpty()) {
-            QStringList numbers = time.split(QLatin1Char(':'));
-            if (numbers.size() < 3) {
-                progress = time.toInt();
-                if (progress == 0) {
-                    return;
-                }
-            } else {
-                progress = numbers.at(0).toInt() * 3600 + numbers.at(1).toInt() * 60 + qRound(numbers.at(2).toDouble());
-            }
-        }
-        int val = 100 * progress / m_jobDuration;
-        if (m_progress != val) {
-            m_progress = val;
-            QMetaObject::invokeMethod(m_object, "updateJobProgress");
         }
     }
 }

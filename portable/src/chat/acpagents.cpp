@@ -23,7 +23,9 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QStandardPaths>
 #include <QSysInfo>
 #include <QUrl>
+#include <QVersionNumber>
 
+#include <algorithm>
 #include <memory>
 
 namespace AcpAgents {
@@ -74,10 +76,11 @@ struct Wrapped {
     const char *agent;
     const char *program;
     const char *variable;
+    const char *extensionPrefix;
 };
 constexpr Wrapped WRAPPED[] = {
-    {"claude-acp", "claude", "CLAUDE_CODE_EXECUTABLE"},
-    {"codex-acp", "codex", "CODEX_PATH"},
+    {"claude-acp", "claude", "CLAUDE_CODE_EXECUTABLE", "anthropic.claude-code-"},
+    {"codex-acp", "codex", "CODEX_PATH", "openai.chatgpt-"},
 };
 
 const Wrapped *wrapped(const QString &id)
@@ -247,13 +250,18 @@ QString existingBinary(const QString &id)
             return candidate;
         }
     }
-    // The extensions of VS Code and its forks carry the program inside; the
-    // newest version found wins.
-    const QString prefix = name == QLatin1String("claude") ? QStringLiteral("anthropic.claude-code-") : QStringLiteral("openai.chatgpt-");
+    // Within each editor, prefer the newest version and keep the existing
+    // directory order for ties, such as platform suffixes on the same version.
+    const QString prefix = QString::fromLatin1(w->extensionPrefix);
+    const qsizetype versionOffset = prefix.size();
     for (const QString &editor : {QStringLiteral(".vscode"), QStringLiteral(".vscode-insiders"), QStringLiteral(".cursor"), QStringLiteral(".windsurf"),
                                   QStringLiteral(".vscode-oss"), QStringLiteral(".vscode-server")}) {
         QDir extensions(home + QLatin1Char('/') + editor + QStringLiteral("/extensions"));
         QStringList found = extensions.entryList({prefix + QLatin1Char('*')}, QDir::Dirs, QDir::Name | QDir::Reversed);
+        std::stable_sort(found.begin(), found.end(), [versionOffset](const QString &left, const QString &right) {
+            return QVersionNumber::fromString(QStringView(left).sliced(versionOffset)) >
+                QVersionNumber::fromString(QStringView(right).sliced(versionOffset));
+        });
         for (const QString &extension : std::as_const(found)) {
             QDir root(extensions.filePath(extension));
             QStringList inside = {root.filePath(QStringLiteral("resources/native-binary/") + exe)};
