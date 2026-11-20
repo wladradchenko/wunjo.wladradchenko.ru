@@ -112,6 +112,7 @@ Rectangle
                 kfrModel: keyframeContainer.kfrModel
                 timeline: root.timeline
                 parentInPoint: keyframeContainer.inPoint
+                parentItemId: keyframeContainer.clipId
                 allowUserInteraction: !root.isPanning
 
                 onRequestRepaint: {

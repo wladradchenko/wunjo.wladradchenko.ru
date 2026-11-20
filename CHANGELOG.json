@@ -1,6 +1,13 @@
 {
-    "version": "3.2.1",
+    "version": "3.2.2",
     "history": {
+        "3.2.2": [
+            "The built-in chat sends Wunjo instructions directly to agents, and switching chats keeps replies with their original conversation",
+            "Background jobs keep their output with the original project when you switch projects or delete a clip or effect during generation",
+            "Project commands report failed opens and saves, and the monitor handles quick switches between projects",
+            "Layout import rejects invalid layouts, and export preserves files for variants you did not select",
+            "Project archiving reports temporary file errors and preserves the previous backup if a replacement cannot be prepared"
+        ],
         "3.2.1": [
             "A plugin can bring its own skills and loops for the assistant; they appear in Chat > Skills and Loops with the plugin's icon and leave when it is removed",
             "The assistant sees where each skill and loop comes from: built in, from a plugin, or written by you",

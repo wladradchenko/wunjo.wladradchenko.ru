@@ -390,6 +390,17 @@
     </ul>
   </description>
   <releases>
+    <release version="3.2.2" date="2026-11-20">
+      <description>
+        <p>Fixes for agent chat and project workflows.</p>
+        <ul>
+          <li>Agents receive Wunjo instructions directly in the built-in chat</li>
+          <li>Background jobs keep their output with the original project</li>
+          <li>Layout import validates files, and export preserves neighboring layouts</li>
+          <li>Project archiving reports temporary file errors and protects existing backups</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.2.1" date="2026-10-27">
       <description>
         <p>Plugins can teach the assistant.</p>
