@@ -651,13 +651,12 @@ QString PluginManager::resultsFolder(const QString &effectName)
     return folderId.isEmpty() ? QStringLiteral("-1") : folderId;
 }
 
-/** @brief Put a finished render on its own track, above the clip it came from.
+/** @brief Put a finished render on the timeline at the source clip's start.
  *
  * The bin keeps the file — that is its catalogue — but someone who just pressed
- * Generate is looking at the timeline, not at a folder. A track of its own
- * directly above the source, starting on the same frame, puts the answer where
- * the question was asked, and a track of its own means the render never covers
- * anything that was already there.
+ * Generate is looking at the timeline, not at a folder. Video gets a new
+ * track above the source. An audio-only result uses a free span below the
+ * source audio, with a new track there when no existing track has room.
  *
  * Video and audio go in as two separate insertions (the "V" and "A" prefixes
  * the timeline understands) rather than as one clip: dropping an A/V clip asks
@@ -725,11 +724,37 @@ static bool placeResultOnTimeline(const ObjectId &owner, const QString &binId)
         }
     }
     if (wantsAudio) {
-        // Audio tracks live below the video ones, so the new one belongs on top
-        // of the audio stack rather than above the source's video track.
+        QList<int> audioTracks = timeline->getTracksIds(true);
+        int insertionPosition = int(audioTracks.size());
+        const QString audioBinId = QStringLiteral("A") + binId;
+        if (type == ClipType::Audio) {
+            // The model lists tracks in descending physical order. The
+            // interleaved and reversed views display audio in the other order.
+            const bool descending = WunjoSettings::audiotracksbelow() == 1;
+            if (!descending) {
+                std::reverse(audioTracks.begin(), audioTracks.end());
+            }
+            int referenceTrack = sourceTrack;
+            if (!timeline->isAudioTrack(sourceTrack)) {
+                const int partner = timeline->getClipSplitPartner(owner.itemId);
+                referenceTrack = partner >= 0 ? timeline->getClipTrackId(partner) : -1;
+            }
+            const qsizetype referenceIndex = audioTracks.indexOf(referenceTrack);
+            if (referenceIndex >= 0) {
+                insertionPosition = timeline->getTrackPosition(referenceTrack) + (descending ? 0 : 1);
+            }
+            const int duration = master->getFramePlaytime();
+            for (qsizetype i = referenceIndex + 1; duration > 0 && i < audioTracks.size(); ++i) {
+                const int trackId = audioTracks.at(i);
+                if (!timeline->trackIsLocked(trackId) && timeline->trackIsAvailable(trackId, position, duration, -1)
+                    && timeline->requestClipInsertion(audioBinId, trackId, position, audioClip, true, true, false, undo, redo)) {
+                    break;
+                }
+            }
+        }
         int audioTrack = -1;
-        if (insertTrack(int(timeline->getTracksIds(true).count()), audioTrack, true)) {
-            if (!timeline->requestClipInsertion(QStringLiteral("A") + binId, audioTrack, position, audioClip, true, true, false, undo, redo)) {
+        if (audioClip < 0 && insertTrack(insertionPosition, audioTrack, true)) {
+            if (!timeline->requestClipInsertion(audioBinId, audioTrack, position, audioClip, true, true, false, undo, redo)) {
                 audioClip = -1;
             }
         }

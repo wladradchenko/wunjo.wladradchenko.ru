@@ -364,9 +364,10 @@ phrase rather than a script.
 
 Where an effect's render lands depends on what comes back, not on the clip it
 sits on. The file goes into a bin folder named after the effect, and, for an
-effect on a timeline clip, also onto a new track at the clip's position: a
-video result on a new video track above the clip, an audio result on a new
-audio track on top of the audio tracks, a file with both on one of each. So an
+effect on a timeline clip, also at the clip's position. A video result gets a
+new video track above the clip. An audio-only result uses a track below the
+source audio with room for the entire result, or gets a new track there. A
+file with both gets a new track for each stream type. So an
 effect on a video clip may return `{"type": "audio"}` (Foley does): the sound
 starts where the clip starts and the clip itself is left alone. Make the
 result as long as the clip, `(out - in + 1) / project.fps` seconds; the editor

@@ -1224,155 +1224,159 @@ function getTrackColor(audio, header) {
                     }
                 }
             }
-            Flickable {
-                // Non-slider scroll area for the track headers.
-                id: headerFlick
-                contentY: scrollView.contentY
+            Item {
                 width: parent.width
                 y: ruler.height
                 height: root.height - ruler.height
-                interactive: false
                 clip: true
 
-                MouseArea {
-                    width: trackHeaders.width
+                Item {
+                    // Share the timeline's effective scroll position, including
+                    // when Qt adjusts it after the track count or heights change.
+                    y: scrollView.contentItem.y
+                    width: parent.width
                     height: trackHeaders.height + subtitleTrackHeader.height
-                    acceptedButtons: Qt.NoButton
-                    onWheel: wheel => {
-                        root.verticalScroll(wheel)
-                        wheel.accepted = true
-                    }
-                }
-                K.SubtitleTrackHead {
-                    id: subtitleTrackHeader
-                    width: trackHeaders.width
-                    height: subtitleTrack.height
-                    timeline: root.timeline
-                    controller: root.controller
-                    isDisabled: root.timeline.subtitlesDisabled
-                    isLocked: root.timeline.subtitlesLocked
-                    collapsedHeight: root.collapsedHeight
-                    collapsed: subtitleTrack.height === subtitleTrackHeader.collapsedHeight
-                    frameColor: root.frameColor
-                    trackColor: root.getTrackColor(false, false)
-                    selectedTrackColor: root.selectedTrackColor
-                    trackHeaderColor: root.getTrackColor(false, true)
 
-                    onToogleExpandTrack: {
-                        if (subtitleTrack.height > root.collapsedHeight) {
-                            subtitleTrack.height = root.collapsedHeight
-                        } else {
-                            subtitleTrack.height = K.UiUtils.baseSizeMedium * 2.5 * ((root.maxSubLayer == 0)? 2: (root.maxSubLayer + 1))
-                        }
-                    }
-                }
-                Column {
-                    id: trackHeaders
-                    y: subtitleTrack.height
-                    spacing: 0
-                    Repeater {
-                        id: trackHeaderRepeater
-                        model: root.multitrack
-                        onCountChanged: {
-                            if (root.autoTrackHeight) {
-                                trackHeightTimer.restart()
-                            }
-                        }
-                        TrackHead {
-                            required property var model
-                            trackName: model.name
-                            thumbsFormat: model.thumbsFormat
-                            trackTag: model.trackTag
-                            isDisabled: model.disabled
-                            isComposite: model.composite
-                            isLocked: model.locked
-                            isActive: model.trackActive
-                            isAudio: model.audio
-                            showAudioRecord: model.audioRecord
-                            effectNames: model.effectNames
-                            isStackEnabled: model.isStackEnabled
-                            width: root.headerWidth
-                            current: model.item === root.timeline.activeTrack
-                            trackId: model.item
-                            height: model.trackHeight
-                            collapsed: height <= root.collapsedHeight
-                            timeline: root.timeline
-                            controller: root.controller
-                            collapsedHeight: root.collapsedHeight
-                            trackTagWidth: root.trackTagWidth
-
-                            cardColor: root.getTrackColor(isAudio, true)
-                            cardSelectedColor: root.selectedTrackColor
-
-                            onHeightChanged: {
-                                collapsed = height <= root.collapsedHeight
-                            }
-
-                            onAutofitTrackHeight: {
-                                root.timeline.autofitTrackHeight(scrollView.height - subtitleTrack.height, root.collapsedHeight)
-                            }
-
-                            onHandBackFocus: {
-                                tracksArea.focus = true
-                            }
-
-                            onResizeInProgressChanged: {
-                                root.blockAutoScroll = resizeInProgress
-                            }
-
-                            onShowHeaderMenu: { root.showHeaderMenu() }
-                            onShowTargetMenu: (ix) => { root.showTargetMenu(ix) }
-
-                            Keys.onDownPressed: {
-                                root.moveSelectedTrack(1)
-                            }
-                            Keys.onUpPressed: {
-                                root.moveSelectedTrack(-1)
-                            }
-                        }
-                    }
-                }
-                Column {
-                    id: trackHeadersResizer
-                    spacing: 0
-                    width: Math.round(K.UiUtils.baseSizeMedium / 3)
-                    Rectangle {
-                        id: resizer
+                    MouseArea {
+                        width: trackHeaders.width
                         height: trackHeaders.height + subtitleTrackHeader.height
-                        width: parent.width
-                        x: root.headerWidth - width
-                        color: 'red'
-                        opacity: 0
-                        Drag.active: headerMouseArea.drag.active
-                        Drag.proposedAction: Qt.MoveAction
+                        acceptedButtons: Qt.NoButton
+                        onWheel: wheel => {
+                            root.verticalScroll(wheel)
+                            wheel.accepted = true
+                        }
+                    }
+                    K.SubtitleTrackHead {
+                        id: subtitleTrackHeader
+                        width: trackHeaders.width
+                        height: subtitleTrack.height
+                        timeline: root.timeline
+                        controller: root.controller
+                        isDisabled: root.timeline.subtitlesDisabled
+                        isLocked: root.timeline.subtitlesLocked
+                        collapsedHeight: root.collapsedHeight
+                        collapsed: subtitleTrack.height === subtitleTrackHeader.collapsedHeight
+                        frameColor: root.frameColor
+                        trackColor: root.getTrackColor(false, false)
+                        selectedTrackColor: root.selectedTrackColor
+                        trackHeaderColor: root.getTrackColor(false, true)
 
-                        MouseArea {
-                            id: headerMouseArea
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: tracksArea.isCursorHidden ? Qt.BlankCursor : Qt.SizeHorCursor
-                            drag.target: parent
-                            drag.axis: Drag.XAxis
-                            drag.minimumX: root.minHeaderWidth
-                            property double startX
-                            property double originalX
-                            drag.smoothed: false
+                        onToogleExpandTrack: {
+                            if (subtitleTrack.height > root.collapsedHeight) {
+                                subtitleTrack.height = root.collapsedHeight
+                            } else {
+                                subtitleTrack.height = K.UiUtils.baseSizeMedium * 2.5 * ((root.maxSubLayer == 0)? 2: (root.maxSubLayer + 1))
+                            }
+                        }
+                    }
+                    Column {
+                        id: trackHeaders
+                        y: subtitleTrack.height
+                        spacing: 0
+                        Repeater {
+                            id: trackHeaderRepeater
+                            model: root.multitrack
+                            onCountChanged: {
+                                if (root.autoTrackHeight) {
+                                    trackHeightTimer.restart()
+                                }
+                            }
+                            TrackHead {
+                                required property var model
+                                trackName: model.name
+                                thumbsFormat: model.thumbsFormat
+                                trackTag: model.trackTag
+                                isDisabled: model.disabled
+                                isComposite: model.composite
+                                isLocked: model.locked
+                                isActive: model.trackActive
+                                isAudio: model.audio
+                                showAudioRecord: model.audioRecord
+                                effectNames: model.effectNames
+                                isStackEnabled: model.isStackEnabled
+                                width: root.headerWidth
+                                current: model.item === root.timeline.activeTrack
+                                trackId: model.item
+                                height: model.trackHeight
+                                collapsed: height <= root.collapsedHeight
+                                timeline: root.timeline
+                                controller: root.controller
+                                collapsedHeight: root.collapsedHeight
+                                trackTagWidth: root.trackTagWidth
 
-                            onPressed: {
-                                root.blockAutoScroll = true
+                                cardColor: root.getTrackColor(isAudio, true)
+                                cardSelectedColor: root.selectedTrackColor
+
+                                onHeightChanged: {
+                                    collapsed = height <= root.collapsedHeight
+                                }
+
+                                onAutofitTrackHeight: {
+                                    root.timeline.autofitTrackHeight(scrollView.height - subtitleTrack.height, root.collapsedHeight)
+                                }
+
+                                onHandBackFocus: {
+                                    tracksArea.focus = true
+                                }
+
+                                onResizeInProgressChanged: {
+                                    root.blockAutoScroll = resizeInProgress
+                                }
+
+                                onShowHeaderMenu: { root.showHeaderMenu() }
+                                onShowTargetMenu: (ix) => { root.showTargetMenu(ix) }
+
+                                Keys.onDownPressed: {
+                                    root.moveSelectedTrack(1)
+                                }
+                                Keys.onUpPressed: {
+                                    root.moveSelectedTrack(-1)
+                                }
                             }
-                            onReleased: {
-                                root.blockAutoScroll = false
-                                parent.opacity = 0
-                                root.timeline.setTimelineMouseOffset(scrollView.contentX - root.headerWidth)
-                            }
-                            onEntered: parent.opacity = 0.5
-                            onExited: parent.opacity = 0
-                            onPositionChanged: mouse => {
-                                if (mouse.buttons === Qt.LeftButton) {
-                                    parent.opacity = 0.5
-                                    root.headerWidth = Math.max( root.minHeaderWidth, mapToItem(null, x, y).x + 2)
-                                    root.timeline.setHeaderWidth(root.headerWidth)
+                        }
+                    }
+                    Column {
+                        id: trackHeadersResizer
+                        spacing: 0
+                        width: Math.round(K.UiUtils.baseSizeMedium / 3)
+                        Rectangle {
+                            id: resizer
+                            height: trackHeaders.height + subtitleTrackHeader.height
+                            width: parent.width
+                            x: root.headerWidth - width
+                            color: 'red'
+                            opacity: 0
+                            Drag.active: headerMouseArea.drag.active
+                            Drag.proposedAction: Qt.MoveAction
+
+                            MouseArea {
+                                id: headerMouseArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: tracksArea.isCursorHidden ? Qt.BlankCursor : Qt.SizeHorCursor
+                                drag.target: parent
+                                drag.axis: Drag.XAxis
+                                drag.minimumX: root.minHeaderWidth
+                                property double startX
+                                property double originalX
+                                drag.smoothed: false
+
+                                onPressed: {
+                                    root.blockAutoScroll = true
+                                }
+                                onReleased: {
+                                    root.blockAutoScroll = false
+                                    parent.opacity = 0
+                                    root.timeline.setTimelineMouseOffset(scrollView.contentX - root.headerWidth)
+                                }
+                                onEntered: parent.opacity = 0.5
+                                onExited: parent.opacity = 0
+                                onPositionChanged: mouse => {
+                                    if (mouse.buttons === Qt.LeftButton) {
+                                        parent.opacity = 0.5
+                                        root.headerWidth = Math.max( root.minHeaderWidth, mapToItem(null, x, y).x + 2)
+                                        root.timeline.setHeaderWidth(root.headerWidth)
+                                    }
                                 }
                             }
                         }
@@ -1900,7 +1904,7 @@ function getTrackColor(audio, header) {
                     // It is important that these are not part of the track visual hierarchy;
                     // otherwise, the clips will be obscured by the Track's background.
                     Column {
-                        topPadding: -scrollView.contentY
+                        topPadding: scrollView.contentItem.y
                         Repeater {
                             model: root.maxSubLayer + 1
                             Item {
@@ -1924,7 +1928,7 @@ function getTrackColor(audio, header) {
                     }
                     Column {
                         y: subtitleTrack.height
-                        topPadding: -scrollView.contentY
+                        topPadding: scrollView.contentItem.y
                         Repeater {
                             model: root.multitrack
                             id: trackBaseRepeater
