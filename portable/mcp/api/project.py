@@ -157,8 +157,7 @@ class Project:
 
     def StartRendering(self, *job_ids, is_interactive_mode: bool = False) -> bool:
         """Start rendering. Triggers Wunjo Make's scriptRender."""
-        self._app.render("")
-        return True
+        return bool(self._app.render(""))
 
     def IsRenderingInProgress(self) -> bool:
         """Check if rendering is in progress. Stub — returns False."""

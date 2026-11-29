@@ -34,6 +34,8 @@
 #include <KLineEdit>
 #include <KLocalizedString>
 #include <KMessageBox>
+
+#include <algorithm>
 #include <KNotification>
 #include <KWindowConfig>
 #include <kmemoryinfo.h>
@@ -285,7 +287,7 @@ const QString RenderJobItem::metadata() const
     return m_data;
 }
 
-RenderWidget::RenderWidget(bool enableProxy, QWidget *parent)
+RenderWidget::RenderWidget(bool enableProxy, QWidget *parent, bool interactive)
     : QDialog(parent)
     , m_blockProcessing(false)
 {
@@ -520,7 +522,7 @@ RenderWidget::RenderWidget(bool enableProxy, QWidget *parent)
             Wizard::fixWunjoRenderPath();
         }
     }
-    if (WunjoSettings::wunjorendererpath().isEmpty()) {
+    if (interactive && WunjoSettings::wunjorendererpath().isEmpty()) {
         KMessageBox::error(this, i18n("Could not find the wunjo_render application, something is wrong with your installation. Rendering will not work"));
     }
 
@@ -895,21 +897,50 @@ void RenderWidget::focusItem(const QString &profile)
 
 void RenderWidget::slotPrepareExport(bool delayedRendering)
 {
+    prepareExport(delayedRendering, m_view.out_file->text());
+}
+
+QStringList RenderWidget::queueScriptRender(const QString &outputFile, QString *error)
+{
+    QString path = outputFile.isEmpty() ? m_view.out_file->text() : outputFile;
+    if (!QDir::isAbsolutePath(path) && path.contains(QStringLiteral("://"))) {
+        path = QUrl(path).toLocalFile();
+        if (path.isEmpty()) {
+            *error = i18n("Choose a local path for the render output.");
+            return {};
+        }
+    }
+    if (!path.isEmpty() && QDir::isRelativePath(path)) {
+        path = QDir(pCore->currentDoc()->projectRenderFolder()).absoluteFilePath(path);
+    }
+    return prepareExport(false, path, error);
+}
+
+QStringList RenderWidget::prepareExport(bool delayedRendering, const QString &outputFile, QString *error)
+{
+    const auto fail = [this, error](const QString &message) {
+        if (error) {
+            *error = message;
+        } else {
+            m_view.infoMessage->setMessageType(KMessageWidget::Warning);
+            m_view.infoMessage->setText(message);
+            m_view.infoMessage->animatedShow();
+        }
+        return QStringList();
+    };
     if (pCore->projectDuration() < 2) {
-        // Empty project, don't attempt to render
-        m_view.infoMessage->setMessageType(KMessageWidget::Warning);
-        m_view.infoMessage->setText(i18n("Add a clip to timeline before rendering"));
-        m_view.infoMessage->animatedShow();
-        return;
+        return fail(i18n("Add a clip to timeline before rendering"));
     }
     if (!QFile::exists(WunjoSettings::meltpath())) {
-        m_view.infoMessage->setMessageType(KMessageWidget::Warning);
-        m_view.infoMessage->setText(i18n("Cannot find the melt program required for rendering (part of Mlt)"));
-        m_view.infoMessage->animatedShow();
-        return;
+        return fail(i18n("Cannot find the melt program required for rendering (part of Mlt)"));
+    }
+    if (error && !QFileInfo(WunjoSettings::wunjorendererpath()).isExecutable()) {
+        return fail(i18n("Could not start the wunjo_render application."));
     }
     if (pCore->bin()->usesVariableFpsClip()) {
-        // Empty project, don't attempt to render
+        if (error) {
+            return fail(i18n("The project contains variable frame rate clips. Open the render dialog to review the warning."));
+        }
         m_view.infoMessage->setMessageType(KMessageWidget::Warning);
         m_view.infoMessage->setText(
             i18nc("@label:textbox",
@@ -932,7 +963,7 @@ void RenderWidget::slotPrepareExport(bool delayedRendering)
                 delete a;
             }
             m_view.infoMessage->animatedHide();
-            slotPrepareExport2(delayedRendering);
+            prepareExportRequest(delayedRendering, m_view.out_file->text());
         });
         m_view.infoMessage->addAction(b);
         QAction *a = new QAction(i18nc("@action:button", "Transcode"), this);
@@ -949,32 +980,60 @@ void RenderWidget::slotPrepareExport(bool delayedRendering)
         });
         m_view.infoMessage->addAction(a);
         m_view.infoMessage->animatedShow();
-        return;
+        return {};
     }
-    slotPrepareExport2(delayedRendering);
+    return prepareExportRequest(delayedRendering, outputFile, error);
 }
 
-void RenderWidget::slotPrepareExport2(bool delayedRendering)
+bool RenderWidget::hasPendingRender(const QString &outputFile) const
 {
-    QFileInfo info(m_view.out_file->text());
+    const auto items = m_view.running_jobs->findItems(outputFile, Qt::MatchExactly, 1);
+    return std::any_of(items.cbegin(), items.cend(), [](const QTreeWidgetItem *item) {
+        const int status = static_cast<const RenderJobItem *>(item)->status();
+        return status == RUNNINGJOB || status == WAITINGJOB || status == STARTINGJOB;
+    });
+}
+
+QStringList RenderWidget::prepareExportRequest(bool delayedRendering, const QString &outputFile, QString *error)
+{
+    const QFileInfo info(outputFile);
+    if (error && (outputFile.isEmpty() || info.fileName().isEmpty() || info.isDir())) {
+        *error = i18n("Choose a file for the render output.");
+        return {};
+    }
+    if (error && (info.exists() || info.isSymLink() || hasPendingRender(info.absoluteFilePath()))) {
+        *error = i18n("The render output file already exists or is queued: %1", info.absoluteFilePath());
+        return {};
+    }
     if (info.exists()) {
         if (KMessageBox::warningTwoActions(this, i18n("Output file already exists. Do you want to overwrite it?"), {}, KStandardGuiItem::overwrite(),
                                            KStandardGuiItem::cancel()) != KMessageBox::PrimaryAction) {
-            return;
+            return {};
         }
     } else {
         QDir dir = info.dir();
         if (!dir.exists() && !dir.mkpath(QStringLiteral("."))) {
-            KMessageBox::error(this, i18n("The directory %1, could not be created.\nPlease make sure you have the required permissions.", dir.absolutePath()));
-            return;
+            const QString message = i18n("The directory %1, could not be created.\nPlease make sure you have the required permissions.", dir.absolutePath());
+            if (error) {
+                *error = message;
+            } else {
+                KMessageBox::error(this, message);
+            }
+            return {};
+        }
+        if (error && !QFileInfo(dir.absolutePath()).isWritable()) {
+            *error = i18n("Cannot write to directory %1.", dir.absolutePath());
+            return {};
         }
     }
 
-    saveRenderProfile();
+    if (!error) {
+        saveRenderProfile();
+    }
 
     RenderRequest request;
 
-    request.setOutputFile(QFileInfo(m_view.out_file->text()).absoluteFilePath());
+    request.setOutputFile(info.absoluteFilePath());
 
     request.setPresetParams(m_params);
     request.setDelayedRendering(delayedRendering);
@@ -1036,6 +1095,30 @@ void RenderWidget::slotPrepareExport2(bool delayedRendering)
 
     std::vector<RenderRequest::RenderJob> jobs = request.process();
 
+    if (error) {
+        *error = request.errorMessages().join(QLatin1Char('\n'));
+        if (error->isEmpty() && jobs.empty()) {
+            *error = i18n("The editor could not prepare the render job.");
+        }
+        for (const auto &job : jobs) {
+            if (!error->isEmpty()) {
+                break;
+            }
+            const QFileInfo target(job.outputFile);
+            if (target.exists() || target.isSymLink() || hasPendingRender(job.outputFile)) {
+                *error = i18n("The render output file already exists or is queued: %1", job.outputFile);
+            }
+        }
+        if (!error->isEmpty()) {
+            for (const auto &job : jobs) {
+                QFile::remove(job.playlistPath);
+                if (!job.subtitlePath.isEmpty()) {
+                    QFile::remove(job.subtitlePath);
+                }
+            }
+            return {};
+        }
+    }
     if (!request.errorMessages().isEmpty()) {
         KMessageBox::errorList(this, i18n("The following errors occurred while trying to render"), request.errorMessages());
     }
@@ -1049,7 +1132,7 @@ void RenderWidget::slotPrepareExport2(bool delayedRendering)
             parseScriptFiles(QFileInfo(j.playlistPath).fileName());
             m_view.tabWidget->setCurrentIndex(Tabs::ScriptsTab);
         }
-        return;
+        return {};
     }
 
     QList<RenderJobItem *> jobList;
@@ -1063,8 +1146,17 @@ void RenderWidget::slotPrepareExport2(bool delayedRendering)
         m_view.running_jobs->setCurrentItem(jobList.at(0));
     }
     m_view.tabWidget->setCurrentIndex(Tabs::JobsTab);
-    // check render status
+    QStringList outputs;
+    for (const RenderJobItem *item : std::as_const(jobList)) {
+        outputs << item->data(1, Qt::DisplayRole).toString();
+    }
+    outputs.removeDuplicates();
     checkRenderStatus(-1);
+    if (error && (outputs.isEmpty() || (jobList.constFirst()->status() == FAILEDJOB))) {
+        *error = i18n("The render job could not be queued or started.");
+        return {};
+    }
+    return outputs;
 }
 
 RenderJobItem *RenderWidget::createRenderJob(const RenderRequest::RenderJob &job)
@@ -1139,6 +1231,7 @@ void RenderWidget::checkRenderStatus(int lastStatus)
             item->setData(1, StartTimeRole, t);
             item->setData(1, LastTimeRole, t);
             waitingJob = true;
+            item->setStatus(STARTINGJOB);
             startRendering(item);
             // Check for 2 pass encoding
             const QStringList jobData = item->data(1, ParametersRole).toStringList();
@@ -1156,7 +1249,6 @@ void RenderWidget::checkRenderStatus(int lastStatus)
                     above = m_view.running_jobs->itemAbove(above);
                 }
             }
-            item->setStatus(STARTINGJOB);
             break;
         }
         item = static_cast<RenderJobItem *>(m_view.running_jobs->itemBelow(item));

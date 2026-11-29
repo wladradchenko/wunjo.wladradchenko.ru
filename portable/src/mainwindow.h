@@ -343,6 +343,7 @@ private:
     QShortcut *m_shortcutRemoveFocus{nullptr};
 
     RenderWidget *m_renderWidget{nullptr};
+    void ensureRenderWidget(bool interactive);
     StatusBarMessageLabel *m_messageLabel{nullptr};
     QList<QAction *> m_transitions;
     QAction *m_buttonAudioThumbs;
@@ -803,7 +804,7 @@ public Q_SLOTS:
     Q_SCRIPTABLE void addProjectClip(const QString &url, const QString &folder = QStringLiteral("-1"));
     Q_SCRIPTABLE void addTimelineClip(const QString &url);
     Q_SCRIPTABLE void addEffect(const QString &effectId);
-    Q_SCRIPTABLE void scriptRender(const QString &url);
+    Q_SCRIPTABLE QVariantMap scriptRender(const QString &url);
     Q_SCRIPTABLE void exitApp();
 
     void slotSwitchVideoThumbs();

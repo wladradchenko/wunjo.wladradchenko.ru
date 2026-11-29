@@ -87,8 +87,9 @@ public:
         TwoPassRole
     };
 
-    explicit RenderWidget(bool enableProxy, QWidget *parent = nullptr);
+    explicit RenderWidget(bool enableProxy, QWidget *parent = nullptr, bool interactive = true);
     ~RenderWidget() override;
+    QStringList queueScriptRender(const QString &outputFile, QString *error);
     void saveConfig();
     void loadConfig();
     void setGuides(std::weak_ptr<MarkerListModel> guidesModel);
@@ -179,13 +180,14 @@ private Q_SLOTS:
     void slotShareActionFinished(const QJsonObject &output, int error, const QString &message);
     /** @brief running jobs menu. */
     void prepareJobContextMenu(const QPoint &pos);
-    /** @brief Prepare the render request. */
-    void slotPrepareExport2(bool scriptExport = false);
     void slotCheckFreeMemory();
     void updatePowerManagement();
     void checkDriveSpace();
 
 private:
+    QStringList prepareExport(bool delayedRendering, const QString &outputFile, QString *error = nullptr);
+    QStringList prepareExportRequest(bool delayedRendering, const QString &outputFile, QString *error = nullptr);
+    bool hasPendingRender(const QString &outputFile) const;
     enum Tabs { RenderTab = 0, JobsTab, ScriptsTab };
     enum MemCheckStatus { NoWarning = 0, LowMemory, VeryLowMemory };
 

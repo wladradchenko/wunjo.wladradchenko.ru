@@ -1638,8 +1638,14 @@ class WunjoMakeClient:
 
     # ── Render ─────────────────────────────────────────────────────────
 
-    def render(self, url: str) -> None:
-        self._call("scriptRender", url)
+    def render(self, url: str) -> list[str]:
+        result = self._result_to_dict(self._call("scriptRender", url))
+        if result.get("error"):
+            raise RuntimeError(str(result["error"]))
+        outputs = result.get("outputs")
+        if not isinstance(outputs, list) or not outputs:
+            raise RuntimeError("The editor did not confirm a queued render job.")
+        return outputs
 
     # ── Selection ─────────────────────────────────────────────────────
 

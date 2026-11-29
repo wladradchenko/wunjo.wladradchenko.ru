@@ -134,13 +134,8 @@ def register(mcp, helpers):
                 if not ok:
                     return "ERROR: Render failed (check preset name and parameters)"
                 return f"Render started -> {output_path}"
-            else:
-                if output_path:
-                    resolve._app.render(output_path)
-                else:
-                    proj = helpers.get_project(ctx)
-                    proj.StartRendering()
-                return "Render started" + (f" -> {output_path}" if output_path else "")
+            outputs = resolve._app.render(output_path)
+            return "Render queued -> " + ", ".join(outputs)
         except Exception as e:
             return f"ERROR: {e}"
 

@@ -2841,12 +2841,12 @@ void MainWindow::updateProjectPath(const QString &path)
     }
 }
 
-void MainWindow::slotRenderProject()
+void MainWindow::ensureRenderWidget(bool interactive)
 {
     WunjoDoc *project = pCore->currentDoc();
 
     if (!m_renderWidget && project) {
-        m_renderWidget = new RenderWidget(project->useProxy(), this);
+        m_renderWidget = new RenderWidget(project->useProxy(), this, interactive);
         connect(m_renderWidget, &RenderWidget::shutdown, this, &MainWindow::slotShutdown);
         connect(m_renderWidget, &RenderWidget::selectedRenderProfile, this, &MainWindow::slotSetDocumentRenderProfile);
         connect(m_renderWidget, &RenderWidget::abortProcess, this, &MainWindow::abortRenderJob);
@@ -2857,7 +2857,11 @@ void MainWindow::slotRenderProject()
         m_renderWidget->updateDocumentPath();
         m_renderWidget->setRenderProfile(project->getRenderProperties());
     }
+}
 
+void MainWindow::slotRenderProject()
+{
+    ensureRenderWidget(true);
     slotCheckRenderStatus();
     if (m_renderWidget) {
         m_renderWidget->showNormal();
@@ -2917,11 +2921,15 @@ void MainWindow::addTimelineClip(const QString &url)
     }
 }
 
-void MainWindow::scriptRender(const QString &url)
+QVariantMap MainWindow::scriptRender(const QString &url)
 {
-    Q_UNUSED(url)
-    slotRenderProject();
-    m_renderWidget->slotPrepareExport(true);
+    if (!pCore->currentDoc() || !getCurrentTimeline()) {
+        return {{QStringLiteral("error"), i18n("No project is open.")}};
+    }
+    ensureRenderWidget(false);
+    QString error;
+    const QStringList outputs = m_renderWidget->queueScriptRender(url, &error);
+    return {{QStringLiteral("outputs"), outputs}, {QStringLiteral("error"), error}};
 }
 
 void MainWindow::exitApp()
