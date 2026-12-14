@@ -205,10 +205,9 @@ void ProjectManager::newFile(QString profileName, bool showProjectSettings)
             documentProperties.insert(QStringLiteral("storagefolder"), folder.absoluteFilePath(documentId));
         }
     } else {
-        QPointer<ProjectSettings> w = new ProjectSettings(nullptr, QMap<QString, QString>(), projectTracks.first, projectTracks.second, audioChannels,
-                                                          WunjoSettings::defaultprojectfolder(), false, true, pCore->window());
+        QPointer<ProjectSettings> w = new ProjectSettings(nullptr, projectTracks.first, projectTracks.second, audioChannels, pCore->window());
         connect(w.data(), &ProjectSettings::refreshProfiles, pCore->window(), &MainWindow::slotRefreshProfiles);
-        if (w->exec() != QDialog::Accepted) {
+        if (!w->exec()) {
             delete w;
             if (m_project == nullptr) {
                 slotLoadOnOpen();
@@ -237,11 +236,8 @@ void ProjectManager::newFile(QString profileName, bool showProjectSettings)
         documentProperties.insert(QStringLiteral("proxyresize"), QString::number(w->proxyResize()));
         documentProperties.insert(QStringLiteral("audioChannels"), QString::number(w->audioChannels()));
         documentProperties.insert(QStringLiteral("generateimageproxy"), QString::number(int(w->generateImageProxy())));
-        QString preview = w->selectedPreview();
-        if (!preview.isEmpty()) {
-            documentProperties.insert(QStringLiteral("previewparameters"), preview.section(QLatin1Char(';'), 0, 0));
-            documentProperties.insert(QStringLiteral("previewextension"), preview.section(QLatin1Char(';'), 1, 1));
-        }
+        documentProperties.insert(QStringLiteral("previewparameters"), w->previewParams());
+        documentProperties.insert(QStringLiteral("previewextension"), w->previewExtension());
         documentProperties.insert(QStringLiteral("proxyimageminsize"), QString::number(w->proxyImageMinSize()));
         if (!projectFolder.isEmpty()) {
             if (!projectFolder.endsWith(QLatin1Char('/'))) {
@@ -249,13 +245,15 @@ void ProjectManager::newFile(QString profileName, bool showProjectSettings)
             }
             documentProperties.insert(QStringLiteral("storagefolder"), projectFolder + documentId);
         }
+        documentProperties.insert(QStringLiteral("enableexternalproxy"), QString::number(int(w->useExternalProxy())));
         if (w->useExternalProxy()) {
-            documentProperties.insert(QStringLiteral("enableexternalproxy"), QStringLiteral("1"));
             documentProperties.insert(QStringLiteral("externalproxyparams"), w->externalProxyParams());
         }
         sameProjectFolder = w->docFolderAsStorageFolder();
         // Metadata
         documentMetadata = w->metadata();
+        documentProperties.insert(QStringLiteral("proxyimagesize"), QString::number(w->proxyImageSize()));
+        documentProperties.insert(QStringLiteral("guidesCategories"), MarkerListModel::categoriesListToJSon(w->guidesCategories()));
         delete w;
     }
     m_notesPlugin->clear();
@@ -598,7 +596,7 @@ bool ProjectManager::saveFileAs(const QString &outputFileName, bool saveOverExis
     saveRecentFiles();
     if (!saveACopy) {
         m_fileRevert->setEnabled(true);
-        pCore->window()->m_undoView->stack()->setClean();
+        m_project->commandStack()->setClean();
         QString newProjectFolder(saveFolder + QStringLiteral("/cachefiles"));
         if (m_prompting && ((oldProjectFolder.isEmpty() && m_project->m_sameProjectFolder) || m_project->projectTempFolder() == oldProjectFolder) &&
             newProjectFolder != m_project->projectTempFolder()) {
@@ -2438,25 +2436,26 @@ bool ProjectManager::closeTimeline(const QUuid &uuid, bool onDeletion, bool clea
 
 void ProjectManager::seekTimeline(const QString &frameAndTrack)
 {
-    int frame;
-    if (frameAndTrack.contains(QLatin1Char('!'))) {
-        QUuid uuid(frameAndTrack.section(QLatin1Char('!'), 0, 0));
-        const QString binId = pCore->projectItemModel()->getSequenceId(uuid);
-        openTimeline(binId, -1, uuid);
-        frame = frameAndTrack.section(QLatin1Char('!'), 1).section(QLatin1Char('?'), 0, 0).toInt();
-    } else {
-        frame = frameAndTrack.section(QLatin1Char('?'), 0, 0).toInt();
+    const bool referencesSequence = frameAndTrack.contains(QLatin1Char('!'));
+    const QString position = referencesSequence ? frameAndTrack.section(QLatin1Char('!'), 1) : frameAndTrack;
+    const int frame = position.section(QLatin1Char('?'), 0, 0).toInt();
+    if (referencesSequence) {
+        const QUuid uuid(frameAndTrack.section(QLatin1Char('!'), 0, 0));
+        if (uuid != pCore->currentTimelineId()) {
+            const QString binId = pCore->projectItemModel()->getSequenceId(uuid);
+            if (binId.isEmpty() || !openTimeline(binId, -1, uuid, frame)) {
+                pCore->displayMessage(i18n("Cannot find project sequence"), ErrorMessage);
+                return;
+            }
+        }
     }
-    if (frameAndTrack.contains(QLatin1Char('?'))) {
-        // Track and timecode info
-        int track = frameAndTrack.section(QLatin1Char('?'), 1, 1).toInt();
-        // Track uses MLT index, so remove 1 to discard black background track
+    if (position.contains(QLatin1Char('?'))) {
+        // Track uses the MLT index, including the black background track.
+        int track = position.section(QLatin1Char('?'), 1, 1).toInt();
         if (track > 0) {
             track--;
         }
         pCore->window()->getCurrentTimeline()->controller()->activateTrackAndSelect(track, true);
-    } else {
-        frame = frameAndTrack.toInt();
     }
     pCore->monitorManager()->projectMonitor()->requestSeek(frame);
 }

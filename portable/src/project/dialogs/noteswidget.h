@@ -1,52 +1,65 @@
 /*
-    SPDX-FileCopyrightText: 2011 Jean-Baptiste Mardelle <jb@kdenlive.org>
-
-SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+    SPDX-FileCopyrightText: 2008 Jean-Baptiste Mardelle <jb@kdenlive.org>
+    SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
-
 #pragma once
 
-#include <QTextEdit>
+#include <QPointer>
+#include <QQuickWidget>
+#include <QTextCursor>
 
-/** @class NotesWidget
-    @brief A small text editor to create project notes.
-    @author Jean-Baptiste Mardelle
- */
-class NotesWidget : public QTextEdit
+class QSyntaxHighlighter;
+
+class NotesWidget : public QQuickWidget
 {
     Q_OBJECT
+    Q_PROPERTY(bool selectedTimecodes READ selectedTimecodes NOTIFY selectionChanged)
+
 public:
     explicit NotesWidget(QWidget *parent = nullptr);
-    ~NotesWidget() override;
-    /** @brief insert current timeline timecode and focus widget to allow entering quick note */
-    void addProjectNote();
-    /** @brief insert given text and focus widget to allow entering quick note
-     * @param text the text
-    */
+    void setHtml(const QString &html);
+    QString toHtml() const;
+    QString toPlainText() const;
+    Q_INVOKABLE void addProjectNote();
     void addTextNote(const QString &text);
-    bool selectionHasAnchors() const;
-    QPair<QStringList, QList<QPoint>> getAllAnchors();
 
-protected:
-    void mouseMoveEvent(QMouseEvent *e) override;
-    void mousePressEvent(QMouseEvent *e) override;
-    void insertFromMimeData(const QMimeData *source) override;
-    void contextMenuEvent(QContextMenuEvent *event) override;
-    bool event(QEvent *event) override;
-
-public Q_SLOTS:
-    void createMarkers();
-    void assignProjectNote();
-    void assignProjectNoteToTimelineClip();
-
-private:
-    void createMarker(const QStringList &anchors, const QList<QPoint> &points = {});
-    QPair <QStringList, QList <QPoint> > getSelectedAnchors();
-    QPair<QStringList, QList<QPoint>> getAnchors(int startPos, int endPos);
+    bool selectedTimecodes() const;
+    Q_INVOKABLE void notifySelectionChanged();
+    Q_INVOKABLE void insertTimecode();
+    Q_INVOKABLE QString linkAtPosition(int position) const;
+    Q_INVOKABLE void followLink(const QString &href);
+    Q_INVOKABLE QString linkDescription(const QString &href) const;
+    Q_INVOKABLE bool canCreateMarkerAt(int position) const;
+    Q_INVOKABLE void createMarkers(int clickedPosition = -1);
+    Q_INVOKABLE void reassignTimecodes(bool timelineClip);
+    Q_INVOKABLE void pasteNotes();
+    Q_INVOKABLE void insertLineBreak(bool softBreak);
+    Q_INVOKABLE bool findText(const QString &query, bool backward, bool restart);
 
 Q_SIGNALS:
-    void insertNotesTimecode();
-    void insertTextNote(const QString &text);
-    void seekProject(const QString);
-    void reAssign(const QStringList anchors, const QList<QPoint> points, QString bid = QString(), int offset = 0);
+    void textChanged();
+    void selectionChanged();
+    void seekProject(const QString &anchor);
+
+protected:
+    void changeEvent(QEvent *event) override;
+
+private:
+    struct Link {
+        QString href;
+        int start;
+        int end;
+    };
+
+    QTextCursor cursor() const;
+    void setSelection(int start, int end);
+    QList<Link> timecodeLinks(int start, int end) const;
+    QList<Link> selectedLinks() const;
+    bool insertMonitorTimecode(QTextCursor &cursor);
+    void renameClipLinks(const QString &uuid, const QString &name);
+    void replaceLink(const Link &link, const QString &href, const QString &label);
+    void linkify(int start, int end);
+
+    QPointer<QTextDocument> m_document;
+    QSyntaxHighlighter *m_linkColors{nullptr};
 };

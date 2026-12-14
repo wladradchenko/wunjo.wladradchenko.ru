@@ -9,159 +9,119 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #pragma once
 
 #include "definitions.h"
-#include "widgets/elidedfilelinklabel.h"
-
-#include <KMessageWidget>
 
 #include <QFutureWatcher>
-#include <QLabel>
-#include <QString>
-#include <QStyledItemDelegate>
-#include <QTreeWidget>
+#include <QQuickWidget>
+#include <QVariantList>
 
 #include <mlt++/Mlt.h>
 
 class ClipController;
-class QMimeData;
-class QTextEdit;
-class QComboBox;
-class QListWidget;
-class QGroupBox;
-class QCheckBox;
-class QButtonGroup;
-class QSpinBox;
-class QSortFilterProxyModel;
-class QHBoxLayout;
-class QVBoxLayout;
+class QUrl;
 
-class PropertiesDelegate : public QStyledItemDelegate
-{
-
-public:
-    PropertiesDelegate(QObject *parent);
-
-protected:
-    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override;
-    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override;
-};
-
-class AnalysisTree : public QTreeWidget
-{
-public:
-    explicit AnalysisTree(QWidget *parent = nullptr);
-
-protected:
-    QMimeData *mimeData(const QList<QTreeWidgetItem *> &list) const override;
-};
-
-/** @class ClipPropertiesController
-    @brief This class creates the widgets allowing to edit clip properties
- */
-class ClipPropertiesController : public QWidget
+/** Presents a clip's producer properties and editing commands to the Clip Properties QML panel. */
+class ClipPropertiesController : public QQuickWidget
 {
     Q_OBJECT
+    Q_PROPERTY(int page READ page NOTIFY pageChanged)
+    Q_PROPERTY(QVariantMap clip READ clip NOTIFY clipChanged)
+    Q_PROPERTY(QVariantList fields READ fields NOTIFY fieldsChanged)
+    Q_PROPERTY(QVariantList fileInfo READ fileInfo NOTIFY fileInfoChanged)
+    Q_PROPERTY(QVariantList metadata READ metadata NOTIFY metadataChanged)
+    Q_PROPERTY(QVariantList analyses READ analyses NOTIFY analysesChanged)
+    Q_PROPERTY(QVariantList audioStreams READ audioStreams NOTIFY audioChanged)
+    Q_PROPERTY(QVariantMap audioControls READ audioControls NOTIFY audioChanged)
+
 public:
-    /**
-     * @brief Constructor.
-     * @param clipName The clip's name
-     * @param controller The clip's controller
-     * @param parent The widget where our infos will be displayed
-     */
     explicit ClipPropertiesController(const QString &clipName, ClipController *controller, QWidget *parent);
-    ~ClipPropertiesController() override;
-    void activatePage(int ix);
+    Q_INVOKABLE void activatePage(int page);
+
+    int page() const { return m_page; }
+    QVariantMap clip() const;
+    QVariantList fields() const { return m_fields; }
+    QVariantList fileInfo() const { return m_fileInfo; }
+    QVariantList metadata() const { return m_metadata; }
+    QVariantList analyses() const { return m_analyses; }
+    QVariantList audioStreams() const;
+    QVariantMap audioControls() const;
+
+    Q_INVOKABLE void revealFile();
+    Q_INVOKABLE void transcode();
+    Q_INVOKABLE void openClipEditor();
+    Q_INVOKABLE void editField(const QString &key, const QVariant &value, bool enabled);
+    Q_INVOKABLE QString formatTimecode(int frames) const;
+    Q_INVOKABLE int parseTimecode(const QString &text) const;
+    Q_INVOKABLE void toggleProxy();
+    Q_INVOKABLE void removeProxy();
+    Q_INVOKABLE void revealProxy();
+    Q_INVOKABLE void playProxy();
+    Q_INVOKABLE void copyProxyPath();
+    Q_INVOKABLE void selectAudioStream(int stream);
+    Q_INVOKABLE void setAudioEnabled(bool enabled);
+    Q_INVOKABLE void toggleAudioStream(int stream, bool checked);
+    Q_INVOKABLE void renameAudioStream(int stream, const QString &text);
+    Q_INVOKABLE void setAudioEffect(const QString &effect, int value);
+    Q_INVOKABLE void setAudioSync(int milliseconds);
+    Q_INVOKABLE void removeAnalysis(int row);
+    Q_INVOKABLE void exportAnalysis(int row, const QUrl &destination);
+    Q_INVOKABLE void importAnalysis(const QUrl &source);
+    Q_INVOKABLE void dragAnalysis(int row);
 
 public Q_SLOTS:
     void slotReloadProperties();
-    void slotFillMeta(QTreeWidget *tree);
     void slotFillAnalysisData();
     void updateStreamInfo(int streamIndex);
 
-private Q_SLOTS:
-    void slotColorModified(const QColor &newcolor);
-    void slotTimecodeChanged(int value);
-    void slotDurationChanged(int duration);
-    void slotEnableForce(int state);
-    void slotDeleteAnalysis();
-    void slotSaveAnalysis();
-    void slotLoadAnalysis();
-    void slotAspectValueChanged(int);
-    void slotTextChanged();
-    void updateTab(int ix);
-    void extractInfo(const QString &url);
-    void addMetadata(const QMap<QString, QString> meta);
-
-private:
-    ClipController *m_controller;
-    QTabWidget *m_tabWidget;
-    ElidedFileLinkLabel *m_clipLabel;
-    QString m_id;
-    QFutureWatcher<void> m_watcher;
-    QFuture<void> m_extractJob;
-    bool m_closing{false};
-    ClipType::ProducerType m_type;
-    /** @brief: the properties of the active producer (can be a proxy) */
-    std::shared_ptr<Mlt::Properties> m_properties;
-    /** @brief: the properties of the original source producer (cannot be a proxy) */
-    std::shared_ptr<Mlt::Properties> m_sourceProperties;
-    QMap<QString, QString> m_originalProperties;
-    QMap<QString, QString> m_clipProperties;
-    QList<int> m_videoStreams;
-    QTreeWidget *m_propertiesTree;
-    QWidget *m_propertiesPage;
-    QWidget *m_metaPage;
-    QWidget *m_analysisPage;
-    QComboBox *m_audioStream;
-    AnalysisTree *m_analysisTree;
-    QTextEdit *m_textEdit;
-    QListWidget *m_audioStreamsView;
-    QGroupBox *m_audioEffectGroup;
-    QCheckBox *m_swapChannels;
-    QCheckBox *m_normalize;
-    QButtonGroup *m_copyChannelGroup;
-    QCheckBox *m_copyChannel1;
-    QCheckBox *m_copyChannel2;
-    QSpinBox *m_gain;
-    KMessageWidget *m_warningMessage;
-    /** @brief The selected audio stream. */
-    int m_activeAudioStreams;
-    QList<QStringList> getVideoProperties(int streamIndex);
-    QList<QStringList> getAudioProperties(int streamIndex);
-    void fillProperties();
-    /** @brief Add/remove icon beside audio stream to indicate effects. */
-    void updateStreamIcon(int row, int streamIndex);
-
-    void constructFileInfoPage();
-    QWidget *constructPropertiesPage();
-    QWidget *constructAudioPropertiesPage();
-    void constructMetadataPage();
-    void constructAnalysisPage();
-
-    QHBoxLayout *comboboxProperty(const QString &label, const QString &propertyName, const QMap<QString, int> &options, const QString &defaultValue = {});
-    QHBoxLayout *doubleSpinboxProperty(const QString &label, const QString &propertyName, double maxValue, double defaultValue = 0);
-    QHBoxLayout *proxyProperty(const QString &label, const QString &propertyName);
-    QHBoxLayout *durationProperty(const QString &label, const QString &propertyName);
-    QHBoxLayout *timecodeProperty(const QString &label, const QString &propertyName);
-    QHBoxLayout *aspectRatioProperty(const QString &label);
-    QVBoxLayout *textProperty(const QString &label, const QString &propertyName);
-
-    QMap<QString, QString> getMetadateMagicLantern();
-    QMap<QString, QString> getMetadataExif();
-
 Q_SIGNALS:
+    void pageChanged();
+    void clipChanged();
+    void fieldsChanged();
+    void fileInfoChanged();
+    void metadataChanged();
+    void analysesChanged();
+    void audioChanged();
     void updateClipProperties(const QString &, const QMap<QString, QString> &, const QMap<QString, QString> &);
-    void colorModified(const QColor &);
-    /** @brief Duration value needs to be reloaded. */
-    void durationModified(int);
-    /** @brief Timecode value needs to be reloaded. */
-    void timecodeModified(int);
-    void updateTimeCodeFormat();
-    /** @brief Seek clip monitor to a frame. */
-    void seekToFrame(int);
+    void seekToFrame(int frame);
     void editAnalysis(const QString &id, const QString &name, const QString &value);
     void editClip();
     void requestProxy(bool doProxy);
-    void proxyModified(const QString &);
     void deleteProxy();
-    void enableProxy(bool);
+    void enableProxy(bool enabled);
+
+private:
+    void reloadProperties();
+    void applyProperties(const QMap<QString, QString> &changes, const QMap<QString, QString> &previous = {});
+    void buildFields();
+    void fillProperties();
+    void fillMetadata();
+    void addMetadata(const QMap<QString, QString> &metadata);
+    QList<QStringList> getVideoProperties(int streamIndex);
+    QList<QStringList> getAudioProperties(int streamIndex);
+    QMap<QString, QString> getMetadataMagicLantern();
+    QMap<QString, QString> getMetadataExif();
+    QMap<QString, QString> producerMetadata(const char *prefix) const;
+    QMap<QString, QString> durationProperties(int duration) const;
+    QString proxyPath() const;
+    QString analysisName(int row) const;
+    bool validAudioStream(int stream) const;
+
+    ClipController *const m_controller;
+    const QString m_id;
+    const QString m_clipName;
+    const ClipType::ProducerType m_type;
+    std::shared_ptr<Mlt::Properties> m_properties;
+    std::shared_ptr<Mlt::Properties> m_sourceProperties;
+    QFutureWatcher<QMap<QString, QString>> m_metadataWatcher;
+    QList<int> m_videoStreams;
+    QVariantList m_fields;
+    QVariantList m_fileInfo;
+    QVariantList m_metadata;
+    QVariantList m_analyses;
+    int m_page{0};
+    int m_activeAudioStream{-1};
+    int m_activeVideoStream{-1};
+    bool m_proxyEnabled{false};
+    bool m_metadataLoaded{false};
+    bool m_extractorStarted{false};
+    bool m_reloadScheduled{false};
 };

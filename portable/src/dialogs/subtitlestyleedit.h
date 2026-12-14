@@ -1,41 +1,53 @@
-/*  This file is part of Wunjo. See www.wunjo.online.
+/*
     SPDX-FileCopyrightText: 2024 Chengkun Chen <serix2004@gmail.com>
     SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
-
 #pragma once
 
 #include "definitions.h"
-#include "ui_editsubstyle_ui.h"
-#include <QDialog>
-#include <mlt++/MltProducer.h>
-#include <qdir.h>
+
+#include <QImage>
+#include <QObject>
+#include <QSet>
+#include <QUrl>
+#include <QVariantMap>
+#include <memory>
 
 class SubtitleModel;
+class QWidget;
+class QWindow;
 
-class SubtitleStyleEdit : public QDialog, public Ui::SubtitleStyleEdit_UI
+class SubtitleStyleEdit : public QObject
 {
     Q_OBJECT
+    Q_PROPERTY(QVariantMap settings READ settings CONSTANT)
+    Q_PROPERTY(bool fixedName READ fixedName CONSTANT)
+    Q_PROPERTY(QUrl previewSource READ previewSource NOTIFY previewChanged)
 
 public:
     static const SubtitleStyle getStyle(QWidget *parent, const SubtitleStyle &style, QString &styleName, std::shared_ptr<const SubtitleModel> model,
-                                        bool global, bool *ok);
+                                        bool global, bool *ok, QWindow *transientParent = nullptr);
+    QVariantMap settings() const;
+    bool fixedName() const;
+    QUrl previewSource() const;
+    Q_INVOKABLE void renderPreview(const QVariantMap &settings, const QString &text);
+    Q_INVOKABLE QString save(const QVariantMap &settings);
+
+Q_SIGNALS:
+    void previewChanged();
 
 private:
-    explicit SubtitleStyleEdit(QWidget *parent = nullptr);
-    ~SubtitleStyleEdit();
+    SubtitleStyleEdit(const SubtitleStyle &style, const QString &name, const SubtitleModel &model, bool global);
+    void exec(QWindow *owner);
+    SubtitleStyle readStyle(const QVariantMap &settings) const;
 
     SubtitleStyle m_style;
-    bool *m_ok{nullptr};
-    int m_width = 1920;
-    int m_height = 1080;
-    QString m_previewPath;
-    QSize m_lastSize;
-    std::unique_ptr<Mlt::Profile> m_previewProfile;
-    std::unique_ptr<Mlt::Producer> m_previewProducer;
-    std::unique_ptr<Mlt::Filter> m_previewFilter;
-    QFile m_previewFile;
-    void setProperties(const SubtitleStyle &style, const QString &styleName, const int previewWidth, const int previewHeight, const QString previewPath,
-                       bool *ok);
-    void updateProperties();
+    QString m_name;
+    QSet<QString> m_existingNames;
+    QSize m_resolution;
+    QString m_providerId;
+    QImage m_preview;
+    int m_revision{0};
+    bool m_fixedName;
+    bool m_accepted{false};
 };

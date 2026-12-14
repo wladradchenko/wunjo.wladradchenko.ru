@@ -88,6 +88,49 @@ TEST_CASE("Marker model", "[MarkerListModel]")
     std::shared_ptr<SnapModel> snaps = std::make_shared<SnapModel>();
     model->registerSnapModel(snaps);
 
+    SECTION("Moving and resizing a range preserves both snap points")
+    {
+        const GenTime original(12, fps);
+        const GenTime occupied(24, fps);
+        const GenTime destination(48, fps);
+        const GenTime duration(5, fps);
+        const GenTime newDuration(8, fps);
+        REQUIRE(model->addRangeMarker(original, duration, QStringLiteral("Range"), 0));
+        REQUIRE(model->addMarker(occupied, QStringLiteral("Point"), 1));
+
+        const int undoCount = undoStack->count();
+        REQUIRE_FALSE(model->editMarker(original, occupied));
+        REQUIRE(undoStack->count() == undoCount);
+        REQUIRE(model->rowCount() == 2);
+        REQUIRE(model->marker(occupied).comment() == QStringLiteral("Point"));
+
+        REQUIRE(model->editMarker(original, destination, {}, -1, newDuration));
+        REQUIRE(snaps->getClosestPoint(56) == 56);
+        REQUIRE_FALSE(model->hasMarker(original));
+        undoStack->undo();
+        REQUIRE(model->hasMarker(original));
+        REQUIRE_FALSE(model->hasMarker(destination));
+        REQUIRE(snaps->getClosestPoint(17) == 17);
+        REQUIRE(snaps->getClosestPoint(56) == 24);
+
+        undoStack->redo();
+        REQUIRE(model->hasMarker(destination));
+        REQUIRE(snaps->getClosestPoint(56) == 56);
+    }
+
+    SECTION("Repeating markers validates the last end frame before editing")
+    {
+        const CommentedTime marker(GenTime(10, fps), QStringLiteral("Range"), 0, GenTime(5, fps));
+        REQUIRE_FALSE(model->addRepeatedMarkers(marker, 3, 10, 34));
+        REQUIRE(model->rowCount() == 0);
+        REQUIRE(model->addRepeatedMarkers(marker, 3, 10, 35));
+        REQUIRE(model->rowCount() == 3);
+        REQUIRE(snaps->getClosestPoint(35) == 35);
+        undoStack->undo();
+        REQUIRE(model->rowCount() == 0);
+        REQUIRE(snaps->getClosestPoint(35) == -1);
+    }
+
     SECTION("Basic Manipulation")
     {
         std::vector<Marker> list;

@@ -7,21 +7,13 @@
 #include "saminterface.h"
 #include "wunjosettings.h"
 
-#include <KIO/Global>
+#include <KConfig>
+#include <KConfigGroup>
 #include <KLocalizedString>
-
-#include <QApplication>
-#include <QDebug>
-#include <QDialog>
-#include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
-#include <QLabel>
-#include <QListWidget>
-#include <QListWidgetItem>
-#include <QPushButton>
+#include <QFileInfo>
 #include <QStandardPaths>
-#include <QVBoxLayout>
 
 SamInterface::SamInterface(QObject *parent)
     : AbstractPythonInterface(parent)
@@ -67,21 +59,15 @@ const QStringList SamInterface::getInstalledModels()
 {
     QString modelDirectory = modelFolder();
     if (modelDirectory.isEmpty()) {
-        qDebug() << "=== /// CANNOT ACCESS SPEECH DICTIONARIES FOLDER";
         return {};
     }
     QDir modelsFolder(modelDirectory);
     QStringList installedModels;
     QStringList files = modelsFolder.entryList({QStringLiteral("*.pt")}, QDir::Files);
-    for (auto &f : files) {
+    for (const auto &f : files) {
         installedModels << modelsFolder.absoluteFilePath(f);
     }
     return installedModels;
-}
-
-bool SamInterface::installNewModel(const QString &)
-{
-    return false;
 }
 
 QString SamInterface::featureName()
@@ -89,67 +75,72 @@ QString SamInterface::featureName()
     return i18n("Object Segmentation (SAM2)");
 }
 
-QString SamInterface::subtitleScript()
-{
-    return QString();
-}
-
-QString SamInterface::speechScript()
-{
-    return QString();
-}
-
 const QString SamInterface::getVenvPath()
 {
     return QStringLiteral("venv-sam");
 }
 
+QMap<QString, QString> SamInterface::modelCatalog()
+{
+    KConfig config(QStringLiteral("sammodelsinfo.rc"), KConfig::CascadeConfig, QStandardPaths::AppDataLocation);
+    return KConfigGroup(&config, QStringLiteral("models")).entryMap();
+}
+
 const QString SamInterface::configForModel()
 {
-    KConfig conf(QStringLiteral("sammodelsinfo.rc"), KConfig::CascadeConfig, QStandardPaths::AppDataLocation);
-    KConfigGroup group(&conf, QStringLiteral("models"));
-    QMap<QString, QString> values = group.entryMap();
-    QMapIterator<QString, QString> i(values);
-    while (i.hasNext()) {
-        i.next();
-        if (QFileInfo(i.value()).completeBaseName() == QFileInfo(WunjoSettings::samModelFile()).completeBaseName()) {
-            return i.key();
+    const auto catalog = modelCatalog();
+    const QString selected = QFileInfo(WunjoSettings::samModelFile()).completeBaseName();
+    for (auto model = catalog.cbegin(); model != catalog.cend(); ++model) {
+        if (QFileInfo(model.value()).completeBaseName() == selected) {
+            return model.key();
         }
     }
-    return QString();
+    return {};
+}
+
+void SamInterface::setPythonConfiguration(bool useSystem, const QString &path)
+{
+    QMutexLocker lock(&m_pythonMutex);
+    m_python = PythonConfiguration{useSystem, path};
+}
+
+SamInterface::PythonConfiguration SamInterface::pythonConfiguration() const
+{
+    QMutexLocker lock(&m_pythonMutex);
+    if (m_python) {
+        return *m_python;
+    }
+    return {WunjoSettings::sam_system_python(), WunjoSettings::sam_system_python_path()};
 }
 
 AbstractPythonInterface::PythonExec SamInterface::venvPythonExecs(bool checkPip)
 {
-    if (WunjoSettings::sam_system_python()) {
-        // Use system python for SAM plugin
-#ifdef Q_OS_WIN
-        const QString pythonName = QStringLiteral("python");
-        const QString pipName = QStringLiteral("pip");
-#else
-        const QString pythonName = QStringLiteral("python3");
-        const QString pipName = QStringLiteral("pip3");
-#endif
-        const QStringList pythonPaths = {QFileInfo(WunjoSettings::sam_system_python_path()).dir().absolutePath()};
-        const QString pythonExe = QStandardPaths::findExecutable(pythonName, pythonPaths);
-        QString pipExe;
-        if (checkPip) {
-            pipExe = QStandardPaths::findExecutable(pipName, pythonPaths);
-        }
-        return {pythonExe, pipExe};
+    const auto settings = pythonConfiguration();
+    if (!settings.useSystem) {
+        return AbstractPythonInterface::venvPythonExecs(checkPip);
     }
-    return AbstractPythonInterface::venvPythonExecs(checkPip);
+#ifdef Q_OS_WIN
+    const QString pythonName = QStringLiteral("python");
+    const QString pipName = QStringLiteral("pip");
+#else
+    const QString pythonName = QStringLiteral("python3");
+    const QString pipName = QStringLiteral("pip3");
+#endif
+    const QFileInfo executable(settings.path.isEmpty() ? QStandardPaths::findExecutable(pythonName) : settings.path);
+    if (!executable.isFile() || !executable.isExecutable()) {
+        return {};
+    }
+    return {executable.absoluteFilePath(), checkPip ? QStandardPaths::findExecutable(pipName, {executable.absolutePath()}) : QString()};
 }
 
 bool SamInterface::useSystemPython()
 {
-    return WunjoSettings::sam_system_python();
+    return pythonConfiguration().useSystem;
 }
 
 bool SamInterface::installRequirements(QString reqFile)
 {
     QString scriptPath = QStandardPaths::locate(QStandardPaths::AppDataLocation, QStringLiteral("scripts/automask/%1").arg(reqFile));
-    qDebug() << "::: FOUND REQPATH: " << scriptPath;
     if (!scriptPath.isEmpty()) {
         return AbstractPythonInterface::installRequirements(scriptPath);
     }

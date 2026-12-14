@@ -10,6 +10,7 @@
 #include <KLocalizedString>
 #include <KMessageBox>
 #include <QDir>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <algorithm>
 #include <mlt++/MltProfile.h>
@@ -181,9 +182,16 @@ QString ProfileRepository::findMatchingProfile(ProfileInfo *profile) const
     return QString();
 }
 
-const QString ProfileRepository::saveProfile(ProfileInfo *profile, QString profilePath)
+const QString ProfileRepository::saveProfile(ProfileInfo *profile, QString profilePath, QString *error)
 {
-    bool newProfile = false;
+    const auto fail = [error](const QString &message) {
+        if (error) {
+            *error = message;
+        } else {
+            KMessageBox::error(nullptr, message);
+        }
+        return QString();
+    };
     if (profilePath.isEmpty()) {
         int i = 0;
         QDir dir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/profiles/"));
@@ -197,13 +205,9 @@ const QString ProfileRepository::saveProfile(ProfileInfo *profile, QString profi
             profilePath = dir.absoluteFilePath(customName + QString::number(i));
         }
     }
-    QFile file(profilePath);
-    if (file.exists()) {
-        newProfile = false;
-    }
+    QSaveFile file(profilePath);
     if (!file.open(QIODevice::WriteOnly)) {
-        KMessageBox::error(nullptr, i18n("Cannot open file %1", profilePath));
-        return QString();
+        return fail(i18n("Cannot open file %1", profilePath));
     }
     QTextStream out(&file);
     out << "description=" << profile->description() << '\n'
@@ -218,16 +222,13 @@ const QString ProfileRepository::saveProfile(ProfileInfo *profile, QString profi
         << "display_aspect_num=" << profile->display_aspect_num() << '\n'
         << "display_aspect_den=" << profile->display_aspect_den() << '\n'
         << "colorspace=" << profile->colorspace() << '\n';
-    if (file.error() != QFile::NoError) {
-        KMessageBox::error(nullptr, i18n("Cannot write to file %1", profilePath));
-        profilePath.clear();
+    out.flush();
+    if (out.status() != QTextStream::Ok || !file.commit()) {
+        return fail(i18n("Cannot write to file %1", profilePath));
     }
-    file.close();
-    if (!newProfile) {
-        // We edited an existing profile, remove it to trigger a reload
-        if (m_profiles.count(profilePath) > 0) {
-            m_profiles.erase(profilePath);
-        }
+    {
+        QWriteLocker locker(&m_mutex);
+        m_profiles.erase(profilePath);
     }
     refresh();
     return profilePath;

@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <KMessageWidget>
 
 #include <QFutureWatcher>
@@ -47,6 +48,7 @@ public:
         @returns whether all checks succeeded.
     */
     ~AbstractPythonInterface() override;
+    void stopJobs();
     /** @brief Check if the Python venv is setup correctly, if not create it if requested.
      *  @returns true if the venv is setup properly or was created successfully, otherwise false
      */
@@ -58,7 +60,7 @@ public:
      * the desktop to offer to kill the application. The work is unchanged; only
      * the thread it blocks is.
      */
-    void checkVenvConcurrently(bool forceInstall);
+    QFuture<bool> checkVenvConcurrently(bool forceInstall);
     /** @brief Ask before a long download. Must be called from the interface
      *  thread, and before anything slow starts — an explanation that arrives
      *  after the freeze explains nothing. */
@@ -143,13 +145,13 @@ public Q_SLOTS:
         @returns whether all checks succeeded.
     */
     bool checkDependencies(bool force = false, bool async = true);
-    void checkDependenciesConcurrently();
+    QFuture<bool> checkDependenciesConcurrently(bool force = false);
     void checkVersionsConcurrently();
     /** @brief Ensure all dependenciew are installed. */
     bool installMissingDependencies();
     bool checkSetup(bool requestInstall = false, bool *newInstall = nullptr);
     /** @brief Try to update the venv if something is broken */
-    void rebuildVenv();
+    bool rebuildVenv();
 
 private:
     QStringList m_missing;
@@ -163,6 +165,9 @@ private:
     QFuture<void> m_depsJob;
     QFuture<void> m_versionJob;
     QFuture<void> m_scriptJob;
+    QFuture<void> m_setupJob;
+    QFuture<void> m_packageJob;
+    std::atomic_bool m_stopping{false};
     const QString locateScript(const QString &script);
     QString runPackageScript(QString mode, bool concurrent = false, bool displayFeedback = true, bool forceInstall = false);
     int versionToInt(const QString &version);

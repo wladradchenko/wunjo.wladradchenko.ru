@@ -88,8 +88,8 @@ public:
     bool hasFilesRequest() const;
 
 public Q_SLOTS:
-    void slotStartSearch(const QString &searchText, int page);
-    void slotFetchFiles(const QString &id);
+    QNetworkReply *slotStartSearch(const QString &searchText, int page);
+    QNetworkReply *slotFetchFiles(const QString &id);
     // void slotShowResults(QNetworkReply *reply);
 
 protected:

@@ -65,6 +65,7 @@ public:
 
     /** Load the persisted theme + accent from WunjoSettings and apply. Call once at startup. */
     void init();
+    void setAppearance(bool dark, const QColor &accent);
     /** Re-activate the scheme and re-apply the stylesheet, then notify. */
     void apply();
 

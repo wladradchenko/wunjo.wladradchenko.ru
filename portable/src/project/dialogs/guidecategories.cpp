@@ -1,218 +1,125 @@
-/*
-    SPDX-FileCopyrightText: 2022 Jean-Baptiste Mardelle <jb@kdenlive.org>
-
-SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
-*/
-
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+// SPDX-FileCopyrightText: 2022 Jean-Baptiste Mardelle <jb@kdenlive.org>
 #include "guidecategories.h"
 #include "bin/bin.h"
 #include "bin/model/markerlistmodel.hpp"
 #include "core.h"
+#include "doc/wunjodoc.h"
 #include "wunjosettings.h"
 
-#include <KColorCombo>
-#include <KIconEffect>
-#include <KLineEdit>
 #include <KLocalizedString>
-#include <KMessageBox>
-#include <KStandardAction>
+#include <algorithm>
 
-#include <QDialog>
-#include <QDialogButtonBox>
-#include <QPainter>
-#include <QRadioButton>
+using namespace Qt::StringLiterals;
 
-GuideCategories::GuideCategories(WunjoDoc *doc, QWidget *parent)
-    : QWidget(parent)
+GuideCategories::GuideCategories(WunjoDoc *doc, bool editable, QObject *parent)
+    : QObject(parent)
+    , m_editable(editable)
 {
-    setupUi(this);
-    Fun editItem = [this]() {
-        QListWidgetItem *item = guides_list->currentItem();
-        if (!item) {
-            return false;
+    reset(doc ? doc->guidesCategories() : WunjoSettings::guidesCategories());
+    if (doc) {
+        const auto guides = doc->getGuideModel(doc->activeUuid);
+        for (auto &item : m_categories) {
+            item.usage = pCore->bin()->getAllClipMarkers(item.id) + (guides ? guides->getAllMarkers(item.id).size() : 0);
         }
-        QList<QColor> categoriesColor;
-        for (int i = 0; i < guides_list->count(); i++) {
-            QColor color(guides_list->item(i)->data(Qt::UserRole).toString());
-            categoriesColor << color;
-        }
-        // Edit an existing tag
-        QDialog d2(this);
-        d2.setWindowTitle(i18n("Edit Marker Category"));
-        QDialogButtonBox buttonBox2(QDialogButtonBox::Cancel | QDialogButtonBox::Ok, &d2);
-        auto *l2 = new QVBoxLayout;
-        d2.setLayout(l2);
-        auto *l3 = new QHBoxLayout;
-        KColorCombo cb(&d2);
-        l3->addWidget(&cb);
-        KLineEdit le(&d2);
-        le.setText(item->text());
-        QColor originalColor(item->data(Qt::UserRole).toString());
-        categoriesColor.removeAll(originalColor);
-        cb.setColor(originalColor);
-        l3->addWidget(&le);
-        l2->addLayout(l3);
-        KMessageWidget mw(&d2);
-        mw.setText(i18n("This color is already used in another category"));
-        mw.setMessageType(KMessageWidget::Warning);
-        mw.setCloseButtonVisible(false);
-        mw.hide();
-        l2->addWidget(&mw);
-        l2->addWidget(&buttonBox2);
-        d2.connect(&buttonBox2, &QDialogButtonBox::rejected, &d2, &QDialog::reject);
-        d2.connect(&buttonBox2, &QDialogButtonBox::accepted, &d2, &QDialog::accept);
-        connect(&le, &KLineEdit::textChanged, &d2, [&buttonBox2, &le, &cb, &categoriesColor]() {
-            if (le.text().isEmpty()) {
-                buttonBox2.button(QDialogButtonBox::Ok)->setEnabled(false);
-            } else {
-                buttonBox2.button(QDialogButtonBox::Ok)->setEnabled(!categoriesColor.contains(cb.color()));
-            }
-        });
-        connect(&cb, &KColorCombo::activated, &d2, [&buttonBox2, &categoriesColor, &mw, &le](const QColor &selectedColor) {
-            if (categoriesColor.contains(selectedColor)) {
-                buttonBox2.button(QDialogButtonBox::Ok)->setEnabled(false);
-                mw.animatedShow();
-            } else {
-                buttonBox2.button(QDialogButtonBox::Ok)->setEnabled(!le.text().isEmpty());
-                mw.animatedHide();
-            }
-        });
-        if (categoriesColor.contains(cb.color())) {
-            buttonBox2.button(QDialogButtonBox::Ok)->setEnabled(false);
-            mw.animatedShow();
-        }
-        le.setFocus();
-        le.selectAll();
-        if (d2.exec() == QDialog::Accepted) {
-            QImage img(guides_list->iconSize(), QImage::Format_ARGB32_Premultiplied);
-            img.fill(Qt::transparent);
-            QIcon icon = buildIcon(cb.color());
-            item->setIcon(icon);
-            item->setText(le.text());
-            item->setData(Qt::UserRole, cb.color());
-            return true;
-        }
-        return false;
-    };
-    QStringList guidesCategories = doc ? doc->guidesCategories() : WunjoSettings::guidesCategories();
-    QList<int> existingCategories;
-    std::shared_ptr<MarkerListModel> markerModel = doc ? doc->getGuideModel(doc->activeUuid) : nullptr;
-    for (auto &g : guidesCategories) {
-        if (g.count(QLatin1Char(':')) < 2) {
-            // Invalid marker data found
-            qDebug() << "Invalid marker data found: " << g;
-            continue;
-        }
-        const QColor color(g.section(QLatin1Char(':'), -1));
-        const QString name = g.section(QLatin1Char(':'), 0, -3);
-        int ix = g.section(QLatin1Char(':'), -2, -2).toInt();
-        existingCategories << ix;
-        QIcon ic = buildIcon(color);
-        auto *item = new QListWidgetItem(ic, name);
-        item->setData(Qt::UserRole, color);
-        item->setData(Qt::UserRole + 1, ix);
-        // Check usage
-        if (doc) {
-            int count = markerModel->getAllMarkers(ix).count();
-            count += pCore->bin()->getAllClipMarkers(ix);
-            item->setData(Qt::UserRole + 2, count);
-        }
-        guides_list->addItem(item);
     }
-    std::sort(existingCategories.begin(), existingCategories.end());
-    m_categoryIndex = existingCategories.last() + 1;
-    QAction *a = KStandardAction::renameFile(this, editItem, this);
-    a->setShortcutContext(Qt::WidgetWithChildrenShortcut);
-    ;
-    guides_list->addAction(a);
-    connect(guides_list, &QListWidget::itemDoubleClicked, this, [editItem]() { editItem(); });
-    connect(guide_edit, &QPushButton::clicked, this, [editItem]() { editItem(); });
-    connect(guide_add, &QPushButton::clicked, this, [this, editItem]() {
-        QIcon ic = buildIcon(Qt::white);
-        auto *item = new QListWidgetItem(ic, i18n("Category %1", guides_list->count() + 1));
-        item->setData(Qt::UserRole + 1, m_categoryIndex++);
-        guides_list->addItem(item);
-        guides_list->setCurrentItem(item);
-        if (!editItem()) {
-            delete item;
+}
+
+void GuideCategories::reset(const QStringList &entries)
+{
+    m_remap.clear();
+    m_categories.clear();
+    m_nextId = 0;
+    for (const auto &entry : entries) {
+        bool ok;
+        const int id = entry.section(u':', -2, -2).toInt(&ok);
+        if (ok && entry.count(u':') >= 2) {
+            m_categories.append({id, entry.section(u':', 0, -3), QColor(entry.section(u':', -1)), 0});
+            m_nextId = qMax(m_nextId, id + 1);
         }
-        guide_delete->setEnabled(guides_list->count() > 1);
-    });
-    connect(guide_delete, &QPushButton::clicked, this, [this]() {
-        auto *item = guides_list->currentItem();
-        if (!item || guides_list->count() == 1) {
-            return;
+    }
+    Q_EMIT changed();
+}
+
+QVariantList GuideCategories::categories() const
+{
+    QVariantList rows;
+    for (const auto &item : m_categories) {
+        rows.append(QVariantMap{{u"id"_s, item.id}, {u"name"_s, item.name}, {u"color"_s, item.color}, {u"usage"_s, item.usage}});
+    }
+    return rows;
+}
+
+QStringList GuideCategories::entries() const
+{
+    QStringList result;
+    for (const auto &item : m_categories) {
+        result.append(item.name + u':' + QString::number(item.id) + u':' + item.color.name());
+    }
+    return result;
+}
+
+QString GuideCategories::saveCategory(int id, const QString &name, const QColor &color)
+{
+    const auto title = name.trimmed();
+    if (!m_editable || title.isEmpty() || !color.isValid()) {
+        return i18n("Enter a category name and choose a color.");
+    }
+    Category *selected = nullptr;
+    for (auto &item : m_categories) {
+        if (item.id == id) {
+            selected = &item;
+        } else if (item.color.rgb() == color.rgb()) {
+            return i18n("This color is already used in another category");
         }
-        int count = item->data(Qt::UserRole + 2).toInt();
-        if (count > 0) {
-            // There are existing guides in this category, warn
-            int category = item->data(Qt::UserRole + 1).toInt();
-            QDialog d(this);
-            d.setWindowTitle(i18n("Delete Marker Category"));
-            QDialogButtonBox buttonBox(QDialogButtonBox::Cancel | QDialogButtonBox::Ok, &d);
-            auto *l2 = new QVBoxLayout;
-            d.setLayout(l2);
-            auto *l3 = new QHBoxLayout;
-            QRadioButton cb(i18n("Delete the %1 markers using this category", count), &d);
-            QRadioButton cb2(i18n("Reassign the markers to :"), &d);
-            cb2.setChecked(true);
-            QComboBox combobox(&d);
-            for (int i = 0; i < guides_list->count(); i++) {
-                QListWidgetItem *cat = guides_list->item(i);
-                int ix = cat->data(Qt::UserRole + 1).toInt();
-                if (ix != category) {
-                    combobox.addItem(cat->icon(), cat->text(), ix);
-                }
-            }
-            l3->addWidget(&cb2);
-            l3->addWidget(&combobox);
-            l2->addWidget(&cb);
-            l2->addLayout(l3);
-            l2->addWidget(&buttonBox);
-            d.connect(&buttonBox, &QDialogButtonBox::rejected, &d, &QDialog::reject);
-            d.connect(&buttonBox, &QDialogButtonBox::accepted, &d, &QDialog::accept);
-            if (d.exec() == QDialog::Accepted) {
-                if (cb2.isChecked()) {
-                    m_remapCategories.insert(category, combobox.currentData().toInt());
-                }
-            } else {
+    }
+    if (selected) {
+        selected->name = title;
+        selected->color = color;
+    } else if (id == -1) {
+        m_categories.append({m_nextId++, title, color, 0});
+    } else {
+        return i18n("Category not found");
+    }
+    Q_EMIT changed();
+    return {};
+}
+
+void GuideCategories::remove(int id, int replacement)
+{
+    if (!m_editable || m_categories.size() <= 1 || id == replacement) {
+        return;
+    }
+    const auto find = [this](int key) {
+        return std::find_if(m_categories.begin(), m_categories.end(), [key](const Category &item) { return item.id == key; });
+    };
+    const auto from = find(id);
+    if (from == m_categories.end()) {
+        return;
+    }
+    if (from->usage > 0) {
+        if (replacement >= 0) {
+            const auto target = find(replacement);
+            if (target == m_categories.end()) {
                 return;
             }
+            target->usage += from->usage;
         }
-        delete item;
-        guide_delete->setEnabled(guides_list->count() > 1);
-    });
-}
-
-GuideCategories::~GuideCategories() = default;
-
-QIcon GuideCategories::buildIcon(const QColor &col)
-{
-    int size = style()->pixelMetric(QStyle::PM_SmallIconSize);
-    QImage img(size, size, QImage::Format_ARGB32_Premultiplied);
-    img.fill(Qt::transparent);
-    QIcon icon = QIcon::fromTheme(QStringLiteral("tag"));
-    QPainter p(&img);
-    icon.paint(&p, 0, 0, img.width(), img.height());
-    p.end();
-    KIconEffect::toMonochrome(img, col, col, 1);
-    return QIcon(QPixmap::fromImage(img));
-}
-
-const QStringList GuideCategories::updatedGuides() const
-{
-    QStringList categories;
-    for (int i = 0; i < guides_list->count(); i++) {
-        auto item = guides_list->item(i);
-        QString color = item->data(Qt::UserRole).toString();
-        QString name = item->text();
-        int ix = item->data(Qt::UserRole + 1).toInt();
-        categories << QStringLiteral("%1:%2:%3").arg(name, QString::number(ix), color);
+        // Flatten A -> B -> C before the document applies the change in one undo step.
+        for (auto it = m_remap.begin(); it != m_remap.end();) {
+            if (it.value() == id) {
+                if (replacement < 0) {
+                    it = m_remap.erase(it);
+                    continue;
+                }
+                it.value() = replacement;
+            }
+            ++it;
+        }
+        if (replacement >= 0) {
+            m_remap.insert(id, replacement);
+        }
     }
-    return categories;
-}
-
-const QMap<int, int> GuideCategories::remapedGuides() const
-{
-    return m_remapCategories;
+    m_categories.erase(from);
+    Q_EMIT changed();
 }

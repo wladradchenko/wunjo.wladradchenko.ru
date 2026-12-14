@@ -1,81 +1,59 @@
 /*
 SPDX-FileCopyrightText: 2025 Jean-Baptiste Mardelle <jb@kdenlive.org>
-This file is part of Wunjo. See www.wunjo.online.
-
 SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
 #pragma once
 
 #include <KFileItem>
+#include <QObject>
+#include <QPixmap>
 #include <QPointer>
-#include <QTimer>
-#include <QWidget>
+#include <QVariantMap>
 
+class QAudioOutput;
 class QMediaPlayer;
-class QLabel;
-class QSlider;
-class QToolButton;
-class QVideoWidget;
-class QFormLayout;
-class QPushButton;
-class KSqueezedTextLabel;
+class QVideoSink;
 
 namespace KIO {
 class PreviewJob;
 }
 
-/**
- * @class PreviewPanel
- * @brief The bin widget takes care of both item model and view upon project opening.
- */
-class PreviewPanel : public QWidget
+class PreviewPanel : public QObject
 {
     Q_OBJECT
+    Q_PROPERTY(QVariantMap state READ state NOTIFY stateChanged)
+    Q_PROPERTY(qint64 position READ position NOTIFY positionChanged)
+    Q_PROPERTY(int imageRevision READ imageRevision NOTIFY imageChanged)
 
 public:
-    explicit PreviewPanel(QWidget *parent = nullptr);
-    const QUrl url() const;
-    void setUrl(const QUrl url);
-    void back();
-    void forward();
-    void fileSelected(KFileItemList files);
-    void disableImport();
-    void resetPlayer();
+    explicit PreviewPanel(QObject *parent = nullptr);
+    void setFile(const KFileItem &item);
+    void reset();
+    QVariantMap state() const;
+    qint64 position() const;
+    int imageRevision() const { return m_imageRevision; }
+    QPixmap pixmap(const QSize &size) const;
 
-protected:
-    void hideEvent(QHideEvent *event) override;
-    bool event(QEvent *event) override;
-    bool eventFilter(QObject *obj, QEvent *event) override;
-
-private:
-    QMediaPlayer *m_player{nullptr};
-    QPointer<KIO::PreviewJob> m_previewJob{nullptr};
-    KFileItem m_item;
-    QVideoWidget *m_videoWidget;
-    QLabel *m_imageWidget;
-    QToolButton *m_playButton;
-    QPushButton *m_importButton;
-    QSlider *m_slider;
-    QFormLayout *m_metadataLayout;
-    KSqueezedTextLabel *m_resolutionLabel;
-    KSqueezedTextLabel *m_durationLabel;
-    KSqueezedTextLabel *m_dateLabel;
-    bool m_isVideo{false};
-    bool m_useMedia{false};
-    void openExternalFile(const QUrl &url);
-    void startPlaying();
-    void pausePlaying();
-    void stopPlaying();
-    void buildPlayer();
-
-private Q_SLOTS:
-    void refreshPixmapView();
-    void showPreview(const KFileItem &item, const QPixmap &pixmap);
-    void showIcon(const KFileItem &item);
-    void switchPlay();
-    void updatePlayerPos(int position);
+    Q_INVOKABLE void setVideoSink(QVideoSink *sink);
+    Q_INVOKABLE void togglePlaying();
+    Q_INVOKABLE void toggleAudio();
+    Q_INVOKABLE void seek(qint64 position);
 
 Q_SIGNALS:
-    void importSelection();
+    void stateChanged();
+    void positionChanged();
+    void imageChanged();
+
+private:
+    void buildPlayer();
+    void requestImage();
+    QMediaPlayer *m_player{nullptr};
+    QAudioOutput *m_audio{nullptr};
+    QPointer<QVideoSink> m_sink;
+    QPointer<KIO::PreviewJob> m_job;
+    KFileItem m_item;
+    QPixmap m_image;
+    int m_imageRevision{0};
+    bool m_showVideo{false};
 };

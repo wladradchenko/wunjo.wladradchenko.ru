@@ -1,0 +1,678 @@
+/*
+    SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+*/
+
+#include "projectbinview.h"
+
+#include "abstractprojectitem.h"
+#include "core.h"
+#include "projectitemmodel.h"
+#include "projectsortproxymodel.h"
+#include "wunjosettings.h"
+
+#include <KLocalizedString>
+#include <QApplication>
+#include <QDropEvent>
+#include <QHeaderView>
+#include <QItemSelectionModel>
+#include <QLocale>
+#include <QMimeData>
+#include <QMouseEvent>
+#include <QQmlEngine>
+#include <QQuickImageProvider>
+#include <QQuickItem>
+#include <QUuid>
+#include <algorithm>
+#include <utility>
+
+namespace {
+class BinThumbnailProvider final : public QQuickImageProvider
+{
+public:
+    explicit BinThumbnailProvider(ProjectBinViewModel *model)
+        : QQuickImageProvider(QQuickImageProvider::Pixmap)
+        , m_model(model)
+    {
+    }
+
+    QPixmap requestPixmap(const QString &key, QSize *size, const QSize &requested) override
+    {
+        const auto itemId = key.section(QLatin1Char('/'), 0, 0);
+        const auto pixmap = m_model->iconFor(itemId).pixmap(requested.isValid() ? requested : QSize(160, 90));
+        if (size) {
+            *size = pixmap.size();
+        }
+        return pixmap;
+    }
+
+private:
+    ProjectBinViewModel *const m_model;
+};
+} // namespace
+
+ProjectBinViewModel::ProjectBinViewModel(QObject *parent)
+    : QAbstractListModel(parent)
+{
+}
+
+void ProjectBinViewModel::setProxy(ProjectSortProxyModel *proxy)
+{
+    m_proxy = proxy;
+    auto *selection = proxy->selectionModel();
+    connect(proxy, &QAbstractItemModel::rowsInserted, this, &ProjectBinViewModel::rebuild);
+    connect(proxy, &QAbstractItemModel::rowsRemoved, this, &ProjectBinViewModel::rebuild);
+    connect(proxy, &QAbstractItemModel::rowsMoved, this, &ProjectBinViewModel::rebuild);
+    connect(proxy, &QAbstractItemModel::layoutChanged, this, &ProjectBinViewModel::rebuild);
+    connect(proxy, &QAbstractItemModel::modelReset, this, &ProjectBinViewModel::rebuild);
+    connect(proxy, &QAbstractItemModel::dataChanged, this, [this](const QModelIndex &first, const QModelIndex &last) {
+        for (int row = first.row(); row <= last.row(); ++row) {
+            const int visible = rowForIndex(first.sibling(row, Name));
+            if (visible >= 0) {
+                const auto changed = index(visible, 0);
+                Q_EMIT dataChanged(changed, changed);
+            }
+        }
+    });
+    connect(selection, &QItemSelectionModel::selectionChanged, this, &ProjectBinViewModel::updateSelection);
+    connect(selection, &QItemSelectionModel::currentChanged, this, &ProjectBinViewModel::currentRowChanged);
+    rebuild();
+}
+
+void ProjectBinViewModel::setRoot(const QModelIndex &index)
+{
+    if (m_root != index) {
+        m_root = index;
+        rebuild();
+    }
+}
+
+void ProjectBinViewModel::setGrid(bool grid)
+{
+    m_grid = grid;
+    Q_EMIT layoutOptionsChanged();
+    rebuild();
+}
+
+void ProjectBinViewModel::setThumbnailSize(QSize size)
+{
+    m_thumbnailSize = size;
+    Q_EMIT layoutOptionsChanged();
+}
+
+void ProjectBinViewModel::setHeader(QHeaderView *header)
+{
+    m_header = header;
+    connect(header, &QHeaderView::sectionResized, this, &ProjectBinViewModel::layoutOptionsChanged);
+    connect(header, &QHeaderView::sortIndicatorChanged, this, &ProjectBinViewModel::layoutOptionsChanged);
+}
+
+QModelIndex ProjectBinViewModel::root() const
+{
+    return m_root;
+}
+
+QModelIndex ProjectBinViewModel::modelIndex(int row, int column) const
+{
+    return row >= 0 && row < m_rows.size() ? m_rows.at(row).index.sibling(m_rows.at(row).index.row(), column) : QModelIndex();
+}
+
+int ProjectBinViewModel::rowForIndex(const QModelIndex &index) const
+{
+    return index.isValid() ? m_rowNumber.value(index.siblingAtColumn(Name), -1) : -1;
+}
+
+void ProjectBinViewModel::revealAncestors(const QModelIndex &index)
+{
+    if (m_grid) {
+        return;
+    }
+    const auto previousSize = m_expanded.size();
+    for (auto folder = index.parent(); folder.isValid() && folder != m_root; folder = folder.parent()) {
+        m_expanded.insert(folder.data(AbstractProjectItem::DataId).toString());
+    }
+    if (m_expanded.size() != previousSize) {
+        rebuild();
+    }
+}
+
+bool ProjectBinViewModel::isExpanded(const QModelIndex &index) const
+{
+    return m_expanded.contains(index.data(AbstractProjectItem::DataId).toString());
+}
+
+void ProjectBinViewModel::setExpanded(const QModelIndex &index, bool expanded)
+{
+    if (!index.isValid() || expanded == isExpanded(index)) {
+        return;
+    }
+    if (expanded) {
+        m_expanded.insert(index.data(AbstractProjectItem::DataId).toString());
+    } else {
+        m_expanded.remove(index.data(AbstractProjectItem::DataId).toString());
+    }
+    rebuild();
+}
+
+void ProjectBinViewModel::expandAll()
+{
+    if (!m_proxy) {
+        return;
+    }
+    QList<QModelIndex> parents{m_root};
+    while (!parents.isEmpty()) {
+        const auto parent = parents.takeLast();
+        for (int row = 0; row < m_proxy->rowCount(parent); ++row) {
+            const auto child = m_proxy->index(row, Name, parent);
+            if (m_proxy->hasChildren(child)) {
+                m_expanded.insert(child.data(AbstractProjectItem::DataId).toString());
+                parents.append(child);
+            }
+        }
+    }
+    rebuild();
+}
+
+void ProjectBinViewModel::collapseAll()
+{
+    m_expanded.clear();
+    rebuild();
+}
+
+void ProjectBinViewModel::setProviderName(QString name)
+{
+    m_providerName = std::move(name);
+}
+
+QIcon ProjectBinViewModel::iconFor(const QString &itemId) const
+{
+    const auto item = pCore->projectItemModel()->getItemByBinId(itemId);
+    if (item && item->itemType() == AbstractProjectItem::FolderItem) {
+        return QIcon::fromTheme(item->getData(AbstractProjectItem::SequenceFolder).toBool() ? QStringLiteral("folder-yellow") : QStringLiteral("folder"));
+    }
+    return item ? item->icon() : QIcon();
+}
+
+int ProjectBinViewModel::rowCount(const QModelIndex &parent) const
+{
+    return parent.isValid() ? 0 : m_rows.size();
+}
+
+QVariant ProjectBinViewModel::data(const QModelIndex &index, int role) const
+{
+    if (!checkIndex(index, CheckIndexOption::IndexIsValid)) {
+        return {};
+    }
+    using Type = AbstractProjectItem;
+    const auto &entry = m_rows.at(index.row());
+    const QModelIndex item = entry.index;
+    switch (role) {
+    case Label:
+        return item.data(Type::DataName).toString();
+    case Thumbnail: {
+        const auto icon = iconFor(item.data(Type::DataId).toString());
+        return icon.isNull() ? QUrl() : QUrl(QStringLiteral("image://%1/%2/%3").arg(m_providerName, item.data(Type::DataId).toString()).arg(icon.cacheKey()));
+    }
+    case Duration: return item.data(Type::DataDuration).toString();
+    case Depth: return entry.depth;
+    case Folder: return item.data(Type::ItemTypeRole).toInt() == Type::FolderItem;
+    case Expanded: return isExpanded(item);
+    case HasChildren: return m_proxy->hasChildren(item);
+    case Selected: return m_proxy->selectionModel()->isSelected(item);
+    case Details: return QVariantMap{{QStringLiteral("date"), QLocale().toString(item.siblingAtColumn(Date).data().toDateTime(), QLocale::ShortFormat)},
+                                    {QStringLiteral("description"), item.siblingAtColumn(Description).data()}};
+    case TagColors: return item.data(Type::DataTag).toString().split(QLatin1Char(';'), Qt::SkipEmptyParts);
+    case Usage: return item.data(Type::UsageCount).toString();
+    case Info: return item.data(Type::ClipToolTip).toString();
+    case RatingValue: return item.data(Type::DataRating).toInt();
+    case AudioVideo: return item.data(Type::ClipHasAudioAndVideo).toBool();
+    case AudioUsed: return item.data(Type::AudioUsed).toBool();
+    case VideoUsed: return item.data(Type::VideoUsed).toBool();
+    case Overlay: return item.data(Type::IconOverlay).toString();
+    case Progress: {
+        const auto status = item.data(Type::JobStatus).value<TaskManagerStatus>();
+        return status == TaskManagerStatus::Pending || status == TaskManagerStatus::Running ? item.data(Type::JobProgress) : -1;
+    }
+    case ProxyClip: {
+        const int status = item.data(Type::ClipStatus).toInt();
+        return status == FileStatus::StatusProxy || status == FileStatus::StatusProxyOnly;
+    }
+    case Missing: return item.data(Type::ClipStatus).toInt() == FileStatus::StatusMissing;
+    case Waiting: return item.data(Type::ClipStatus).toInt() == FileStatus::StatusWaiting;
+    case Ready: return bool(m_proxy->flags(item) & Qt::ItemIsDragEnabled);
+    default: return {};
+    }
+}
+
+QHash<int, QByteArray> ProjectBinViewModel::roleNames() const
+{
+    return {{Label, "label"}, {Thumbnail, "thumbnail"}, {Duration, "duration"}, {Depth, "depth"}, {Folder, "folder"},
+            {Expanded, "opened"}, {HasChildren, "hasChildren"}, {Selected, "selected"}, {Details, "details"},
+            {TagColors, "tagColors"}, {Usage, "usage"}, {Info, "info"}, {RatingValue, "ratingValue"}, {AudioVideo, "audioVideo"},
+            {AudioUsed, "audioUsed"}, {VideoUsed, "videoUsed"}, {Overlay, "overlay"}, {Progress, "jobProgress"},
+            {ProxyClip, "proxyClip"}, {Missing, "missing"}, {Waiting, "waiting"}, {Ready, "ready"}};
+}
+
+QVariantList ProjectBinViewModel::columns() const
+{
+    QVariantList result;
+    if (!m_header || !m_proxy) {
+        return result;
+    }
+    for (const int column : {Name, Date, Description, Rating}) {
+        if (!m_header->isSectionHidden(column)) {
+            result.append(QVariantMap{{QStringLiteral("id"), column}, {QStringLiteral("width"), m_header->sectionSize(column)},
+                                      {QStringLiteral("title"), m_proxy->headerData(column, Qt::Horizontal)},
+                                      {QStringLiteral("sorted"), m_header->sortIndicatorSection() == column},
+                                      {QStringLiteral("descending"), m_header->sortIndicatorOrder() == Qt::DescendingOrder}});
+        }
+    }
+    return result;
+}
+
+int ProjectBinViewModel::currentRow() const
+{
+    return m_proxy ? rowForIndex(m_proxy->selectionModel()->currentIndex()) : -1;
+}
+
+int ProjectBinViewModel::parentRow(int row) const
+{
+    return rowForIndex(modelIndex(row).parent());
+}
+
+void ProjectBinViewModel::select(int row, int modifiers)
+{
+    if (!m_proxy) {
+        return;
+    }
+    auto *selection = m_proxy->selectionModel();
+    const auto item = modelIndex(row);
+    if (!item.isValid()) {
+        selection->clear();
+        return;
+    }
+    const int anchor = rowForIndex(m_selectionAnchor);
+    if ((modifiers & Qt::ShiftModifier) && anchor >= 0) {
+        QItemSelection range;
+        for (int i = qMin(anchor, row); i <= qMax(anchor, row); ++i) {
+            const auto entry = modelIndex(i);
+            range.select(entry, entry);
+        }
+        const auto command = modifiers & Qt::ControlModifier ? QItemSelectionModel::Select : QItemSelectionModel::ClearAndSelect;
+        selection->setCurrentIndex(item, QItemSelectionModel::NoUpdate);
+        selection->select(range, command | QItemSelectionModel::Rows);
+    } else {
+        m_selectionAnchor = item;
+        const auto flag = (modifiers & Qt::ControlModifier) ? QItemSelectionModel::Toggle : QItemSelectionModel::ClearAndSelect;
+        selection->setCurrentIndex(item, flag | QItemSelectionModel::Rows);
+    }
+}
+
+void ProjectBinViewModel::toggleExpanded(int row, bool all)
+{
+    const auto entry = modelIndex(row);
+    const bool open = !isExpanded(entry);
+    if (all) {
+        open ? expandAll() : collapseAll();
+    } else {
+        setExpanded(entry, open);
+    }
+}
+
+void ProjectBinViewModel::trackEditor(const QModelIndex &index)
+{
+    m_editIndex = index;
+}
+
+void ProjectBinViewModel::commitEdit(const QString &name)
+{
+    const QModelIndex entry = m_editIndex;
+    m_editIndex = QModelIndex();
+    if (entry.isValid() && (m_proxy->flags(entry) & Qt::ItemIsEditable)) {
+        m_proxy->setData(entry, name, Qt::EditRole);
+    }
+}
+
+void ProjectBinViewModel::setRating(int row, int stars)
+{
+    const auto entry = modelIndex(row, Rating);
+    if (entry.isValid()) {
+        Q_EMIT m_proxy->updateRating(entry, 2 * qBound(0, stars, 5));
+    }
+}
+
+void ProjectBinViewModel::resizeColumn(int column, int width)
+{
+    m_header->resizeSection(column, qMax(40, width));
+}
+
+void ProjectBinViewModel::sortBy(int column)
+{
+    const bool descend = m_header->sortIndicatorSection() == column && m_header->sortIndicatorOrder() == Qt::AscendingOrder;
+    m_header->setSortIndicator(column, descend ? Qt::DescendingOrder : Qt::AscendingOrder);
+}
+
+void ProjectBinViewModel::rebuild()
+{
+    beginResetModel();
+    m_rows.clear();
+    m_rowNumber.clear();
+    if (m_proxy) {
+        appendRows(m_root, 0);
+    }
+    endResetModel();
+    Q_EMIT currentRowChanged();
+}
+
+void ProjectBinViewModel::appendRows(const QModelIndex &parent, int depth)
+{
+    const int count = m_proxy->rowCount(parent);
+    for (int row = 0; row < count; ++row) {
+        const auto child = m_proxy->index(row, Name, parent);
+        m_rowNumber.insert(child, m_rows.size());
+        m_rows.append({child, depth});
+        if (!m_grid && isExpanded(child)) {
+            appendRows(child, depth + 1);
+        }
+    }
+}
+
+void ProjectBinViewModel::updateSelection()
+{
+    if (!m_rows.isEmpty()) {
+        Q_EMIT dataChanged(index(0, 0), index(m_rows.size() - 1, 0), {Selected});
+    }
+    Q_EMIT currentRowChanged();
+}
+
+ProjectBinView::ProjectBinView(bool grid, QWidget *parent)
+    : QQuickWidget(Core::sharedQmlEngine(), parent)
+    , m_viewModel(new ProjectBinViewModel(this))
+    , m_header(new QHeaderView(Qt::Horizontal, this))
+    , m_grid(grid)
+    , m_providerName(QStringLiteral("project-bin-%1").arg(QUuid::createUuid().toString(QUuid::WithoutBraces)))
+{
+    setResizeMode(SizeRootObjectToView);
+    setMouseTracking(true);
+    setAcceptDrops(true);
+    setFocusPolicy(Qt::StrongFocus);
+    // Keep the old QHeaderView serialization so existing widths and visibility still load.
+    m_header->hide();
+    m_header->setSortIndicatorShown(true);
+    m_viewModel->setHeader(m_header);
+    m_viewModel->setGrid(m_grid);
+    m_viewModel->setProviderName(m_providerName);
+    engine()->addImageProvider(m_providerName, new BinThumbnailProvider(m_viewModel));
+}
+
+ProjectBinView::~ProjectBinView()
+{
+    setSource({});
+    engine()->removeImageProvider(m_providerName);
+}
+
+void ProjectBinView::setProjectModel(ProjectSortProxyModel *model)
+{
+    m_model = model;
+    m_header->setModel(model);
+    m_viewModel->setProxy(model);
+    connect(m_header, &QHeaderView::sortIndicatorChanged, model, &QSortFilterProxyModel::sort);
+    setInitialProperties({{QStringLiteral("entries"), QVariant::fromValue(m_viewModel)}});
+    loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("ProjectBinViewport"));
+}
+
+void ProjectBinView::setIconSize(QSize size)
+{
+    m_iconSize = size;
+    m_viewModel->setThumbnailSize(size);
+}
+
+QSize ProjectBinView::iconSize() const { return m_iconSize; }
+QWidget *ProjectBinView::viewport() { return this; }
+QHeaderView *ProjectBinView::header() const { return m_header; }
+QModelIndex ProjectBinView::rootIndex() const { return m_viewModel->root(); }
+void ProjectBinView::setRootIndex(const QModelIndex &index) { m_viewModel->setRoot(index); }
+
+QVariant ProjectBinView::invoke(const char *method, const QVariant &argument, const QVariant &second) const
+{
+    QVariant result;
+    if (auto *root = rootObject()) {
+        if (second.isValid()) {
+            QMetaObject::invokeMethod(root, method, Qt::DirectConnection, Q_RETURN_ARG(QVariant, result), Q_ARG(QVariant, argument), Q_ARG(QVariant, second));
+        } else {
+            QMetaObject::invokeMethod(root, method, Qt::DirectConnection, Q_RETURN_ARG(QVariant, result), Q_ARG(QVariant, argument));
+        }
+    }
+    return result;
+}
+
+QModelIndex ProjectBinView::indexAt(const QPoint &pos) const
+{
+    const auto hit = invoke("hit", pos).toList();
+    return hit.size() == 2 ? m_viewModel->modelIndex(hit.at(0).toInt(), hit.at(1).toInt()) : QModelIndex();
+}
+
+QRect ProjectBinView::visualRect(const QModelIndex &index) const
+{
+    return invoke("rowRect", m_viewModel->rowForIndex(index), index.column()).toRect();
+}
+
+bool ProjectBinView::inViewport(const QPoint &pos) const
+{
+    return invoke("inViewport", pos).toBool();
+}
+
+bool ProjectBinView::isEditing() const
+{
+    const auto *root = rootObject();
+    return root && root->property("editRow").toInt() >= 0;
+}
+
+void ProjectBinView::setHasMedia(bool hasMedia)
+{
+    if (auto *root = rootObject()) {
+        root->setProperty("hasMedia", hasMedia);
+    }
+}
+
+void ProjectBinView::scrollTo(const QModelIndex &index)
+{
+    m_viewModel->revealAncestors(index);
+    const int row = m_viewModel->rowForIndex(index);
+    if (row >= 0) {
+        invoke("showRow", row);
+    }
+}
+
+void ProjectBinView::setCurrentIndex(const QModelIndex &index)
+{
+    m_model->selectionModel()->setCurrentIndex(index, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+}
+
+void ProjectBinView::edit(const QModelIndex &index)
+{
+    if (index.isValid() && (m_model->flags(index) & Qt::ItemIsEditable)) {
+        const int row = m_viewModel->rowForIndex(index);
+        if (row >= 0) {
+            setFocus(Qt::OtherFocusReason);
+            m_viewModel->trackEditor(index);
+            invoke("beginEdit", row, index.column());
+        }
+    }
+}
+
+bool ProjectBinView::isExpanded(const QModelIndex &index) const { return m_viewModel->isExpanded(index); }
+void ProjectBinView::setExpanded(const QModelIndex &index, bool expanded) { m_viewModel->setExpanded(index, expanded); }
+void ProjectBinView::expand(const QModelIndex &index) { setExpanded(index, true); }
+void ProjectBinView::collapse(const QModelIndex &index) { setExpanded(index, false); }
+void ProjectBinView::expandAll() { m_viewModel->expandAll(); }
+void ProjectBinView::collapseAll() { m_viewModel->collapseAll(); }
+
+void ProjectBinView::setColumnHidden(int column, bool hidden)
+{
+    m_header->setSectionHidden(column, hidden);
+    Q_EMIT m_viewModel->layoutOptionsChanged();
+}
+
+bool ProjectBinView::isColumnHidden(int column) const { return m_header->isSectionHidden(column); }
+
+void ProjectBinView::focusInEvent(QFocusEvent *event)
+{
+    QQuickWidget::focusInEvent(event);
+    if (event->reason() == Qt::MouseFocusReason || event->reason() == Qt::ActiveWindowFocusReason) {
+        Q_EMIT focusView();
+    }
+}
+
+void ProjectBinView::leaveEvent(QEvent *event)
+{
+    endHover();
+    pCore->setWidgetKeyBinding();
+    QQuickWidget::leaveEvent(event);
+}
+
+void ProjectBinView::mousePressEvent(QMouseEvent *event)
+{
+    if (isEditing()) {
+        QQuickWidget::mousePressEvent(event);
+        return;
+    }
+    const auto index = indexAt(event->position().toPoint());
+    const auto source = index.siblingAtColumn(0);
+    const auto row = m_viewModel->rowForIndex(source);
+    auto *selection = m_model ? m_model->selectionModel() : nullptr;
+    if (selection && event->button() == Qt::RightButton && source.isValid() && !selection->isSelected(source)) {
+        m_viewModel->select(row, Qt::NoModifier);
+    }
+    if (selection && event->button() == Qt::LeftButton && source.isValid()) {
+        // Let QML handle the disclosure triangle before starting a clip drag.
+        if (!invoke("overDisclosure", event->position().toPoint()).toBool()) {
+            m_dragStart = event->position().toPoint();
+            if (!selection->isSelected(source) || event->modifiers() != Qt::NoModifier) {
+                m_viewModel->select(row, event->modifiers());
+            }
+            m_dragIndexes = {source};
+            for (const auto &selected : selection->selectedRows()) {
+                if (selected != source) {
+                    m_dragIndexes.append(selected);
+                }
+            }
+            const auto mode = invoke("mediaDragMode", event->position().toPoint()).toInt();
+            pCore->projectItemModel()->setDragType(mode == 1 ? PlaylistState::AudioOnly : mode == 2 ? PlaylistState::VideoOnly : PlaylistState::Disabled);
+        }
+    }
+    QQuickWidget::mousePressEvent(event);
+}
+
+void ProjectBinView::mouseReleaseEvent(QMouseEvent *event)
+{
+    if (event->button() == Qt::LeftButton && !m_dragIndexes.isEmpty()) {
+        const auto item = indexAt(event->position().toPoint());
+        if (item.isValid() && item.siblingAtColumn(0) == m_dragIndexes.constFirst()) {
+            if (event->modifiers() == Qt::NoModifier) {
+                m_viewModel->select(m_viewModel->rowForIndex(item), Qt::NoModifier);
+            }
+            Q_EMIT itemClicked(item);
+        }
+    }
+    m_dragIndexes.clear();
+    QQuickWidget::mouseReleaseEvent(event);
+}
+
+void ProjectBinView::mouseMoveEvent(QMouseEvent *event)
+{
+    if ((event->buttons() & Qt::LeftButton) && !m_dragIndexes.isEmpty()
+        && (event->position().toPoint() - m_dragStart).manhattanLength() > QApplication::startDragDistance()) {
+        const auto indexes = std::exchange(m_dragIndexes, QModelIndexList());
+        Q_EMIT performDrag(indexes);
+        event->accept();
+        return;
+    }
+    if (!event->buttons()) {
+        updateHover(event);
+    }
+    QQuickWidget::mouseMoveEvent(event);
+}
+
+void ProjectBinView::endHover()
+{
+    if (m_hoveredIndex.isValid()) {
+        const QModelIndex previous = m_hoveredIndex;
+        m_hoveredIndex = QModelIndex();
+        Q_EMIT displayBinFrame(previous, -1);
+    }
+}
+
+void ProjectBinView::updateHover(QMouseEvent *event)
+{
+    const auto index = indexAt(event->position().toPoint()).siblingAtColumn(0);
+    if (!index.isValid()) {
+        endHover();
+        pCore->setWidgetKeyBinding(i18n("<b>Double click</b> to add a file to the project"));
+        return;
+    }
+    if (!WunjoSettings::hoverPreview()) {
+        endHover();
+        pCore->setWidgetKeyBinding(i18n("<b>F2</b> to rename selected item"));
+        return;
+    }
+    if (m_hoveredIndex != index) {
+        endHover();
+    }
+    const auto frameFraction = invoke("thumbnailPosition", event->position().toPoint());
+    if (frameFraction.isValid() && frameFraction.toDouble() >= 0.0) {
+        m_hoveredIndex = index;
+        const auto frame = int(frameFraction.toDouble() * 100);
+        Q_EMIT displayBinFrame(index, frame, event->modifiers() & Qt::ShiftModifier);
+    } else {
+        endHover();
+    }
+    pCore->setWidgetKeyBinding(i18n("<b>Shift+seek</b> over thumbnail to set default thumbnail, <b>F2</b> to rename selected item"));
+}
+
+bool ProjectBinView::acceptsDrop(const QMimeData *mimeData) const
+{
+    if (!m_model) {
+        return false;
+    }
+    const auto types = m_model->mimeTypes();
+    return std::any_of(types.begin(), types.end(), [mimeData](const QString &type) { return mimeData->hasFormat(type); });
+}
+
+void ProjectBinView::dragEnterEvent(QDragEnterEvent *event)
+{
+    if (acceptsDrop(event->mimeData())) {
+        event->acceptProposedAction();
+    }
+}
+
+void ProjectBinView::dragMoveEvent(QDragMoveEvent *event)
+{
+    if (acceptsDrop(event->mimeData())) {
+        invoke("dragPosition", event->position());
+        event->acceptProposedAction();
+    }
+}
+
+void ProjectBinView::dropEvent(QDropEvent *event)
+{
+    auto project = pCore->projectItemModel();
+    project->dropBinSource.clear();
+    if (!acceptsDrop(event->mimeData())) {
+        return;
+    }
+    auto target = indexAt(event->position().toPoint());
+    const auto *mime = event->mimeData();
+    const auto producers = mime->data(QStringLiteral("text/producerslist"));
+    if (!producers.isEmpty() && !producers.contains('/')) {
+        if (m_grid && !target.isValid() && mime->data(QStringLiteral("text/rootId")) == rootIndex().data(AbstractProjectItem::DataId).toByteArray()) {
+            return;
+        }
+        project->dropBinSource = parentWidget()->parentWidget()->objectName();
+    }
+    if (!target.isValid()) {
+        target = rootIndex();
+    }
+    if (m_model->dropMimeData(mime, event->proposedAction(), -1, -1, target.siblingAtColumn(0))) {
+        event->acceptProposedAction();
+    }
+}

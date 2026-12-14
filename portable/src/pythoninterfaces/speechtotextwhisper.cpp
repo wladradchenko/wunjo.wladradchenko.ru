@@ -6,23 +6,12 @@
 */
 
 #include "speechtotextwhisper.h"
-#include "dialogs/whisperdownload.h"
 #include "wunjosettings.h"
 
-#include <KIO/Global>
 #include <KLocalizedString>
 
-#include <QApplication>
-#include <QDebug>
-#include <QDialog>
-#include <QDialogButtonBox>
 #include <QDir>
-#include <QLabel>
-#include <QListWidget>
-#include <QListWidgetItem>
-#include <QPushButton>
 #include <QStandardPaths>
-#include <QVBoxLayout>
 
 SpeechToTextWhisper::SpeechToTextWhisper(QObject *parent)
     : SpeechToText(SpeechToTextEngine::EngineWhisper, parent)
@@ -186,13 +175,6 @@ QString SpeechToTextWhisper::speechScript()
     return m_scripts.value(QStringLiteral("whisper/whispertotext.py"));
 }
 
-bool SpeechToTextWhisper::installNewModel(const QString &modelName)
-{
-    WhisperDownload d(this, modelName, QApplication::activeWindow());
-    d.exec();
-    bool installedNew = d.newModelsInstalled();
-    return installedNew;
-}
 
 const QString SpeechToTextWhisper::modelFolder(bool mainFolder, bool create)
 {

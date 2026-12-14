@@ -19,20 +19,16 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QDomElement>
 #include <QFuture>
 #include <QLineEdit>
-#include <QListView>
 #include <QListWidget>
 #include <QMutex>
 #include <QPushButton>
 #include <QTimer>
-#include <QTreeView>
 #include <QUrl>
 #include <QWidget>
 
 #include <KRecentDirs>
 
 class AbstractProjectItem;
-class BinItemDelegate;
-class BinListItemDelegate;
 class ClipController;
 class EffectStackModel;
 class InvalidDialog;
@@ -49,12 +45,12 @@ class ProjectSortProxyModel;
 class QDockWidget;
 class QMenu;
 class QScrollArea;
-class QTimeLine;
-class QToolBar;
 class QToolButton;
 class QUndoCommand;
 class QVBoxLayout;
-class SmallJobLabel;
+class ProjectBinControls;
+class ProjectBinView;
+class QQuickWidget;
 class MediaBrowser;
 class MarkerListModel;
 
@@ -62,132 +58,6 @@ namespace Mlt {
 class Producer;
 }
 
-/** @class MyListView
-    @brief \@todo Describe class MyListView
-    @todo Describe class MyListView
- */
-class MyListView : public QListView
-{
-    Q_OBJECT
-public:
-    explicit MyListView(QWidget *parent = nullptr);
-
-protected:
-    void mousePressEvent(QMouseEvent *event) override;
-    void mouseReleaseEvent(QMouseEvent *event) override;
-    void mouseMoveEvent(QMouseEvent *event) override;
-    void focusInEvent(QFocusEvent *event) override;
-    void enterEvent(QEnterEvent *event) override;
-    void leaveEvent(QEvent *event) override;
-    void dropEvent(QDropEvent *event) override;
-    void paintEvent(QPaintEvent *event) override;
-
-Q_SIGNALS:
-    void focusView();
-    void updateDragMode(PlaylistState::ClipState type);
-    void displayBinFrame(QModelIndex ix, int frame, bool storeFrame = false);
-    void performDrag(const QModelIndexList indexes);
-
-private:
-    QPoint m_startPos;
-    PlaylistState::ClipState m_dragType;
-    QModelIndex m_lastHoveredItem;
-    QModelIndexList m_clickedIndexes;
-};
-
-/** @class MyTreeView
-    @brief \@todo Describe class MyTreeView
-    @todo Describe class MyTreeView
- */
-class MyTreeView : public QTreeView
-{
-    Q_OBJECT
-    Q_PROPERTY(bool editing READ isEditing WRITE setEditing NOTIFY editingChanged)
-public:
-    explicit MyTreeView(QWidget *parent = nullptr);
-    void setEditing(bool edit);
-
-protected:
-    void mousePressEvent(QMouseEvent *event) override;
-    void mouseReleaseEvent(QMouseEvent *event) override;
-    void mouseMoveEvent(QMouseEvent *event) override;
-    void focusInEvent(QFocusEvent *event) override;
-    void enterEvent(QEnterEvent *) override;
-    void leaveEvent(QEvent *event) override;
-    void dropEvent(QDropEvent *event) override;
-    void paintEvent(QPaintEvent *event) override;
-
-protected Q_SLOTS:
-    void closeEditor(QWidget *editor, QAbstractItemDelegate::EndEditHint hint) override;
-    void editorDestroyed(QObject *editor) override;
-
-private:
-    QPoint m_startPos;
-    PlaylistState::ClipState m_dragType;
-    QModelIndex m_lastHoveredItem;
-    QModelIndexList m_clickedIndexes;
-    bool m_editing;
-    bool isEditing() const;
-
-Q_SIGNALS:
-    void focusView();
-    void updateDragMode(PlaylistState::ClipState type);
-    void displayBinFrame(QModelIndex ix, int frame, bool storeFrame = false);
-    void processDragEnd();
-    void selectCurrent();
-    void editingChanged();
-    void performDrag(const QModelIndexList indexes);
-};
-
-/** @class SmallJobLabel
-    @brief \@todo Describe class SmallJobLabel
-    @todo Describe class SmallJobLabel
- */
-class SmallJobLabel : public QPushButton
-{
-    Q_OBJECT
-public:
-    explicit SmallJobLabel(QWidget *parent = nullptr);
-    static const QString getStyleSheet(const QPalette &p);
-    void setAction(QAction *action);
-
-private:
-    enum ItemRole { NameRole = Qt::UserRole, DurationRole, UsageRole };
-
-    QTimeLine *m_timeLine{nullptr};
-    QAction *m_action{nullptr};
-    QMutex m_locker;
-
-public Q_SLOTS:
-    void slotSetJobCount(int jobCount);
-
-private Q_SLOTS:
-    void slotTimeLineChanged(qreal value);
-    void slotTimeLineFinished();
-};
-
-/** @class LineEventEater
-    @brief \@todo Describe class LineEventEater
-    @todo Describe class LineEventEater
- */
-class LineEventEater : public QObject
-{
-    Q_OBJECT
-public:
-    explicit LineEventEater(QObject *parent = nullptr);
-
-protected:
-    bool eventFilter(QObject *obj, QEvent *event) override;
-
-Q_SIGNALS:
-    void clearSearchLine();
-    void showClearButton(bool);
-};
-
-/**
- * @class Bin
- * @brief The bin widget takes care of both item model and view upon project opening.
- */
 class Bin : public QWidget
 {
     Q_OBJECT
@@ -399,7 +269,7 @@ public:
     /** @brief Display a clip effect stack */
     void showItemEffectStack(ObjectId owner);
     /** @brief Return the bin search widget */
-    QLineEdit *searchLine();
+    Q_SLOT void focusSearch();
     /** @brief Get marker models for all clips */
     const QList<std::shared_ptr<MarkerListModel>> getAllClipsMarkers();
     /** @brief Get the first selected clip*/
@@ -434,7 +304,6 @@ private Q_SLOTS:
     /** @brief Show/hide date column */
     void slotShowColumn(bool show);
     /** @brief Ensure current item is selected */
-    void ensureCurrent();
     /** @brief Go to parent folder */
     void slotBack();
     /** @brief Setup the bin view type (icon view, tree view, ...).
@@ -463,7 +332,8 @@ private Q_SLOTS:
     /** @brief Enable / disable clear button on search line
      *  this is a workaround foq Qt bug 54676
      */
-    void showClearButton(bool show);
+    void updateJobCount(int count);
+    void applyMediaTypeFilter();
     /** @brief Display a defined frame in bin clip thumbnail
      */
     void showBinFrame(const QModelIndex &ix, int frame, bool storeFrame = false);
@@ -551,7 +421,6 @@ public Q_SLOTS:
     /** @brief Display the transcode to edit friendly format for currently selected bin clips */
     void requestSelectionTranscoding(bool forceReplace = false);
     /** @brief Build the project bin audio/video icons according to color theme */
-    void slotUpdatePalette();
     /** @brief Import multiple video streams in a clip */
     void processMultiStream(const QString &clipId, QList<int> videoStreams, QList<int> audioStreams);
     /** @brief Transcode all used clips with variable framerate to edit friendly format. */
@@ -570,14 +439,12 @@ protected:
 private:
     bool m_isMainBin;
     std::shared_ptr<ProjectItemModel> m_itemModel;
-    QAbstractItemView *m_itemView;
-    BinItemDelegate *m_binTreeViewDelegate;
-    BinListItemDelegate *m_binListViewDelegate;
+    ProjectBinView *m_itemView;
     std::unique_ptr<ProjectSortProxyModel> m_proxyModel;
-    QToolBar *m_toolbar;
+    ProjectBinControls *m_controls;
+    QQuickWidget *m_controlsView;
     WunjoDoc *m_doc{nullptr};
-    QLineEdit *m_searchLine;
-    QToolButton *m_addButton;
+    QMenu *m_addClipMenu;
     KSelectAction *m_listTypeAction{nullptr};
     QMenu *m_extractAudioAction{nullptr};
     QAction *m_transcodeAction{nullptr};
@@ -591,6 +458,7 @@ private:
     BinViewType m_listType;
     /** @brief Default icon size for the views. */
     QSize m_baseIconSize;
+    QSize m_iconSize;
     /** @brief Keeps the column width info of the tree view. */
     QByteArray m_headerInfo;
     QVBoxLayout *m_layout;
@@ -623,14 +491,14 @@ private:
     QAction *m_upAction{nullptr};
     QAction *m_tagAction{nullptr};
     QActionGroup *m_sortGroup{nullptr};
-    SmallJobLabel *m_infoLabel{nullptr};
+    QAction *m_jobsAction{nullptr};
     TagWidget *m_tagsWidget;
     QMenu *m_filterMenu{nullptr};
     QActionGroup m_filterTagGroup;
     QActionGroup m_filterRateGroup;
     QActionGroup m_filterUsageGroup;
     QActionGroup m_filterTypeGroup;
-    QToolButton *m_filterButton;
+    QAction *m_filterAction;
     /** @brief The info widget for failed jobs. */
     KMessageWidget *m_infoMessage;
     QTimer m_messageTimer;

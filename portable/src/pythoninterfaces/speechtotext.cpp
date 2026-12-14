@@ -8,20 +8,11 @@
 #include "speechtotext.h"
 #include "wunjosettings.h"
 
-#include <KIO/Global>
 #include <KLocalizedString>
 
-#include <QApplication>
-#include <QDebug>
-#include <QDialog>
-#include <QDialogButtonBox>
 #include <QDir>
-#include <QLabel>
-#include <QListWidget>
-#include <QListWidgetItem>
-#include <QPushButton>
+#include <QFileInfo>
 #include <QStandardPaths>
-#include <QVBoxLayout>
 
 SpeechToText::SpeechToText(SpeechToTextEngine::EngineType engineType, QObject *parent)
     : AbstractPythonInterface(parent)
@@ -56,7 +47,8 @@ SpeechToTextEngine::EngineType SpeechToText::engineType() const
 
 AbstractPythonInterface::PythonExec SpeechToText::venvPythonExecs(bool checkPip)
 {
-    if (WunjoSettings::speech_system_python()) {
+    const auto settings = pythonConfiguration();
+    if (settings.useSystem) {
         // Use system python for Speech plugin
 #ifdef Q_OS_WIN
         const QString pythonName = QStringLiteral("python");
@@ -65,8 +57,13 @@ AbstractPythonInterface::PythonExec SpeechToText::venvPythonExecs(bool checkPip)
         const QString pythonName = QStringLiteral("python3");
         const QString pipName = QStringLiteral("pip3");
 #endif
-        const QStringList pythonPaths = {QFileInfo(WunjoSettings::speech_system_python_path()).dir().absolutePath()};
-        const QString pythonExe = QStandardPaths::findExecutable(pythonName, pythonPaths);
+        const QString path = settings.path.isEmpty() ? QStandardPaths::findExecutable(pythonName) : settings.path;
+        const QFileInfo executable(path);
+        if (!executable.isFile() || !executable.isExecutable()) {
+            return {};
+        }
+        const QStringList pythonPaths = {executable.absolutePath()};
+        const QString pythonExe = executable.absoluteFilePath();
         QString pipExe;
         if (checkPip) {
             pipExe = QStandardPaths::findExecutable(pipName, pythonPaths);
@@ -76,7 +73,22 @@ AbstractPythonInterface::PythonExec SpeechToText::venvPythonExecs(bool checkPip)
     return AbstractPythonInterface::venvPythonExecs(checkPip);
 }
 
+void SpeechToText::setPythonConfiguration(bool useSystem, const QString &path)
+{
+    QMutexLocker lock(&m_pythonConfigurationMutex);
+    m_pythonConfiguration = PythonConfiguration{useSystem, path};
+}
+
+SpeechToText::PythonConfiguration SpeechToText::pythonConfiguration() const
+{
+    QMutexLocker lock(&m_pythonConfigurationMutex);
+    if (m_pythonConfiguration) {
+        return *m_pythonConfiguration;
+    }
+    return {WunjoSettings::speech_system_python(), WunjoSettings::speech_system_python_path()};
+}
+
 bool SpeechToText::useSystemPython()
 {
-    return WunjoSettings::speech_system_python();
+    return pythonConfiguration().useSystem;
 }

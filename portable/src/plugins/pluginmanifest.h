@@ -387,7 +387,7 @@ public:
      *  name and version (used in the import preview; omitted on a plugin's own
      *  tab, where the tab title already shows them). Never lists the internal
      *  Systems / Environment details. */
-    QString summaryHtml(bool withTitle = true) const;
+    QVariantList summaryFields() const;
 
 private:
     QString m_id;

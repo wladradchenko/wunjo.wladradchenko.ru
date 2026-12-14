@@ -1,58 +1,63 @@
 /*
     SPDX-FileCopyrightText: 2008 Jean-Baptiste Mardelle <jb@kdenlive.org>
-
-SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+    SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
 #pragma once
 
-#include "ui_markerdialog_ui.h"
-
 #include "definitions.h"
+#include "markerdialogbase.h"
 
 #include <QFutureWatcher>
+#include <QImage>
+#include <QTimer>
+#include <memory>
 
 class ProjectClip;
 
-namespace Mlt {
-}
-
-/**
- * @class MarkerDialog
- * @brief A dialog for editing markers and guides.
- * @author Jean-Baptiste Mardelle
- */
-class MarkerDialog : public QDialog, public Ui::MarkerDialog_UI
+class MarkerDialog : public MarkerDialogBase
 {
     Q_OBJECT
+    Q_PROPERTY(QUrl preview READ preview NOTIFY previewChanged)
 
 public:
-    explicit MarkerDialog(ProjectClip *clip, const CommentedTime &t, const QString &caption, bool allowMultipleMarksers = false, QWidget *parent = nullptr);
+    enum class Mode { Edit, Add, Category, Zone };
+
+    MarkerDialog(std::shared_ptr<ProjectClip> clip, const CommentedTime &marker, const QString &caption, Mode mode, QWidget *parent);
     ~MarkerDialog() override;
 
-    CommentedTime newMarker();
-    QImage markerImage() const;
-    bool addMultiMarker() const;
-    GenTime getInterval() const;
-    int getOccurrences() const;
-    /** @brief cache marker thumbnail */
-    void cacheThumbnail();
+    static bool edit(MarkerListModel &model, const GenTime &position, QWidget *parent, bool createIfMissing, std::shared_ptr<ProjectClip> clip);
+    static bool changeCategory(MarkerListModel &model, const QList<GenTime> &positions, QWidget *parent);
+    static bool add(MarkerListModel &model, const GenTime &position, QWidget *parent, std::shared_ptr<ProjectClip> clip);
 
-private Q_SLOTS:
-    void slotUpdateThumb();
-    void slotUpdateDuration();
-    void slotUpdateEndTime();
-    void slotRangeMarkerToggled(bool enabled);
+    bool exec();
+    const CommentedTime &marker() const;
+    void rememberDefaultCategory() const;
 
-private:
-    ProjectClip *m_clip;
-    int m_position{0};
-    QTimer *m_previewTimer;
-    QFuture<QImage> m_future;
-    QFutureWatcher<QImage> m_watcher;
-    void updateDurationDisplay();
-    void setupRangeMarkerConnections();
+    QUrl preview() const;
+    Q_INVOKABLE void requestPreview(int frame);
+    Q_INVOKABLE void acceptMarker(int frame, int end, const QString &comment, int category, int count, int interval);
 
 Q_SIGNALS:
-    void updateThumb();
+    void previewChanged();
+
+private:
+    void updatePreview();
+    int maximumFrame() const;
+    void cacheThumbnail();
+
+    const std::shared_ptr<ProjectClip> m_clip;
+    CommentedTime m_marker;
+    QString m_caption;
+    const Mode m_mode;
+    bool m_accepted{false};
+    int m_occurrences{1};
+    int m_intervalFrames;
+    QString m_providerId;
+    int m_previewFrame{-1};
+    int m_requestedFrame{-1};
+    int m_loadedFrame{-1};
+    QImage m_thumbnail;
+    QTimer m_previewTimer;
+    QFutureWatcher<QImage> m_watcher;
 };

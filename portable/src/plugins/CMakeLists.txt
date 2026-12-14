@@ -12,8 +12,8 @@ set(wunjo_SRCS
     plugins/pluginsetpanel.cpp
     plugins/pluginsetstore.cpp
     plugins/pluginsettingstab.cpp
-    plugins/pluginmodelsdialog.cpp
+    plugins/pluginenvironmentsettings.cpp
     plugins/plugincatalog.cpp
-    plugins/pluginaboutdialog.cpp
+    plugins/pluginabout.cpp
     plugins/spendguard.cpp
   PARENT_SCOPE)

@@ -113,7 +113,6 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <KActionCollection>
 #include <KActionMenu>
 #include <KColorScheme>
-#include <KConfigDialog>
 #include <KCoreAddons>
 #include <KDualAction>
 #include <KIconEffect>
@@ -3050,9 +3049,8 @@ bool MainWindow::scriptSpeechRecognition(const QString &model, const QString &la
         WunjoSettings::setShowSubtitles(true);
         timeline->connectSubtitleModel(true);
     }
-    // Headless: the dialog is configured programmatically, never shown, and
-    // self-deletes when the transcription job finishes (SRT auto-imported).
-    auto *dialog = new SpeechDialog(timeline->model(), QPoint(0, duration), -1, false, false, this);
+    // The recognition session imports the result and releases itself on completion.
+    auto *dialog = new SpeechDialog(timeline->model(), QPoint(0, duration), -1, this);
     if (!dialog->startHeadless(model, language, maxLineWidth)) {
         dialog->deleteLater();
         return false;

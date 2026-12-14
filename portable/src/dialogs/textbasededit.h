@@ -5,204 +5,162 @@
 
 #pragma once
 
-#include "ui_textbasededit_ui.h"
-
+#include <QPointer>
 #include <QProcess>
-#include <QAction>
-#include <QTextEdit>
-#include <QMouseEvent>
-#include <QTimer>
+#include <QQuickWidget>
 #include <QTemporaryFile>
+#include <QTimer>
+#include <QVariantMap>
+#include <memory>
 
-class SpeechToText;
 class ProjectClip;
+class SpeechToText;
+class SpeechTranscript;
+class QTextCursor;
 
-/**
- * @class VideoTextEdit: Video speech text editor
- * @brief A dialog for editing markers and guides.
- * @author Jean-Baptiste Mardelle
- */
-class VideoTextEdit : public QTextEdit
+class TextBasedEdit : public QQuickWidget
 {
     Q_OBJECT
-
-public:
-    explicit VideoTextEdit(QWidget *parent = nullptr);
-    void lineNumberAreaPaintEvent(QPaintEvent *event);
-    int lineNumberAreaWidth();
-    void repaintLines();
-    void cleanup();
-    /** @brief returns the link for the first word at position start in the text.
-     *    This will seek forwards until a word is found in case selection starts with a space
-     * @param cursor the current text cursor
-     * @param start the first position of the selection
-     * @param max the last position to check in seek operation*/
-    const QString selectionStartAnchor(QTextCursor &cursor, int start, int max);
-    /** @brief returns the link for the last word at position end in the text.
-     *    This will seek backwards until a word is found in case selection ends with a space
-     * @param cursor the current text cursor
-     * @param end the last position of the selection
-     * @param min the first position to check in seek operation*/
-    const QString selectionEndAnchor(QTextCursor &cursor, int end, int min);
-    void checkHoverBlock(int yPos);
-    void blockClicked(Qt::KeyboardModifiers modifiers, bool play = false);
-    QVector<QPoint> processedZones(const QVector<QPoint> &sourceZones);
-    /** @brief Get a list of in-out points for selected blocks */
-    QVector<QPoint> getInsertZones();
-    /** @brief Get a list of in point / Text for selected blocks */
-    QMap<int, std::pair<QString, int>> getMarkerZones();
-    QVector<QPoint> fullExport();
-    /** @brief Remove all text outside loadZones
-     */
-    void processCutZones(const QList <QPoint> &loadZones);
-    void rebuildZones();
-    QVector< QPair<double, double> > speechZones;
-    QVector <QPoint> cutZones;
-    QAction *bookmarkAction;
-    QAction *deleteAction;
-    
-protected:
-    void mouseMoveEvent(QMouseEvent *e) override;
-    void mousePressEvent(QMouseEvent *e) override;
-    void mouseReleaseEvent(QMouseEvent *e) override;
-    void keyPressEvent(QKeyEvent *e) override;
-    void wheelEvent(QWheelEvent *e) override;
-    void resizeEvent(QResizeEvent *e) override;
-    void contextMenuEvent(QContextMenuEvent *event) override;
-
-public Q_SLOTS:
-    void slotRemoveSilence();
-
-private Q_SLOTS:
-    void updateLineNumberArea(const QRect &rect, int dy);
-    
-private:
-    QWidget *lineNumberArea;
-    int m_hoveredBlock{-1};
-    int m_lastClickedBlock{-1};
-    QVector <int> m_selectedBlocks;
-    int getFirstVisibleBlockId();
-};
-
-class LineNumberArea : public QWidget
-{
-public:
-    LineNumberArea(VideoTextEdit *editor) : QWidget(editor), codeEditor(editor)
-    {
-        setMouseTracking(true);
-    }
-
-    QSize sizeHint() const override
-    {
-        return QSize(codeEditor->lineNumberAreaWidth(), 0);
-    }
-
-protected:
-    void paintEvent(QPaintEvent *event) override
-    {
-        codeEditor->lineNumberAreaPaintEvent(event);
-    }
-    void mouseMoveEvent(QMouseEvent *e) override
-    {
-        codeEditor->checkHoverBlock(e->pos().y());
-        QWidget::mouseMoveEvent(e);
-    }
-    void mousePressEvent(QMouseEvent *e) override
-    {
-        codeEditor->blockClicked(e->modifiers());
-        QWidget::mousePressEvent(e);
-    }
-    void mouseDoubleClickEvent(QMouseEvent *e) override
-    {
-        codeEditor->blockClicked(e->modifiers(), true);
-        QWidget::mouseDoubleClickEvent(e);
-    }
-    void wheelEvent(QWheelEvent *e) override
-    {
-        qDebug()<<"==== WHEEL OVER LINEAREA";
-        e->ignore();
-        //QWidget::wheelEvent(e);
-    }
-    void leaveEvent(QEvent *e) override
-    {
-        codeEditor->checkHoverBlock(-1);
-        QWidget::leaveEvent(e);
-    }
-
-private:
-    VideoTextEdit *codeEditor;
-};
-
-/**
- * @class TextBasedEdit: Subtitle edit widget
- * @brief A dialog for editing markers and guides.
- * @author Jean-Baptiste Mardelle
- */
-class TextBasedEdit : public QWidget, public Ui::TextBasedEdit_UI
-{
-    Q_OBJECT
+    Q_PROPERTY(QString clipName READ clipName NOTIFY clipNameChanged)
+    Q_PROPERTY(bool canTranscribe READ canTranscribe NOTIFY recognitionOptionsChanged)
+    Q_PROPERTY(bool whisper READ whisper NOTIFY recognitionOptionsChanged)
+    Q_PROPERTY(QStringList models READ models NOTIFY recognitionOptionsChanged)
+    Q_PROPERTY(QString selectedModel READ selectedModel NOTIFY recognitionOptionsChanged)
+    Q_PROPERTY(QVariantList languages READ languages NOTIFY recognitionOptionsChanged)
+    Q_PROPERTY(int languageIndex READ languageIndex NOTIFY recognitionOptionsChanged)
+    Q_PROPERTY(bool languageEnabled READ languageEnabled NOTIFY recognitionOptionsChanged)
+    Q_PROPERTY(bool translationEnabled READ translationEnabled NOTIFY recognitionOptionsChanged)
+    Q_PROPERTY(bool translate READ translate NOTIFY recognitionOptionsChanged)
+    Q_PROPERTY(bool zoneOnly READ zoneOnly NOTIFY recognitionOptionsChanged)
+    Q_PROPERTY(bool busy READ busy NOTIFY progressChanged)
+    Q_PROPERTY(int progress READ progress NOTIFY progressChanged)
+    Q_PROPERTY(QVariantMap message READ message NOTIFY messageChanged)
+    Q_PROPERTY(QVariantList paragraphs READ paragraphs NOTIFY transcriptChanged)
+    Q_PROPERTY(QList<int> selectedParagraphs READ selectedParagraphs NOTIFY paragraphSelectionChanged)
+    Q_PROPERTY(qreal transcriptFontSize READ transcriptFontSize NOTIFY transcriptFontSizeChanged)
 
 public:
     explicit TextBasedEdit(QWidget *parent = nullptr);
     ~TextBasedEdit() override;
-    void openClip(std::shared_ptr<ProjectClip>);
+    void openClip(const std::shared_ptr<ProjectClip> &clip);
 
-public Q_SLOTS:
-    void deleteItem();
+    QString clipName() const;
+    bool canTranscribe() const;
+    bool whisper() const;
+    QStringList models() const;
+    QString selectedModel() const;
+    QVariantList languages() const;
+    int languageIndex() const;
+    bool languageEnabled() const;
+    bool translationEnabled() const;
+    bool translate() const;
+    bool zoneOnly() const;
+    bool busy() const;
+    int progress() const;
+    QVariantMap message() const;
+    QVariantList paragraphs() const;
+    QList<int> selectedParagraphs() const;
+    qreal transcriptFontSize() const;
 
-private Q_SLOTS:
-    void startRecognition();
-    void slotProcessSpeech();
-    void slotProcessWhisperSpeech();
-    void slotProcessSpeechError();
-    void slotProcessSpeechStatus(int, QProcess::ExitStatus status);
-    /** @brief insert currently selected zones to timeline */
-    void insertToTimeline();
-    /** @brief Preview current edited text in the clip monitor */
-    void previewPlaylist(bool createNew = true);
-    /** @brief Create a timeline sequence with current edit */
-    void createSequence();
-    /** @brief Display info message */
-    void showMessage(const QString &text, KMessageWidget::MessageType type, QAction *action = nullptr);
-    void addBookmark();
-    void updateEngine();
-    void slotZoomIn();
-    void slotZoomOut();
-    void find();
-    void findNext();
-    void findPrevious();
+    Q_INVOKABLE void startRecognition();
+    Q_INVOKABLE void abortRecognition();
+    Q_INVOKABLE void selectModel(const QString &model);
+    Q_INVOKABLE void selectLanguage(int index);
+    Q_INVOKABLE void setTranslate(bool enabled);
+    Q_INVOKABLE void setZoneOnly(bool enabled);
+    Q_INVOKABLE void configure();
+    Q_INVOKABLE void clearMessage();
+    Q_INVOKABLE QString errorLog() const;
+    Q_INVOKABLE void zoom(bool increase);
+    Q_INVOKABLE bool findText(const QString &text, bool backwards, bool incremental);
+    Q_INVOKABLE void selectParagraph(int row, bool toggle, bool extend, bool play);
+    Q_INVOKABLE void clearParagraphSelection();
+    Q_INVOKABLE void selectWholeWords();
+    Q_INVOKABLE void seekWord(int position);
+    Q_INVOKABLE void removeSilence();
+    Q_INVOKABLE void deleteItem();
+    Q_INVOKABLE void insertToTimeline();
+    Q_INVOKABLE void createSequence();
+    Q_INVOKABLE void addBookmark();
+    Q_INVOKABLE QString suggestedPlaylistPath() const;
+    Q_INVOKABLE QUrl playlistFolder() const;
+    Q_INVOKABLE QUrl resolvePlaylistPath(const QString &path) const;
+    Q_INVOKABLE bool playlistExists(const QUrl &url) const;
+    Q_INVOKABLE void savePlaylist(const QUrl &url);
+
+Q_SIGNALS:
+    void clipNameChanged();
+    void recognitionOptionsChanged();
+    void progressChanged();
+    void messageChanged();
+    void transcriptChanged();
+    void paragraphSelectionChanged();
+    void transcriptFontSizeChanged();
 
 protected:
-    bool eventFilter(QObject *obj, QEvent *event) override;
+    bool event(QEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void changeEvent(QEvent *event) override;
 
 private:
-    std::unique_ptr<QProcess> m_speechJob;
-    std::unique_ptr<QProcess> m_tCodeJob;
-    /** @brief Id of the master bin clip on which speech processing is done */
-    QString m_binId;
-    /** @brief Id of the playlist which is processed from the master clip */
-    QString m_refId;
-    QString m_sourceUrl;
-    double m_clipDuration{0.};
-    int m_lastPosition;
-    QString m_errorString;
-    QAction *m_logAction;
-    QAction *m_speechConfig;
-    QAction *m_currentMessageAction{nullptr};
-    VideoTextEdit *m_visualEditor;
-    QTextDocument m_document;
-    QString m_playlist;
-    QTimer m_hideTimer;
-    double m_clipOffset;
+    enum class MessageType { Information, Positive, Warning };
+    enum class MessageAction { None, Configure, ShowLog };
+
+    void updateEngine();
+    void updateModels(QStringList models);
+    void setClipName(const QString &name);
+    void setProgress(bool running, int percent = 0);
+    void showMessage(const QString &text, MessageType type = MessageType::Information, MessageAction action = MessageAction::None);
+    void startAudioExtraction();
+    void launchRecognition(const QString &source);
+    void finishRecognition(int exitCode, QProcess::ExitStatus status);
+    void endRecognition();
+    void readRecognitionOutput(bool finished = false);
+    void readRecognitionError();
+    void parseWhisperOutput(const QByteArray &line);
+    void parseVoskOutput(const QByteArray &data);
+    void appendSilence(double nextStart);
+    void appendWord(QTextCursor &cursor, const QString &word, double start, double end);
+    void refreshTranscript(bool resetSelection = false);
+    QTextCursor textSelection() const;
+    void setTextSelection(int start, int end, bool reveal = true);
+    void removeRanges(const QVector<QPair<int, int>> &ranges, const QString &description);
+    void updatePlaylist(const QString &path, bool createNew);
+    bool loadReferencePlaylist(const std::shared_ptr<ProjectClip> &clip);
+
+    std::unique_ptr<SpeechTranscript> m_transcript;
+    std::weak_ptr<ProjectClip> m_currentClip;
+    std::unique_ptr<SpeechToText> m_stt;
+    QProcess m_speechJob;
+    QProcess m_audioExtraction;
     QTemporaryFile m_playlistWav;
-    QTemporaryFile m_tmpCutWav;
-    QMenu *m_modelsMenu;
-    QActionGroup *m_modelsGroup{nullptr};
-    QAction *m_translateAction;
-    SpeechToText *m_stt;
-    void applyFontSize();
-    void enableEditActions(bool enable, bool enableStart = true);
-    void buildWhisperModelsList(const QStringList whisperModels);
-    void buildVoskModelsList(const QStringList models);
-    void processSearch(bool forwards);
+    QTemporaryFile m_zoneWav;
+    QTimer m_hideTimer;
+    QStringList m_models;
+    QString m_selectedModel;
+    QVariantList m_languages;
+    int m_languageIndex{0};
+    QString m_clipName;
+    QString m_binId;
+    QString m_playlistId;
+    QString m_playlist;
+    QString m_sourceUrl;
+    QString m_errorString;
+    QByteArray m_stdout;
+    QByteArray m_extractionProgress;
+    QVariantMap m_message;
+    double m_clipDuration{0.};
+    double m_clipOffset{0.};
+    double m_lastSpeechEnd{0.};
+    double m_whisperSegmentEnd{0.};
+    int m_progress{0};
+    int m_transcriptRevision{0};
+    bool m_busy{false};
+    bool m_aborted{false};
+    bool m_clipHasAudio{false};
+    bool m_analyzeZone{false};
+    bool m_inWhisperSegment{false};
+    bool m_segmentHasWords{false};
+    bool m_engineUpdatePending{false};
+    qreal m_transcriptFontSize{0.};
 };

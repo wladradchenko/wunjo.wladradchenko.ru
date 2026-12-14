@@ -114,8 +114,9 @@ std::shared_ptr<Mlt::Producer> ClipLoadTask::loadResource(QString resource, cons
 
 std::shared_ptr<Mlt::Producer> ClipLoadTask::loadPlaylist(QString &resource)
 {
-    // since MLT 7.14.0, playlists with different fps can be used in a project without corrupting the profile
-    return std::make_shared<Mlt::Producer>(pCore->getProjectProfile(), nullptr, resource.toUtf8().constData());
+    // Wunjo project files contain MLT XML and use an application-specific extension.
+    const char *service = resource.endsWith(QLatin1String(".wmproj"), Qt::CaseInsensitive) ? "xml" : nullptr;
+    return std::make_shared<Mlt::Producer>(pCore->getProjectProfile(), service, resource.toUtf8().constData());
 }
 
 // Read the properties of the xml and pass them to the producer. Note that some properties like resource are ignored
@@ -659,6 +660,8 @@ void ClipLoadTask::run()
         QString tmpPath = resource;
         if (tmpPath.startsWith(QLatin1String("consumer:"))) {
             tmpPath = "xml:" + tmpPath.section(QLatin1Char(':'), 1);
+        } else if (tmpPath.endsWith(QLatin1String(".wmproj"), Qt::CaseInsensitive) && !tmpPath.startsWith(QLatin1String("xml:"))) {
+            tmpPath.prepend(QStringLiteral("xml:"));
         }
         Mlt::Profile original_profile;
         std::unique_ptr<Mlt::Producer> tmpProd(new Mlt::Producer(original_profile, nullptr, tmpPath.toUtf8().constData()));

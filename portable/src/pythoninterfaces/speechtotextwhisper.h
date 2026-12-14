@@ -23,7 +23,6 @@ public:
     void buildWhisperDeps(bool enableSeamless);
     const QString modelFolder(bool mainFolder = true, bool create = false) override;
     const QStringList getInstalledModels() override;
-    bool installNewModel(const QString &modelName = QString()) override;
     QMap<QString, QString> speechLanguages() override;
     const QString installMessage() const override;
     bool installRequirements(QString reqFile) override;

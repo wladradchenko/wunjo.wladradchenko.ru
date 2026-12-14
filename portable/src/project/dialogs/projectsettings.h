@@ -1,36 +1,38 @@
-/*
-    SPDX-FileCopyrightText: 2008 Jean-Baptiste Mardelle <jb@kdenlive.org>
-
-SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
-*/
-
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+// SPDX-FileCopyrightText: 2016 Jean-Baptiste Mardelle <jb@kdenlive.org>
 #pragma once
-
-#include "dialogs/encodingprofilesdialog.h"
-#include "guidecategories.h"
-
-#include <QDialog>
-#include <QPushButton>
-
-#include "ui_projectsettings_ui.h"
+#include <QObject>
+#include <QVariantMap>
+#include <utility>
 
 class WunjoDoc;
-class ProfileWidget;
+class GuideCategories;
+class ProjectDefaultsSettings;
+class ProxySettings;
+class ProjectFiles;
+class ProjectCache;
+class EncodingProfileSettings;
 
-class ProjectSettings : public QDialog, public Ui::ProjectSettings_UI
+class ProjectSettings : public QObject
 {
     Q_OBJECT
+    Q_PROPERTY(bool newProject READ newProject CONSTANT)
+    Q_PROPERTY(bool videoThumbs MEMBER m_videoThumbs NOTIFY thumbnailsChanged)
+    Q_PROPERTY(bool audioThumbs MEMBER m_audioThumbs NOTIFY thumbnailsChanged)
+    Q_PROPERTY(QVariantList fields MEMBER m_fields CONSTANT)
+    Q_PROPERTY(QStringList cameraFields READ cameraFields NOTIFY cameraChanged)
 
 public:
-    ProjectSettings(WunjoDoc *doc, QMap<QString, QString> metadata, int videotracks, int audiotracks, int audiochannels, const QString &projectPath,
-                    bool readOnlyTracks, bool unsavedProject, QWidget *parent = nullptr);
+    ProjectSettings(WunjoDoc *doc, int video, int audio, int channels, QObject *parent);
+    bool exec(int tab = 0);
+    bool newProject() const { return !m_doc; }
     QString selectedProfile() const;
     std::pair<int, int> tracks() const;
-    const QStringList guidesCategories() const;
-    const QMap<int, int> remapGuidesCategories() const;
+    QStringList guidesCategories() const;
+    QMap<int, int> remapGuidesCategories() const;
     int audioChannels() const;
-    bool enableVideoThumbs() const;
-    bool enableAudioThumbs() const;
+    bool enableVideoThumbs() const { return m_videoThumbs; }
+    bool enableAudioThumbs() const { return m_audioThumbs; }
     bool useProxy() const;
     bool useExternalProxy() const;
     bool generateProxy() const;
@@ -45,67 +47,34 @@ public:
     QString proxyExtension() const;
     QString previewParams() const;
     QString previewExtension() const;
-    const QMap<QString, QString> metadata() const;
-    static QStringList extractPlaylistUrls(const QString &path);
-    static QStringList extractSlideshowUrls(const QString &url);
-    const QString selectedPreview() const;
-    const QString storageFolder() const;
-
-public Q_SLOTS:
-    void accept() override;
-
-private Q_SLOTS:
-    void slotUpdateButton(const QString &path);
-    void slotUpdateFiles(bool cacheOnly = false);
-    void slotDeleteUnused();
-    /** @brief Export project data to text file. */
-    void slotExportToText();
-    /** @brief Update the displayed proxy parameters when user changes selection. */
-    void slotUpdateProxyParams();
-    /** @brief Insert a new metadata field. */
-    void slotAddMetadataField();
-    /** @brief Delete current metadata field. */
-    void slotDeleteMetadataField();
-    /** @brief Display proxy profiles management dialog. */
-    void slotManageEncodingProfile();
-    /** @brief Open editor for metadata item. */
-    void slotEditMetadata(QTreeWidgetItem *, int);
-    /** @brief Shows external proxy settings. */
-    void slotExternalProxyChanged(bool enabled);
-    void slotExternalProxyProfileChanged(const QString &);
-    void setExternalProxyProfileData(const QString &profile);
-    /** @brief Shows the configure external proxy dialog. */
-    void configureExternalProxies();
-
-private:
-    QPushButton *m_buttonOk;
-    ProfileWidget *m_pw;
-    bool m_savedProject;
-    QStringList m_lumas;
-    QStringList m_externalFiles;
-    QString m_proxyparameters;
-    QString m_proxyextension;
-    bool m_newProject;
-    /** @brief List of all proxies urls in this project. */
-    QStringList m_projectProxies;
-    /** @brief List of all thumbnails used in this project. */
-    QStringList m_projectThumbs;
-    QDir m_previewDir;
-    /** @brief Fill the proxy profiles combobox. */
-    void loadProxyProfiles();
-    /** @brief Fill the external proxy profiles combobox. */
-    void loadExternalProxyProfiles();
-    QString m_previewparams;
-    QString m_previewextension;
-    QString m_initialExternalProxyProfile;
-    EncodingTimelinePreviewProfilesChooser *m_tlPreviewProfiles;
-    GuideCategories *m_guidesCategories;
-    /** @brief Fill the proxy profiles combobox. */
-    // void loadPreviewProfiles();
+    QMap<QString, QString> metadata() const { return m_metadata; }
+    QString selectedPreview() const;
+    QString storageFolder() const;
+    QStringList cameraFields() const;
+    Q_INVOKABLE void setMetadata(const QString &key, const QString &value);
+    Q_INVOKABLE QStringList warnings() const;
+    Q_INVOKABLE QString validationError() const;
+    Q_INVOKABLE void compareProxies();
 
 Q_SIGNALS:
-    /** @brief User deleted proxies, so disable them in project. */
     void disableProxies();
     void disablePreview();
     void refreshProfiles();
+    void thumbnailsChanged();
+    void cameraChanged();
+    void accepted();
+
+private:
+    void loadMetadata();
+    WunjoDoc *m_doc;
+    EncodingProfileSettings *m_encoding;
+    ProjectDefaultsSettings *m_project;
+    ProxySettings *m_proxy;
+    GuideCategories *m_categories;
+    ProjectFiles *m_files;
+    ProjectCache *m_cache;
+    bool m_videoThumbs;
+    bool m_audioThumbs;
+    QVariantList m_fields;
+    QMap<QString, QString> m_metadata;
 };

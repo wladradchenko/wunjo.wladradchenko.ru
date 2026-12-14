@@ -4,18 +4,16 @@
 */
 
 #include "markerlistmodel.hpp"
-#include "bin/projectclip.h"
-#include "bin/projectitemmodel.h"
 #include "core.h"
-#include "dialogs/exportguidesdialog.h"
-#include "dialogs/markerdialog.h"
 #include "doc/docundostack.hpp"
 #include "doc/wunjodoc.h"
 #include "wunjosettings.h"
 #include "macros.hpp"
 #include "project/projectmanager.h"
 #include "timeline2/model/snapmodel.hpp"
+#include "timeline2/model/timelinemodel.hpp"
 
+#include <KLocalizedString>
 #include <QDebug>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -320,132 +318,49 @@ bool MarkerListModel::removeMarker(GenTime pos)
 bool MarkerListModel::editMarker(GenTime oldPos, GenTime pos, QString comment, int type)
 {
     QWriteLocker locker(&m_lock);
-    Q_ASSERT(hasMarker(oldPos));
-    CommentedTime current = marker(oldPos);
-    if (comment.isEmpty()) {
-        comment = current.comment();
-    }
-    if (type == -1) {
-        type = current.markerType();
-    }
-    return editMarker(oldPos, pos, comment, type, current.duration());
+    bool exists;
+    const auto current = getMarker(oldPos, &exists);
+    return exists && editMarker(oldPos, pos, std::move(comment), type, current.duration());
 }
 
 bool MarkerListModel::editMarker(GenTime oldPos, GenTime pos, QString comment, int type, GenTime duration)
 {
     QWriteLocker locker(&m_lock);
-    Q_ASSERT(hasMarker(oldPos));
-    CommentedTime current = marker(oldPos);
+    bool exists;
+    const auto current = getMarker(oldPos, &exists);
+    const double fps = pCore->getCurrentFps();
+    const bool moving = oldPos.frames(fps) != pos.frames(fps);
+    if (!exists || (moving && hasMarker(pos))) {
+        return false;
+    }
     if (comment.isEmpty()) {
         comment = current.comment();
     }
     if (type == -1) {
         type = current.markerType();
     }
-    if (oldPos == pos && current.comment() == comment && current.markerType() == type && current.duration() == duration) return true;
+    if (!moving && current.comment() == comment && current.markerType() == type && current.duration() == duration) {
+        return true;
+    }
+
     Fun undo = []() { return true; };
     Fun redo = []() { return true; };
-    bool res = true;
-    CommentedTime oldState = current;
-    int mid = getIdFromPos(oldPos);
-    Q_ASSERT(mid != -1);
-    Fun local_redo = [this, oldPos, pos, comment, type, duration, oldState]() {
-        CommentedTime newMarker(pos, comment, type, duration);
-        int mid = getIdFromPos(oldPos);
-        if (oldPos != pos) {
-            Q_ASSERT(m_markerPositions.contains(oldPos.frames(pCore->getCurrentFps())));
-            int row = getRowfromId(mid);
-            beginRemoveRows(QModelIndex(), row, row);
-            GenTime previousDuration = oldState.duration();
-            m_markerList.erase(mid);
-            m_markerPositions.remove(oldPos.frames(pCore->getCurrentFps()));
-            endRemoveRows();
-            removeSnapPoint(oldPos);
-            if (previousDuration > GenTime()) {
-                removeSnapPoint(oldPos + previousDuration);
-            }
-            mid = TimelineModel::getNextId();
-            int insertionRow = static_cast<int>(m_markerList.size());
-            beginInsertRows(QModelIndex(), insertionRow, insertionRow);
-            m_markerList.insert({mid, newMarker});
-            m_markerPositions.insert(pos.frames(pCore->getCurrentFps()), mid);
-            endInsertRows();
-            addSnapPoint(pos);
-            if (duration > GenTime()) {
-                addSnapPoint(pos + previousDuration);
-            }
-        } else {
-            GenTime previousDuration = oldState.duration();
-            m_markerList[mid] = newMarker;
-            if (previousDuration != duration) {
-                if (previousDuration > GenTime()) {
-                    removeSnapPoint(pos + previousDuration);
-                }
-                if (duration > GenTime()) {
-                    addSnapPoint(pos + duration);
-                }
-            }
-        }
-        int row = getRowfromId(mid);
-        Q_EMIT dataChanged(index(row), index(row), {CommentRole, ColorRole, DurationRole, EndPosRole, HasRangeRole, PosRole, FrameRole});
-        return true;
-    };
-
-    res = local_redo();
-    if (res) {
-        Fun local_undo = [this, oldPos, pos, duration, oldState]() {
-            int mid = getIdFromPos(pos);
-            if (oldPos != pos) {
-                Q_ASSERT(m_markerPositions.contains(pos.frames(pCore->getCurrentFps())));
-                int row = getRowfromId(mid);
-                beginRemoveRows(QModelIndex(), row, row);
-                m_markerList.erase(mid);
-                m_markerPositions.remove(pos.frames(pCore->getCurrentFps()));
-                endRemoveRows();
-                removeSnapPoint(pos);
-                if (duration > GenTime()) {
-                    removeSnapPoint(pos + duration);
-                }
-                mid = TimelineModel::getNextId();
-                int insertionRow = static_cast<int>(m_markerList.size());
-                beginInsertRows(QModelIndex(), insertionRow, insertionRow);
-                m_markerList.insert({mid, oldState});
-                m_markerPositions.insert(oldPos.frames(pCore->getCurrentFps()), mid);
-                endInsertRows();
-                addSnapPoint(oldPos);
-                if (oldState.duration() > GenTime()) {
-                    addSnapPoint(pos + oldState.duration());
-                }
-            } else {
-                m_markerList[mid] = oldState;
-                if (oldState.duration() != duration) {
-                    if (duration > GenTime()) {
-                        removeSnapPoint(pos + duration);
-                    }
-                    if (oldState.duration() > GenTime()) {
-                        addSnapPoint(pos + oldState.duration());
-                    }
-                }
-            }
-            int row = getRowfromId(mid);
-            Q_EMIT dataChanged(index(row), index(row), {CommentRole, ColorRole, DurationRole, EndPosRole, HasRangeRole, PosRole, FrameRole});
-            return true;
-        };
-        UPDATE_UNDO_REDO(local_redo, local_undo, undo, redo);
-        QString undoText;
-        if (oldPos != pos) {
-            undoText = i18n("Move marker");
-        } else if (current.duration() != duration) {
-            undoText = i18n("Resize marker");
-        } else {
-            undoText = i18n("Edit marker");
-        }
-        PUSH_UNDO(undo, redo, undoText);
-    } else {
-        bool undone = undo();
-        Q_ASSERT(undone);
+    if (moving && !removeMarker(oldPos, undo, redo)) {
+        return false;
     }
-    return res;
+    if (!addRangeMarker(pos, duration, comment, type, undo, redo)) {
+        undo();
+        return false;
+    }
+
+    QString label = i18n("Edit marker");
+    if (moving) {
+        label = i18n("Move marker");
+    } else if (current.duration() != duration) {
+        label = i18n("Resize marker");
+    }
+    PUSH_UNDO(undo, redo, label);
+    return true;
 }
 
 int MarkerListModel::getRowfromId(int mid) const
@@ -553,20 +468,6 @@ bool MarkerListModel::moveMarkers(const QList<CommentedTime> &markers, GenTime f
     return res;
 }
 
-Fun MarkerListModel::changeComment_lambda(GenTime pos, const QString &comment, int type)
-{
-    QWriteLocker locker(&m_lock);
-    return [pos, comment, type, this]() {
-        Q_ASSERT(hasMarker(pos));
-        int mid = getIdFromPos(pos);
-        int row = getRowfromId(mid);
-        m_markerList[mid].setComment(comment);
-        m_markerList[mid].setMarkerType(type);
-        Q_EMIT dataChanged(index(row), index(row), {CommentRole, ColorRole});
-        return true;
-    };
-}
-
 Fun MarkerListModel::addMarker_lambda(GenTime pos, const QString &comment, int type)
 {
     QWriteLocker locker(&m_lock);
@@ -605,7 +506,7 @@ Fun MarkerListModel::addOrUpdateRangeMarker_lambda(GenTime pos, GenTime duration
                     addSnapPoint(pos + duration);
                 }
             }
-            Q_EMIT dataChanged(index(row), index(row), {CommentRole, ColorRole, DurationRole, EndPosRole, HasRangeRole});
+            Q_EMIT dataChanged(index(row), index(row), {CommentRole, ColorRole, TypeRole, DurationRole, EndPosRole, HasRangeRole});
         } else {
             mid = TimelineModel::getNextId();
             int insertionRow = static_cast<int>(m_markerList.size());
@@ -640,11 +541,6 @@ Fun MarkerListModel::deleteMarker_lambda(GenTime pos)
         }
         return true;
     };
-}
-
-std::shared_ptr<MarkerListModel> MarkerListModel::getModel(const QString &clipId)
-{
-    return pCore->projectItemModel()->getClipByBinID(clipId)->getMarkerModel();
 }
 
 QHash<int, QByteArray> MarkerListModel::roleNames() const
@@ -1068,119 +964,54 @@ bool MarkerListModel::removeAllMarkers()
     return true;
 }
 
-bool MarkerListModel::editMultipleMarkersGui(const QList<GenTime> positions, QWidget *parent)
+bool MarkerListModel::setMarkerCategory(const QList<GenTime> &positions, int category)
 {
-    bool exists;
-    auto marker = getMarker(positions.first(), &exists);
-    if (!exists) {
-        pCore->displayMessage(i18n("No marker found at current position"), InformationMessage);
+    if (!pCore->markerTypes.contains(category)) {
+        return false;
     }
-    QDialog d(parent);
-    d.setWindowTitle(i18n("Edit Markers Category"));
-    QDialogButtonBox *buttonBox = new QDialogButtonBox(QDialogButtonBox::Cancel | QDialogButtonBox::Ok);
-    auto *l = new QVBoxLayout;
-    d.setLayout(l);
-    d.connect(buttonBox, &QDialogButtonBox::rejected, &d, &QDialog::reject);
-    d.connect(buttonBox, &QDialogButtonBox::accepted, &d, &QDialog::accept);
-    QLabel lab(i18n("Markers Category"), &d);
-    MarkerCategoryChooser chooser(&d);
-    chooser.setMarkerModel(this);
-    chooser.setAllowAll(false);
-    chooser.setCurrentCategory(marker.markerType());
-    l->addWidget(&lab);
-    l->addWidget(&chooser);
-    l->addWidget(buttonBox);
-    if (d.exec() == QDialog::Accepted) {
-        int category = chooser.currentCategory();
-        Fun undo = []() { return true; };
-        Fun redo = []() { return true; };
-        for (auto &pos : positions) {
-            marker = getMarker(pos, &exists);
-            if (exists) {
-                if (marker.duration() > GenTime(0)) {
-                    addRangeMarker(pos, marker.duration(), marker.comment(), category, undo, redo);
-                } else {
-                    addMarker(pos, marker.comment(), category, undo, redo);
-                }
+    QWriteLocker locker(&m_lock);
+    Fun undo = []() { return true; };
+    Fun redo = []() { return true; };
+    bool changed = false;
+    for (const auto &position : positions) {
+        bool exists;
+        const auto current = getMarker(position, &exists);
+        if (exists && current.markerType() != category) {
+            if (!addRangeMarker(position, current.duration(), current.comment(), category, undo, redo)) {
+                undo();
+                return false;
             }
+            changed = true;
         }
+    }
+    if (changed) {
         PUSH_UNDO(undo, redo, i18n("Edit markers"));
-        return true;
     }
-    return false;
+    return changed;
 }
 
-bool MarkerListModel::editMarkerGui(const GenTime &pos, QWidget *parent, bool createIfNotFound, ProjectClip *clip, bool createOnly)
+bool MarkerListModel::addRepeatedMarkers(const CommentedTime &marker, int count, int intervalFrames, int maximumFrame)
 {
-    bool exists;
-    auto marker = getMarker(pos, &exists);
-    if (!exists && !createIfNotFound) {
-        pCore->displayMessage(i18n("No marker found at current position"), InformationMessage);
+    const double fps = pCore->getCurrentFps();
+    const int start = marker.time().frames(fps);
+    const int duration = marker.duration().frames(fps);
+    if (count < 1 || intervalFrames < 1 || start < 0 || duration < 0
+        || qint64(start) + qint64(count - 1) * intervalFrames + duration > maximumFrame) {
+        return false;
     }
 
-    if (!exists && createIfNotFound) {
-        marker = CommentedTime(pos, QString(), WunjoSettings::default_marker_type());
-    }
-
-    QScopedPointer<MarkerDialog> dialog(new MarkerDialog(clip, marker, i18n("Edit Marker"), false, parent));
-
-    if (dialog->exec() == QDialog::Accepted) {
-        marker = dialog->newMarker();
-        Q_EMIT pCore->updateDefaultMarkerCategory();
-        dialog->cacheThumbnail();
-        if (exists && !createOnly) {
-            return editMarker(pos, marker.time(), marker.comment(), marker.markerType(), marker.duration());
-        }
-        if (marker.duration() > GenTime(0)) {
-            return addRangeMarker(marker.time(), marker.duration(), marker.comment(), marker.markerType());
-        } else {
-            return addMarker(marker.time(), marker.comment(), marker.markerType());
+    QWriteLocker locker(&m_lock);
+    Fun undo = []() { return true; };
+    Fun redo = []() { return true; };
+    for (int i = 0; i < count; ++i) {
+        const GenTime position(start + i * intervalFrames, fps);
+        if (!addRangeMarker(position, marker.duration(), marker.comment(), marker.markerType(), undo, redo)) {
+            undo();
+            return false;
         }
     }
-    return false;
-}
-
-bool MarkerListModel::addMultipleMarkersGui(const GenTime &pos, QWidget *parent, bool createIfNotFound, ProjectClip *clip)
-{
-    bool exists;
-    auto marker = getMarker(pos, &exists);
-    if (!exists && !createIfNotFound) {
-        pCore->displayMessage(i18n("No marker found at current position"), InformationMessage);
-    }
-
-    if (!exists && createIfNotFound) {
-        marker = CommentedTime(pos, QString(), WunjoSettings::default_marker_type());
-    }
-
-    QScopedPointer<MarkerDialog> dialog(new MarkerDialog(clip, marker, i18n("Add Markers"), true, parent));
-    if (dialog->exec() == QDialog::Accepted) {
-        int max = dialog->addMultiMarker() ? dialog->getOccurrences() : 1;
-        GenTime interval = dialog->getInterval();
-        WunjoSettings::setMultipleguidesinterval(interval.seconds());
-        marker = dialog->newMarker();
-        Q_EMIT pCore->updateDefaultMarkerCategory();
-        GenTime startTime = marker.time();
-        QWriteLocker locker(&m_lock);
-        Fun undo = []() { return true; };
-        Fun redo = []() { return true; };
-        for (int i = 0; i < max; i++) {
-            if (marker.duration() > GenTime(0)) {
-                addRangeMarker(startTime, marker.duration(), marker.comment(), marker.markerType(), undo, redo);
-            } else {
-                addMarker(startTime, marker.comment(), marker.markerType(), undo, redo);
-            }
-            startTime += interval;
-        }
-        dialog->cacheThumbnail();
-        PUSH_UNDO(undo, redo, i18n("Add markers"));
-    }
-    return false;
-}
-
-void MarkerListModel::exportGuidesGui(QWidget *parent, GenTime projectDuration) const
-{
-    QScopedPointer<ExportGuidesDialog> dialog(new ExportGuidesDialog(this, projectDuration, parent));
-    dialog->exec();
+    PUSH_UNDO(undo, redo, i18n("Add markers"));
+    return true;
 }
 
 bool MarkerListModel::addRangeMarker(GenTime pos, GenTime duration, const QString &comment, int type)

@@ -10,11 +10,16 @@ set(wunjo_SRCS
   bin/clipcreator.cpp
   bin/filewatcher.cpp
   bin/mediabrowser.cpp
+  bin/mediabrowsermodel.cpp
   bin/previewpanel.cpp
   bin/generators/generators.cpp
   bin/model/markerlistmodel.cpp
   bin/model/markersortmodel.cpp
   bin/model/subtitlemodel.cpp
+  bin/projectbincontrols.cpp
+  bin/projectbincontrols.h
+  bin/projectbinview.cpp
+  bin/projectbinview.h
   bin/projectclip.cpp
   bin/projectfolder.cpp
   bin/projectitemmodel.cpp

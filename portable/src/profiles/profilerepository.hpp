@@ -56,7 +56,7 @@ public:
     /** @brief Saves given profile as custom one. If the path is left empty, it will be set to the standard custom_profile directory
      *  @returns The path of the saved folder
      */
-    const QString saveProfile(ProfileInfo *profile, QString profilePath = QString());
+    const QString saveProfile(ProfileInfo *profile, QString profilePath = QString(), QString *error = nullptr);
 
     /** @brief Delete a (custom) profile*/
     bool deleteProfile(const QString &path);

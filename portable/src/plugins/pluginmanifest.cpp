@@ -810,10 +810,11 @@ QIcon PluginManifest::icon() const
 }
 
 
-QString PluginManifest::summaryHtml(bool withTitle) const
+QVariantList PluginManifest::summaryFields() const
 {
-    auto row = [](const QString &key, const QString &value) {
-        return QStringLiteral("<tr><td style='color:#696969;padding-right:12px'>%1</td><td>%2</td></tr>").arg(key, value.toHtmlEscaped());
+    QVariantList fields;
+    const auto addField = [&fields](const QString &label, const QString &value) {
+        fields.append(QVariantMap{{QStringLiteral("label"), label}, {QStringLiteral("value"), value}});
     };
     QStringList targetLabels;
     for (const QString &target : std::as_const(m_targets)) {
@@ -834,23 +835,13 @@ QString PluginManifest::summaryHtml(bool withTitle) const
         targetLabel = m_targets.join(QLatin1String(", "));
     }
 
-    QString html;
-    if (withTitle) {
-        html += QStringLiteral("<b>%1</b> <span style='color:#696969'>%2</span><br/>").arg(m_name.toHtmlEscaped(), m_version.toHtmlEscaped());
-    }
-    if (!m_description.isEmpty()) {
-        html += QStringLiteral("<p>%1</p>").arg(m_description.toHtmlEscaped());
-    }
-    // Only user-facing facts: what it does, who made it, its licence. The OS
-    // list and the environment kind are internal install-time logic, not shown.
-    html += QStringLiteral("<table>");
-    html += row(i18n("Acts on"), targetLabel);
+    addField(i18n("Acts on"), targetLabel);
     if (!m_effects.isEmpty()) {
         QStringList names;
         for (const PluginEffect &effect : m_effects) {
             names << effect.name;
         }
-        html += row(m_effects.count() > 1 ? i18n("Adds effects") : i18n("Adds effect"), names.join(QStringLiteral(", ")));
+        addField(m_effects.count() > 1 ? i18n("Adds effects") : i18n("Adds effect"), names.join(QStringLiteral(", ")));
     }
     const auto guidanceNames = [](const QStringList &paths) {
         QStringList names;
@@ -860,16 +851,15 @@ QString PluginManifest::summaryHtml(bool withTitle) const
         return names.join(QStringLiteral(", "));
     };
     if (!m_guidanceSkills.isEmpty()) {
-        html += row(i18n("Skills"), guidanceNames(m_guidanceSkills));
+        addField(i18n("Skills"), guidanceNames(m_guidanceSkills));
     }
     if (!m_guidanceLoops.isEmpty()) {
-        html += row(i18n("Loops"), guidanceNames(m_guidanceLoops));
+        addField(i18n("Loops"), guidanceNames(m_guidanceLoops));
     }
-    html += row(i18n("Type"), m_kind == QLatin1String("api") ? i18n("Online API (%1)", m_providerName) : i18n("Local model"));
+    addField(i18n("Type"), m_kind == QLatin1String("api") ? i18n("Online API (%1)", m_providerName) : i18n("Local model"));
     if (!m_author.isEmpty()) {
-        html += row(i18n("Author"), m_author);
+        addField(i18n("Author"), m_author);
     }
-    html += row(i18n("License"), m_license.isEmpty() ? i18n("not specified") : m_license);
-    html += QStringLiteral("</table>");
-    return html;
+    addField(i18n("License"), m_license.isEmpty() ? i18n("not specified") : m_license);
+    return fields;
 }

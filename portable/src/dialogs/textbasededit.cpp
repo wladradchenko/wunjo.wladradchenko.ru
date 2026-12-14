@@ -9,1788 +9,1388 @@
 #include "bin/projectitemmodel.h"
 #include "bin/projectsubclip.h"
 #include "core.h"
-#include "wunjosettings.h"
 #include "mainwindow.h"
 #include "monitor/monitor.h"
 #include "pythoninterfaces/speechtotextvosk.h"
 #include "pythoninterfaces/speechtotextwhisper.h"
 #include "timeline2/view/timelinecontroller.h"
 #include "timeline2/view/timelinewidget.h"
-#include <profiles/profilemodel.hpp>
+#include "wunjosettings.h"
 
-#include <KColorScheme>
 #include <KLocalizedString>
-#include <KMessageBox>
-#include <KUrlRequesterDialog>
 
-#include <QAbstractTextDocumentLayout>
+#include <QDir>
 #include <QEvent>
+#include <QFileInfo>
 #include <QFontDatabase>
+#include <QFontInfo>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
-#include <QJsonParseError>
 #include <QKeyEvent>
-#include <QMenu>
-#include <QPainter>
-#include <QScrollBar>
+#include <QQuickItem>
+#include <QQuickTextDocument>
+#include <QRegularExpression>
+#include <QSyntaxHighlighter>
 #include <QTextBlock>
 #include <QTextDocumentFragment>
-#include <QToolButton>
+#include <algorithm>
+#include <cmath>
+#include <optional>
 
-#include <memory>
+namespace {
+struct Timing {
+    double start;
+    double end;
 
-VideoTextEdit::VideoTextEdit(QWidget *parent)
-    : QTextEdit(parent)
+    QPoint frames() const
+    {
+        const double fps = pCore->getCurrentFps();
+        return {GenTime(start).frames(fps), GenTime(end).frames(fps)};
+    }
+};
+
+std::optional<Timing> parseTiming(const QString &href)
 {
-    setMouseTracking(true);
-    setReadOnly(true);
-    // setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
-    lineNumberArea = new LineNumberArea(this);
-    connect(this, &VideoTextEdit::cursorPositionChanged, [this]() { lineNumberArea->update(); });
-    connect(verticalScrollBar(), &QScrollBar::valueChanged, this, [this]() { lineNumberArea->update(); });
-    QRect rect = this->contentsRect();
-    setViewportMargins(lineNumberAreaWidth(), 0, 0, 0);
-    lineNumberArea->update(0, rect.y(), lineNumberArea->width(), rect.height());
-
-    bookmarkAction = new QAction(QIcon::fromTheme(QStringLiteral("bookmark-new")), i18n("Add marker"), this);
-    bookmarkAction->setEnabled(false);
-    deleteAction = new QAction(QIcon::fromTheme(QStringLiteral("edit-delete")), i18n("Delete selection"), this);
-    deleteAction->setEnabled(false);
+    const qsizetype separator = href.lastIndexOf(QLatin1Char('#'));
+    if (separator < 0) {
+        return std::nullopt;
+    }
+    const auto time = QStringView(href).mid(separator + 1);
+    const qsizetype delimiter = time.indexOf(QLatin1Char(':'));
+    if (delimiter < 0) {
+        return std::nullopt;
+    }
+    bool startOk, endOk;
+    const Timing timing{time.left(delimiter).toDouble(&startOk), time.mid(delimiter + 1).toDouble(&endOk)};
+    return startOk && endOk && std::isfinite(timing.start) && std::isfinite(timing.end) && timing.start <= timing.end
+        ? std::optional<Timing>(timing)
+        : std::nullopt;
 }
 
-void VideoTextEdit::repaintLines()
+class TranscriptFormatting final : public QSyntaxHighlighter
 {
-    lineNumberArea->update();
-}
+public:
+    using QSyntaxHighlighter::QSyntaxHighlighter;
+    qreal pointSize{0.};
 
-void VideoTextEdit::cleanup()
-{
-    speechZones.clear();
-    cutZones.clear();
-    m_hoveredBlock = -1;
-    clear();
-    document()->setDefaultStyleSheet(QStringLiteral("a {text-decoration:none;color:%1}").arg(palette().text().color().name()));
-    setCurrentFont(QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont));
-}
 
-const QString VideoTextEdit::selectionStartAnchor(QTextCursor &cursor, int start, int max)
-{
-    if (start == -1) {
-        start = cursor.selectionStart();
-    }
-    if (max == -1) {
-        max = cursor.selectionEnd();
-    }
-    cursor.setPosition(start);
-    cursor.select(QTextCursor::WordUnderCursor);
-    while (cursor.selectedText().isEmpty() && start < max) {
-        start++;
-        cursor.setPosition(start);
-        cursor.select(QTextCursor::WordUnderCursor);
-    }
-    int selStart = cursor.selectionStart();
-    int selEnd = cursor.selectionEnd();
-    cursor.setPosition(selStart + (selEnd - selStart) / 2);
-    return anchorAt(cursorRect(cursor).center());
-}
-
-const QString VideoTextEdit::selectionEndAnchor(QTextCursor &cursor, int end, int min)
-{
-    qDebug() << "==== TESTING SELECTION END ANCHOR FROM: " << end << " , MIN: " << min;
-    if (end == -1) {
-        end = cursor.selectionEnd();
-    }
-    if (min == -1) {
-        min = cursor.selectionStart();
-    }
-    cursor.setPosition(end);
-    cursor.select(QTextCursor::WordUnderCursor);
-    while (cursor.selectedText().isEmpty() && end > min) {
-        end--;
-        cursor.setPosition(end);
-        cursor.select(QTextCursor::WordUnderCursor);
-    }
-    qDebug() << "==== TESTING SELECTION END ANCHOR FROM: " << end << " , WORD: " << cursor.selectedText();
-    int selStart = cursor.selectionStart();
-    int selEnd = cursor.selectionEnd();
-    cursor.setPosition(selStart + (selEnd - selStart) / 2);
-    qDebug() << "==== END POS SELECTION FOR: " << cursor.selectedText() << " = " << anchorAt(cursorRect(cursor).center());
-    QString anch = anchorAt(cursorRect(cursor).center());
-    double endMs = anch.section(QLatin1Char('#'), 1).section(QLatin1Char(':'), 1, 1).toDouble();
-    qDebug() << "==== GOT LAST FRAME: " << GenTime(endMs).frames(25);
-    return anchorAt(cursorRect(cursor).center());
-}
-
-void VideoTextEdit::processCutZones(const QList<QPoint> &loadZones)
-{
-    // Remove all outside load zones
-    qDebug() << "=== LOADING CUT ZONES: " << loadZones << "\n........................";
-    QTextCursor curs = textCursor();
-    curs.movePosition(QTextCursor::End, QTextCursor::MoveAnchor);
-    qDebug() << "===== GOT DOCUMENT END: " << curs.position();
-    curs.movePosition(QTextCursor::Start, QTextCursor::MoveAnchor);
-    double fps = pCore->getCurrentFps();
-    while (!curs.atEnd()) {
-        qDebug() << "=== CURSOR POS: " << curs.position();
-        QString anchorStart = selectionStartAnchor(curs, curs.position(), document()->characterCount());
-        int startPos = GenTime(anchorStart.section(QLatin1Char('#'), 1).section(QLatin1Char(':'), 0, 0).toDouble()).frames(fps);
-        int endPos = GenTime(anchorStart.section(QLatin1Char('#'), 1).section(QLatin1Char(':'), 1, 1).toDouble()).frames(fps);
-        bool isInZones = false;
-        for (auto &p : loadZones) {
-            if ((startPos >= p.x() && startPos <= p.y()) || (endPos >= p.x() && endPos <= p.y())) {
-                isInZones = true;
-                break;
-            }
+protected:
+    void highlightBlock(const QString &text) override
+    {
+        QTextCharFormat format;
+        format.setFontPointSize(pointSize);
+        format.setFontWeight(QFont::Normal);
+        format.setFontItalic(text.simplified() == i18n("No speech"));
+        format.setForeground(qApp->palette().text());
+        format.setFontUnderline(false);
+        const QTextBlock block = currentBlock();
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const auto fragment = it.fragment();
+            setFormat(fragment.position() - block.position(), fragment.length(), format);
         }
-        if (!isInZones) {
-            // Delete current word
-            qDebug() << "=== DELETING WORD: " << curs.selectedText();
-            curs.select(QTextCursor::WordUnderCursor);
-            curs.removeSelectedText();
-            if (document()->characterAt(curs.position() - 1) == QLatin1Char(' ')) {
-                // Remove trailing space
-                curs.deleteChar();
-            } else {
-                if (!curs.movePosition(QTextCursor::NextWord, QTextCursor::MoveAnchor)) {
+    }
+};
+
+void loadMonitorZone(const Timing &timing, bool play)
+{
+    auto *monitor = pCore->getMonitor(Wunjo::ClipMonitor);
+    const QPoint zone = timing.frames();
+    monitor->requestSeek(zone.x());
+    monitor->slotLoadClipZone(zone);
+    if (play) {
+        monitor->slotPlayZone();
+    }
+}
+
+bool openTemporaryAudio(QTemporaryFile &file)
+{
+    file.remove();
+    file.setFileTemplate(QDir::temp().absoluteFilePath(QStringLiteral("wunjo-XXXXXX.wav")));
+    if (!file.open()) {
+        return false;
+    }
+    file.close();
+    return true;
+}
+} // namespace
+
+class SpeechTranscript
+{
+public:
+    struct Paragraph {
+        int start;
+        int end;
+        Timing timing;
+    };
+
+    explicit SpeechTranscript(QTextDocument *document)
+        : document(document)
+        , formatting(document)
+    {
+        document->setUndoRedoEnabled(false);
+    }
+
+    std::optional<Timing> timingIn(int start, int end) const
+    {
+        std::optional<Timing> result;
+        for (auto block = document->findBlock(start); block.isValid() && block.position() < end; block = block.next()) {
+            for (auto it = block.begin(); !it.atEnd(); ++it) {
+                const auto fragment = it.fragment();
+                if (fragment.position() >= end) {
                     break;
                 }
-            }
-        } else {
-            curs.movePosition(QTextCursor::NextWord, QTextCursor::MoveAnchor);
-            if (!curs.movePosition(QTextCursor::NextWord, QTextCursor::MoveAnchor)) {
-                break;
-            }
-            qDebug() << "=== WORD INSIDE, POS: " << curs.position();
-        }
-        qDebug() << "=== MOVED CURSOR POS: " << curs.position();
-    }
-}
-
-void VideoTextEdit::rebuildZones()
-{
-    speechZones.clear();
-    m_selectedBlocks.clear();
-    QTextCursor curs = textCursor();
-    curs.movePosition(QTextCursor::Start, QTextCursor::MoveAnchor);
-    for (int i = 0; i < document()->blockCount(); ++i) {
-        int start = curs.position() + 1;
-        QString anchorStart = selectionStartAnchor(curs, start, document()->characterCount());
-        curs.movePosition(QTextCursor::EndOfBlock, QTextCursor::MoveAnchor);
-        int end = curs.position() - 1;
-        QString anchorEnd = selectionEndAnchor(curs, end, start);
-        if (!anchorStart.isEmpty() && !anchorEnd.isEmpty()) {
-            double startMs = anchorStart.section(QLatin1Char('#'), 1).section(QLatin1Char(':'), 0, 0).toDouble();
-            double endMs = anchorEnd.section(QLatin1Char('#'), 1).section(QLatin1Char(':'), 1, 1).toDouble();
-            speechZones << QPair<double, double>(startMs, endMs);
-        }
-        curs.movePosition(QTextCursor::NextBlock, QTextCursor::MoveAnchor);
-    }
-    repaintLines();
-}
-
-int VideoTextEdit::lineNumberAreaWidth()
-{
-    int space = 3 + fontMetrics().horizontalAdvance(QLatin1Char('9')) * 11;
-    return space;
-}
-
-QVector<QPoint> VideoTextEdit::processedZones(const QVector<QPoint> &sourceZones)
-{
-    if (cutZones.isEmpty()) {
-        return sourceZones;
-    }
-    QVector<QPoint> resultZones;
-    QVector<QPoint> processingZones = sourceZones;
-    for (auto &cut : cutZones) {
-        for (auto &zone : processingZones) {
-            if (cut.x() > zone.y() || cut.y() < zone.x()) {
-                // Cut is outside zone, keep it as is
-                resultZones << zone;
-            } else if (cut.y() >= zone.y()) {
-                // Only keep the start of this zone
-                resultZones << QPoint(zone.x(), cut.x());
-            } else if (cut.x() <= zone.x()) {
-                // Only keep the end of this zone
-                resultZones << QPoint(cut.y(), zone.y());
-            } else {
-                // Cut is in the middle of this zone
-                resultZones << QPoint(zone.x(), cut.x());
-                resultZones << QPoint(cut.y(), zone.y());
-            }
-        }
-        processingZones = resultZones;
-        resultZones.clear();
-    }
-    return processingZones;
-}
-
-QVector<QPoint> VideoTextEdit::getInsertZones()
-{
-    if (m_selectedBlocks.isEmpty()) {
-        // return text selection, not blocks
-        QTextCursor cursor = textCursor();
-        QString anchorStart;
-        QString anchorEnd;
-        if (!cursor.selectedText().isEmpty()) {
-            qDebug() << "=== EXPORTING SELECTION";
-            int start = cursor.selectionStart();
-            int end = cursor.selectionEnd() - 1;
-            anchorStart = selectionStartAnchor(cursor, start, end);
-            anchorEnd = selectionEndAnchor(cursor, end, start);
-        } else {
-            // Return full text
-            cursor.movePosition(QTextCursor::End, QTextCursor::MoveAnchor);
-            int end = cursor.position() - 1;
-            cursor.movePosition(QTextCursor::Start, QTextCursor::MoveAnchor);
-            int start = cursor.position();
-            anchorStart = selectionStartAnchor(cursor, start, end);
-            anchorEnd = selectionEndAnchor(cursor, end, start);
-        }
-        if (!anchorStart.isEmpty() && !anchorEnd.isEmpty()) {
-            double startMs = anchorStart.section(QLatin1Char('#'), 1).section(QLatin1Char(':'), 0, 0).toDouble();
-            double endMs = anchorEnd.section(QLatin1Char('#'), 1).section(QLatin1Char(':'), 1, 1).toDouble();
-            qDebug() << "=== GOT EXPORT MAIN ZONE: " << GenTime(startMs).frames(pCore->getCurrentFps()) << " - "
-                     << GenTime(endMs).frames(pCore->getCurrentFps());
-            QPoint originalZone(QPoint(GenTime(startMs).frames(pCore->getCurrentFps()), GenTime(endMs).frames(pCore->getCurrentFps())));
-            return processedZones({originalZone});
-        }
-        return {};
-    }
-    QVector<QPoint> zones;
-    int zoneStart = -1;
-    int zoneEnd = -1;
-    int currentEnd = -1;
-    int currentStart = -1;
-    qDebug() << "=== FROM BLOCKS: " << m_selectedBlocks;
-    for (auto &bk : m_selectedBlocks) {
-        QPair<double, double> z = speechZones.at(bk);
-        currentStart = GenTime(z.first).frames(pCore->getCurrentFps());
-        currentEnd = GenTime(z.second).frames(pCore->getCurrentFps());
-        if (zoneStart < 0) {
-            zoneStart = currentStart;
-        } else if (currentStart - zoneEnd > 1) {
-            // Insert last zone
-            zones << QPoint(zoneStart, zoneEnd);
-            zoneStart = currentStart;
-        }
-        zoneEnd = currentEnd;
-    }
-    qDebug() << "=== INSERT LAST: " << currentStart << "-" << currentEnd;
-    zones << QPoint(currentStart, currentEnd);
-
-    qDebug() << "=== GOT RESULTING ZONES: " << zones;
-    return processedZones(zones);
-}
-
-QMap<int, std::pair<QString, int>> VideoTextEdit::getMarkerZones()
-{
-    QMap<int, std::pair<QString, int>> markersMap;
-    if (m_selectedBlocks.isEmpty()) {
-        // return text selection, not blocks
-        QTextCursor cursor = textCursor();
-        QString anchorStart;
-        QString anchorEnd;
-        QString text = cursor.selectedText();
-        if (!text.isEmpty()) {
-            int start = cursor.selectionStart();
-            int end = cursor.selectionEnd() - 1;
-            anchorStart = selectionStartAnchor(cursor, start, end);
-            anchorEnd = selectionEndAnchor(cursor, end, start);
-        } else {
-            // Return full text
-            cursor.movePosition(QTextCursor::End, QTextCursor::MoveAnchor);
-            int end = cursor.position() - 1;
-            cursor.movePosition(QTextCursor::Start, QTextCursor::MoveAnchor);
-            int start = cursor.position();
-            cursor.select(QTextCursor::BlockUnderCursor);
-            text = cursor.selectedText();
-            anchorStart = selectionStartAnchor(cursor, start, end);
-            anchorEnd = selectionEndAnchor(cursor, end, start);
-        }
-        if (!anchorStart.isEmpty() && !anchorEnd.isEmpty()) {
-            double startMs = anchorStart.section(QLatin1Char('#'), 1).section(QLatin1Char(':'), 0, 0).toDouble();
-            double endMs = anchorEnd.section(QLatin1Char('#'), 1).section(QLatin1Char(':'), 1, 1).toDouble();
-            markersMap.insert(GenTime(startMs).frames(pCore->getCurrentFps()), {text, GenTime(endMs).frames(pCore->getCurrentFps())});
-        }
-        return markersMap;
-    }
-    int currentEnd = -1;
-    int currentStart = -1;
-    for (auto &bk : m_selectedBlocks) {
-        QPair<double, double> z = speechZones.at(bk);
-        currentStart = GenTime(z.first).frames(pCore->getCurrentFps());
-        currentEnd = GenTime(z.second).frames(pCore->getCurrentFps());
-        const QTextBlock block = document()->findBlockByNumber(bk);
-        markersMap.insert(currentStart, {block.text(), currentEnd});
-    }
-    return markersMap;
-}
-
-QVector<QPoint> VideoTextEdit::fullExport()
-{
-    // Loop through all blocks
-    QVector<QPoint> zones;
-    int currentEnd = -1;
-    int currentStart = -1;
-    for (int i = 0; i < document()->blockCount(); ++i) {
-        QTextBlock block = document()->findBlockByNumber(i);
-        QTextCursor curs(block);
-        int start = curs.position() + 1;
-        QString anchorStart = selectionStartAnchor(curs, start, document()->characterCount());
-        curs.movePosition(QTextCursor::EndOfBlock, QTextCursor::MoveAnchor);
-        int end = curs.position() - 1;
-        QString anchorEnd = selectionEndAnchor(curs, end, start);
-        if (!anchorStart.isEmpty() && !anchorEnd.isEmpty()) {
-            double startMs = anchorStart.section(QLatin1Char('#'), 1).section(QLatin1Char(':'), 0, 0).toDouble();
-            double endMs = anchorEnd.section(QLatin1Char('#'), 1).section(QLatin1Char(':'), 1, 1).toDouble();
-            currentStart = GenTime(startMs).frames(pCore->getCurrentFps());
-            currentEnd = GenTime(endMs).frames(pCore->getCurrentFps());
-            zones << QPoint(currentStart, currentEnd);
-        }
-    }
-    return processedZones(zones);
-}
-
-void VideoTextEdit::slotRemoveSilence()
-{
-    for (int i = 0; i < document()->blockCount(); ++i) {
-        QTextBlock block = document()->findBlockByNumber(i);
-        if (block.text() == i18n("No speech")) {
-            QTextCursor curs(block);
-            curs.select(QTextCursor::BlockUnderCursor);
-            curs.removeSelectedText();
-            curs.deleteChar();
-            i--;
-            continue;
-        }
-    }
-    rebuildZones();
-}
-
-void VideoTextEdit::updateLineNumberArea(const QRect &rect, int dy)
-{
-    if (dy)
-        lineNumberArea->scroll(0, dy);
-    else
-        lineNumberArea->update(0, rect.y(), lineNumberArea->width(), rect.height());
-}
-
-void VideoTextEdit::resizeEvent(QResizeEvent *e)
-{
-    QTextEdit::resizeEvent(e);
-    QRect cr = contentsRect();
-    lineNumberArea->setGeometry(QRect(cr.left(), cr.top(), lineNumberAreaWidth(), cr.height()));
-}
-
-void VideoTextEdit::keyPressEvent(QKeyEvent *e)
-{
-    QTextEdit::keyPressEvent(e);
-}
-
-void VideoTextEdit::checkHoverBlock(int yPos)
-{
-    QTextCursor curs = QTextCursor(this->document());
-    curs.movePosition(QTextCursor::Start, QTextCursor::MoveAnchor);
-
-    m_hoveredBlock = -1;
-    for (int i = 0; i < this->document()->blockCount(); ++i) {
-        QTextBlock block = curs.block();
-        QRect r2 = this->document()->documentLayout()->blockBoundingRect(block).translated(0, 0 - (this->verticalScrollBar()->sliderPosition())).toRect();
-        if (yPos < r2.x()) {
-            break;
-        }
-        if (yPos > r2.x() && yPos < r2.bottom()) {
-            m_hoveredBlock = i;
-            break;
-        }
-        curs.movePosition(QTextCursor::NextBlock, QTextCursor::MoveAnchor);
-    }
-    setCursor(m_hoveredBlock == -1 ? Qt::ArrowCursor : Qt::PointingHandCursor);
-    lineNumberArea->update();
-}
-
-void VideoTextEdit::blockClicked(Qt::KeyboardModifiers modifiers, bool play)
-{
-    if (m_hoveredBlock > -1 && m_hoveredBlock < speechZones.count()) {
-        if (m_selectedBlocks.contains(m_hoveredBlock)) {
-            if (modifiers & Qt::ControlModifier) {
-                // remove from selection on ctrl+click an already selected block
-                m_selectedBlocks.removeAll(m_hoveredBlock);
-            } else {
-                m_selectedBlocks = {m_hoveredBlock};
-                lineNumberArea->update();
-            }
-        } else {
-            // Add to selection
-            if (modifiers & Qt::ControlModifier) {
-                m_selectedBlocks << m_hoveredBlock;
-            } else if (modifiers & Qt::ShiftModifier) {
-                if (m_lastClickedBlock > -1) {
-                    for (int i = qMin(m_lastClickedBlock, m_hoveredBlock); i <= qMax(m_lastClickedBlock, m_hoveredBlock); i++) {
-                        if (!m_selectedBlocks.contains(i)) {
-                            m_selectedBlocks << i;
-                        }
+                if (fragment.position() + fragment.length() > start) {
+                    if (const auto timing = parseTiming(fragment.charFormat().anchorHref())) {
+                        result = Timing{result ? result->start : timing->start, timing->end};
                     }
-                } else {
-                    m_selectedBlocks = {m_hoveredBlock};
                 }
-            } else {
-                m_selectedBlocks = {m_hoveredBlock};
             }
         }
-        if (m_hoveredBlock >= 0) {
-            m_lastClickedBlock = m_hoveredBlock;
-        }
-
-        // Find continuous block selection
-        int startBlock = m_hoveredBlock;
-        int endBlock = m_hoveredBlock;
-        while (m_selectedBlocks.contains(startBlock)) {
-            startBlock--;
-        }
-        if (!m_selectedBlocks.contains(startBlock)) {
-            startBlock++;
-        }
-        while (m_selectedBlocks.contains(endBlock)) {
-            endBlock++;
-        }
-        if (!m_selectedBlocks.contains(endBlock)) {
-            endBlock--;
-        }
-        QPair<double, double> zone = {speechZones.at(startBlock).first, speechZones.at(endBlock).second};
-        double startMs = zone.first;
-        double endMs = zone.second;
-        pCore->getMonitor(Wunjo::ClipMonitor)->requestSeek(GenTime(startMs).frames(pCore->getCurrentFps()));
-        pCore->getMonitor(Wunjo::ClipMonitor)
-            ->slotLoadClipZone(QPoint(GenTime(startMs).frames(pCore->getCurrentFps()), GenTime(endMs).frames(pCore->getCurrentFps())));
-        QTextCursor cursor = textCursor();
-        cursor.movePosition(QTextCursor::Start, QTextCursor::MoveAnchor);
-        cursor.movePosition(QTextCursor::NextBlock, QTextCursor::MoveAnchor, m_hoveredBlock);
-        cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
-        setTextCursor(cursor);
-        if (play) {
-            pCore->getMonitor(Wunjo::ClipMonitor)->slotPlayZone();
-        }
+        return result;
     }
-}
 
-int VideoTextEdit::getFirstVisibleBlockId()
-{
-    // Detect the first block for which bounding rect - once
-    // translated in absolute coordinates - is contained
-    // by the editor's text area
-
-    // Costly way of doing but since
-    // "blockBoundingGeometry(...)" doesn't exist
-    // for "QTextEdit"...
-
-    QTextCursor curs = QTextCursor(this->document());
-    curs.movePosition(QTextCursor::Start, QTextCursor::MoveAnchor);
-    for (int i = 0; i < this->document()->blockCount(); ++i) {
-        QTextBlock block = curs.block();
-
-        QRect r1 = this->viewport()->geometry();
-        QRect r2 =
-            this->document()->documentLayout()->blockBoundingRect(block).translated(r1.x(), r1.y() - (this->verticalScrollBar()->sliderPosition())).toRect();
-
-        if (r1.contains(r2, true)) {
-            return i;
-        }
-
-        curs.movePosition(QTextCursor::NextBlock, QTextCursor::MoveAnchor);
-    }
-    return 0;
-}
-
-void VideoTextEdit::lineNumberAreaPaintEvent(QPaintEvent *event)
-{
-    this->verticalScrollBar()->setSliderPosition(this->verticalScrollBar()->sliderPosition());
-
-    QPainter painter(lineNumberArea);
-    painter.fillRect(event->rect(), palette().alternateBase().color());
-    int blockNumber = this->getFirstVisibleBlockId();
-
-    QTextBlock block = this->document()->findBlockByNumber(blockNumber);
-    QTextBlock prev_block = (blockNumber > 0) ? this->document()->findBlockByNumber(blockNumber - 1) : block;
-    int translate_y = (blockNumber > 0) ? -this->verticalScrollBar()->sliderPosition() : 0;
-
-    int top = this->viewport()->geometry().top();
-
-    // Adjust text position according to the previous "non entirely visible" block
-    // if applicable. Also takes in consideration the document's margin offset.
-    int additional_margin;
-    if (blockNumber == 0)
-        // Simply adjust to document's margin
-        additional_margin = int(this->document()->documentMargin()) - 1 - this->verticalScrollBar()->sliderPosition();
-    else
-        // Getting the height of the visible part of the previous "non entirely visible" block
-        additional_margin = int(
-            this->document()->documentLayout()->blockBoundingRect(prev_block).translated(0, translate_y).intersected(this->viewport()->geometry()).height());
-
-    // Shift the starting point
-    top += additional_margin;
-
-    int bottom = top + int(this->document()->documentLayout()->blockBoundingRect(block).height());
-
-    QColor col_2 = palette().link().color();
-    QColor col_1 = palette().highlightedText().color();
-    QColor col_0 = palette().text().color();
-
-    // Draw the numbers (displaying the current line number in green)
-    while (block.isValid() && top <= event->rect().bottom()) {
-        if (blockNumber >= speechZones.count()) {
-            break;
-        }
-        if (block.isVisible() && bottom >= event->rect().top()) {
-            if (m_selectedBlocks.contains(blockNumber)) {
-                painter.fillRect(QRect(0, top, lineNumberArea->width(), bottom - top), palette().highlight().color());
-                painter.setPen(col_1);
-            } else {
-                painter.setPen((this->textCursor().blockNumber() == blockNumber) ? col_2 : col_0);
-            }
-            QString number = pCore->timecode().getDisplayTimecode(GenTime(speechZones[blockNumber].first), false);
-            painter.drawText(-5, top, lineNumberArea->width(), fontMetrics().height(), Qt::AlignRight, number);
-        }
-        painter.setPen(palette().dark().color());
-        painter.drawLine(0, bottom, width(), bottom);
-        block = block.next();
-        top = bottom;
-        bottom = top + int(this->document()->documentLayout()->blockBoundingRect(block).height());
-        ++blockNumber;
-    }
-}
-
-void VideoTextEdit::contextMenuEvent(QContextMenuEvent *event)
-{
-    QMenu *menu = createStandardContextMenu();
-    menu->addAction(bookmarkAction);
-    menu->addAction(deleteAction);
-    menu->exec(event->globalPos());
-    delete menu;
-}
-
-void VideoTextEdit::mousePressEvent(QMouseEvent *e)
-{
-    if (e->buttons() & Qt::LeftButton) {
-        QTextCursor current = textCursor();
-        QTextCursor cursor = cursorForPosition(e->pos());
-        int pos = cursor.position();
-        qDebug() << "=== CLICKED AT: " << pos << ", SEL: " << current.selectionStart() << "-" << current.selectionEnd();
-        if (pos > current.selectionStart() && pos < current.selectionEnd()) {
-            // Clicked in selection
-            e->ignore();
-            qDebug() << "=== IGNORING MOUSE CLICK";
-            return;
-        } else {
-            QTextEdit::mousePressEvent(e);
-            const QString link = anchorAt(e->pos());
-            if (!link.isEmpty()) {
-                // Clicked on a word
-                cursor.setPosition(pos + 1, QTextCursor::KeepAnchor);
-                double startMs = link.section(QLatin1Char('#'), 1).section(QLatin1Char(':'), 0, 0).toDouble();
-                pCore->getMonitor(Wunjo::ClipMonitor)->requestSeek(GenTime(startMs).frames(pCore->getCurrentFps()));
+    void rebuild()
+    {
+        paragraphs.clear();
+        selected.clear();
+        anchorRow = -1;
+        for (auto block = document->begin(); block.isValid(); block = block.next()) {
+            const int start = block.position();
+            const int end = start + block.length() - 1;
+            if (const auto timing = timingIn(start, end)) {
+                paragraphs.push_back({start, end, *timing});
             }
         }
-        setTextCursor(cursor);
-    } else {
-        QTextEdit::mousePressEvent(e);
     }
-}
 
-void VideoTextEdit::mouseReleaseEvent(QMouseEvent *e)
-{
-    QTextEdit::mouseReleaseEvent(e);
-    if (e->button() == Qt::LeftButton) {
-        QTextCursor cursor = textCursor();
-        if (!cursor.selectedText().isEmpty()) {
-            // We have a selection, ensure full word is selected
-            int start = cursor.selectionStart();
-            int end = cursor.selectionEnd();
-            if (document()->characterAt(end - 1) == QLatin1Char(' ')) {
-                // Selection ends with a space
-                end--;
+    // Applying saved playlist ranges removes the words which were cut from the original transcript.
+    void retain(const QVector<QPoint> &zones)
+    {
+        QVector<QPair<int, int>> removals;
+        for (auto block = document->begin(); block.isValid(); block = block.next()) {
+            for (auto it = block.begin(); !it.atEnd(); ++it) {
+                const auto fragment = it.fragment();
+                const auto timing = parseTiming(fragment.charFormat().anchorHref());
+                if (!timing) {
+                    continue;
+                }
+                const QPoint frames = timing->frames();
+                if (std::none_of(zones.cbegin(), zones.cend(), [&](const QPoint &zone) { return frames.x() < zone.y() && frames.y() > zone.x(); })) {
+                    int end = fragment.position() + fragment.length();
+                    while (end < block.position() + block.length() - 1 && document->characterAt(end).isSpace()) {
+                        ++end;
+                    }
+                    removals.push_back({fragment.position(), end});
+                }
             }
-            QTextBlock bk = cursor.block();
-            if (bk.text().simplified() == i18n("No speech")) {
-                // This is a silence block, select all
-                cursor.movePosition(QTextCursor::StartOfBlock, QTextCursor::MoveAnchor);
+        }
+        QTextCursor cursor(document);
+        cursor.beginEditBlock();
+        for (auto it = removals.crbegin(); it != removals.crend(); ++it) {
+            cursor.setPosition(it->first);
+            cursor.setPosition(it->second, QTextCursor::KeepAnchor);
+            cursor.removeSelectedText();
+        }
+        for (auto block = document->lastBlock(); block.isValid(); block = block.previous()) {
+            if (block.text().trimmed().isEmpty()) {
+                cursor.setPosition(block.position());
                 cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
-            } else {
-                cursor.setPosition(start);
-                cursor.movePosition(QTextCursor::StartOfWord, QTextCursor::MoveAnchor);
-                cursor.setPosition(end, QTextCursor::KeepAnchor);
-                cursor.movePosition(QTextCursor::EndOfWord, QTextCursor::KeepAnchor);
+                cursor.removeSelectedText();
+                cursor.deleteChar();
             }
-            setTextCursor(cursor);
         }
-        if (!m_selectedBlocks.isEmpty()) {
-            m_selectedBlocks.clear();
-            repaintLines();
+        cursor.endEditBlock();
+    }
+
+    QVector<QPoint> remainingZones(QVector<QPoint> zones) const
+    {
+        for (const QPoint &cut : cuts) {
+            QVector<QPoint> remaining;
+            for (const QPoint &zone : zones) {
+                if (cut.x() >= zone.y() || cut.y() <= zone.x()) {
+                    remaining.append(zone);
+                    continue;
+                }
+                if (zone.x() < cut.x()) {
+                    remaining.append(QPoint(zone.x(), cut.x()));
+                }
+                if (cut.y() < zone.y()) {
+                    remaining.append(QPoint(cut.y(), zone.y()));
+                }
+            }
+            zones = std::move(remaining);
         }
-    } else {
-        qDebug() << "==== NO LEFT CLICK!";
+        return zones;
     }
-}
 
-void VideoTextEdit::mouseMoveEvent(QMouseEvent *e)
-{
-    QTextEdit::mouseMoveEvent(e);
-    if (e->buttons() & Qt::LeftButton) {
-        /*QTextCursor cursor = textCursor();
-        cursor.movePosition(QTextCursor::EndOfWord, QTextCursor::KeepAnchor);
-        setTextCursor(cursor);*/
-    } else {
-        const QString link = anchorAt(e->pos());
-        viewport()->setCursor(link.isEmpty() ? Qt::ArrowCursor : Qt::PointingHandCursor);
+    QVector<QPoint> selectedZones(const QTextCursor &selection) const
+    {
+        if (selected.isEmpty()) {
+            const int start = selection.hasSelection() ? selection.selectionStart() : 0;
+            const int end = selection.hasSelection() ? selection.selectionEnd() : document->characterCount() - 1;
+            const auto timing = timingIn(start, end);
+            return timing ? remainingZones({timing->frames()}) : QVector<QPoint>{};
+        }
+        QVector<QPoint> zones;
+        for (int row : selected) {
+            const QPoint zone = paragraphs.at(row).timing.frames();
+            if (!zones.isEmpty() && zone.x() <= zones.last().y() + 1) {
+                zones.last().setY(qMax(zones.last().y(), zone.y()));
+            } else {
+                zones.append(zone);
+            }
+        }
+        return remainingZones(zones);
     }
-}
 
-void VideoTextEdit::wheelEvent(QWheelEvent *e)
-{
-    QTextEdit::wheelEvent(e);
-}
+    QVector<QPoint> exportZones() const
+    {
+        QVector<QPoint> zones;
+        for (const Paragraph &paragraph : paragraphs) {
+            const QPoint zone = paragraph.timing.frames();
+            if (zone.y() > zone.x()) {
+                zones.append(zone);
+            }
+        }
+        return remainingZones(zones);
+    }
+
+    QTextDocument *const document;
+    TranscriptFormatting formatting;
+    QVector<Paragraph> paragraphs;
+    QVector<QPoint> cuts;
+    QList<int> selected;
+    int anchorRow{-1};
+};
 
 TextBasedEdit::TextBasedEdit(QWidget *parent)
-    : QWidget(parent)
-    , m_stt(nullptr)
+    : QQuickWidget(Core::sharedQmlEngine(), parent)
 {
-    setFont(QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont));
-    setupUi(this);
+    setResizeMode(SizeRootObjectToView);
+    setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
+    setMinimumWidth(250);
     setFocusPolicy(Qt::StrongFocus);
-    connect(pCore.get(), &Core::speechEngineChanged, this, &TextBasedEdit::updateEngine);
 
-    // Settings menu
-    QMenu *menu = new QMenu(this);
-    m_modelsMenu = new QMenu(i18n("Speech Model"), this);
-    menu->addMenu(m_modelsMenu);
-    m_translateAction = new QAction(i18n("Translate to English"), this);
-    m_translateAction->setCheckable(true);
-    m_translateAction->setEnabled(WunjoSettings::whisperModel() != QLatin1String("turbo"));
-    menu->addAction(m_translateAction);
-    QAction *configAction = new QAction(i18n("Configure Speech Recognition"), this);
-    menu->addAction(configAction);
-    button_config->setMenu(menu);
-    button_config->setIcon(QIcon::fromTheme(QStringLiteral("application-menu")));
-    connect(m_translateAction, &QAction::triggered, [](bool enabled) { WunjoSettings::setWhisperTranslate(enabled); });
-    connect(configAction, &QAction::triggered, []() { pCore->window()->slotShowPreferencePage(Wunjo::PageSpeech); });
-    connect(menu, &QMenu::aboutToShow, this, [this]() {
-        m_translateAction->setChecked(WunjoSettings::whisperTranslate());
-        // Whisper turbo model does not handle translation
-        m_translateAction->setEnabled(WunjoSettings::speechEngine() == QLatin1String("whisper") &&
-                                      WunjoSettings::whisperModel() != QLatin1String("turbo"));
-    });
+    const auto defaultSize = QFontInfo(QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont)).pointSizeF();
+    m_transcriptFontSize = WunjoSettings::subtitleEditFontSize() > 0 ? WunjoSettings::subtitleEditFontSize() : defaultSize;
+    setInitialProperties({{QStringLiteral("backend"), QVariant::fromValue(this)}});
+    loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("SpeechEditor"));
+    auto *textDocument = rootObject() ? rootObject()->property("transcriptDocument").value<QQuickTextDocument *>() : nullptr;
+    m_transcript = std::make_unique<SpeechTranscript>(textDocument ? textDocument->textDocument() : new QTextDocument(this));
+    m_transcript->formatting.pointSize = m_transcriptFontSize;
 
-    m_speechConfig = new QAction(i18n("Configure"), this);
-    connect(m_speechConfig, &QAction::triggered, this, [this]() {
-        info_message->animatedHide();
-        pCore->window()->slotShowPreferencePage(Wunjo::PageSpeech);
-    });
-
-    // Visual text editor
-    auto *l = new QVBoxLayout;
-    l->setContentsMargins(0, 0, 0, 0);
-    m_visualEditor = new VideoTextEdit(this);
-    m_visualEditor->installEventFilter(this);
-    l->addWidget(m_visualEditor);
-    text_frame->setLayout(l);
-    m_document.setDefaultFont(QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont));
-    // m_document = m_visualEditor->document();
-    // m_document.setDefaultFont(QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont));
-    m_visualEditor->setDocument(&m_document);
-    connect(&m_document, &QTextDocument::blockCountChanged, this, [this](int ct) {
-        m_visualEditor->repaintLines();
-        qDebug() << "++++++++++++++++++++\n\nGOT BLOCKS: " << ct << "\n\n+++++++++++++++++++++";
-    });
-
-    QMenu *insertMenu = new QMenu(this);
-    QAction *createSequence = new QAction(QIcon::fromTheme(QStringLiteral("list-add")), i18n("Create new sequence with edit"), this);
-    QAction *insertSelection = new QAction(QIcon::fromTheme(QStringLiteral("timeline-insert")), i18n("Insert selection in timeline"), this);
-    QAction *saveAsPlaylist = new QAction(QIcon::fromTheme(QStringLiteral("document-save-as")), i18n("Save edited text in a playlist file"), this);
-    insertMenu->addAction(createSequence);
-    insertMenu->addAction(insertSelection);
-    insertMenu->addSeparator();
-    insertMenu->addAction(saveAsPlaylist);
-    button_insert->setMenu(insertMenu);
-    button_insert->setDefaultAction(createSequence);
-    button_insert->setToolTip(i18n("Create new sequence with text edit"));
-    button_search->setToolTip(i18n("Search in text"));
-    language_box->setToolTip(i18n("Language"));
-
-    connect(createSequence, &QAction::triggered, this, &TextBasedEdit::createSequence);
-    connect(insertSelection, &QAction::triggered, this, &TextBasedEdit::insertToTimeline);
-    connect(saveAsPlaylist, &QAction::triggered, this, [&]() { previewPlaylist(true); });
-    insertSelection->setEnabled(false);
-
-    connect(m_visualEditor, &VideoTextEdit::selectionChanged, this, [this, insertSelection]() {
-        bool hasSelection = m_visualEditor->textCursor().selectedText().simplified().isEmpty() == false;
-        m_visualEditor->bookmarkAction->setEnabled(hasSelection);
-        m_visualEditor->deleteAction->setEnabled(hasSelection);
-        insertSelection->setEnabled(hasSelection);
-    });
-
-    enableEditActions(false, false);
-    connect(button_start, &QPushButton::clicked, this, &TextBasedEdit::startRecognition);
-    frame_progress->setVisible(false);
-    connect(button_abort, &QToolButton::clicked, this, [this]() {
-        if (m_speechJob && m_speechJob->state() == QProcess::Running) {
-            m_speechJob->kill();
-        } else if (m_tCodeJob && m_tCodeJob->state() == QProcess::Running) {
-            m_tCodeJob->kill();
-        }
-    });
-    connect(pCore.get(), &Core::speechModelUpdate, this, [&](SpeechToTextEngine::EngineType engine, const QStringList &models) {
-        if (engine == SpeechToTextEngine::EngineWhisper) {
-            if (WunjoSettings::speechEngine() == QLatin1String("whisper")) {
-                buildWhisperModelsList(models);
-            }
-            return;
-        }
-        if (engine == SpeechToTextEngine::EngineVosk && WunjoSettings::speechEngine() == QLatin1String("vosk")) {
-            buildVoskModelsList(models);
-        }
-    });
-    connect(m_modelsMenu, &QMenu::triggered, this, [this](QAction *a) {
-        if (WunjoSettings::speechEngine() == QLatin1String("whisper")) {
-            const QString modelName = a->data().toString();
-            language_box->setEnabled(!modelName.endsWith(QLatin1String(".en")));
-            WunjoSettings::setWhisperModel(modelName);
-            m_translateAction->setEnabled(modelName != QLatin1String("turbo"));
-        } else {
-            WunjoSettings::setVosk_text_model(a->data().toString());
-        }
-    });
-    info_message->hide();
-    updateEngine();
-
-    m_logAction = new QAction(i18n("Show log"), this);
-    connect(m_logAction, &QAction::triggered, this, [this]() { KMessageBox::error(this, m_errorString, i18n("Detailed log")); });
-
-    speech_zone->setChecked(WunjoSettings::speech_zone());
-    connect(speech_zone, &QCheckBox::checkStateChanged, [](Qt::CheckState state) { WunjoSettings::setSpeech_zone(state == Qt::Checked); });
-    button_delete->setDefaultAction(m_visualEditor->deleteAction);
-    button_delete->setToolTip(i18n("Delete selected text"));
-    connect(m_visualEditor->deleteAction, &QAction::triggered, this, &TextBasedEdit::deleteItem);
-
-    button_bookmark->setDefaultAction(m_visualEditor->bookmarkAction);
-    button_bookmark->setToolTip(i18n("Add marker for current selection"));
-    connect(m_visualEditor->bookmarkAction, &QAction::triggered, this, &TextBasedEdit::addBookmark);
-
-    // Zoom
-    QAction *zoomIn = new QAction(QIcon::fromTheme(QStringLiteral("format-font-size-more")), i18n("Increase Font Size"), this);
-    connect(zoomIn, &QAction::triggered, this, &TextBasedEdit::slotZoomIn);
-    button_font_more->setDefaultAction(zoomIn);
-    QAction *zoomOut = new QAction(QIcon::fromTheme(QStringLiteral("format-font-size-less")), i18n("Decrease Font Size"), this);
-    connect(zoomOut, &QAction::triggered, this, &TextBasedEdit::slotZoomOut);
-    button_font_less->setDefaultAction(zoomOut);
-
-    QAction *removeSilence = new QAction(QIcon::fromTheme(QStringLiteral("edit-delete-remove")), i18n("Remove non speech zones"), this);
-    connect(removeSilence, &QAction::triggered, m_visualEditor, &VideoTextEdit::slotRemoveSilence);
-    button_remove_silence->setDefaultAction(removeSilence);
-
-    // Message Timer
     m_hideTimer.setSingleShot(true);
     m_hideTimer.setInterval(5000);
-    connect(&m_hideTimer, &QTimer::timeout, info_message, &KMessageWidget::animatedHide);
-
-    // Search stuff
-    search_frame->setVisible(false);
-    QAction *find = KStandardAction::find(this, &TextBasedEdit::find, this);
-    find->setShortcutContext(Qt::WidgetWithChildrenShortcut);
-
-    connect(button_search, &QToolButton::toggled, this, [&](bool toggled) {
-        search_frame->setVisible(toggled);
-        search_line->setFocus();
-    });
-    connect(search_line, &QLineEdit::textChanged, this, [this](const QString &searchText) {
-        QPalette palette = search_line->palette();
-        QColor bgColor = palette.color(QPalette::Base);
-        if (searchText.length() <= 2) {
-            palette.setColor(QPalette::Base, bgColor);
-            search_line->setPalette(palette);
-            return;
+    connect(&m_hideTimer, &QTimer::timeout, this, &TextBasedEdit::clearMessage);
+    connect(pCore.get(), &Core::speechEngineChanged, this, &TextBasedEdit::updateEngine);
+    connect(pCore.get(), &Core::speechModelUpdate, this, [this](SpeechToTextEngine::EngineType engine, const QStringList &models) {
+        if (m_stt && m_stt->engineType() == engine) {
+            if (m_busy) {
+                m_engineUpdatePending = true;
+            } else {
+                updateModels(models);
+            }
         }
-        // move to selection start
-        QTextCursor cur = m_visualEditor->textCursor();
-        int pos = cur.selectionStart();
-        cur.clearSelection();
-        cur.setPosition(pos);
-        m_visualEditor->setTextCursor(cur);
-        processSearch(true);
     });
-    // Search next / previous shortcuts
-    QAction *next = KStandardAction::findNext(this, &TextBasedEdit::findNext, this);
-    next->setShortcutContext(Qt::WidgetWithChildrenShortcut);
-    QAction *previous = KStandardAction::findPrev(this, &TextBasedEdit::findPrevious, this);
-    previous->setShortcutContext(Qt::WidgetWithChildrenShortcut);
-    search_next->setDefaultAction(next);
-    search_prev->setDefaultAction(previous);
-    addAction(find);
-    addAction(next);
-    addAction(previous);
+
+    connect(&m_speechJob, &QProcess::readyReadStandardOutput, this, [this] { readRecognitionOutput(); });
+    connect(&m_speechJob, &QProcess::readyReadStandardError, this, &TextBasedEdit::readRecognitionError);
+    connect(&m_speechJob, &QProcess::finished, this, &TextBasedEdit::finishRecognition);
+    connect(&m_speechJob, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            m_errorString = m_speechJob.errorString();
+            finishRecognition(-1, QProcess::NormalExit);
+        }
+    });
+    updateEngine();
 }
 
-void TextBasedEdit::find()
+TextBasedEdit::~TextBasedEdit()
 {
-    button_search->toggle();
+    for (auto *job : {&m_audioExtraction, &m_speechJob}) {
+        disconnect(job, nullptr, this, nullptr);
+        if (job->state() != QProcess::NotRunning) {
+            job->kill();
+            job->waitForFinished();
+        }
+    }
 }
 
-void TextBasedEdit::findNext()
+bool TextBasedEdit::event(QEvent *event)
 {
-    const QString searchText = search_line->text();
-    QPalette palette = search_line->palette();
-    QColor bgColor = palette.color(QPalette::Base);
-    if (searchText.length() <= 2) {
-        palette.setColor(QPalette::Base, bgColor);
-        search_line->setPalette(palette);
+    // Claim the search keys here before the main window handles its Project Bin shortcut.
+    if (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress) {
+        const auto *key = static_cast<QKeyEvent *>(event);
+        const char *function = nullptr;
+        if (key->matches(QKeySequence::Find)) {
+            function = "toggleSearch";
+        } else if (key->matches(QKeySequence::FindNext)) {
+            function = "findNext";
+        } else if (key->matches(QKeySequence::FindPrevious)) {
+            function = "findPrevious";
+        }
+        if (function && rootObject()) {
+            if (event->type() == QEvent::KeyPress) {
+                QMetaObject::invokeMethod(rootObject(), function);
+            }
+            event->accept();
+            return true;
+        }
+    }
+    return QQuickWidget::event(event);
+}
+
+void TextBasedEdit::mousePressEvent(QMouseEvent *event)
+{
+    setFocus(Qt::MouseFocusReason);
+    QQuickWidget::mousePressEvent(event);
+}
+
+void TextBasedEdit::changeEvent(QEvent *event)
+{
+    QQuickWidget::changeEvent(event);
+    if (event->type() == QEvent::PaletteChange && m_transcript) {
+        m_transcript->formatting.rehighlight();
+    }
+}
+
+QString TextBasedEdit::clipName() const
+{
+    return m_clipName;
+}
+
+bool TextBasedEdit::canTranscribe() const
+{
+    return m_clipHasAudio && !m_models.isEmpty() && !m_busy;
+}
+
+bool TextBasedEdit::whisper() const
+{
+    return m_stt && m_stt->engineType() == SpeechToTextEngine::EngineWhisper;
+}
+
+QStringList TextBasedEdit::models() const
+{
+    return m_models;
+}
+
+QString TextBasedEdit::selectedModel() const
+{
+    return m_selectedModel;
+}
+
+QVariantList TextBasedEdit::languages() const
+{
+    return m_languages;
+}
+
+int TextBasedEdit::languageIndex() const
+{
+    return m_languageIndex;
+}
+
+bool TextBasedEdit::languageEnabled() const
+{
+    return whisper() && !m_selectedModel.endsWith(QLatin1String(".en"));
+}
+
+bool TextBasedEdit::translationEnabled() const
+{
+    return whisper() && m_selectedModel != QLatin1String("turbo");
+}
+
+bool TextBasedEdit::translate() const
+{
+    return WunjoSettings::whisperTranslate();
+}
+
+bool TextBasedEdit::zoneOnly() const
+{
+    return WunjoSettings::speech_zone();
+}
+
+bool TextBasedEdit::busy() const
+{
+    return m_busy;
+}
+
+int TextBasedEdit::progress() const
+{
+    return m_progress;
+}
+
+QVariantMap TextBasedEdit::message() const
+{
+    return m_message;
+}
+
+QString TextBasedEdit::errorLog() const
+{
+    return m_errorString;
+}
+
+QList<int> TextBasedEdit::selectedParagraphs() const
+{
+    return m_transcript ? m_transcript->selected : QList<int>{};
+}
+
+qreal TextBasedEdit::transcriptFontSize() const
+{
+    return m_transcriptFontSize;
+}
+
+
+QVariantList TextBasedEdit::paragraphs() const
+{
+    QVariantList rows;
+    if (!m_transcript) {
+        return rows;
+    }
+    rows.reserve(m_transcript->paragraphs.size());
+    for (const auto &paragraph : m_transcript->paragraphs) {
+        rows.append(QVariantMap{{QStringLiteral("start"), paragraph.start},
+                               {QStringLiteral("end"), paragraph.end},
+                               {QStringLiteral("timecode"), pCore->timecode().getDisplayTimecode(GenTime(paragraph.timing.start), false)}});
+    }
+    return rows;
+}
+
+void TextBasedEdit::setClipName(const QString &name)
+{
+    if (m_clipName != name) {
+        m_clipName = name;
+        Q_EMIT clipNameChanged();
+    }
+}
+
+void TextBasedEdit::configure()
+{
+    clearMessage();
+    pCore->window()->slotShowPreferencePage(Wunjo::PageSpeech);
+}
+
+void TextBasedEdit::clearMessage()
+{
+    m_hideTimer.stop();
+    if (!m_message.isEmpty()) {
+        m_message.clear();
+        Q_EMIT messageChanged();
+    }
+}
+
+void TextBasedEdit::showMessage(const QString &text, MessageType type, MessageAction action)
+{
+    m_hideTimer.stop();
+    m_message = {{QStringLiteral("text"), text},
+                 {QStringLiteral("warning"), type == MessageType::Warning},
+                 {QStringLiteral("positive"), type == MessageType::Positive},
+                 {QStringLiteral("configure"), action == MessageAction::Configure},
+                 {QStringLiteral("showLog"), action == MessageAction::ShowLog}};
+    Q_EMIT messageChanged();
+    if (action == MessageAction::None) {
+        m_hideTimer.start();
+    }
+}
+
+void TextBasedEdit::setProgress(bool running, int percent)
+{
+    percent = qBound(0, percent, 100);
+    if (m_busy == running && m_progress == percent) {
         return;
     }
-    QTextCursor cur = m_visualEditor->textCursor();
-    int pos = cur.selectionEnd();
-    cur.setPosition(pos);
-    m_visualEditor->setTextCursor(cur);
-    processSearch(true);
-}
-
-void TextBasedEdit::processSearch(bool forwards)
-{
-    QString regexpString = search_line->text();
-    regexpString.replace(QLatin1Char(' '), QStringLiteral("  "));
-    QTextDocument::FindFlags flags;
-    if (!forwards) {
-        flags = QTextDocument::FindBackward;
-    }
-    bool found = m_visualEditor->find(regexpString, flags);
-    QPalette palette = search_line->palette();
-    QColor bgColor = palette.color(QPalette::Base);
-    KColorScheme scheme(palette.currentColorGroup(), KColorScheme::Window);
-    if (!found) {
-        // Go back to document start to search again
-        if (forwards) {
-            m_visualEditor->moveCursor(QTextCursor::Start);
-        } else {
-            m_visualEditor->moveCursor(QTextCursor::End);
-        }
-        found = m_visualEditor->find(regexpString, flags);
-    }
-    if (found) {
-        bgColor = scheme.background(KColorScheme::PositiveBackground).color();
-        QTextCursor cur = m_visualEditor->textCursor();
-        int end = qMax(0, cur.selectionEnd() - 1);
-        if (m_visualEditor->document()->characterAt(end) != QLatin1Char(' ')) {
-            cur.movePosition(QTextCursor::EndOfWord, QTextCursor::KeepAnchor);
-            m_visualEditor->setTextCursor(cur);
-        }
-    } else {
-        // Loop over, abort
-        bgColor = scheme.background(KColorScheme::NegativeBackground).color();
-    }
-    palette.setColor(QPalette::Base, bgColor);
-    search_line->setPalette(palette);
-}
-
-void TextBasedEdit::findPrevious()
-{
-    const QString searchText = search_line->text();
-    QPalette palette = search_line->palette();
-    QColor bgColor = palette.color(QPalette::Base);
-    if (searchText.length() <= 2) {
-        palette.setColor(QPalette::Base, bgColor);
-        search_line->setPalette(palette);
-        return;
-    }
-    processSearch(false);
-}
-
-void TextBasedEdit::slotZoomIn()
-{
-    QTextCursor cursor = m_visualEditor->textCursor();
-    m_visualEditor->selectAll();
-    qreal fontSize = QFontInfo(m_visualEditor->currentFont()).pointSizeF() * 1.2;
-    WunjoSettings::setSubtitleEditFontSize(fontSize);
-    m_visualEditor->setFontPointSize(WunjoSettings::subtitleEditFontSize());
-    m_visualEditor->setTextCursor(cursor);
-}
-
-void TextBasedEdit::slotZoomOut()
-{
-    QTextCursor cursor = m_visualEditor->textCursor();
-    m_visualEditor->selectAll();
-    qreal fontSize = QFontInfo(m_visualEditor->currentFont()).pointSizeF() / 1.2;
-    fontSize = qMax(fontSize, QFontInfo(QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont)).pointSizeF());
-    WunjoSettings::setSubtitleEditFontSize(fontSize);
-    m_visualEditor->setFontPointSize(WunjoSettings::subtitleEditFontSize());
-    m_visualEditor->setTextCursor(cursor);
-}
-
-void TextBasedEdit::applyFontSize()
-{
-    if (WunjoSettings::subtitleEditFontSize() > 0) {
-        QTextCursor cursor = m_visualEditor->textCursor();
-        m_visualEditor->selectAll();
-        m_visualEditor->setFontPointSize(WunjoSettings::subtitleEditFontSize());
-        m_visualEditor->setTextCursor(cursor);
+    const bool changedBusy = m_busy != running;
+    m_busy = running;
+    m_progress = percent;
+    Q_EMIT progressChanged();
+    if (changedBusy) {
+        Q_EMIT recognitionOptionsChanged();
     }
 }
 
 void TextBasedEdit::updateEngine()
 {
-    delete m_stt;
+    if (m_busy) {
+        m_engineUpdatePending = true;
+        return;
+    }
+    m_engineUpdatePending = false;
+    m_stt.reset();
+    m_languages.clear();
+    m_languageIndex = 0;
     if (WunjoSettings::speechEngine() == QLatin1String("whisper")) {
-        m_stt = new SpeechToTextWhisper(this);
-        m_modelsMenu->clear();
-        const QStringList whisperModels = m_stt->getInstalledModels();
-        buildWhisperModelsList(whisperModels);
-        language_box->clear();
-        QMap<QString, QString> languages = m_stt->speechLanguages();
-        QMapIterator<QString, QString> j(languages);
-        while (j.hasNext()) {
-            j.next();
-            language_box->addItem(j.key(), j.value());
-        }
-        int ix = language_box->findData(WunjoSettings::whisperLanguage());
-        if (ix > -1) {
-            language_box->setCurrentIndex(ix);
-        }
-        language_box->setEnabled(!WunjoSettings::whisperModel().endsWith(QLatin1String(".en")));
-        language_box->setVisible(true);
-    } else {
-        // VOSK
-        language_box->setVisible(false);
-        m_stt = new SpeechToTextVosk(this);
-        const QStringList voskModels = m_stt->getInstalledModels();
-        buildVoskModelsList(voskModels);
-    }
-}
-
-void TextBasedEdit::buildVoskModelsList(const QStringList models)
-{
-    m_modelsMenu->clear();
-    delete m_modelsGroup;
-    m_modelsGroup = new QActionGroup(this);
-    if (models.isEmpty()) {
-        showMessage(i18n("Please install speech recognition models"), KMessageWidget::Information, m_speechConfig);
-        button_start->setEnabled(false);
-        return;
-    }
-    button_start->setEnabled(true);
-    QAction *a = nullptr;
-    for (auto &m : models) {
-        a = m_modelsMenu->addAction(m);
-        a->setData(m);
-        a->setCheckable(true);
-        m_modelsGroup->addAction(a);
-    }
-
-    bool found = false;
-    QList<QAction *> acts = m_modelsMenu->actions();
-    if (!WunjoSettings::vosk_text_model().isEmpty() && models.contains(WunjoSettings::vosk_text_model())) {
-        for (auto &a : acts) {
-            if (a->data().toString() == WunjoSettings::vosk_text_model()) {
-                a->setChecked(true);
-                found = true;
-                break;
+        m_stt = std::make_unique<SpeechToTextWhisper>(this);
+        const auto languages = m_stt->speechLanguages();
+        for (auto it = languages.cbegin(); it != languages.cend(); ++it) {
+            if (it.value() == WunjoSettings::whisperLanguage()) {
+                m_languageIndex = m_languages.size();
             }
+            m_languages.append(QVariantMap{{QStringLiteral("name"), it.key()}, {QStringLiteral("code"), it.value()}});
         }
+    } else {
+        m_stt = std::make_unique<SpeechToTextVosk>(this);
     }
-    if (!found && !acts.isEmpty()) {
-        QAction *a = acts.first();
-        a->setChecked(true);
-    }
+    updateModels(m_stt->getInstalledModels());
 }
 
-void TextBasedEdit::buildWhisperModelsList(const QStringList whisperModels)
+void TextBasedEdit::updateModels(QStringList models)
 {
-    m_modelsMenu->clear();
-    delete m_modelsGroup;
-    m_modelsGroup = new QActionGroup(this);
-    if (whisperModels.isEmpty()) {
-        button_start->setEnabled(false);
-        showMessage(i18n("Please install speech recognition models"), KMessageWidget::Information, m_speechConfig);
+    models.removeAll(QString());
+    models.removeDuplicates();
+    m_models = std::move(models);
+    const QString preferred = whisper() ? WunjoSettings::whisperModel() : WunjoSettings::vosk_text_model();
+    m_selectedModel = m_models.contains(preferred) ? preferred : m_models.value(0);
+    if (m_models.isEmpty() && !m_busy) {
+        showMessage(i18n("Please install speech recognition models"), MessageType::Information, MessageAction::Configure);
+    } else if (m_message.value(QStringLiteral("configure")).toBool()) {
+        clearMessage();
+    }
+    Q_EMIT recognitionOptionsChanged();
+}
+
+void TextBasedEdit::selectModel(const QString &model)
+{
+    if (m_busy || !m_models.contains(model) || m_selectedModel == model) {
         return;
     }
-    button_start->setEnabled(true);
-    QAction *a = nullptr;
-    bool found = false;
-    for (auto &w : whisperModels) {
-        if (w.isEmpty()) {
-            continue;
-        }
-        QString modelName = w;
-        modelName[0] = w.at(0).toUpper();
-        a = m_modelsMenu->addAction(modelName);
-        a->setCheckable(true);
-        a->setData(w);
-        m_modelsGroup->addAction(a);
-        if (w == WunjoSettings::whisperModel()) {
-            a->setChecked(true);
-            found = true;
-        }
+    m_selectedModel = model;
+    if (whisper()) {
+        WunjoSettings::setWhisperModel(model);
+    } else {
+        WunjoSettings::setVosk_text_model(model);
     }
-    if (!found) {
-        QList<QAction *> acts = m_modelsMenu->actions();
-        if (!acts.isEmpty()) {
-            acts.first()->setChecked(true);
-        }
-    }
+    Q_EMIT recognitionOptionsChanged();
 }
 
-TextBasedEdit::~TextBasedEdit()
+void TextBasedEdit::selectLanguage(int index)
 {
-    if (m_speechJob && m_speechJob->state() == QProcess::Running) {
-        m_speechJob->kill();
-        m_speechJob->waitForFinished();
+    if (index < 0 || index >= m_languages.size() || m_languageIndex == index) {
+        return;
     }
+    m_languageIndex = index;
+    WunjoSettings::setWhisperLanguage(m_languages.at(index).toMap().value(QStringLiteral("code")).toString());
+    Q_EMIT recognitionOptionsChanged();
 }
 
-bool TextBasedEdit::eventFilter(QObject *obj, QEvent *event)
+void TextBasedEdit::setTranslate(bool enabled)
 {
-    if (event->type() == QEvent::KeyPress) {
-        qDebug() << "==== FOR TXTEDIT EVENT FILTER: " << static_cast<QKeyEvent *>(event)->key();
-    }
-    /*if(obj == m_visualEditor && event->type() == QEvent::KeyPress)
-    {
-        QKeyEvent *keyEvent = static_cast <QKeyEvent*> (event);
-        if (keyEvent->key() != Qt::Key_Left && keyEvent->key() != Qt::Key_Up && keyEvent->key() != Qt::Key_Right && keyEvent->key() != Qt::Key_Down) {
-            parentWidget()->setFocus();
-            return true;
-        }
-    }*/
-    return QObject::eventFilter(obj, event);
+    WunjoSettings::setWhisperTranslate(enabled);
+    Q_EMIT recognitionOptionsChanged();
+}
+
+void TextBasedEdit::setZoneOnly(bool enabled)
+{
+    WunjoSettings::setSpeech_zone(enabled);
+    Q_EMIT recognitionOptionsChanged();
 }
 
 void TextBasedEdit::startRecognition()
 {
-    if (m_speechJob && m_speechJob->state() != QProcess::NotRunning) {
-        if (KMessageBox::questionTwoActions(
-                this, i18n("Another recognition job is already running. It will be aborted in favor of the new job. Do you want to proceed?"), {},
-                KStandardGuiItem::cont(), KStandardGuiItem::cancel()) != KMessageBox::PrimaryAction) {
-            return;
-        }
+    if (!canTranscribe()) {
+        return;
     }
-    info_message->hide();
-    m_errorString.clear();
-    m_visualEditor->cleanup();
-    // m_visualEditor->insertHtml(QStringLiteral("<body>"));
+    const bool useWhisper = whisper();
     m_stt->checkDependencies(false);
-    QString modelDirectory;
-    QString language;
-    QString modelName;
-    if (WunjoSettings::speechEngine() == QLatin1String("whisper")) {
-        // Whisper engine
-        if (!WunjoSettings::speech_system_python() && (!m_stt->checkSetup() || !m_stt->missingDependencies({QStringLiteral("openai-whisper")}).isEmpty())) {
-            showMessage(i18n("Please configure speech to text."), KMessageWidget::Warning, m_speechConfig);
+    if (!WunjoSettings::speech_system_python() &&
+        (!m_stt->checkSetup() || !m_stt->missingDependencies({useWhisper ? QStringLiteral("openai-whisper") : QStringLiteral("vosk")}).isEmpty())) {
+        showMessage(i18n("Please configure speech to text."), MessageType::Warning, MessageAction::Configure);
+        return;
+    }
+
+    const QString activeId = pCore->getMonitor(Wunjo::ClipMonitor)->activeClipId();
+    const auto item = pCore->projectItemModel()->getItemByBinId(activeId);
+    if (!item || (item->itemType() != AbstractProjectItem::ClipItem && item->itemType() != AbstractProjectItem::SubClipItem)) {
+        showMessage(i18n("Select a clip with audio in Project Bin."));
+        return;
+    }
+    const auto subClip = std::dynamic_pointer_cast<ProjectSubClip>(item);
+    const auto clip = subClip ? subClip->getMasterClip() : std::dynamic_pointer_cast<ProjectClip>(item);
+    if (!clip || !clip->hasAudio() || clip->url().isEmpty()) {
+        showMessage(i18n("Select a clip with audio for speech recognition."));
+        return;
+    }
+    clearMessage();
+    ++m_transcriptRevision;
+    m_currentClip = clip;
+    m_binId = clip->binId();
+    m_sourceUrl = clip->url();
+    m_playlist.clear();
+    m_playlistId.clear();
+    setClipName(clip->clipName());
+    m_transcript->document->clear();
+    m_transcript->cuts.clear();
+    refreshTranscript(true);
+    m_errorString.clear();
+    m_stdout.clear();
+    m_inWhisperSegment = false;
+    m_segmentHasWords = false;
+    m_aborted = false;
+    const double fps = pCore->getCurrentFps();
+    m_analyzeZone = bool(subClip) || zoneOnly();
+    const QPoint zone = subClip ? subClip->zone() : clip->zone();
+    m_clipOffset = m_analyzeZone ? GenTime(zone.x(), fps).seconds() : 0.;
+    m_clipDuration = m_analyzeZone ? GenTime(zone.y() - zone.x(), fps).seconds() : clip->duration().seconds();
+    m_lastSpeechEnd = m_clipOffset;
+    setProgress(true);
+    if (clip->clipType() == ClipType::Playlist) {
+        startAudioExtraction();
+    } else {
+        launchRecognition(m_sourceUrl);
+    }
+}
+
+void TextBasedEdit::startAudioExtraction()
+{
+    if (!openTemporaryAudio(m_playlistWav)) {
+        setProgress(false);
+        showMessage(i18n("Cannot create temporary file."), MessageType::Warning);
+        return;
+    }
+    showMessage(i18n("Extracting audio for %1.", m_clipName));
+    m_extractionProgress.clear();
+    connect(&m_audioExtraction, &QProcess::readyReadStandardOutput, this, [this] {
+        m_extractionProgress += m_audioExtraction.readAllStandardOutput();
+        static const QRegularExpression percentage(QStringLiteral("percentage:\\s*(\\d+)\\b"));
+        auto progress = percentage.globalMatch(QString::fromUtf8(m_extractionProgress));
+        qsizetype consumed = 0;
+        int percent = m_progress;
+        while (progress.hasNext()) {
+            const auto match = progress.next();
+            if (match.capturedEnd() == m_extractionProgress.size()) {
+                break;
+            }
+            consumed = match.capturedEnd();
+            percent = match.capturedView(1).toInt();
+        }
+        m_extractionProgress.remove(0, consumed);
+        if (m_extractionProgress.size() > 128) {
+            m_extractionProgress = m_extractionProgress.right(128);
+        }
+        setProgress(true, percent);
+    });
+    const auto finishExtraction = [this](bool success) {
+        disconnect(&m_audioExtraction, nullptr, this, nullptr);
+        if (success && !m_aborted) {
+            launchRecognition(m_playlistWav.fileName());
             return;
         }
-        if (m_modelsGroup->checkedAction()) {
-            modelName = m_modelsGroup->checkedAction()->data().toString();
+        m_playlistWav.remove();
+        showMessage(m_aborted ? i18n("Speech recognition aborted.") : i18n("Audio extract failed."), MessageType::Warning);
+        endRecognition();
+    };
+    connect(&m_audioExtraction, &QProcess::finished, this, [finishExtraction](int code, QProcess::ExitStatus status) {
+        finishExtraction(status == QProcess::NormalExit && code == 0);
+    });
+    connect(&m_audioExtraction, &QProcess::errorOccurred, this, [finishExtraction](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            finishExtraction(false);
         }
-        language = language_box->isEnabled() ? language_box->currentData().toString().simplified() : QString();
+    });
+    const QString source = m_sourceUrl.endsWith(QLatin1String(".wmproj"), Qt::CaseInsensitive) ? QStringLiteral("xml:%1").arg(m_sourceUrl) : m_sourceUrl;
+    m_audioExtraction.setProcessChannelMode(QProcess::MergedChannels);
+    m_audioExtraction.start(WunjoSettings::meltpath(),
+                            {QStringLiteral("-progress"), source, QStringLiteral("-consumer"), QStringLiteral("avformat:%1").arg(m_playlistWav.fileName()),
+                             QStringLiteral("vn=1"), QStringLiteral("ar=16000")});
+}
+
+void TextBasedEdit::launchRecognition(const QString &source)
+{
+    QStringList args{m_stt->speechScript(), QStringLiteral("--src=%1").arg(source), QStringLiteral("--model=%1").arg(m_selectedModel),
+                     QStringLiteral("--ffmpeg_path=%1").arg(WunjoSettings::ffmpegpath())};
+    if (whisper()) {
+        QString language = languageEnabled() ? m_languages.value(m_languageIndex).toMap().value(QStringLiteral("code")).toString().simplified() : QString();
+        if (language == QLatin1String("auto")) {
+            language.clear();
+        }
         if (WunjoSettings::whisperDisableFP16()) {
             language.append(QStringLiteral(" fp16=False"));
         }
+        args << QStringLiteral("--language=%1").arg(language)
+             << QStringLiteral("--task=%1").arg(translate() && translationEnabled() ? QStringLiteral("translate") : QStringLiteral("transcribe"));
+        if (!WunjoSettings::whisperDevice().isEmpty()) {
+            args << QStringLiteral("--device=%1").arg(WunjoSettings::whisperDevice());
+        }
+        if (m_analyzeZone) {
+            if (!openTemporaryAudio(m_zoneWav)) {
+                m_playlistWav.remove();
+                setProgress(false);
+                showMessage(i18n("Cannot create temporary file."), MessageType::Warning);
+                return;
+            }
+            args << QStringLiteral("--temporary_file=%1").arg(m_zoneWav.fileName());
+        }
     } else {
-        // VOSK engine
-        if (!WunjoSettings::speech_system_python() && (!m_stt->checkSetup() || !m_stt->missingDependencies({QStringLiteral("vosk")}).isEmpty())) {
-            showMessage(i18n("Please configure speech to text."), KMessageWidget::Warning, m_speechConfig);
-            return;
-        }
-        // Start python script
-        if (m_modelsGroup->checkedAction()) {
-            modelName = m_modelsGroup->checkedAction()->data().toString();
-        }
-        if (modelName.isEmpty()) {
-            showMessage(i18n("Please install a language model."), KMessageWidget::Warning, m_speechConfig);
-            return;
-        }
-        modelDirectory = m_stt->modelFolder();
+        args << QStringLiteral("--model_directory=%1").arg(m_stt->modelFolder());
     }
-    m_binId = pCore->getMonitor(Wunjo::ClipMonitor)->activeClipId();
-    std::shared_ptr<AbstractProjectItem> clip = pCore->projectItemModel()->getItemByBinId(m_binId);
-    if (clip == nullptr) {
-        showMessage(i18n("Select a clip with audio in Project Bin."), KMessageWidget::Information);
+    if (m_analyzeZone) {
+        args << QStringLiteral("--in_point=%1").arg(m_clipOffset) << QStringLiteral("--out_point=%1").arg(m_clipDuration);
+    }
+    showMessage(i18n("Starting speech recognition on %1.", m_clipName));
+    setProgress(true);
+    m_speechJob.start(m_stt->venvPythonExecs().python, args);
+}
+
+void TextBasedEdit::abortRecognition()
+{
+    if (!m_busy) {
         return;
     }
-
-    m_speechJob = std::make_unique<QProcess>(this);
-    showMessage(i18n("Starting speech recognition"), KMessageWidget::Information);
-    qApp->processEvents();
-
-    m_sourceUrl.clear();
-    QString clipName;
-    m_clipOffset = 0;
-    m_lastPosition = 0;
-    double endPos = 0;
-    bool hasAudio = false;
-    if (clip->itemType() == AbstractProjectItem::ClipItem) {
-        std::shared_ptr<ProjectClip> clipItem = std::static_pointer_cast<ProjectClip>(clip);
-        if (clipItem) {
-            m_sourceUrl = clipItem->url();
-            clipName = clipItem->clipName();
-            hasAudio = clipItem->hasAudio();
-            if (speech_zone->isChecked()) {
-                // Analyze clip zone only
-                QPoint zone = clipItem->zone();
-                m_lastPosition = zone.x();
-                m_clipOffset = GenTime(zone.x(), pCore->getCurrentFps()).seconds();
-                m_clipDuration = GenTime(zone.y() - zone.x(), pCore->getCurrentFps()).seconds();
-                endPos = m_clipDuration;
-            } else {
-                m_clipDuration = clipItem->duration().seconds();
-            }
-        }
-    } else if (clip->itemType() == AbstractProjectItem::SubClipItem) {
-        std::shared_ptr<ProjectSubClip> clipItem = std::static_pointer_cast<ProjectSubClip>(clip);
-        if (clipItem) {
-            auto master = clipItem->getMasterClip();
-            m_sourceUrl = master->url();
-            hasAudio = master->hasAudio();
-            clipName = master->clipName();
-            QPoint zone = clipItem->zone();
-            m_lastPosition = zone.x();
-            m_clipOffset = GenTime(zone.x(), pCore->getCurrentFps()).seconds();
-            m_clipDuration = GenTime(zone.y() - zone.x(), pCore->getCurrentFps()).seconds();
-            endPos = m_clipDuration;
-        }
-    }
-    if (m_sourceUrl.isEmpty() || !hasAudio) {
-        showMessage(i18n("Select a clip with audio for speech recognition."), KMessageWidget::Information);
-        return;
-    }
-    clipNameLabel->setText(clipName);
-    if (clip->clipType() == ClipType::Playlist) {
-        // We need to extract audio first
-        m_playlistWav.remove();
-        m_playlistWav.setFileTemplate(QDir::temp().absoluteFilePath(QStringLiteral("wunjo-XXXXXX.wav")));
-        if (!m_playlistWav.open()) {
-            showMessage(i18n("Cannot create temporary file."), KMessageWidget::Warning);
-            return;
-        }
-        m_playlistWav.close();
-
-        showMessage(i18n("Extracting audio for %1.", clipName), KMessageWidget::Information);
-        qApp->processEvents();
-        m_tCodeJob = std::make_unique<QProcess>(this);
-        connect(m_tCodeJob.get(), static_cast<void (QProcess::*)(int, QProcess::ExitStatus)>(&QProcess::finished), this,
-                [this, modelName, language, clipName, modelDirectory, endPos](int code, QProcess::ExitStatus status) {
-                    Q_UNUSED(code)
-                    qDebug() << "++++++++++++++++++++++ TCODE JOB FINISHED\n";
-                    if (status == QProcess::CrashExit) {
-                        showMessage(i18n("Audio extract failed."), KMessageWidget::Warning);
-                        speech_progress->setValue(0);
-                        frame_progress->setVisible(false);
-                        m_playlistWav.remove();
-                        return;
-                    }
-                    showMessage(i18n("Starting speech recognition on %1.", clipName), KMessageWidget::Information);
-                    qApp->processEvents();
-                    connect(m_speechJob.get(), &QProcess::readyReadStandardError, this, &TextBasedEdit::slotProcessSpeechError);
-                    connect(m_speechJob.get(), &QProcess::readyReadStandardOutput, this, &TextBasedEdit::slotProcessSpeech);
-                    connect(m_speechJob.get(), static_cast<void (QProcess::*)(int, QProcess::ExitStatus)>(&QProcess::finished), this,
-                            [this](int code, QProcess::ExitStatus status) {
-                                m_playlistWav.remove();
-                                slotProcessSpeechStatus(code, status);
-                            });
-                    qDebug() << "::: STARTING SPEECH: " << modelDirectory << " / " << modelName << " / " << language;
-                    QStringList args;
-                    if (WunjoSettings::speechEngine() == QLatin1String("whisper")) {
-                        // Whisper
-                        connect(m_speechJob.get(), &QProcess::readyReadStandardOutput, this, &TextBasedEdit::slotProcessWhisperSpeech);
-                        args = {m_stt->speechScript(),
-                                QStringLiteral("--src=\"%1\"").arg(m_playlistWav.fileName()),
-                                QStringLiteral("--model=%1").arg(modelName),
-                                QStringLiteral("--task=%1")
-                                    .arg(WunjoSettings::whisperTranslate() && m_translateAction->isEnabled() ? QStringLiteral("translate")
-                                                                                                                : QStringLiteral("transcribe")),
-                                QStringLiteral("--ffmpeg=%1").arg(WunjoSettings::ffmpegpath()),
-                                QStringLiteral("--language=%1").arg(language)};
-
-                        if (!WunjoSettings::whisperDevice().isEmpty()) {
-                            args << QStringLiteral("--device=%1").arg(WunjoSettings::whisperDevice());
-                        }
-
-                        if (speech_zone->isChecked()) {
-                            m_tmpCutWav.setFileTemplate(QDir::temp().absoluteFilePath(QStringLiteral("wunjo-XXXXXX.wav")));
-                            if (!m_tmpCutWav.open()) {
-                                showMessage(i18n("Cannot create temporary file."), KMessageWidget::Warning);
-                                return;
-                            }
-                            m_tmpCutWav.close();
-                            args << QStringLiteral("--in_point=%1").arg(m_clipOffset) << QStringLiteral("--out_point=%1").arg(endPos)
-                                 << QStringLiteral("--temporary_file=%1").arg(m_tmpCutWav.fileName());
-                        }
-                        qDebug() << ":: STARTING COMMAND: " << args;
-                        m_speechJob->start(m_stt->venvPythonExecs().python, args);
-                    } else {
-                        args = {m_stt->speechScript(),
-                                QStringLiteral("--model_directory=%1").arg(modelDirectory),
-                                QStringLiteral("--model=%1").arg(modelName),
-                                QStringLiteral("--src=\"%1\"").arg(m_playlistWav.fileName()),
-                                QStringLiteral("--in_point=%1").arg(m_clipOffset),
-                                QStringLiteral("--out_point=%1").arg(endPos),
-                                QStringLiteral("--ffmpeg=%1").arg(WunjoSettings::ffmpegpath())};
-                    }
-                    qDebug() << ":: STARTING COMMAND: " << args;
-                    m_speechJob->start(m_stt->venvPythonExecs().python, args);
-                    speech_progress->setValue(0);
-                    frame_progress->setVisible(true);
-                });
-        connect(m_tCodeJob.get(), &QProcess::readyReadStandardOutput, this, [this]() {
-            QString saveData = QString::fromUtf8(m_tCodeJob->readAllStandardOutput());
-            qDebug() << "+GOT OUTPUT: " << saveData;
-            saveData = saveData.section(QStringLiteral("percentage:"), 1).simplified();
-            int percent = saveData.section(QLatin1Char(' '), 0, 0).toInt();
-            speech_progress->setValue(percent);
-        });
-        m_tCodeJob->start(WunjoSettings::meltpath(),
-                          {QStringLiteral("-progress"), m_sourceUrl, QStringLiteral("-consumer"), QStringLiteral("avformat:%1").arg(m_playlistWav.fileName()),
-                           QStringLiteral("vn=1"), QStringLiteral("ar=16000")});
-        speech_progress->setValue(0);
-        frame_progress->setVisible(true);
-    } else {
-        showMessage(i18n("Starting speech recognition on %1.", clipName), KMessageWidget::Information);
-        qApp->processEvents();
-        connect(m_speechJob.get(), &QProcess::readyReadStandardError, this, &TextBasedEdit::slotProcessSpeechError);
-        connect(m_speechJob.get(), static_cast<void (QProcess::*)(int, QProcess::ExitStatus)>(&QProcess::finished), this,
-                &TextBasedEdit::slotProcessSpeechStatus);
-        button_insert->setEnabled(false);
-        QStringList args;
-        if (WunjoSettings::speechEngine() == QLatin1String("whisper")) {
-            // Whisper
-            args = {
-                m_stt->speechScript(),
-                QStringLiteral("--src=\"%1\"").arg(m_sourceUrl),
-                QStringLiteral("--model=%1").arg(modelName),
-                QStringLiteral("--task=%1")
-                    .arg(WunjoSettings::whisperTranslate() && m_translateAction->isEnabled() ? QStringLiteral("translate") : QStringLiteral("transcribe")),
-                QStringLiteral("--language=%1").arg(language),
-                QStringLiteral("--ffmpeg_path=%1").arg(WunjoSettings::ffmpegpath())};
-            if (!WunjoSettings::whisperDevice().isEmpty()) {
-                args << QStringLiteral("--device=%1").arg(WunjoSettings::whisperDevice());
-            }
-            connect(m_speechJob.get(), &QProcess::readyReadStandardOutput, this, &TextBasedEdit::slotProcessWhisperSpeech);
-            if (speech_zone->isChecked()) {
-                m_tmpCutWav.setFileTemplate(QDir::temp().absoluteFilePath(QStringLiteral("wunjo-XXXXXX.wav")));
-                if (!m_tmpCutWav.open()) {
-                    showMessage(i18n("Cannot create temporary file."), KMessageWidget::Warning);
-                    return;
-                }
-                m_tmpCutWav.close();
-                args << QStringLiteral("--in_point=%1").arg(m_clipOffset) << QStringLiteral("--out_point=%1").arg(endPos)
-                     << QStringLiteral("--temporary_file=%1").arg(m_tmpCutWav.fileName());
-            }
-        } else {
-            // VOSK
-            connect(m_speechJob.get(), &QProcess::readyReadStandardOutput, this, &TextBasedEdit::slotProcessSpeech);
-            args = {m_stt->speechScript(),
-                    QStringLiteral("--model_directory=%1").arg(modelDirectory),
-                    QStringLiteral("--model=%1").arg(modelName),
-                    QStringLiteral("--src=\"%1\"").arg(m_sourceUrl),
-                    QStringLiteral("--in_point=%1").arg(m_clipOffset),
-                    QStringLiteral("--out_point=%1").arg(endPos)};
-        }
-        qDebug() << ":::: STARTING SPEECH COMMAND: " << args;
-        m_speechJob->start(m_stt->venvPythonExecs().python, args);
-        speech_progress->setValue(0);
-        frame_progress->setVisible(true);
+    m_aborted = true;
+    if (m_audioExtraction.state() != QProcess::NotRunning) {
+        m_audioExtraction.kill();
+    } else if (m_speechJob.state() != QProcess::NotRunning) {
+        m_speechJob.kill();
     }
 }
 
-void TextBasedEdit::slotProcessSpeechStatus(int, QProcess::ExitStatus status)
+void TextBasedEdit::readRecognitionOutput(bool finished)
 {
-    m_tmpCutWav.remove();
-    if (status == QProcess::CrashExit) {
-        showMessage(i18n("Speech recognition aborted."), KMessageWidget::Warning, m_errorString.isEmpty() ? nullptr : m_logAction);
-    } else if (m_visualEditor->toPlainText().isEmpty()) {
-        enableEditActions(false);
-        if (m_errorString.contains(QStringLiteral("ModuleNotFoundError"))) {
-            showMessage(i18n("Error, please check the speech to text configuration."), KMessageWidget::Warning, m_speechConfig);
-        } else {
-            showMessage(i18n("No speech detected."), KMessageWidget::Information, m_errorString.isEmpty() ? nullptr : m_logAction);
+    m_stdout += m_speechJob.readAllStandardOutput();
+    if (whisper()) {
+        qsizetype start = 0;
+        for (qsizetype end = m_stdout.indexOf('\n'); end >= 0; end = m_stdout.indexOf('\n', start)) {
+            parseWhisperOutput(m_stdout.mid(start, end - start));
+            start = end + 1;
+        }
+        m_stdout.remove(0, start);
+        if (finished && !m_stdout.isEmpty()) {
+            parseWhisperOutput(m_stdout);
+            m_stdout.clear();
         }
     } else {
-        enableEditActions(true);
-        // Last empty object - no speech detected
-        if (WunjoSettings::speechEngine() != QLatin1String("whisper")) {
-            // VOSK
-            GenTime silenceStart(m_lastPosition + 1, pCore->getCurrentFps());
-            if (silenceStart.seconds() < m_clipDuration + m_clipOffset) {
-                m_visualEditor->moveCursor(QTextCursor::End);
-                QTextCursor cursor = m_visualEditor->textCursor();
-                QTextCharFormat fmt = cursor.charFormat();
-                fmt.setAnchorHref(QStringLiteral("%1#%2:%3").arg(m_binId).arg(silenceStart.seconds()).arg(GenTime(m_clipDuration + m_clipOffset).seconds()));
-                fmt.setAnchor(true);
-                cursor.insertText(i18n("No speech"), fmt);
-                m_visualEditor->textCursor().insertBlock(cursor.blockFormat());
-                m_visualEditor->speechZones << QPair<double, double>(silenceStart.seconds(), GenTime(m_clipDuration + m_clipOffset).seconds());
-                m_visualEditor->repaintLines();
+        // Vosk emits consecutive, pretty-printed objects without a record separator.
+        qsizetype start = m_stdout.indexOf('{');
+        while (start >= 0) {
+            const qsizetype end = m_stdout.indexOf("\n}", start);
+            if (end < 0) {
+                break;
             }
+            parseVoskOutput(m_stdout.mid(start, end + 2 - start));
+            start = m_stdout.indexOf('{', end + 2);
         }
-
-        showMessage(i18n("Speech recognition finished."), KMessageWidget::Positive);
-        // Store speech analysis in clip properties
-        std::shared_ptr<AbstractProjectItem> clip = pCore->projectItemModel()->getItemByBinId(m_binId);
-        if (clip) {
-            std::shared_ptr<ProjectClip> clipItem = std::static_pointer_cast<ProjectClip>(clip);
-            QString oldSpeech;
-            if (clipItem) {
-                oldSpeech = clipItem->getProducerProperty(QStringLiteral("wunjo:speech"));
-            }
-            QMap<QString, QString> oldProperties;
-            oldProperties.insert(QStringLiteral("wunjo:speech"), oldSpeech);
-            QMap<QString, QString> properties;
-            properties.insert(QStringLiteral("wunjo:speech"), m_visualEditor->toHtml());
-            pCore->bin()->slotEditClipCommand(m_binId, oldProperties, properties);
+        if (start < 0) {
+            m_stdout.clear();
+        } else if (finished) {
+            parseVoskOutput(m_stdout.mid(start));
+            m_stdout.clear();
+        } else {
+            m_stdout.remove(0, start);
         }
     }
-    QTextCursor cur = m_visualEditor->textCursor();
-    cur.movePosition(QTextCursor::Start, QTextCursor::MoveAnchor);
-    m_visualEditor->setTextCursor(cur);
-    frame_progress->setVisible(false);
-    applyFontSize();
+    refreshTranscript();
 }
 
-void TextBasedEdit::slotProcessSpeechError()
+void TextBasedEdit::readRecognitionError()
 {
-    const QString log = QString::fromUtf8(m_speechJob->readAllStandardError());
-    if (WunjoSettings::speechEngine() == QLatin1String("whisper")) {
-        if (log.contains(QStringLiteral("%|"))) {
-            int prog = log.section(QLatin1Char('%'), 0, 0).toInt();
-            speech_progress->setValue(prog);
-        }
-    }
+    const QString log = QString::fromUtf8(m_speechJob.readAllStandardError());
     m_errorString.append(log);
+    if (whisper()) {
+        static const QRegularExpression percentage(QStringLiteral("(\\d+)%\\|"));
+        const auto match = percentage.match(m_errorString, qMax<qsizetype>(0, m_errorString.size() - log.size() - 4));
+        if (match.hasMatch()) {
+            setProgress(true, match.capturedView(1).toInt());
+        }
+    }
 }
 
-void TextBasedEdit::slotProcessWhisperSpeech()
+void TextBasedEdit::appendWord(QTextCursor &cursor, const QString &word, double start, double end)
 {
-    const QString saveData = QString::fromUtf8(m_speechJob->readAllStandardOutput());
-    QStringList sentences = saveData.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-    QString sentenceTimings = sentences.takeFirst();
-    if (!sentenceTimings.startsWith(QLatin1Char('['))) {
-        // This is not a timing output
-        if (sentenceTimings.startsWith(QStringLiteral("Detected "))) {
-            showMessage(sentenceTimings, KMessageWidget::Information);
+    QTextCharFormat format;
+    format.setAnchor(true);
+    format.setAnchorHref(QStringLiteral("%1#%2:%3").arg(m_binId, QString::number(start, 'g', 16), QString::number(end, 'g', 16)));
+    cursor.insertText(word, format);
+    cursor.setCharFormat(QTextCharFormat());
+}
+
+void TextBasedEdit::appendSilence(double nextStart)
+{
+    const double fps = pCore->getCurrentFps();
+    const int end = GenTime(nextStart).frames(fps) - 1;
+    if (end <= GenTime(m_lastSpeechEnd).frames(fps)) {
+        return;
+    }
+    QTextCursor cursor(m_transcript->document);
+    cursor.movePosition(QTextCursor::End);
+    if (!cursor.block().text().isEmpty()) {
+        cursor.insertBlock();
+    }
+    appendWord(cursor, i18n("No speech"), m_lastSpeechEnd, GenTime(end, fps).seconds());
+}
+
+void TextBasedEdit::parseWhisperOutput(const QByteArray &line)
+{
+    static const QRegularExpression timingLine(QStringLiteral(R"(^\[([^>]+)>([^\]]+)\](.*)$)"));
+    const QString text = QString::fromUtf8(line).trimmed();
+    const auto match = timingLine.match(text);
+    if (!match.hasMatch()) {
+        if (text.startsWith(QStringLiteral("Detected "))) {
+            showMessage(text);
         }
         return;
     }
-    QPair<double, double> sentenceZone;
-    sentenceZone.first = sentenceTimings.section(QLatin1Char('['), 1).section(QLatin1Char('>'), 0, 0).toDouble() + m_clipOffset;
-    sentenceZone.second = sentenceTimings.section(QLatin1Char('>'), 1).section(QLatin1Char(']'), 0, 0).toDouble() + m_clipOffset;
-    QTextCursor cursor = m_visualEditor->textCursor();
-    QTextCharFormat fmt = cursor.charFormat();
-    QPair<double, double> wordZone;
-    GenTime sentenceStart(sentenceZone.first);
-    if (sentenceStart.frames(pCore->getCurrentFps()) > m_lastPosition + 1) {
-        // Insert space
-        GenTime silenceStart(m_lastPosition, pCore->getCurrentFps());
-        m_visualEditor->moveCursor(QTextCursor::End);
-        fmt.setAnchorHref(QStringLiteral("%1#%2:%3")
-                              .arg(m_binId)
-                              .arg(silenceStart.seconds())
-                              .arg(GenTime(sentenceStart.frames(pCore->getCurrentFps()) - 1, pCore->getCurrentFps()).seconds()));
-        fmt.setAnchor(true);
-        cursor.insertText(i18n("No speech"), fmt);
-        fmt.setAnchor(false);
-        m_visualEditor->textCursor().insertBlock(cursor.blockFormat());
-        m_visualEditor->speechZones << QPair<double, double>(silenceStart.seconds(),
-                                                             GenTime(sentenceStart.frames(pCore->getCurrentFps()) - 1, pCore->getCurrentFps()).seconds());
-    }
-    for (auto &s : sentences) {
-        wordZone.first = s.section(QLatin1Char('['), 1).section(QLatin1Char('>'), 0, 0).toDouble() + m_clipOffset;
-        wordZone.second = s.section(QLatin1Char('>'), 1).section(QLatin1Char(']'), 0, 0).toDouble() + m_clipOffset;
-        const QString text = s.section(QLatin1Char(']'), 1);
-        if (text.isEmpty()) {
-            // new section, insert
-            m_visualEditor->textCursor().insertBlock(cursor.blockFormat());
-            m_visualEditor->speechZones << sentenceZone;
-            GenTime lastSentence(sentenceZone.second);
-            GenTime nextSentence(wordZone.first);
-            if (nextSentence.frames(pCore->getCurrentFps()) > lastSentence.frames(pCore->getCurrentFps()) + 1) {
-                // Insert space
-                m_visualEditor->moveCursor(QTextCursor::End);
-                fmt.setAnchorHref(QStringLiteral("%1#%2:%3")
-                                      .arg(m_binId)
-                                      .arg(lastSentence.seconds())
-                                      .arg(GenTime(nextSentence.frames(pCore->getCurrentFps()) - 1, pCore->getCurrentFps()).seconds()));
-                fmt.setAnchor(true);
-                cursor.insertText(i18n("No speech"), fmt);
-                fmt.setAnchor(false);
-                m_visualEditor->textCursor().insertBlock(cursor.blockFormat());
-                m_visualEditor->speechZones << QPair<double, double>(
-                    lastSentence.seconds(), GenTime(nextSentence.frames(pCore->getCurrentFps()) - 1, pCore->getCurrentFps()).seconds());
-            }
-            sentenceZone = wordZone;
-            continue;
+    const double start = match.capturedView(1).toDouble() + m_clipOffset;
+    const double end = match.capturedView(2).toDouble() + m_clipOffset;
+    const QString word = match.captured(3).trimmed();
+    if (word.isEmpty()) {
+        if (m_inWhisperSegment && m_segmentHasWords) {
+            m_lastSpeechEnd = m_whisperSegmentEnd;
         }
-        fmt.setAnchor(true);
-        fmt.setAnchorHref(QStringLiteral("%1#%2:%3").arg(m_binId).arg(wordZone.first).arg(wordZone.second));
-        cursor.insertText(text, fmt);
-        fmt.setAnchor(false);
-        cursor.insertText(QStringLiteral(" "), fmt);
+        m_whisperSegmentEnd = end;
+        m_inWhisperSegment = true;
+        m_segmentHasWords = false;
+        appendSilence(start);
+        return;
     }
-    m_visualEditor->textCursor().insertBlock(cursor.blockFormat());
-    m_visualEditor->speechZones << sentenceZone;
-    if (sentenceZone.second < m_clipOffset + m_clipDuration) {
+    if (!m_inWhisperSegment) {
+        return;
     }
-    m_visualEditor->repaintLines();
-    qDebug() << ":::  " << saveData;
+    QTextCursor cursor(m_transcript->document);
+    cursor.movePosition(QTextCursor::End);
+    if (!cursor.block().text().isEmpty()) {
+        if (m_segmentHasWords) {
+            cursor.insertText(QStringLiteral(" "), QTextCharFormat());
+        } else {
+            cursor.insertBlock();
+        }
+    }
+    appendWord(cursor, word, start, end);
+    m_segmentHasWords = true;
 }
 
-void TextBasedEdit::slotProcessSpeech()
+void TextBasedEdit::parseVoskOutput(const QByteArray &data)
 {
-    QString saveData = QString::fromUtf8(m_speechJob->readAllStandardOutput());
-    qDebug() << "=== GOT DATA:\n" << saveData;
-    QJsonParseError error;
-    auto loadDoc = QJsonDocument::fromJson(saveData.toUtf8(), &error);
-    qDebug() << "===JSON ERROR: " << error.errorString();
-    QTextCursor cursor = m_visualEditor->textCursor();
-    QTextCharFormat fmt = cursor.charFormat();
-    // fmt.setForeground(palette().text().color());
-    if (loadDoc.isObject()) {
-        QJsonObject obj = loadDoc.object();
-        if (!obj.isEmpty()) {
-            // QString itemText = obj["text"].toString();
-            bool textFound = false;
-            QPair<double, double> sentenceZone;
-            if (obj["result"].isArray()) {
-                const QJsonArray obj2 = obj.value("result").toArray();
+    const QJsonArray words = QJsonDocument::fromJson(data).object().value(QLatin1String("result")).toArray();
+    if (words.isEmpty()) {
+        return;
+    }
+    const double start = words.first().toObject().value(QLatin1String("start")).toDouble() + m_clipOffset;
+    appendSilence(start);
+    QTextCursor cursor(m_transcript->document);
+    cursor.movePosition(QTextCursor::End);
+    if (!cursor.block().text().isEmpty()) {
+        cursor.insertBlock();
+    }
+    for (const auto &value : words) {
+        const auto word = value.toObject();
+        if (!cursor.atBlockStart()) {
+            cursor.insertText(QStringLiteral(" "), QTextCharFormat());
+        }
+        m_lastSpeechEnd = word.value(QLatin1String("end")).toDouble() + m_clipOffset;
+        appendWord(cursor, word.value(QLatin1String("word")).toString(), word.value(QLatin1String("start")).toDouble() + m_clipOffset, m_lastSpeechEnd);
+    }
+    if (m_clipDuration > 0.) {
+        setProgress(true, qRound(100 * (m_lastSpeechEnd - m_clipOffset) / m_clipDuration));
+    }
+}
 
-                // Get start time for first word
-                QJsonValue val = obj2.first();
-                if (val.isObject() && val.toObject().keys().contains("start")) {
-                    double ms = val.toObject().value("start").toDouble() + m_clipOffset;
-                    GenTime startPos(ms);
-                    sentenceZone.first = ms;
-                    if (startPos.frames(pCore->getCurrentFps()) > m_lastPosition + 1) {
-                        // Insert space
-                        GenTime silenceStart(m_lastPosition, pCore->getCurrentFps());
-                        m_visualEditor->moveCursor(QTextCursor::End);
-                        fmt.setAnchorHref(QStringLiteral("%1#%2:%3")
-                                              .arg(m_binId)
-                                              .arg(silenceStart.seconds())
-                                              .arg(GenTime(startPos.frames(pCore->getCurrentFps()) - 1, pCore->getCurrentFps()).seconds()));
-                        fmt.setAnchor(true);
-                        cursor.insertText(i18n("No speech"), fmt);
-                        m_visualEditor->textCursor().insertBlock(cursor.blockFormat());
-                        m_visualEditor->speechZones << QPair<double, double>(
-                            silenceStart.seconds(), GenTime(startPos.frames(pCore->getCurrentFps()) - 1, pCore->getCurrentFps()).seconds());
-                    }
-                    val = obj2.last();
-                    if (val.isObject() && val.toObject().keys().contains("end")) {
-                        ms = val.toObject().value("end").toDouble() + m_clipOffset;
-                        sentenceZone.second = ms;
-                        m_lastPosition = GenTime(ms).frames(pCore->getCurrentFps());
-                        if (m_clipDuration > 0.) {
-                            speech_progress->setValue(static_cast<int>(100 * ms / (+m_clipOffset + m_clipDuration)));
-                        }
-                    }
-                }
-                // Store words with their start/end time
-                for (const QJsonValue &v : obj2) {
-                    textFound = true;
-                    fmt.setAnchor(true);
-                    fmt.setAnchorHref(QStringLiteral("%1#%2:%3")
-                                          .arg(m_binId)
-                                          .arg(v.toObject().value("start").toDouble() + m_clipOffset)
-                                          .arg(v.toObject().value("end").toDouble() + m_clipOffset));
-                    cursor.insertText(v.toObject().value("word").toString(), fmt);
-                    fmt.setAnchor(false);
-                    cursor.insertText(QStringLiteral(" "), fmt);
-                }
-            } else {
-                // Last empty object - no speech detected
+void TextBasedEdit::finishRecognition(int exitCode, QProcess::ExitStatus status)
+{
+    readRecognitionOutput(true);
+    readRecognitionError();
+    m_zoneWav.remove();
+    m_playlistWav.remove();
+    const MessageAction logAction = m_errorString.isEmpty() ? MessageAction::None : MessageAction::ShowLog;
+    if (m_aborted || status == QProcess::CrashExit) {
+        showMessage(i18n("Speech recognition aborted."), MessageType::Warning, logAction);
+    } else if (m_errorString.contains(QStringLiteral("ModuleNotFoundError"))) {
+        showMessage(i18n("Error, please check the speech to text configuration."), MessageType::Warning, MessageAction::Configure);
+    } else if (exitCode != 0) {
+        showMessage(i18n("Speech recognition failed."), MessageType::Warning, logAction);
+    } else if (m_transcript->paragraphs.isEmpty()) {
+        showMessage(i18n("No speech detected."), MessageType::Information, logAction);
+    } else {
+        if (!whisper()) {
+            appendSilence(m_clipOffset + m_clipDuration);
+        }
+        showMessage(i18n("Speech recognition finished."), MessageType::Positive);
+        const auto clip = m_currentClip.lock();
+        if (clip && clip == pCore->bin()->getBinClip(m_binId)) {
+            const QString key = QStringLiteral("wunjo:speech");
+            pCore->bin()->slotEditClipCommand(m_binId, {{key, clip->getProducerProperty(key)}}, {{key, m_transcript->document->toHtml()}});
+        }
+    }
+    refreshTranscript(true);
+    endRecognition();
+}
+
+void TextBasedEdit::endRecognition()
+{
+    setProgress(false);
+    if (m_engineUpdatePending) {
+        updateEngine();
+    }
+    // The selected bin clip may have changed while the process was running.
+    const QString activeId = pCore->getMonitor(Wunjo::ClipMonitor)->activeClipId();
+    const auto activeItem = pCore->projectItemModel()->getItemByBinId(activeId);
+    const auto subClip = std::dynamic_pointer_cast<ProjectSubClip>(activeItem);
+    const auto activeClip = subClip ? subClip->getMasterClip() : std::dynamic_pointer_cast<ProjectClip>(activeItem);
+    if (!activeClip || activeClip != m_currentClip.lock()) {
+        openClip(activeClip);
+    }
+}
+
+bool TextBasedEdit::loadReferencePlaylist(const std::shared_ptr<ProjectClip> &clip)
+{
+    const QString reference = clip->getProducerProperty(QStringLiteral("wunjo:baseid"));
+    const auto source = reference.isEmpty() ? nullptr : pCore->bin()->getBinClip(reference);
+    if (!source) {
+        return false;
+    }
+    m_playlistId = clip->binId();
+    m_playlist = clip->url();
+    m_binId = reference;
+    m_sourceUrl = source->url();
+    m_transcript->document->setHtml(source->getProducerProperty(QStringLiteral("wunjo:speech")));
+    QVector<QPoint> zones;
+    const auto ranges = clip->getProducerProperty(QStringLiteral("wunjo:cutzones")).split(QLatin1Char(';'), Qt::SkipEmptyParts);
+    for (const QString &range : ranges) {
+        bool startOk, endOk;
+        const int start = range.section(QLatin1Char(':'), 0, 0).toInt(&startOk);
+        const int end = range.section(QLatin1Char(':'), 1, 1).toInt(&endOk);
+        if (startOk && endOk && start < end) {
+            if (!zones.isEmpty() && start > zones.constLast().y()) {
+                m_transcript->cuts.append(QPoint(zones.constLast().y(), start));
             }
-            if (textFound) {
-                if (sentenceZone.second < m_clipOffset + m_clipDuration) {
-                    m_visualEditor->textCursor().insertBlock(cursor.blockFormat());
-                }
-                m_visualEditor->speechZones << sentenceZone;
+            zones.append(QPoint(start, end));
+        }
+    }
+    if (!zones.isEmpty()) {
+        m_transcript->retain(zones);
+    }
+    return true;
+}
+
+void TextBasedEdit::openClip(const std::shared_ptr<ProjectClip> &clip)
+{
+    if (m_busy) {
+        if (!clip && !pCore->bin()->getBinClip(m_binId)) {
+            abortRecognition();
+        }
+        return;
+    }
+    if (clip && !m_playlist.isEmpty() && clip->url() == m_playlist && clip->getProducerProperty(QStringLiteral("wunjo:baseid")) == m_binId) {
+        m_playlistId = clip->binId();
+        return;
+    }
+    if (clip && clip->isValid() && clip->hasAudio() && clip == m_currentClip.lock() && m_playlistId.isEmpty()) {
+        return;
+    }
+    ++m_transcriptRevision;
+    m_currentClip = clip;
+    m_binId.clear();
+    m_playlistId.clear();
+    m_playlist.clear();
+    m_sourceUrl.clear();
+    m_transcript->document->clear();
+    m_transcript->cuts.clear();
+    m_clipHasAudio = clip && clip->isValid() && clip->hasAudio();
+    setClipName(m_clipHasAudio ? clip->clipName() : QString());
+    if (m_clipHasAudio && !loadReferencePlaylist(clip)) {
+        m_binId = clip->binId();
+        m_sourceUrl = clip->url();
+        m_transcript->document->setHtml(clip->getProducerProperty(QStringLiteral("wunjo:speech")));
+    }
+    Q_EMIT recognitionOptionsChanged();
+    refreshTranscript(true);
+    if (auto *root = rootObject()) {
+        QMetaObject::invokeMethod(root, "clearSearch");
+    }
+}
+
+QTextCursor TextBasedEdit::textSelection() const
+{
+    QTextCursor cursor(m_transcript->document);
+    if (auto *root = rootObject()) {
+        const int last = m_transcript->document->characterCount() - 1;
+        cursor.setPosition(qBound(0, root->property("selectionStart").toInt(), last));
+        cursor.setPosition(qBound(0, root->property("selectionEnd").toInt(), last), QTextCursor::KeepAnchor);
+    }
+    return cursor;
+}
+
+void TextBasedEdit::setTextSelection(int start, int end, bool reveal)
+{
+    if (auto *root = rootObject()) {
+        QMetaObject::invokeMethod(root, "setEditorSelection", start, end, reveal);
+    }
+}
+
+void TextBasedEdit::refreshTranscript(bool resetSelection)
+{
+    m_transcript->rebuild();
+    Q_EMIT transcriptChanged();
+    Q_EMIT paragraphSelectionChanged();
+    if (resetSelection) {
+        setTextSelection(0, 0);
+    }
+}
+
+void TextBasedEdit::zoom(bool increase)
+{
+    const auto minimum = QFontInfo(QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont)).pointSizeF();
+    const qreal size = qBound(minimum, increase ? m_transcriptFontSize * 1.2 : m_transcriptFontSize / 1.2, 96.);
+    if (qFuzzyCompare(size, m_transcriptFontSize)) {
+        return;
+    }
+    m_transcriptFontSize = size;
+    WunjoSettings::setSubtitleEditFontSize(size);
+    m_transcript->formatting.pointSize = size;
+    m_transcript->formatting.rehighlight();
+    Q_EMIT transcriptFontSizeChanged();
+}
+
+bool TextBasedEdit::findText(const QString &text, bool backwards, bool incremental)
+{
+    if (text.isEmpty()) {
+        return true;
+    }
+    const QStringList terms = text.simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    QStringList escaped;
+    std::transform(terms.cbegin(), terms.cend(), std::back_inserter(escaped), [](const QString &term) { return QRegularExpression::escape(term); });
+    if (escaped.isEmpty()) {
+        return true;
+    }
+    const QRegularExpression query(escaped.join(QStringLiteral("[\\s\\x{00a0}]+")), QRegularExpression::CaseInsensitiveOption);
+    const QTextDocument::FindFlags flags = backwards ? QTextDocument::FindBackward : QTextDocument::FindFlags{};
+    const auto selection = textSelection();
+    QTextCursor match = m_transcript->document->find(query, backwards || incremental ? selection.selectionStart() : selection.selectionEnd(), flags);
+    if (match.isNull()) {
+        match = m_transcript->document->find(query, backwards ? m_transcript->document->characterCount() - 1 : 0, flags);
+    }
+    if (match.isNull()) {
+        return false;
+    }
+    clearParagraphSelection();
+    setTextSelection(match.selectionStart(), match.selectionEnd());
+    selectWholeWords();
+    return true;
+}
+
+void TextBasedEdit::seekWord(int position)
+{
+    if (m_busy || position < 0 || position >= m_transcript->document->characterCount() - 1) {
+        return;
+    }
+    if (const auto timing = m_transcript->timingIn(position, position + 1)) {
+        pCore->getMonitor(Wunjo::ClipMonitor)->requestSeek(timing->frames().x());
+    }
+}
+
+void TextBasedEdit::selectWholeWords()
+{
+    const QTextCursor selection = textSelection();
+    if (!selection.hasSelection()) {
+        return;
+    }
+    int start = selection.selectionStart();
+    int end = selection.selectionEnd();
+    const auto *document = m_transcript->document;
+    while (start < end && document->characterAt(start).isSpace()) {
+        ++start;
+    }
+    while (end > start && document->characterAt(end - 1).isSpace()) {
+        --end;
+    }
+    if (start == end) {
+        return;
+    }
+    // Anchor formats mark the exact speech tokens, including punctuation.
+    const auto boundary = [document](int position, bool first) {
+        const auto block = document->findBlock(position);
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const auto fragment = it.fragment();
+            if (fragment.contains(position) && fragment.charFormat().isAnchor()) {
+                return first ? fragment.position() : fragment.position() + fragment.length();
             }
         }
-    } else if (loadDoc.isEmpty()) {
-        qDebug() << "==== EMPTY OBJECT DOC";
+        return first ? position : position + 1;
+    };
+    setTextSelection(boundary(start, true), boundary(end - 1, false), false);
+}
+
+void TextBasedEdit::clearParagraphSelection()
+{
+    if (!m_transcript->selected.isEmpty()) {
+        m_transcript->selected.clear();
+        Q_EMIT paragraphSelectionChanged();
     }
-    qDebug() << "==== GOT BLOCKS: " << m_document.blockCount();
-    qDebug() << "=== LINES: " << m_document.firstBlock().lineCount();
-    m_visualEditor->repaintLines();
+}
+
+void TextBasedEdit::selectParagraph(int row, bool toggle, bool extend, bool play)
+{
+    auto &transcript = *m_transcript;
+    if (m_busy || row < 0 || row >= transcript.paragraphs.size()) {
+        return;
+    }
+    auto &selected = transcript.selected;
+    if (toggle && !play) {
+        if (!selected.removeOne(row)) {
+            selected.append(row);
+            std::sort(selected.begin(), selected.end());
+        }
+    } else if (extend && transcript.anchorRow >= 0) {
+        const int firstRow = qMin(row, transcript.anchorRow);
+        const int lastRow = qMax(row, transcript.anchorRow);
+        selected.clear();
+        for (int i = firstRow; i <= lastRow; ++i) {
+            selected.append(i);
+        }
+    } else {
+        selected = {row};
+    }
+    if (!extend) {
+        transcript.anchorRow = row;
+    }
+    Q_EMIT paragraphSelectionChanged();
+    if (selected.isEmpty()) {
+        setTextSelection(transcript.paragraphs.at(row).start, transcript.paragraphs.at(row).start, false);
+        return;
+    }
+    const int active = selected.contains(row) ? row : selected.constLast();
+    const auto activeRow = transcript.paragraphs.at(active);
+    int first = active;
+    int last = active;
+    while (selected.contains(first - 1)) {
+        --first;
+    }
+    while (selected.contains(last + 1)) {
+        ++last;
+    }
+    setTextSelection(activeRow.start, activeRow.end, false);
+    loadMonitorZone({transcript.paragraphs.at(first).timing.start, transcript.paragraphs.at(last).timing.end}, play);
 }
 
 void TextBasedEdit::deleteItem()
 {
-    QTextCursor cursor = m_visualEditor->textCursor();
-    int start = cursor.selectionStart();
-    int end = cursor.selectionEnd();
-    if (end > start) {
-        QTextDocumentFragment fragment = cursor.selection();
-        QString anchorStart = m_visualEditor->selectionStartAnchor(cursor, start, end);
-        cursor.setPosition(end);
-        bool blockEnd = cursor.atBlockEnd();
-        cursor = m_visualEditor->textCursor();
-        QString anchorEnd = m_visualEditor->selectionEndAnchor(cursor, end, start);
-        qDebug() << "=== FINAL END CUT: " << end;
-        qDebug() << "=== GOT END ANCHOR: " << cursor.selectedText() << " = " << anchorEnd;
-        if (!anchorStart.isEmpty() && !anchorEnd.isEmpty()) {
-            double startMs = anchorStart.section(QLatin1Char('#'), 1).section(QLatin1Char(':'), 0, 0).toDouble();
-            double endMs = anchorEnd.section(QLatin1Char('#'), 1).section(QLatin1Char(':'), 1, 1).toDouble();
-            if (startMs < endMs) {
-                Fun redo = [this, start, end, startMs, endMs, blockEnd]() {
-                    QTextCursor tCursor = m_visualEditor->textCursor();
-                    tCursor.setPosition(start);
-                    tCursor.setPosition(end, QTextCursor::KeepAnchor);
-                    m_visualEditor->cutZones << QPoint(GenTime(startMs).frames(pCore->getCurrentFps()), GenTime(endMs).frames(pCore->getCurrentFps()));
-                    tCursor.removeSelectedText();
-                    if (blockEnd) {
-                        tCursor.deleteChar();
-                    }
-                    // Reset selection and rebuild line numbers
-                    m_visualEditor->rebuildZones();
-                    previewPlaylist(false);
-                    return true;
-                };
-                Fun undo = [this, start, fr = fragment, startMs, endMs]() {
-                    qDebug() << "::: PASTING FRAGMENT: " << fr.toPlainText();
-                    QTextCursor tCursor = m_visualEditor->textCursor();
-                    QPoint p(GenTime(startMs).frames(pCore->getCurrentFps()), GenTime(endMs).frames(pCore->getCurrentFps()));
-                    int ix = m_visualEditor->cutZones.indexOf(p);
-                    if (ix > -1) {
-                        m_visualEditor->cutZones.remove(ix);
-                    }
-                    tCursor.setPosition(start);
-                    tCursor.insertFragment(fr);
-                    // Reset selection and rebuild line numbers
-                    m_visualEditor->rebuildZones();
-                    previewPlaylist(false);
-                    return true;
-                };
-                redo();
-                pCore->pushUndo(undo, redo, i18nc("@action", "Edit clip text"));
-            }
+    if (m_busy) {
+        return;
+    }
+    QVector<QPair<int, int>> ranges;
+    if (m_transcript->selected.isEmpty()) {
+        const auto selection = textSelection();
+        if (selection.hasSelection()) {
+            ranges.append({selection.selectionStart(), selection.selectionEnd()});
         }
     } else {
-        QTextCursor curs = m_visualEditor->textCursor();
-        curs.movePosition(QTextCursor::Start, QTextCursor::MoveAnchor);
-        for (int i = 0; i < m_document.blockCount(); ++i) {
-            int blockStart = curs.position();
-            curs.movePosition(QTextCursor::EndOfBlock, QTextCursor::MoveAnchor);
-            int blockEnd = curs.position();
-            if (blockStart == blockEnd) {
-                // Empty block, delete
-                curs.select(QTextCursor::BlockUnderCursor);
-                curs.removeSelectedText();
-                curs.deleteChar();
-            }
-            curs.movePosition(QTextCursor::NextBlock, QTextCursor::MoveAnchor);
+        for (int row : std::as_const(m_transcript->selected)) {
+            const auto &paragraph = m_transcript->paragraphs.at(row);
+            ranges.append({paragraph.start, paragraph.end});
         }
     }
+    removeRanges(ranges, i18nc("@action", "Edit clip text"));
+}
+
+void TextBasedEdit::removeRanges(const QVector<QPair<int, int>> &ranges, const QString &description)
+{
+    auto &transcript = *m_transcript;
+    struct Removal {
+        int start;
+        int end;
+        QTextDocumentFragment fragment;
+        QPoint cut;
+    };
+    QVector<Removal> removals;
+    for (const auto &[start, rangeEnd] : ranges) {
+        const auto timing = transcript.timingIn(start, rangeEnd);
+        if (!timing || timing->start >= timing->end) {
+            continue;
+        }
+        int end = rangeEnd;
+        QTextCursor cursor(transcript.document);
+        cursor.setPosition(end);
+        if (cursor.atBlockEnd() && !cursor.atEnd()) {
+            ++end;
+        }
+        cursor.setPosition(start);
+        cursor.setPosition(end, QTextCursor::KeepAnchor);
+        removals.append({start, end, cursor.selection(), timing->frames()});
+    }
+    if (removals.isEmpty()) {
+        return;
+    }
+
+    const auto apply = [editor = QPointer<TextBasedEdit>(this), revision = m_transcriptRevision, removals](bool undo) {
+        if (!editor || editor->m_transcriptRevision != revision) {
+            return true;
+        }
+        auto &transcript = *editor->m_transcript;
+        QTextCursor cursor(transcript.document);
+        cursor.beginEditBlock();
+        if (undo) {
+            for (const Removal &removal : removals) {
+                cursor.setPosition(removal.start);
+                cursor.insertFragment(removal.fragment);
+                transcript.cuts.removeOne(removal.cut);
+            }
+        } else {
+            for (auto it = removals.crbegin(); it != removals.crend(); ++it) {
+                cursor.setPosition(it->start);
+                cursor.setPosition(it->end, QTextCursor::KeepAnchor);
+                cursor.removeSelectedText();
+                transcript.cuts.append(it->cut);
+            }
+        }
+        cursor.endEditBlock();
+        editor->refreshTranscript();
+        editor->setTextSelection(removals.first().start, removals.first().start, false);
+        if (!editor->m_playlist.isEmpty()) {
+            editor->updatePlaylist(editor->m_playlist, false);
+        }
+        return true;
+    };
+    apply(false);
+    pCore->pushUndo([apply] { return apply(true); }, [apply] { return apply(false); }, description);
+}
+
+void TextBasedEdit::removeSilence()
+{
+    if (m_busy) {
+        return;
+    }
+    QVector<QPair<int, int>> ranges;
+    for (const auto &paragraph : std::as_const(m_transcript->paragraphs)) {
+        if (m_transcript->document->findBlock(paragraph.start).text().simplified() == i18n("No speech")) {
+            ranges.append({paragraph.start, paragraph.end});
+        }
+    }
+    removeRanges(ranges, i18nc("@action", "Remove non speech zones"));
 }
 
 void TextBasedEdit::insertToTimeline()
 {
-    QVector<QPoint> zones = m_visualEditor->getInsertZones();
-    if (zones.isEmpty()) {
+    const auto zones = m_transcript->selectedZones(textSelection());
+    if (m_busy || zones.isEmpty()) {
         return;
     }
-    Fun undo = []() { return true; };
-    Fun redo = []() { return true; };
-    for (auto &zone : zones) {
-        pCore->window()->getCurrentTimeline()->controller()->insertZone(m_binId, zone, false, undo, redo);
-    }
-    pCore->pushUndo(undo, redo, i18nc("@action", "Create sequence clip"));
-}
-
-void TextBasedEdit::previewPlaylist(bool createNew)
-{
-    QVector<QPoint> zones = m_visualEditor->getInsertZones();
-    if (zones.isEmpty()) {
-        showMessage(i18n("No text to export"), KMessageWidget::Information);
-        return;
-    }
-    std::shared_ptr<AbstractProjectItem> clip = pCore->projectItemModel()->getItemByBinId(m_binId);
-    std::shared_ptr<ProjectClip> clipItem = std::static_pointer_cast<ProjectClip>(clip);
-    QString sourcePath = clipItem->url();
-    QMap<QString, QString> properties;
-    properties.insert(QStringLiteral("wunjo:baseid"), m_binId);
-    QStringList playZones;
-    for (const auto &p : std::as_const(zones)) {
-        playZones << QStringLiteral("%1:%2").arg(p.x()).arg(p.y());
-    }
-    properties.insert(QStringLiteral("wunjo:cutzones"), playZones.join(QLatin1Char(';')));
-    if (createNew) {
-        int ix = 1;
-        m_playlist = QStringLiteral("%1-cut%2.wmproj").arg(sourcePath).arg(ix);
-        while (QFile::exists(m_playlist)) {
-            ix++;
-            m_playlist = QStringLiteral("%1-cut%2.wmproj").arg(sourcePath).arg(ix);
+    Fun undo = [] { return true; };
+    Fun redo = [] { return true; };
+    for (const QPoint &zone : zones) {
+        if (zone.y() > zone.x()) {
+            pCore->window()->getCurrentTimeline()->controller()->insertZone(m_binId, zone, false, undo, redo);
         }
-        QUrl url = KUrlRequesterDialog::getUrl(QUrl::fromLocalFile(m_playlist), this, i18n("Enter new playlist path"));
-        if (url.isEmpty()) {
-            return;
-        }
-        m_playlist = url.toLocalFile();
     }
-    if (!m_playlist.isEmpty()) {
-        pCore->activeBin()->savePlaylist(m_binId, m_playlist, zones, properties, createNew);
-        clipNameLabel->setText(QFileInfo(m_playlist).fileName());
-    }
+    pCore->pushUndo(undo, redo, i18nc("@action", "Insert speech selection"));
 }
 
 void TextBasedEdit::createSequence()
 {
-    QVector<QPoint> zones = m_visualEditor->fullExport();
-    if (zones.isEmpty()) {
-        showMessage(i18n("No text to export"), KMessageWidget::Information);
+    const auto zones = m_transcript->exportZones();
+    if (m_busy || zones.isEmpty()) {
         return;
     }
-    QVector<QPoint> mergedZones;
-    int max = zones.count();
-    int current = 0;
-    int referenceStart = zones.at(current).x();
-    int currentEnd = zones.at(current).y();
-    int nextStart = 0;
-    current++;
-    while (current < max) {
-        nextStart = zones.at(current).x();
-        if (nextStart == currentEnd || nextStart == currentEnd + 1) {
-            // Contiguous zones
-            currentEnd = zones.at(current).y();
-            current++;
-            continue;
-        }
-        // Insert zone
-        mergedZones << QPoint(referenceStart, currentEnd);
-        referenceStart = zones.at(current).x();
-        currentEnd = zones.at(current).y();
-        current++;
-    }
-    Fun undo = []() { return true; };
-    Fun redo = []() { return true; };
-    // Create new timeline sequence
-    std::shared_ptr<AbstractProjectItem> clip = pCore->projectItemModel()->getItemByBinId(m_binId);
-    std::shared_ptr<ProjectClip> clipItem = std::static_pointer_cast<ProjectClip>(clip);
-    const QString sequenceId = pCore->activeBin()->buildSequenceClipWithUndo(undo, redo, -1, -1, clipItem->clipName());
-    if (sequenceId == QLatin1String("-1")) {
-        // Aborting
+    const auto clip = pCore->bin()->getBinClip(m_binId);
+    if (!clip) {
         return;
     }
-    for (const auto &p : std::as_const(zones)) {
-        if (p.y() > p.x()) {
-            pCore->window()->getCurrentTimeline()->controller()->insertZone(m_binId, p, false, undo, redo);
+    Fun undo = [] { return true; };
+    Fun redo = [] { return true; };
+    const QString id = pCore->activeBin()->buildSequenceClipWithUndo(undo, redo, -1, -1, clip->clipName());
+    if (id.isEmpty() || id == QLatin1String("-1")) {
+        return;
+    }
+    for (const QPoint &zone : zones) {
+        if (zone.y() > zone.x()) {
+            pCore->window()->getCurrentTimeline()->controller()->insertZone(m_binId, zone, false, undo, redo);
         }
     }
     pCore->pushUndo(undo, redo, i18nc("@action", "Create sequence clip"));
 }
 
-void TextBasedEdit::showMessage(const QString &text, KMessageWidget::MessageType type, QAction *action)
+QString TextBasedEdit::suggestedPlaylistPath() const
 {
-    if (m_currentMessageAction != nullptr && (action == nullptr || action != m_currentMessageAction)) {
-        info_message->removeAction(m_currentMessageAction);
-        m_currentMessageAction = action;
-        if (m_currentMessageAction) {
-            info_message->addAction(m_currentMessageAction);
-        }
-    } else if (action) {
-        m_currentMessageAction = action;
-        info_message->addAction(m_currentMessageAction);
-    }
-
-    if (info_message->isVisible()) {
-        m_hideTimer.stop();
-    }
-    info_message->setMessageType(type);
-    info_message->setText(text);
-    info_message->animatedShow();
-    if (type != KMessageWidget::Error && m_currentMessageAction == nullptr) {
-        m_hideTimer.start();
-    }
+    QString path;
+    int number = 1;
+    do {
+        path = QStringLiteral("%1-cut%2.wmproj").arg(m_sourceUrl).arg(number++);
+    } while (QFileInfo::exists(path));
+    return QDir::toNativeSeparators(path);
 }
 
-void TextBasedEdit::openClip(std::shared_ptr<ProjectClip> clip)
+QUrl TextBasedEdit::playlistFolder() const
 {
-    if (m_speechJob && m_speechJob->state() == QProcess::Running) {
-        // TODO: ask for job cancellation
+    return QUrl::fromLocalFile(QFileInfo(m_sourceUrl).absolutePath());
+}
+
+QUrl TextBasedEdit::resolvePlaylistPath(const QString &path) const
+{
+    const QUrl url = QUrl::fromUserInput(path.trimmed(), QFileInfo(m_sourceUrl).absolutePath(), QUrl::AssumeLocalFile);
+    if (!url.isLocalFile() || url.toLocalFile().isEmpty() || QFileInfo(url.toLocalFile()).isDir()) {
+        return {};
+    }
+    return QFileInfo(url.toLocalFile()).suffix().isEmpty() ? QUrl::fromLocalFile(url.toLocalFile() + QStringLiteral(".wmproj")) : url;
+}
+
+bool TextBasedEdit::playlistExists(const QUrl &url) const
+{
+    return url.isLocalFile() && QFileInfo::exists(url.toLocalFile());
+}
+
+void TextBasedEdit::savePlaylist(const QUrl &url)
+{
+    if (m_busy || !url.isLocalFile() || url.toLocalFile().isEmpty()) {
         return;
     }
-    if (clip && clip->isValid() && clip->hasAudio()) {
-        qDebug() << "====== OPENING CLIP: " << clip->clipName();
-        QString refId = clip->getProducerProperty(QStringLiteral("wunjo:baseid"));
-        if (!refId.isEmpty() && refId == m_refId) {
-            // We opened a resulting playlist, do not clear text edit
-            // TODO: this is broken. We should try reading the wunjo:speech data from the sequence xml
-            return;
-        }
-        if (!m_visualEditor->toPlainText().isEmpty()) {
-            m_visualEditor->cleanup();
-        }
-        QString speech;
-        QList<QPoint> cutZones;
-        m_binId = refId.isEmpty() ? clip->binId() : refId;
-        if (!refId.isEmpty()) {
-            // this is a clip  playlist with a bin reference, fetch it
-            m_refId = refId;
-            std::shared_ptr<ProjectClip> refClip = pCore->bin()->getBinClip(refId);
-            if (refClip) {
-                speech = refClip->getProducerProperty(QStringLiteral("wunjo:speech"));
-                clipNameLabel->setText(refClip->clipName());
-            }
-            QStringList zones = clip->getProducerProperty("wunjo:cutzones").split(QLatin1Char(';'));
-            for (const QString &z : std::as_const(zones)) {
-                cutZones << QPoint(z.section(QLatin1Char(':'), 0, 0).toInt(), z.section(QLatin1Char(':'), 1, 1).toInt());
-            }
-        } else {
-            m_refId.clear();
-            speech = clip->getProducerProperty(QStringLiteral("wunjo:speech"));
-            clipNameLabel->setText(clip->clipName());
-        }
-        if (speech.isEmpty()) {
-            // Nothing else to do
-            enableEditActions(false, true);
-            return;
-        }
-        m_visualEditor->insertHtml(speech);
-        if (!cutZones.isEmpty()) {
-            m_visualEditor->processCutZones(cutZones);
-        }
-        m_visualEditor->rebuildZones();
-        enableEditActions(true);
-    } else {
-        enableEditActions(false, false);
-        clipNameLabel->clear();
-        m_visualEditor->cleanup();
+    const QFileInfo target(url.toLocalFile());
+    if (target == QFileInfo(m_sourceUrl)) {
+        showMessage(i18n("Choose a different path for the edited playlist."), MessageType::Warning);
+        return;
     }
-    applyFontSize();
+    const QFileInfo directory(target.absolutePath());
+    if (!directory.isDir() || !directory.isWritable() || (target.exists() && !target.isWritable())) {
+        showMessage(i18n("Cannot save playlist to %1.", target.absoluteFilePath()), MessageType::Warning);
+        return;
+    }
+    updatePlaylist(target.absoluteFilePath(), true);
+}
+
+void TextBasedEdit::updatePlaylist(const QString &path, bool createNew)
+{
+    const auto zones = createNew ? m_transcript->selectedZones(textSelection()) : m_transcript->exportZones();
+    if (zones.isEmpty()) {
+        showMessage(i18n("No text to export"));
+        return;
+    }
+    QStringList ranges;
+    for (const QPoint &zone : zones) {
+        ranges << QStringLiteral("%1:%2").arg(zone.x()).arg(zone.y());
+    }
+    const QMap<QString, QString> properties{{QStringLiteral("wunjo:baseid"), m_binId},
+                                            {QStringLiteral("wunjo:cutzones"), ranges.join(QLatin1Char(';'))}};
+    m_playlist = path;
+    pCore->activeBin()->savePlaylist(m_binId, path, zones, properties, createNew);
+    setClipName(QFileInfo(path).fileName());
 }
 
 void TextBasedEdit::addBookmark()
 {
-    std::shared_ptr<ProjectClip> clip = pCore->bin()->getBinClip(m_binId);
-    if (!clip) {
-        qDebug() << "==== NO CLIP FOR " << m_binId;
+    if (m_busy || !pCore->bin()->getBinClip(m_binId)) {
         return;
     }
-    QMap<int, std::pair<QString, int>> zones = m_visualEditor->getMarkerZones();
-    QMap<int, QString> markers;
-    if (zones.count() == 1) {
-        int monitorPos = pCore->getMonitor(Wunjo::ClipMonitor)->position();
-        const auto value = zones.value(zones.firstKey());
-        if (monitorPos > zones.firstKey() && monitorPos < value.second) {
-            // Monitor seek is on the selection, use the current frame
-            markers.insert(monitorPos, QString());
-        } else {
-            markers.insert(zones.firstKey(), value.first);
+    const auto selection = textSelection();
+    QMap<int, std::pair<QString, int>> zones;
+    if (m_transcript->selected.isEmpty()) {
+        const auto timing = m_transcript->timingIn(selection.selectionStart(), selection.selectionEnd());
+        if (timing) {
+            const QPoint frames = timing->frames();
+            zones.insert(frames.x(), {selection.selectedText().simplified(), frames.y()});
         }
     } else {
-        for (auto i = zones.cbegin(), end = zones.cend(); i != end; ++i) {
-            markers.insert(i.key(), i.value().first);
+        for (int row : std::as_const(m_transcript->selected)) {
+            const auto &paragraph = m_transcript->paragraphs.at(row);
+            const QPoint frames = paragraph.timing.frames();
+            zones.insert(frames.x(), {m_transcript->document->findBlock(paragraph.start).text(), frames.y()});
         }
     }
-    pCore->bin()->addClipMarker(m_binId, markers);
-}
-
-void TextBasedEdit::enableEditActions(bool enable, bool enableStart)
-{
-    button_insert->setEnabled(enable);
-    button_delete->setEnabled(enable);
-    button_remove_silence->setEnabled(enable);
-    button_search->setEnabled(enable);
-    button_start->setEnabled(enableStart);
+    QMap<int, QString> markers;
+    const int position = pCore->getMonitor(Wunjo::ClipMonitor)->position();
+    if (zones.size() == 1 && position > zones.firstKey() && position < zones.first().second) {
+        markers.insert(position, QString());
+    } else {
+        for (auto it = zones.cbegin(); it != zones.cend(); ++it) {
+            markers.insert(it.key(), it->first);
+        }
+    }
+    if (!markers.isEmpty()) {
+        pCore->bin()->addClipMarker(m_binId, markers);
+    }
 }

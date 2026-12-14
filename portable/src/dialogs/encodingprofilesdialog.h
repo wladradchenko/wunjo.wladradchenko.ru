@@ -20,6 +20,9 @@ public:
     enum ProfileType { ProxyClips = 0, ProxyAlphaClips, TimelinePreview, V4LCapture, ScreenCapture, DecklinkCapture };
 
     static QString configGroupName(ProfileType type);
+    static QMap<QString, QString> profiles(ProfileType type);
+    static QString hardwareCodec(const QString &profile);
+    static bool matchesFrameRate(const QString &profile, double fps);
 };
 
 class EncodingProfilesDialog : public QDialog, Ui::ManageEncodingProfile_UI

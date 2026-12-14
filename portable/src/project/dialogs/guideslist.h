@@ -1,141 +1,122 @@
 /*
     SPDX-FileCopyrightText: 2022 Jean-Baptiste Mardelle <jb@kdenlive.org>
-
-SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+    SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
 #pragma once
 
 #include "bin/model/markerlistmodel.hpp"
-#include "ui_guideslist_ui.h"
 
 #include <QIdentityProxyModel>
-#include <QSortFilterProxyModel>
+#include <QPersistentModelIndex>
+#include <QPointer>
+#include <QQuickWidget>
 #include <QTimer>
 #include <QUuid>
+#include <QVariantMap>
 
-class MarkerSortModel;
-class QActionGroup;
-class ProjectClip;
+class QAction;
 class QConcatenateTablesProxyModel;
-
-/** @class GuideFilterEventEater
-    @brief \@todo Describe class LineEventEater
-    @todo Describe class LineEventEater
- */
-class GuideFilterEventEater : public QObject
-{
-    Q_OBJECT
-public:
-    explicit GuideFilterEventEater(QObject *parent = nullptr);
-
-protected:
-    bool eventFilter(QObject *obj, QEvent *event) override;
-
-Q_SIGNALS:
-    void clearSearchLine();
-};
+class QItemSelectionModel;
+class MarkerSortModel;
+class ProjectClip;
 
 class GuidesProxyModel : public QIdentityProxyModel
 {
-    friend class GuidesList;
     Q_OBJECT
+
 public:
-    explicit GuidesProxyModel(int normalHeight, QObject *parent = nullptr);
+    using QIdentityProxyModel::QIdentityProxyModel;
+    enum PanelRole { Timecode = Qt::UserRole + 100, RangeDuration };
     int timecodeOffset{0};
+    QHash<int, QByteArray> roleNames() const override;
     QVariant data(const QModelIndex &index, int role) const override;
-    void switchThumbs();
-
-protected:
-    Qt::ItemFlags flags(const QModelIndex &index) const override;
-    Qt::DropActions supportedDragActions() const override;
     QMimeData *mimeData(const QModelIndexList &indexes) const override;
-    QStringList mimeTypes() const override;
-
-public Q_SLOTS:
-    void refreshDar();
-
-private:
-    int m_height;
-    int m_baseHeight;
-    int m_width;
-    bool m_showThumbs;
 };
 
-/** @class GuidesList
-    @brief A widget listing project guides and allowing some advanced editing.
-    @author Jean-Baptiste Mardelle
- */
-class GuidesList : public QWidget, public Ui::GuidesList_UI
+class GuidesList : public QQuickWidget
 {
     Q_OBJECT
+    Q_PROPERTY(QAbstractItemModel *entries READ entries CONSTANT)
+    Q_PROPERTY(QVariantMap state READ state NOTIFY stateChanged)
+    Q_PROPERTY(QString imagePrefix READ imagePrefix CONSTANT)
+
 public:
     enum DisplayMode { ClipMarkers, TimelineMarkers, AllMarkers };
     explicit GuidesList(QWidget *parent = nullptr);
     ~GuidesList() override;
     void setModel(std::weak_ptr<MarkerListModel> model, std::shared_ptr<MarkerSortModel> viewModel);
     void setClipMarkerModel(std::shared_ptr<ProjectClip> clip);
-    /** @brief Set a timecode offset for this list. */
     void setTimecodeOffset(int offset);
     void clear();
     void refreshDar();
+    void focusSearch();
+    bool hasListFocus() const;
+
+    QAbstractItemModel *entries() const;
+    QVariantMap state() const;
+    QString imagePrefix() const;
+    Q_INVOKABLE void pick(int row, bool extend, bool toggle);
+    Q_INVOKABLE void editRow(int row);
+    Q_INVOKABLE void dragRow(int row);
+    Q_INVOKABLE void filterView(const QString &text);
+    Q_INVOKABLE void showAllMarkers(bool enable);
+    Q_INVOKABLE void sortView(int column);
+    Q_INVOKABLE void changeSortOrder(bool descending);
+    Q_INVOKABLE QVariantList categories(bool usedOnly) const;
+    Q_INVOKABLE void toggleCategory(int category);
+    Q_INVOKABLE void setDefaultCategory(int category);
+    Q_INVOKABLE void setSelectZone(bool enabled);
+    Q_INVOKABLE void toggleLock();
 
 public Q_SLOTS:
     void removeGuide();
     void selectAll();
     void updateJobProgress();
-    /** @brief A marker was selected in timeline. */
     void markerActivated(int frame);
-
-private Q_SLOTS:
     void saveGuides();
     void editGuides();
     void importGuides();
-    void editGuide(const QModelIndex &ix);
-    void selectionChanged(const QItemSelection &selected, const QItemSelection &);
     void addGuide();
     void configureGuides();
-    void rebuildCategories();
-    void updateFilter(QList<int> categories);
-    void filterView(const QString &text);
-    void sortView(QAction *ac);
-    void changeSortOrder(bool descending);
-    void refreshDefaultCategory();
-    void switchFilter(bool enable);
-    /** @brief Show markers for all clips in the project bin. */
-    void showAllMarkers(bool enable);
-    /** @brief Rebuild all markers list after a clip was added or deleted. */
-    void rebuildAllMarkers();
-    /** @brief A sequence clip was renamed, update label. */
-    void renameTimeline(const QUuid &uuid, const QString &name);
-    /** @brief Show/hide markers thumbnmails. */
     void slotShowThumbs(bool show);
-    /** @brief Build all missing thumbnmails. */
-    void buildMissingThumbs();
-    /** @brief Refresh thumb if a guide is moved. */
-    void checkGuideChange(const QModelIndex &start, const QModelIndex &end, const QList<int> &roles);
-    void fetchMovedThumbs();
     void rebuildThumbs();
-    /** @brief Triggered when an item in the list is selected. */
-    void activateMarker(const QModelIndex &ix);
+
+Q_SIGNALS:
+    void stateChanged();
+    void revealRow(int row);
 
 private:
-    /** @brief Set the marker model that will be displayed. */
+    void editGuide(const QModelIndex &ix);
+    void activateMarker(const QModelIndex &ix);
+    void rebuildCategories();
+    void updateFilter(const QList<int> &categories);
+    void rebuildAllMarkers();
+    void renameTimeline(const QUuid &uuid, const QString &name);
+    void buildMissingThumbs();
+    void checkGuideChange(const QModelIndex &start, const QModelIndex &end, const QList<int> &roles);
+    void fetchMovedThumbs();
+    void applyModel(MarkerSortModel *model);
+    MarkerSortModel *activeSortModel() const;
+
     std::weak_ptr<MarkerListModel> m_model;
-    GuidesProxyModel *m_proxy{nullptr};
-    MarkerSortModel *m_sortModel{nullptr};
+    GuidesProxyModel *const m_proxy;
+    QItemSelectionModel *const m_selection;
+    QPointer<MarkerSortModel> m_sortModel;
     QConcatenateTablesProxyModel *m_containerProxy{nullptr};
     std::shared_ptr<MarkerSortModel> m_markerFilterModel;
-    QButtonGroup *catGroup{nullptr};
-    QActionGroup *m_sortGroup;
-    QAction *m_importGuides;
-    QAction *m_exportGuides;
+    QAction *m_lockAction{nullptr};
+    const QString m_imageProvider;
+    QString m_name;
+    QString m_search;
+    QPersistentModelIndex m_anchor;
     QUuid m_uuid;
     QList<int> m_lastSelectedGuideCategories;
     QList<int> m_lastSelectedMarkerCategories;
     DisplayMode m_displayMode{TimelineMarkers};
     QTimer m_markerRefreshTimer;
-    QList<QModelIndex> m_indexesToRefresh;
-
-Q_SIGNALS:
+    QList<QPersistentModelIndex> m_indexesToRefresh;
+    int m_sortColumn{1};
+    int m_thumbnailRevision{0};
+    bool m_descending{false};
 };

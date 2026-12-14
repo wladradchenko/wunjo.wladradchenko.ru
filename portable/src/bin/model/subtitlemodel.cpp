@@ -4,6 +4,7 @@
 */
 
 #include "subtitlemodel.hpp"
+#include "utils/subtitletextinput.h"
 #include "config-wunjo.h"
 #include "core.h"
 #include "doc/wunjodoc.h"
@@ -22,7 +23,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
-#include <QStringConverter>
+#include <QFileInfo>
 #include <utility>
 
 SubtitleModel::SubtitleModel(std::shared_ptr<TimelineItemModel> timeline, const std::weak_ptr<SnapInterface> &snapModel, QObject *parent)
@@ -127,6 +128,7 @@ void SubtitleModel::unsetModel()
 
 QByteArray SubtitleModel::guessFileEncoding(const QString &file, bool *confidence)
 {
+    *confidence = false;
     QFile textFile{file};
     if (!textFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
         qWarning() << "Could not open" << file;
@@ -139,7 +141,6 @@ QByteArray SubtitleModel::guessFileEncoding(const QString &file, bool *confidenc
         return "";
     }
     auto state = prober.feed(sample);
-    *confidence = false;
     switch (state) {
         case KEncodingProber::ProberState::FoundIt:
             qDebug() << "Guessed subtitle file encoding to be " << prober.encoding() << ", confidence: " << prober.confidence();
@@ -155,8 +156,9 @@ QByteArray SubtitleModel::guessFileEncoding(const QString &file, bool *confidenc
             qWarning() << "Subtitle file encoding indeterminate, confidence is" << prober.confidence() << ", ENCODING: " << prober.encoding();
             if (prober.confidence() < 0.5) {
                 // Encoding cannot be guessed, default to UTF-8
-                return QByteArray(QByteArray("UTF-8"));
+                return QByteArrayLiteral("UTF-8");
             }
+            *confidence = prober.confidence() >= 0.6;
             break;
     }
     return prober.encoding();
@@ -209,31 +211,24 @@ void SubtitleModel::importSubtitle(const QString &filePath, int offset, bool ext
         m_subtitleStyles["Default"].setMarginV(fontMargin);
     }
 
-    if (filePath.endsWith(".srt") || filePath.endsWith(".vtt") || filePath.endsWith(".sbv")) {
-        // if (!filePath.endsWith(".vtt") || !filePath.endsWith(".sbv")) {defaultTurn = -10;}
-        if (filePath.endsWith(".vtt") || filePath.endsWith(".sbv")) {
+    const QString format = QFileInfo(filePath).suffix().toLower();
+    const bool sbv = format == QLatin1String("sbv");
+    if (format == QLatin1String("srt") || format == QLatin1String("vtt") || sbv) {
+        if (format != QLatin1String("srt")) {
             defaultTurn = -10;
             turn = defaultTurn;
         }
-        endIndex = filePath.endsWith(".sbv") ? 1 : 2;
-        QFile srtFile(filePath);
-        if (!srtFile.exists() || !srtFile.open(QIODevice::ReadOnly)) {
-            qDebug() << " File not found " << filePath;
+        endIndex = sbv ? 1 : 2;
+        SubtitleTextInput input(filePath, encoding);
+        if (!input.isOpen()) {
+            qDebug() << "File not found" << filePath;
             return;
         }
-
-        qDebug() << "srt/vtt/sbv File";
-        //parsing srt file
-        QTextStream stream(&srtFile);
-        std::optional<QStringConverter::Encoding> inputEncoding = QStringConverter::encodingForName(encoding.data());
-        if (inputEncoding) {
-            stream.setEncoding(inputEncoding.value());
-        }
-        // else: UTF8 is the default
+        auto &stream = input.stream();
         QString line;
         QStringList srtTime;
         static const QRegularExpression rx("([0-9]{1,2}):([0-9]{2})");
-        QLatin1Char separator = filePath.endsWith(".sbv") ? QLatin1Char(',') : QLatin1Char(' ');
+        const QLatin1Char separator(sbv ? ',' : ' ');
         while (stream.readLineInto(&line)) {
             line = line.trimmed();
             if (!line.isEmpty()) {
@@ -282,23 +277,17 @@ void SubtitleModel::importSubtitle(const QString &filePath, int offset, bool ext
         if (endPos > startPos && !comment.isEmpty()) {
             addSubtitle({0, startPos + subtitleOffset}, SubtitleEvent(true, endPos + subtitleOffset, "Default", "", 0, 0, 0, "", comment), undo, redo, false);
         }
-        srtFile.close();
-    } else if (filePath.endsWith(QLatin1String(".ass"))) {
+    } else if (format == QLatin1String("ass")) {
         qDebug() << "ass File";
         QString startTime, endTime;
         QString section;
         turn = 0;
-        QFile assFile(filePath);
-        if (!assFile.exists() || !assFile.open(QIODevice::ReadOnly)) {
-            qDebug() << " Failed attempt on opening " << filePath;
+        SubtitleTextInput input(filePath, encoding);
+        if (!input.isOpen()) {
+            qDebug() << "Failed attempt on opening" << filePath;
             return;
         }
-        QTextStream stream(&assFile);
-        std::optional<QStringConverter::Encoding> inputEncoding = QStringConverter::encodingForName(encoding.data());
-        if (inputEncoding) {
-            stream.setEncoding(inputEncoding.value());
-        }
-        // else: UTF8 is the default
+        auto &stream = input.stream();
         QString line;
         qDebug() << " correct ass file  " << filePath;
         while (stream.readLineInto(&line)) {
@@ -390,7 +379,6 @@ void SubtitleModel::importSubtitle(const QString &filePath, int offset, bool ext
                 startTime = endTime = QString();
             }
         }
-        assFile.close();
     } else {
         //   reinitialize for next comment:
         comment.clear();
@@ -438,7 +426,9 @@ bool SubtitleModel::addSubtitle(std::pair<int, GenTime> start, const SubtitleEve
     }
     int id = TimelineModel::getNextId();
     Fun local_redo = [this, id, start, event, updateFilter]() {
-        addSubtitle(id, start, event, false, updateFilter);
+        if (!addSubtitle(id, start, event, false, updateFilter)) {
+            return false;
+        }
         QPair<int, int> range = {start.second.frames(pCore->getCurrentFps()), event.endTime().frames(pCore->getCurrentFps())};
         pCore->invalidateRange(range);
         pCore->refreshProjectRange(range);
@@ -451,7 +441,9 @@ bool SubtitleModel::addSubtitle(std::pair<int, GenTime> start, const SubtitleEve
         pCore->refreshProjectRange(range);
         return true;
     };
-    local_redo();
+    if (!local_redo()) {
+        return false;
+    }
     UPDATE_UNDO_REDO(local_redo, local_undo, undo, redo);
     return true;
 }
@@ -1727,6 +1719,13 @@ int SubtitleModel::getMaxLayer() const
 
 void SubtitleModel::requestDeleteLayer(int layer)
 {
+    if (layer < 0) {
+        layer = getMaxLayer();
+    }
+    if (layer > getMaxLayer() || getMaxLayer() == 0) {
+        return;
+    }
+    const QString defaultStyle = getLayerDefaultStyle(layer);
     std::map<std::pair<int, GenTime>, SubtitleEvent> oldSubtitles;
     for (auto it = m_subtitleList.begin(); it != m_subtitleList.end(); ++it) {
         if (it->first.first == layer) {
@@ -1744,8 +1743,8 @@ void SubtitleModel::requestDeleteLayer(int layer)
         return true;
     };
 
-    Fun undo = [this, layer, oldSubtitles, oldIds]() {
-        createLayer(layer);
+    Fun undo = [this, layer, oldSubtitles, oldIds, defaultStyle]() {
+        createLayer(layer, defaultStyle);
         // Re-add all subtitles
         for (const auto &sub : oldSubtitles) {
             addSubtitle(oldIds.at(sub.first), sub.first, sub.second);
@@ -1768,8 +1767,9 @@ void SubtitleModel::requestCreateLayer(int copiedLayer, int position)
         return true;
     };
 
-    Fun redo = [this, position]() {
-        createLayer(position);
+    const QString defaultStyle = copiedLayer >= 0 ? getLayerDefaultStyle(copiedLayer) : QStringLiteral("Default");
+    Fun redo = [this, position, defaultStyle]() {
+        createLayer(position, defaultStyle);
         return true;
     };
 
@@ -1800,14 +1800,23 @@ void SubtitleModel::deleteLayer(int layer)
         }
     }
 
+    if (layer < m_defaultStyles.size()) {
+        m_defaultStyles.removeAt(layer);
+    }
     setMaxLayer(getMaxLayer() - 1);
     Q_EMIT modelChanged();
     return;
 }
 
-void SubtitleModel::createLayer(int position)
+void SubtitleModel::createLayer(int position, const QString &defaultStyle)
 {
-    setMaxLayer(getMaxLayer() + 1);
+    const int layerCount = getMaxLayer() + 1;
+    position = position < 0 ? layerCount : qMin(position, layerCount);
+    while (m_defaultStyles.size() < layerCount) {
+        m_defaultStyles.append(QStringLiteral("Default"));
+    }
+    m_defaultStyles.insert(position, defaultStyle);
+    setMaxLayer(layerCount);
     // Move all following subtitles the new layer
     // Prevent subtitles from failing to move when there is a subtitle at the same position on the next layer.
     for (int layer = getMaxLayer() - 1; layer >= position; layer--) {
@@ -1846,13 +1855,15 @@ const SubtitleStyle &SubtitleModel::getSubtitleStyle(const QString &name, bool g
     }
 }
 
-void SubtitleModel::setSubtitleStyle(const QString &name, const SubtitleStyle &style, bool global)
+void SubtitleModel::setSubtitleStyle(const QString &name, const SubtitleStyle &style, bool global, bool refreshModel)
 {
     if (global) {
         m_globalSubtitleStyles[name] = style;
     } else {
         m_subtitleStyles[name] = style;
-        Q_EMIT modelChanged();
+        if (refreshModel) {
+            Q_EMIT modelChanged();
+        }
     }
 }
 
@@ -2367,14 +2378,6 @@ void SubtitleModel::setActiveSubLayer(int layer)
     Q_EMIT activeSubLayerChanged();
 }
 
-QString SubtitleModel::previewSubtitlePath() const
-{
-    QString path = pCore->currentDoc()->subTitlePath(m_timeline->uuid(), 0, false);
-    path = path.left(path.lastIndexOf(QStringLiteral(".ass")));
-    path += "-preview.ass";
-    return path;
-}
-
 const std::map<QString, QString> &SubtitleModel::scriptInfo() const
 {
     return m_scriptInfo;
@@ -2382,14 +2385,14 @@ const std::map<QString, QString> &SubtitleModel::scriptInfo() const
 
 void SubtitleModel::setLayerDefaultStyle(int layer, const QString styleName)
 {
-    if (m_defaultStyles.size() > layer) {
+    if (layer >= 0 && layer < m_defaultStyles.size()) {
         m_defaultStyles[layer] = styleName;
     }
 }
 
 const QString SubtitleModel::getLayerDefaultStyle(int layer) const
 {
-    if (m_defaultStyles.size() > layer) {
+    if (layer >= 0 && layer < m_defaultStyles.size()) {
         return m_defaultStyles.at(layer);
     } else {
         return QStringLiteral("Default");

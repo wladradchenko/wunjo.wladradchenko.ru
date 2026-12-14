@@ -15,6 +15,7 @@
 
 class QAction;
 class QQuickItem;
+class QWindow;
 
 // see https://bugreports.qt.io/browse/QTBUG-57714, don't expose a QWidget as a context property
 class TimelineController : public QObject
@@ -727,6 +728,7 @@ public:
     void temporaryUnplug(const QList<int> &clipIds, bool hide);
     /** @brief Import a subtitle file*/
     void importSubtitle(const QString &path = QString());
+    int importSubtitleFromDialog(const QString &path, bool createTrack, QWindow *owner);
     /** @brief Export a subtitle file*/
     void exportSubtitle();
     /** @brief Launch speech recognition on timeline zone*/

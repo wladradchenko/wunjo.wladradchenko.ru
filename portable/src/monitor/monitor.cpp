@@ -3728,12 +3728,13 @@ void Monitor::slotCreateRangeMarkerFromZone()
     CommentedTime tempMarker(startPos, QString(), WunjoSettings::default_marker_type(), duration);
 
     // Show marker dialog to get user input
-    QScopedPointer<MarkerDialog> dialog(new MarkerDialog(nullptr, tempMarker, i18n("Create Range Marker from Zone"), false, this));
+    MarkerDialog dialog(nullptr, tempMarker, i18n("Create Range Marker from Zone"), MarkerDialog::Mode::Zone, this);
 
-    if (dialog->exec() == QDialog::Accepted) {
-        CommentedTime newMarker = dialog->newMarker();
+    if (dialog.exec()) {
+        const auto &newMarker = dialog.marker();
         bool success = m_glMonitor->getControllerProxy()->createRangeMarkerFromZone(newMarker.comment(), newMarker.markerType());
         if (success) {
+            dialog.rememberDefaultCategory();
             pCore->displayMessage(i18n("Range marker created from zone"), InformationMessage);
         } else {
             pCore->displayMessage(i18n("Failed to create range marker from zone"), ErrorMessage);

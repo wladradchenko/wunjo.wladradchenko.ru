@@ -6,644 +6,658 @@
 */
 
 #include "librarywidget.h"
+#include "bin/mediabrowsermodel.h"
 #include "core.h"
-#include "wunjosettings.h"
 #include "project/projectmanager.h"
+#include "theme.h"
+#include "wunjosettings.h"
+
+#include <KDirLister>
+#include <KDirModel>
+#include <KDirSortFilterProxyModel>
+#include <KIO/CopyJob>
+#include <KIO/PreviewJob>
+#include <KJobWidgets>
+#include <KLocalizedString>
 
 #include <QAction>
+#include <QDrag>
 #include <QDropEvent>
-#include <QInputDialog>
+#include <QFile>
+#include <QFileInfo>
+#include <QIcon>
 #include <QMimeData>
-#include <QProgressBar>
+#include <QPainter>
+#include <QQmlEngine>
+#include <QQuickImageProvider>
+#include <QQuickItem>
 #include <QStandardPaths>
-#include <QToolBar>
-#include <QTreeWidgetItem>
-#include <QVBoxLayout>
+#include <QUuid>
 
-#include <KIO/FileCopyJob>
-#include <KIO/OpenFileManagerWindowJob>
-#include <KLocalizedString>
-#include <KMessageBox>
+#include <utility>
 
-enum LibraryItem { PlayList, Clip, Folder };
-
-LibraryTree::LibraryTree(QWidget *parent)
-    : QTreeWidget(parent)
+namespace {
+class LibraryImages final : public QQuickImageProvider
 {
-    int size = QFontInfo(font()).pixelSize();
-    setIconSize(QSize(size * 4, size * 2));
-    setDragDropMode(QAbstractItemView::DragDrop);
-    setAcceptDrops(true);
-    setDragEnabled(true);
-    setDropIndicatorShown(true);
-    viewport()->setAcceptDrops(true);
-}
-
-// virtual
-QMimeData *LibraryTree::mimeData(const QList<QTreeWidgetItem *> &list) const
-{
-    QList<QUrl> urls;
-    urls.reserve(list.count());
-    for (QTreeWidgetItem *item : list) {
-        urls << QUrl::fromLocalFile(item->data(0, Qt::UserRole).toString());
+public:
+    explicit LibraryImages(LibraryWidget *library)
+        : QQuickImageProvider(QQuickImageProvider::Pixmap)
+        , m_library(library)
+    {
     }
-    auto *mime = new QMimeData;
-    mime->setUrls(urls);
-    return mime;
+
+    QPixmap requestPixmap(const QString &key, QSize *size, const QSize &requestedSize) override
+    {
+        const auto image = m_library->itemPixmap(key, requestedSize);
+        if (size) {
+            *size = image.size();
+        }
+        return image;
+    }
+
+private:
+    LibraryWidget *const m_library;
+};
+
+bool validName(const QString &name)
+{
+    return !name.trimmed().isEmpty() && name != QLatin1String(".") && name != QLatin1String("..") && QFileInfo(name).fileName() == name;
 }
 
-QStringList LibraryTree::mimeTypes() const
+bool isPlaylist(const QFileInfo &file)
 {
-    return QStringList() << QStringLiteral("text/uri-list") << QStringLiteral("wunjo/clip") << QStringLiteral("text/producerslist");
+    const auto suffix = file.suffix().toLower();
+    return suffix == QLatin1String("mlt") || suffix == QLatin1String("wmproj");
 }
 
-void LibraryTree::slotUpdateThumb(const QString &path, const QString &iconPath)
+QIcon libraryIcon(const KFileItem &file)
 {
-    QString name = QUrl::fromLocalFile(path).fileName();
-    QList<QTreeWidgetItem *> list = findItems(name, Qt::MatchExactly | Qt::MatchRecursive);
-    for (QTreeWidgetItem *item : std::as_const(list)) {
-        if (item->data(0, Qt::UserRole).toString() == path) {
-            // We found our item
-            blockSignals(true);
-            item->setData(0, Qt::DecorationRole, QIcon(iconPath));
-            blockSignals(false);
-            break;
-        }
+    if (file.isDir()) {
+        return QIcon::fromTheme(QStringLiteral("folder"));
     }
+    if (isPlaylist(QFileInfo(file.localPath()))) {
+        return QIcon::fromTheme(QStringLiteral("video-mlt-playlist"));
+    }
+    const auto mimeType = file.mimetype();
+    if (mimeType.startsWith(QLatin1String("audio/"))) {
+        return QIcon::fromTheme(QStringLiteral("audio-x-generic"));
+    }
+    if (mimeType.startsWith(QLatin1String("video/"))) {
+        return QIcon::fromTheme(QStringLiteral("video-x-generic"));
+    }
+    if (mimeType.startsWith(QLatin1String("image/"))) {
+        return QIcon::fromTheme(QStringLiteral("image-x-generic"));
+    }
+    return QIcon::fromTheme(QStringLiteral("file"));
 }
-
-void LibraryTree::slotUpdateThumb(const QString &path, const QPixmap &pix)
-{
-    QString name = QUrl::fromLocalFile(path).fileName();
-    QList<QTreeWidgetItem *> list = findItems(name, Qt::MatchExactly | Qt::MatchRecursive);
-    for (QTreeWidgetItem *item : std::as_const(list)) {
-        if (item->data(0, Qt::UserRole).toString() == path) {
-            // We found our item
-            blockSignals(true);
-            item->setData(0, Qt::DecorationRole, QIcon(pix));
-            blockSignals(false);
-            break;
-        }
-    }
-}
-
-void LibraryTree::mousePressEvent(QMouseEvent *event)
-{
-    QTreeWidgetItem *clicked = this->itemAt(event->pos());
-    QList<QAction *> act = actions();
-    if (clicked) {
-        for (QAction *a : std::as_const(act)) {
-            a->setEnabled(true);
-        }
-    } else {
-        // Clicked in empty area, disable clip actions
-        clearSelection();
-        for (QAction *a : std::as_const(act)) {
-            if (a->data().toInt() == 1) {
-                a->setEnabled(false);
-            }
-        }
-    }
-    QTreeWidget::mousePressEvent(event);
-}
-
-void LibraryTree::dropEvent(QDropEvent *event)
-{
-    const QMimeData *qMimeData = event->mimeData();
-    QTreeWidgetItem *dropped = this->itemAt(event->position().toPoint());
-    QString dest;
-    if (dropped) {
-        dest = dropped->data(0, Qt::UserRole).toString();
-        if (dropped->data(0, Qt::UserRole + 2).toInt() != LibraryItem::Folder) {
-            dest = QUrl::fromLocalFile(dest).adjusted(QUrl::RemoveFilename).toLocalFile();
-        }
-    }
-    if (qMimeData->hasUrls()) {
-        QList<QUrl> urls = qMimeData->urls();
-        Q_EMIT moveData(urls, dest);
-    } else if (qMimeData->hasFormat(QStringLiteral("wunjo/clip"))) {
-        Q_EMIT importSequence(QString(qMimeData->data(QStringLiteral("wunjo/clip"))).split(QLatin1Char(';')), dest);
-    } else if (qMimeData->hasFormat(QStringLiteral("text/producerslist"))) {
-        QStringList list = QString(qMimeData->data(QStringLiteral("text/producerslist"))).split(QLatin1Char(';'));
-        for (const QString &prodslist : std::as_const(list)) {
-            if (prodslist.startsWith(QLatin1Char('#'))) {
-                // Bin folder, not supported yet
-                continue;
-            }
-            if (prodslist.contains(QLatin1Char('/'))) {
-                // Clip zone
-                Q_EMIT importSequence(prodslist.split(QLatin1Char('/')), dest);
-            } else {
-                // Full clip
-                Q_EMIT importSequence(QStringList() << prodslist << QStringLiteral("-1") << QStringLiteral("-1"), dest);
-            }
-        }
-    }
-    event->accept();
-    QTreeWidget::dropEvent(event);
-}
+} // namespace
 
 LibraryWidget::LibraryWidget(ProjectManager *manager, QWidget *parent)
-    : QWidget(parent)
+    : QQuickWidget(Core::sharedQmlEngine(), parent)
     , m_manager(manager)
-    , m_previewJob(nullptr)
-    , m_selectNewFile(false)
+    , m_model(new MediaBrowserModel(this))
+    , m_imageProvider(QStringLiteral("library-") + QUuid::createUuid().toString(QUuid::WithoutBraces))
 {
-    auto *lay = new QVBoxLayout(this);
-    m_libraryTree = new LibraryTree(this);
-    m_libraryTree->setColumnCount(1);
-    m_libraryTree->setHeaderHidden(true);
-    m_libraryTree->setDragEnabled(true);
-    m_libraryTree->setItemDelegate(new LibraryItemDelegate(this));
-    m_libraryTree->setAlternatingRowColors(true);
-    lay->addWidget(m_libraryTree);
+    setResizeMode(SizeRootObjectToView);
+    setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
+    setAcceptDrops(true);
+    setMouseTracking(true);
+    setFocusPolicy(Qt::StrongFocus);
 
-    // Library path
-    QString path;
-    if (WunjoSettings::librarytodefaultfolder() || WunjoSettings::libraryfolder().isEmpty()) {
-        path = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/library");
-    } else {
-        path = WunjoSettings::libraryfolder();
-    }
+    m_model->setTreeMode(true);
+    m_model->sorting()->setSortFoldersFirst(false);
+    m_model->sorting()->sort(KDirModel::Name);
+    connect(m_model, &MediaBrowserModel::selectionChanged, this, &LibraryWidget::stateChanged);
+    connect(m_model, &MediaBrowserModel::currentRowChanged, this, &LibraryWidget::currentRowChanged);
+    connect(WunjoTheme::instance(), &WunjoTheme::themeChanged, m_model, &MediaBrowserModel::refreshIcons);
+    auto *lister = m_model->directory()->dirLister();
+    lister->setAutoUpdate(true);
+    connect(lister, &KCoreDirLister::itemsDeleted, this, [this](const KFileItemList &files) {
+        for (const auto &file : files) {
+            m_thumbnails.remove(file.url());
+            m_requestedThumbnails.remove(file.url());
+        }
+    });
 
-    // Info message
-    m_infoWidget = new KMessageWidget;
-    lay->addWidget(m_infoWidget);
-    m_infoWidget->hide();
-    // Download progress bar
-    m_progressBar = new QProgressBar(this);
-    lay->addWidget(m_progressBar);
-    m_toolBar = new QToolBar(this);
-    m_toolBar->setToolButtonStyle(Qt::ToolButtonIconOnly);
-    int size = style()->pixelMetric(QStyle::PM_SmallIconSize);
-    m_toolBar->setIconSize(QSize(size, size));
-    m_progressBar->setRange(0, 100);
-    m_progressBar->setFormat(i18nc("%p is the percent value, % is the percent sign", "%p%"));
-    m_progressBar->setOrientation(Qt::Horizontal);
-    m_progressBar->setVisible(false);
-    lay->addWidget(m_toolBar);
-    setLayout(lay);
+    m_messageTimer.setSingleShot(true);
+    m_messageTimer.setInterval(4000);
+    connect(&m_messageTimer, &QTimer::timeout, this, [this] {
+        if (m_available) {
+            m_message.clear();
+            Q_EMIT stateChanged();
+        }
+    });
+    connect(this, &LibraryWidget::enableAddSelection, this, [this](bool enabled) {
+        m_timelineSelection = enabled;
+        updateSaveAction();
+        Q_EMIT stateChanged();
+    });
 
-    m_directory = QDir(path);
-    if (!m_directory.exists()) {
-        m_directory.mkpath(QStringLiteral("."));
-    }
-    QFileInfo fi(m_directory.absolutePath());
-    if (!m_directory.exists() || !fi.isWritable()) {
-        // Something went wrong
-        showMessage(i18n("Check your settings, Library path is invalid: %1", m_directory.absolutePath()), KMessageWidget::Warning);
-        setEnabled(false);
-    }
+    loadPath(false);
+    engine()->addImageProvider(m_imageProvider, new LibraryImages(this));
+    setInitialProperties({{QStringLiteral("library"), QVariant::fromValue(this)}});
+    loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("LibraryPanel"));
+}
 
-    m_libraryTree->setContextMenuPolicy(Qt::ActionsContextMenu);
-    m_timer.setSingleShot(true);
-    m_timer.setInterval(4000);
-    connect(&m_timer, &QTimer::timeout, m_infoWidget, &KMessageWidget::animatedHide);
-    connect(m_libraryTree, &LibraryTree::moveData, this, &LibraryWidget::slotMoveData);
-    connect(m_libraryTree, &LibraryTree::importSequence, this, &LibraryWidget::slotSaveSequence);
-
-    m_coreLister = new KCoreDirLister(this);
-    m_coreLister->setDelayedMimeTypes(false);
-    connect(m_coreLister, &KCoreDirLister::itemsAdded, this, &LibraryWidget::slotItemsAdded);
-    connect(m_coreLister, &KCoreDirLister::itemsDeleted, this, &LibraryWidget::slotItemsDeleted);
-    connect(m_coreLister, SIGNAL(clear()), this, SLOT(slotClearAll()));
-    m_coreLister->openUrl(QUrl::fromLocalFile(m_directory.absolutePath()));
-    m_libraryTree->setSortingEnabled(true);
-    m_libraryTree->sortByColumn(0, Qt::AscendingOrder);
-    connect(m_libraryTree, &LibraryTree::itemChanged, this, &LibraryWidget::slotItemEdited, Qt::UniqueConnection);
+LibraryWidget::~LibraryWidget()
+{
+    stopThumbnails();
+    engine()->removeImageProvider(m_imageProvider);
 }
 
 void LibraryWidget::setupActions()
 {
-    QList<QAction *> menuList;
-    m_addAction = new QAction(QIcon::fromTheme(QStringLiteral("wunjo-add-clip")), i18n("Add Clip to Project"), this);
-    m_addAction->setWhatsThis(xi18nc("@info:whatsthis", "Adds the selected library clip to the project bin."));
-    connect(m_addAction, &QAction::triggered, this, &LibraryWidget::slotAddToProject);
-    m_addAction->setData(1);
-    m_deleteAction = new QAction(QIcon::fromTheme(QStringLiteral("edit-delete")), i18n("Delete Clip from Library"), this);
-    m_deleteAction->setWhatsThis(xi18nc("@info:whatsthis", "Deletes the currently selected library clip from the library."));
-    connect(m_deleteAction, &QAction::triggered, this, &LibraryWidget::slotDeleteFromLibrary);
-    m_deleteAction->setData(1);
-    QAction *addFolder = new QAction(QIcon::fromTheme(QStringLiteral("folder-new")), i18n("Create Library Folder"), this);
-    addFolder->setWhatsThis(xi18nc("@info:whatsthis", "Creates a new folder in the library."));
-    connect(addFolder, &QAction::triggered, this, &LibraryWidget::slotAddFolder);
-    QAction *renameFolder = new QAction(QIcon(), i18n("Rename Library Clip"), this);
-    renameFolder->setData(1);
-    connect(renameFolder, &QAction::triggered, this, &LibraryWidget::slotRenameItem);
-    menuList << m_addAction << addFolder << renameFolder << m_deleteAction;
-    m_toolBar->addAction(m_addAction);
-    m_toolBar->addSeparator();
-    m_toolBar->addAction(addFolder);
-    QAction *sentToLibrary = new QAction(QIcon::fromTheme(QStringLiteral("bookmark-new")), i18n("Add Timeline Selection to Library"), this);
-    sentToLibrary->setWhatsThis(xi18nc("@info:whatsthis", "Adds the clip(s) currently selected in the timeline to the library. Note that the paths to images, "
-                                                          "video and audio files are saved as absolute paths."));
-    connect(sentToLibrary, &QAction::triggered, this, &LibraryWidget::slotAddToLibrary);
-    pCore->addActionToCollection(QStringLiteral("send_library"), sentToLibrary);
-    sentToLibrary->setEnabled(false);
-    m_toolBar->addAction(sentToLibrary);
-    menuList << sentToLibrary;
-    connect(this, &LibraryWidget::enableAddSelection, sentToLibrary, &QAction::setEnabled);
-
-    QAction *openFolder = new QAction(QIcon::fromTheme(QStringLiteral("edit-find")), i18n("Open Containing Folder"), this);
-    connect(openFolder, &QAction::triggered, this, &LibraryWidget::slotOpenFolder);
-    menuList << openFolder;
-
-    // Create spacer
-    QWidget *spacer = new QWidget();
-    spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    m_toolBar->addWidget(spacer);
-    m_toolBar->addSeparator();
-    m_toolBar->addAction(m_deleteAction);
-    m_libraryTree->addActions(menuList);
-    connect(m_libraryTree, &QTreeWidget::itemSelectionChanged, this, &LibraryWidget::updateActions);
+    m_saveAction = new QAction(QIcon::fromTheme(QStringLiteral("bookmark-new")), i18n("Add Timeline Selection to Library"), this);
+    m_saveAction->setWhatsThis(xi18nc("@info:whatsthis", "Adds the clip(s) currently selected in the timeline to the library. Note that the paths to images, "
+                                                       "video and audio files are saved as absolute paths."));
+    connect(m_saveAction, &QAction::triggered, this, &LibraryWidget::slotAddToLibrary);
+    pCore->addActionToCollection(QStringLiteral("send_library"), m_saveAction);
+    updateSaveAction();
 }
 
-void LibraryWidget::slotAddToLibrary()
+void LibraryWidget::updateSaveAction()
 {
-    if (!isEnabled()) {
-        return;
+    if (m_saveAction) {
+        m_saveAction->setEnabled(m_available && m_timelineSelection);
     }
-    QTreeWidgetItem *current = m_libraryTree->currentItem();
-    m_selectNewFile = true;
-    if (current) {
-        if (current->data(0, Qt::UserRole + 2).toInt() != LibraryItem::Folder) {
-            current = current->parent();
+}
+
+QAbstractItemModel *LibraryWidget::entries() const
+{
+    return m_model;
+}
+
+QString LibraryWidget::imagePrefix() const
+{
+    return QStringLiteral("image://") + m_imageProvider + QLatin1Char('/');
+}
+
+QVariantMap LibraryWidget::state() const
+{
+    int progress = -1;
+    if (!m_transfers.isEmpty()) {
+        int sum = 0;
+        for (const int percent : m_transfers) {
+            sum += percent;
         }
-        if (current && current->data(0, Qt::UserRole + 2).toInt() == LibraryItem::Folder) {
-            // We are in a folder, send correct path
-            const QString path = current->data(0, Qt::UserRole).toString();
-            QDir directory(path);
-            if (path.isEmpty() || !directory.exists()) {
-                directory = m_directory;
-            }
-            Q_EMIT saveTimelineSelection(directory);
-            return;
-        }
+        progress = sum / m_transfers.size();
     }
-    Q_EMIT saveTimelineSelection(m_directory);
+    const auto current = m_model->currentUrl();
+    return {{QStringLiteral("available"), m_available},
+            {QStringLiteral("canSave"), m_available && m_timelineSelection},
+            {QStringLiteral("hasSelection"), !current.isEmpty()},
+            {QStringLiteral("selectionName"), current.fileName()},
+            {QStringLiteral("message"), m_message},
+            {QStringLiteral("warning"), m_warning},
+            {QStringLiteral("progress"), progress}};
 }
 
-void LibraryWidget::showMessage(const QString &text, KMessageWidget::MessageType type)
+void LibraryWidget::loadPath(bool announce)
 {
-    m_timer.stop();
-    m_infoWidget->setText(text);
-    m_infoWidget->setWordWrap(m_infoWidget->text().length() > 35);
-    m_infoWidget->setMessageType(type);
-    m_infoWidget->animatedShow();
-    m_timer.start();
-}
+    stopThumbnails();
+    m_thumbnails.clear();
+    m_model->clear();
+    m_pendingDelete.clear();
 
-void LibraryWidget::slotAddToProject()
-{
-    QTreeWidgetItem *current = m_libraryTree->currentItem();
-    if (!current) {
-        return;
+    const QString defaultPath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/library");
+    const bool custom = !WunjoSettings::librarytodefaultfolder() && !WunjoSettings::libraryfolder().isEmpty();
+    const QString path = custom ? WunjoSettings::libraryfolder() : defaultPath;
+    const auto writable = [](const QString &path) {
+        const QFileInfo info(path);
+        return info.isDir() && info.isWritable();
+    };
+    m_directory = QDir(path);
+    m_directory.mkpath(QStringLiteral("."));
+    m_available = writable(m_directory.absolutePath());
+    if (announce && !m_available && custom) {
+        m_directory = QDir(defaultPath);
+        m_directory.mkpath(QStringLiteral("."));
+        m_available = writable(m_directory.absolutePath());
     }
-    const QList<QUrl> list = {QUrl::fromLocalFile(current->data(0, Qt::UserRole).toString())};
-    Q_EMIT addProjectClips(list);
-}
 
-void LibraryWidget::updateActions()
-{
-    QTreeWidgetItem *current = m_libraryTree->currentItem();
-    if (!current) {
-        m_addAction->setEnabled(false);
-        m_deleteAction->setEnabled(false);
-        return;
-    }
-    m_addAction->setEnabled(true);
-    m_deleteAction->setEnabled(true);
-}
-
-void LibraryWidget::slotDeleteFromLibrary()
-{
-    QTreeWidgetItem *current = m_libraryTree->currentItem();
-    if (!current) {
-        qCDebug(WUNJO_LOG) << " * * *Deleting no item ";
-        return;
-    }
-    QString path = current->data(0, Qt::UserRole).toString();
-    if (path.isEmpty()) {
-        return;
-    }
-    if (current->data(0, Qt::UserRole + 2).toInt() == LibraryItem::Folder) {
-        // Deleting a folder
-        QDir dir(path);
-        // Make sure we are really trying to remove a directory located in the library folder
-        if (!path.startsWith(m_directory.absolutePath())) {
-            showMessage(i18n("You are trying to remove an invalid folder: %1", path));
-            return;
-        }
-        const QStringList fileList = dir.entryList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot);
-        if (!fileList.isEmpty()) {
-            if (KMessageBox::warningContinueCancel(this, i18n("This will delete the folder %1, including all playlists in it.\nThis cannot be undone", path)) !=
-                KMessageBox::Continue) {
-                return;
+    if (m_available) {
+        m_directory.setPath(m_directory.canonicalPath());
+        m_model->directory()->openUrl(QUrl::fromLocalFile(m_directory.absolutePath()));
+        if (announce) {
+            if (custom && !writable(path)) {
+                showMessage(i18n("Cannot write to Library path: %1, using default", path));
+            } else {
+                showMessage(custom ? i18n("Library path set to custom: %1", path) : i18n("Library path set to default: %1", defaultPath), false);
             }
         }
-        dir.removeRecursively();
     } else {
-        QString message;
-        if (current->data(0, Qt::UserRole + 2).toInt() == LibraryItem::PlayList) {
-            message = i18n("This will delete the MLT playlist:\n%1", path);
-        } else {
-            message = i18n("This will delete the file:\n%1", path);
-        }
-        if (KMessageBox::warningContinueCancel(this, message) != KMessageBox::Continue) {
-            return;
-        }
-        // Remove playlist
-        if (!QFile::remove(path)) {
-            showMessage(i18n("Error removing %1", path));
-        }
+        m_model->directory()->dirLister()->stop();
+        showMessage(i18n("Check your settings, Library path is invalid: %1", m_directory.absolutePath()));
     }
-}
-
-void LibraryWidget::slotOpenFolder()
-{
-    QTreeWidgetItem *current = m_libraryTree->currentItem();
-    if (current) {
-        const QString filePath = current->data(0, Qt::UserRole).toString();
-        pCore->highlightFileInExplorer({QUrl::fromLocalFile(filePath)});
-    }
-}
-
-void LibraryWidget::slotAddFolder()
-{
-    bool ok;
-    QString name = QInputDialog::getText(this, i18nc("@title:window", "Add Folder to Library"), i18n("Enter a folder name"), QLineEdit::Normal, QString(), &ok);
-    if (name.isEmpty() || !ok) {
-        return;
-    }
-    QTreeWidgetItem *current = m_libraryTree->currentItem();
-    QString parentFolder;
-    if (current) {
-        if (current->data(0, Qt::UserRole + 2).toInt() == LibraryItem::Folder) {
-            // Creating a subfolder
-            parentFolder = current->data(0, Qt::UserRole).toString();
-        } else {
-            QTreeWidgetItem *parentItem = current->parent();
-            if (parentItem) {
-                parentFolder = parentItem->data(0, Qt::UserRole).toString();
-            }
-        }
-    }
-    if (parentFolder.isEmpty()) {
-        parentFolder = m_directory.absolutePath();
-    }
-    QDir dir(parentFolder);
-    if (dir.exists(name)) {
-        showMessage(i18n("Folder %1 already exists", name));
-        return;
-    }
-    if (!dir.mkdir(name)) {
-        showMessage(i18n("Error creating folder %1", name));
-        return;
-    }
-}
-
-void LibraryWidget::slotRenameItem()
-{
-    QTreeWidgetItem *current = m_libraryTree->currentItem();
-    if (!current) {
-        // This is not a folder, abort
-        return;
-    }
-    m_libraryTree->editItem(current);
-}
-
-void LibraryWidget::slotMoveData(const QList<QUrl> &urls, QString dest)
-{
-    if (urls.isEmpty()) {
-        return;
-    }
-    if (dest.isEmpty()) {
-        // moving to library's root
-        dest = m_directory.absolutePath();
-    }
-    QDir dir(dest);
-    if (!dir.exists()) {
-        return;
-    }
-    for (const QUrl &url : urls) {
-        if (!url.toLocalFile().startsWith(m_directory.absolutePath())) {
-            // Dropped an external file, attempt to copy it to library
-            KIO::FileCopyJob *copyJob = KIO::file_copy(url, QUrl::fromLocalFile(dir.absoluteFilePath(url.fileName())));
-            connect(copyJob, &KJob::result, this, &LibraryWidget::slotDownloadFinished);
-            connect(copyJob, SIGNAL(percent(KJob *, ulong)), this, SLOT(slotDownloadProgress(KJob *, ulong)));
-        } else {
-            // Internal drag/drop
-            dir.rename(url.toLocalFile(), url.fileName());
-        }
-    }
-}
-
-void LibraryWidget::slotSaveSequence(const QStringList &info, QString dest)
-{
-    if (info.isEmpty()) {
-        return;
-    }
-    if (dest.isEmpty()) {
-        // moving to library's root
-        dest = m_directory.absolutePath();
-    }
-    QDir dir(dest);
-    if (!dir.exists()) {
-        return;
-    }
-    m_selectNewFile = true;
-    m_manager->saveZone(info, dir);
-}
-
-void LibraryWidget::slotItemEdited(QTreeWidgetItem *item, int column)
-{
-    if ((item == nullptr) || column != 0) {
-        return;
-    }
-    if (item->data(0, Qt::UserRole + 2).toInt() == LibraryItem::Folder) {
-        QDir dir(item->data(0, Qt::UserRole).toString());
-        dir.cdUp();
-        dir.rename(item->data(0, Qt::UserRole).toString(), item->text(0));
-        // item->setData(0, Qt::UserRole, dir.absoluteFilePath(item->text(0)));
-    } else {
-        QString oldPath = item->data(0, Qt::UserRole).toString();
-        QDir dir(QUrl::fromLocalFile(oldPath).adjusted(QUrl::RemoveFilename).toLocalFile());
-        dir.rename(oldPath, item->text(0));
-        // item->setData(0, Qt::UserRole, dir.absoluteFilePath(item->text(0)));
-    }
-}
-
-void LibraryWidget::slotDownloadFinished(KJob *)
-{
-    m_progressBar->setValue(100);
-    m_progressBar->setVisible(false);
-}
-
-void LibraryWidget::slotDownloadProgress(KJob *, int progress)
-{
-    m_progressBar->setVisible(true);
-    m_progressBar->setValue(progress);
+    updateSaveAction();
+    Q_EMIT stateChanged();
 }
 
 void LibraryWidget::slotUpdateLibraryPath()
 {
-    // Library path changed, reload library with updated path
-    m_libraryTree->blockSignals(true);
-    m_folders.clear();
-    m_libraryTree->clear();
-    QString defaultPath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/library");
-    if (WunjoSettings::librarytodefaultfolder() || WunjoSettings::libraryfolder().isEmpty()) {
-        m_directory.setPath(defaultPath);
-        if (!m_directory.exists()) {
-            m_directory.mkpath(QStringLiteral("."));
-        }
-        showMessage(i18n("Library path set to default: %1", defaultPath), KMessageWidget::Information);
+    loadPath(true);
+}
+
+void LibraryWidget::showMessage(const QString &message, bool warning)
+{
+    m_message = message;
+    m_warning = warning;
+    m_messageTimer.start();
+    Q_EMIT stateChanged();
+}
+
+bool LibraryWidget::isInsideLibrary(const QString &path) const
+{
+    if (!QDir::isAbsolutePath(path)) {
+        return false;
+    }
+    const auto relative = m_directory.relativeFilePath(QDir::cleanPath(path));
+    return relative != QLatin1String("..") && !relative.startsWith(QLatin1String("../")) && !QDir::isAbsolutePath(relative);
+}
+
+bool LibraryWidget::isUsableFolder(const QString &path) const
+{
+    const QFileInfo folder(path);
+    return m_available && folder.isDir() && folder.isWritable() && isInsideLibrary(folder.canonicalFilePath());
+}
+
+QDir LibraryWidget::destinationFor(const KFileItem &item) const
+{
+    const QFileInfo info(item.localPath());
+    const QString path = item.isNull() ? m_directory.absolutePath() : (item.isDir() ? info.absoluteFilePath() : info.absolutePath());
+    return QDir(path);
+}
+
+void LibraryWidget::select(int row)
+{
+    m_model->select(row);
+}
+
+void LibraryWidget::selectParent()
+{
+    const auto path = m_model->currentUrl().toLocalFile();
+    if (!path.isEmpty()) {
+        m_model->select(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
+    }
+}
+
+void LibraryWidget::toggleExpanded(int row)
+{
+    const auto file = m_model->item(row);
+    if (file.isDir() && isInsideLibrary(QFileInfo(file.localPath()).canonicalFilePath())) {
+        m_model->toggleExpanded(row);
+    }
+}
+
+void LibraryWidget::addToProject()
+{
+    const auto current = m_model->currentUrl();
+    if (m_available && !current.isEmpty() && QFileInfo::exists(current.toLocalFile())) {
+        Q_EMIT addProjectClips({current});
+    }
+}
+
+void LibraryWidget::openContainingFolder()
+{
+    const auto current = m_model->currentUrl();
+    if (m_available) {
+        const auto url = current.isEmpty() ? QUrl::fromLocalFile(m_directory.absolutePath()) : current;
+        pCore->highlightFileInExplorer({url});
+    }
+}
+
+void LibraryWidget::createFolder(const QString &name)
+{
+    const auto directory = destinationFor(m_model->item(m_model->currentUrl()));
+    if (!validName(name) || !isUsableFolder(directory.absolutePath())) {
+        showMessage(i18n("Error creating folder %1", name));
+        return;
+    }
+    if (directory.exists(name)) {
+        showMessage(i18n("Folder %1 already exists", name));
+    } else if (!directory.mkdir(name)) {
+        showMessage(i18n("Error creating folder %1", name));
     } else {
-        m_directory.setPath(WunjoSettings::libraryfolder());
-        if (!m_directory.exists()) {
-            m_directory.mkpath(QStringLiteral("."));
-        }
-        showMessage(i18n("Library path set to custom: %1", WunjoSettings::libraryfolder()), KMessageWidget::Information);
+        m_model->reveal(QUrl::fromLocalFile(directory.absoluteFilePath(name)));
     }
-    QFileInfo fi(m_directory.absolutePath());
-    if (!m_directory.exists() || !fi.isWritable()) {
-        // Cannot write to new Library, try default one
-        if (m_directory.absolutePath() != defaultPath) {
-            showMessage(i18n("Cannot write to Library path: %1, using default", WunjoSettings::libraryfolder()), KMessageWidget::Warning);
-            m_directory.setPath(defaultPath);
-            if (!m_directory.exists()) {
-                m_directory.mkpath(QStringLiteral("."));
-            }
-        }
+}
+
+void LibraryWidget::renameItem(const QString &name)
+{
+    const auto path = m_model->currentUrl().toLocalFile();
+    const QFileInfo info(path);
+    if (name == info.fileName()) {
+        return;
     }
-    fi.setFile(m_directory.absolutePath());
-    if (!m_directory.exists() || !fi.isWritable()) {
-        // Something is really broken, disable library
-        showMessage(i18n("Check your settings, Library path is invalid: %1", m_directory.absolutePath()), KMessageWidget::Warning);
-        setEnabled(false);
+    if (!validName(name) || !isInsideLibrary(path) || !isUsableFolder(info.absolutePath())) {
+        showMessage(i18n("Error renaming %1", info.fileName()));
+        return;
+    }
+    const QString destination = info.dir().absoluteFilePath(name);
+    if (!info.dir().rename(path, destination)) {
+        showMessage(i18n("Error renaming %1", info.fileName()));
     } else {
-        m_coreLister->openUrl(QUrl::fromLocalFile(m_directory.absolutePath()));
-        setEnabled(true);
+        m_model->reveal(QUrl::fromLocalFile(destination));
     }
-    m_libraryTree->blockSignals(false);
 }
 
-void LibraryWidget::slotGotPreview(const KFileItem &item, const QPixmap &pix)
+void LibraryWidget::requestDelete()
 {
-    const QString path = item.url().toLocalFile();
-    m_libraryTree->blockSignals(true);
-    m_libraryTree->slotUpdateThumb(path, pix);
-    m_libraryTree->blockSignals(false);
-}
-
-void LibraryWidget::slotItemsDeleted(const KFileItemList &list)
-{
-    m_libraryTree->blockSignals(true);
-    QMutexLocker lock(&m_treeMutex);
-    for (const KFileItem &fitem : list) {
-        QUrl fileUrl = fitem.url();
-        QString path;
-        if (fitem.isDir()) {
-            path = fileUrl.toLocalFile();
-        } else {
-            path = fileUrl.adjusted(QUrl::RemoveFilename | QUrl::StripTrailingSlash).toLocalFile();
-        }
-        QTreeWidgetItem *matchingFolder = nullptr;
-        if (path != m_directory.absolutePath()) {
-            for (QTreeWidgetItem *folder : std::as_const(m_folders)) {
-                if (folder->data(0, Qt::UserRole).toString() == path) {
-                    // Found parent folder
-                    matchingFolder = folder;
-                    break;
-                }
-            }
-        }
-        if (fitem.isDir()) {
-            if (matchingFolder) {
-                m_folders.removeAll(matchingFolder);
-                // warning, we also need to remove all subfolders since they will be recreated
-                QList<QTreeWidgetItem *> subList;
-                for (QTreeWidgetItem *folder : std::as_const(m_folders)) {
-                    if (folder->data(0, Qt::UserRole).toString().startsWith(path)) {
-                        subList << folder;
-                    }
-                }
-                for (QTreeWidgetItem *sub : std::as_const(subList)) {
-                    m_folders.removeAll(sub);
-                }
-                delete matchingFolder;
-            }
-        } else {
-            if (matchingFolder == nullptr) {
-                matchingFolder = m_libraryTree->invisibleRootItem();
-            }
-            for (int i = 0; i < matchingFolder->childCount(); i++) {
-                QTreeWidgetItem *item = matchingFolder->child(i);
-                if (item->data(0, Qt::UserRole).toString() == fileUrl.toLocalFile()) {
-                    // Found deleted item
-                    delete item;
-                    break;
-                }
-            }
-        }
+    const auto path = m_model->currentUrl().toLocalFile();
+    if (path.isEmpty() || !m_available) {
+        return;
     }
-    m_libraryTree->blockSignals(false);
+    const QFileInfo info(path);
+    QString message;
+    if (info.isDir() && !info.isSymLink()) {
+        if (QDir(path).entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot).isEmpty()) {
+            deleteItem(path, false);
+            return;
+        }
+        message = i18n("This will delete the folder %1, including all playlists in it.\nThis cannot be undone", path);
+    } else {
+        message = isPlaylist(info) ? i18n("This will delete the MLT playlist:\n%1", path) : i18n("This will delete the file:\n%1", path);
+    }
+    m_pendingDelete = path;
+    Q_EMIT deleteConfirmationRequested(message);
 }
 
-void LibraryWidget::slotItemsAdded(const QUrl &url, const KFileItemList &list)
+void LibraryWidget::confirmDelete(bool confirmed)
 {
-    m_libraryTree->blockSignals(true);
-    QMutexLocker lock(&m_treeMutex);
-    for (const KFileItem &fitem : list) {
-        QUrl fileUrl = fitem.url();
-        QString name = fileUrl.fileName();
-        QTreeWidgetItem *treeItem;
-        QTreeWidgetItem *parent = nullptr;
-        if (url != QUrl::fromLocalFile(m_directory.absolutePath())) {
-            // not a top level item
-            QString directory = fileUrl.adjusted(QUrl::RemoveFilename | QUrl::StripTrailingSlash).toLocalFile();
-            for (QTreeWidgetItem *folder : std::as_const(m_folders)) {
-                if (folder->data(0, Qt::UserRole).toString() == directory) {
-                    // Found parent folder
-                    parent = folder;
-                    break;
-                }
-            }
-        }
-        if (parent) {
-            treeItem = new QTreeWidgetItem(parent, QStringList() << name);
-        } else {
-            treeItem = new QTreeWidgetItem(m_libraryTree, QStringList() << name);
-        }
-        treeItem->setData(0, Qt::UserRole, fileUrl.toLocalFile());
-        treeItem->setData(0, Qt::UserRole + 1, fitem.timeString());
-        if (fitem.isDir()) {
-            treeItem->setData(0, Qt::UserRole + 2, int(LibraryItem::Folder));
-            m_folders << treeItem;
-            m_coreLister->openUrl(fileUrl, KCoreDirLister::Keep);
-        } else if (name.endsWith(QLatin1String(".mlt")) || name.endsWith(QLatin1String(".wmproj"))) {
-            treeItem->setData(0, Qt::UserRole + 2, int(LibraryItem::PlayList));
-        } else {
-            treeItem->setData(0, Qt::UserRole + 2, int(LibraryItem::Clip));
-        }
-        treeItem->setData(0, Qt::DecorationRole, QIcon::fromTheme(fitem.iconName()));
-        treeItem->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled | Qt::ItemIsDragEnabled | Qt::ItemIsDropEnabled | Qt::ItemIsEditable);
-        if (m_selectNewFile) {
-            m_libraryTree->setCurrentItem(treeItem);
-            m_selectNewFile = false;
+    const auto path = std::exchange(m_pendingDelete, QString());
+    if (confirmed && !path.isEmpty()) {
+        deleteItem(path, true);
+    }
+}
+
+void LibraryWidget::deleteItem(const QString &path, bool recursive)
+{
+    const QFileInfo info(path);
+    if (!isInsideLibrary(path) || path == m_directory.absolutePath() || !isUsableFolder(info.absolutePath())) {
+        showMessage(i18n("Error removing %1", path));
+        return;
+    }
+    bool removed;
+    if (!info.isDir() || info.isSymLink()) {
+        removed = QFile::remove(path);
+    } else if (recursive && isInsideLibrary(info.canonicalFilePath())) {
+        removed = QDir(path).removeRecursively();
+    } else {
+        removed = info.dir().rmdir(info.fileName());
+    }
+    if (!removed) {
+        showMessage(i18n("Error removing %1", path));
+    }
+}
+
+void LibraryWidget::slotAddToLibrary()
+{
+    if (!m_available || !m_timelineSelection) {
+        return;
+    }
+    const auto destination = destinationFor(m_model->item(m_model->currentUrl()));
+    if (!isUsableFolder(destination.absolutePath())) {
+        showMessage(i18n("Check your settings, Library path is invalid: %1", destination.absolutePath()));
+        return;
+    }
+    const auto previous = destination.entryList(QDir::Files);
+    Q_EMIT saveTimelineSelection(destination);
+    selectNewPlaylist(destination, previous);
+}
+
+void LibraryWidget::saveZone(const QStringList &info, const QDir &destination)
+{
+    if (info.size() >= 3 && isUsableFolder(destination.absolutePath())) {
+        const auto previous = destination.entryList(QDir::Files);
+        m_manager->saveZone(info, destination);
+        selectNewPlaylist(destination, previous);
+    }
+}
+
+void LibraryWidget::selectNewPlaylist(const QDir &destination, const QStringList &previous)
+{
+    const QDir listing(destination.absolutePath());
+    for (const auto &file : listing.entryList({QStringLiteral("*.mlt"), QStringLiteral("*.wmproj")}, QDir::Files, QDir::Time)) {
+        if (!previous.contains(file)) {
+            m_model->reveal(QUrl::fromLocalFile(destination.absoluteFilePath(file)));
+            break;
         }
     }
-    QStringList plugins = KIO::PreviewJob::availablePlugins();
-    m_previewJob = KIO::filePreview(list, QSize(80, 80), &plugins);
-    m_previewJob->setIgnoreMaximumSize();
-    connect(m_previewJob, &KIO::PreviewJob::gotPreview, this, &LibraryWidget::slotGotPreview);
-    m_libraryTree->blockSignals(false);
 }
 
-void LibraryWidget::slotClearAll()
+void LibraryWidget::transferFiles(const QList<QUrl> &urls, const QDir &destination, Qt::DropAction action)
 {
-    m_libraryTree->blockSignals(true);
-    m_folders.clear();
-    m_libraryTree->clear();
-    m_libraryTree->blockSignals(false);
+    QList<QUrl> copies;
+    for (const auto &url : urls) {
+        const QString path = url.toLocalFile();
+        const QString target = destination.absoluteFilePath(url.fileName());
+        if (path == target) {
+            continue;
+        }
+        if (action == Qt::CopyAction) {
+            copies.append(url);
+            continue;
+        }
+
+        const QFileInfo source(path);
+        if (!isInsideLibrary(path) || !isUsableFolder(source.absolutePath()) || !source.dir().rename(path, target)) {
+            showMessage(i18n("Error moving %1", source.fileName()));
+        } else {
+            m_model->reveal(QUrl::fromLocalFile(target));
+        }
+    }
+    if (copies.isEmpty()) {
+        return;
+    }
+
+    auto *job = KIO::copy(copies, QUrl::fromLocalFile(destination.absolutePath()));
+    KJobWidgets::setWindow(job, this);
+    m_transfers.insert(job, 0);
+    connect(job, &KJob::percentChanged, this, [this](KJob *job, unsigned long percent) {
+        m_transfers[job] = int(percent);
+        Q_EMIT stateChanged();
+    });
+    connect(job, &KJob::finished, this, [this](KJob *job) {
+        m_transfers.remove(job);
+        if (job->error() && job->error() != KJob::KilledJobError) {
+            showMessage(job->errorText());
+        }
+        Q_EMIT stateChanged();
+    });
+    Q_EMIT stateChanged();
+}
+
+void LibraryWidget::startDrag(int row)
+{
+    const auto file = m_model->item(row);
+    if (!m_available || file.isNull()) {
+        return;
+    }
+    m_model->select(row);
+    auto *mime = new QMimeData;
+    mime->setUrls({file.url()});
+    auto *drag = new QDrag(this);
+    drag->setMimeData(mime);
+    drag->setPixmap(libraryIcon(file).pixmap(32, 32));
+    drag->exec(Qt::CopyAction | Qt::MoveAction, Qt::CopyAction);
+}
+
+bool LibraryWidget::acceptDrop(QDropEvent *event) const
+{
+    if (!m_available) {
+        return false;
+    }
+    const auto *mime = event->mimeData();
+    Qt::DropAction action = Qt::IgnoreAction;
+    if (mime->hasUrls()) {
+        const bool internalMove = event->source() == this && !(event->modifiers() & Qt::ControlModifier)
+            && (event->possibleActions() & Qt::MoveAction);
+        if (internalMove) {
+            action = Qt::MoveAction;
+        } else if (event->possibleActions() & Qt::CopyAction) {
+            action = Qt::CopyAction;
+        }
+    } else if (mime->hasFormat(QStringLiteral("wunjo/clip")) || mime->hasFormat(QStringLiteral("text/producerslist"))) {
+        action = event->proposedAction();
+    }
+    if (action == Qt::IgnoreAction) {
+        return false;
+    }
+    event->setDropAction(action);
+    event->accept();
+    return true;
+}
+
+int LibraryWidget::rowAt(const QPointF &position) const
+{
+    QVariant row(-2);
+    if (auto *root = rootObject()) {
+        QMetaObject::invokeMethod(root, "rowAt", Q_RETURN_ARG(QVariant, row), Q_ARG(QVariant, QVariant(position)));
+    }
+    return row.toInt();
+}
+
+void LibraryWidget::setDropRow(int row)
+{
+    if (auto *root = rootObject()) {
+        root->setProperty("dropRow", row);
+    }
+}
+
+void LibraryWidget::dragEnterEvent(QDragEnterEvent *event)
+{
+    acceptDrop(event);
+}
+
+void LibraryWidget::dragMoveEvent(QDragMoveEvent *event)
+{
+    const int row = rowAt(event->position());
+    if (row >= -1 && acceptDrop(event)) {
+        if (auto *root = rootObject()) {
+            root->setProperty("dropPosition", event->position());
+        }
+        setDropRow(row);
+    } else {
+        setDropRow(-2);
+    }
+}
+
+void LibraryWidget::dragLeaveEvent(QDragLeaveEvent *event)
+{
+    setDropRow(-2);
+    event->accept();
+}
+
+void LibraryWidget::dropEvent(QDropEvent *event)
+{
+    setDropRow(-2);
+    const auto *mime = event->mimeData();
+    const int row = rowAt(event->position());
+    if (row < -1 || !m_available) {
+        return;
+    }
+    const auto destination = destinationFor(m_model->item(row));
+    if (!isUsableFolder(destination.absolutePath())) {
+        showMessage(i18n("Check your settings, Library path is invalid: %1", destination.absolutePath()));
+        return;
+    }
+    if (!acceptDrop(event)) {
+        return;
+    }
+    if (mime->hasUrls()) {
+        transferFiles(mime->urls(), destination, event->dropAction());
+        return;
+    }
+
+    const auto zone = QStringLiteral("wunjo/clip");
+    if (mime->hasFormat(zone)) {
+        saveZone(QString::fromUtf8(mime->data(zone)).split(QLatin1Char(';')), destination);
+        return;
+    }
+    const auto producers = QString::fromUtf8(mime->data(QStringLiteral("text/producerslist"))).split(QLatin1Char(';'), Qt::SkipEmptyParts);
+    for (const auto &producer : producers) {
+        if (!producer.startsWith(QLatin1Char('#'))) {
+            if (producer.contains(QLatin1Char('/'))) {
+                saveZone(producer.split(QLatin1Char('/')), destination);
+            } else {
+                saveZone({producer, QStringLiteral("-1"), QStringLiteral("-1")}, destination);
+            }
+        }
+    }
+}
+
+void LibraryWidget::showEvent(QShowEvent *event)
+{
+    QQuickWidget::showEvent(event);
+    m_model->refreshIcons();
+}
+
+QPixmap LibraryWidget::itemPixmap(const QString &key, const QSize &size)
+{
+    const auto url = QUrl::fromEncoded(QByteArray::fromBase64(key.section(QLatin1Char('/'), 0, 0).toLatin1(), QByteArray::Base64UrlEncoding));
+    const auto item = m_model->item(url);
+    const QSize target = size.isValid() ? size : QSize(96, 54);
+    if (!item.isNull()) {
+        if (const auto *preview = m_thumbnails.object(url)) {
+            return preview->scaled(target, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        }
+        if (isVisible() && !item.isDir() && !m_requestedThumbnails.contains(url)) {
+            m_requestedThumbnails.insert(url);
+            m_thumbnailQueue.append(item);
+            if (!m_thumbnailScheduled && !m_thumbnailJob) {
+                m_thumbnailScheduled = true;
+                QTimer::singleShot(0, this, &LibraryWidget::loadThumbnails);
+            }
+        }
+        const auto icon = libraryIcon(item);
+        if (!icon.isNull()) {
+            const int iconSide = qRound(qMin(target.width(), target.height()) * (2.0 / 3));
+            QPixmap thumbnail(target);
+            thumbnail.fill(Qt::transparent);
+            QRect iconRect(0, 0, iconSide, iconSide);
+            iconRect.moveCenter(thumbnail.rect().center());
+            QPainter painter(&thumbnail);
+            icon.paint(&painter, iconRect);
+            painter.end();
+            return thumbnail;
+        }
+    }
+    QPixmap blank(1, 1);
+    blank.fill(Qt::transparent);
+    return blank;
+}
+
+void LibraryWidget::loadThumbnails()
+{
+    m_thumbnailScheduled = false;
+    if (m_thumbnailQueue.isEmpty() || m_thumbnailJob) {
+        return;
+    }
+    const auto plugins = KIO::PreviewJob::availablePlugins();
+    auto *job = KIO::filePreview(std::exchange(m_thumbnailQueue, {}), QSize(144, 100), &plugins);
+    m_thumbnailJob = job;
+    job->setIgnoreMaximumSize();
+    connect(job, &KIO::PreviewJob::gotPreview, this, [this, job](const KFileItem &item, const QPixmap &pixmap) {
+        if (m_thumbnailJob == job && m_requestedThumbnails.contains(item.url())) {
+            m_thumbnails.insert(item.url(), new QPixmap(pixmap), qMax(1, pixmap.width() * pixmap.height() * 4 / 1024));
+            m_model->updateIcon(item.url());
+        }
+    });
+    connect(job, &KJob::finished, this, [this, job] {
+        if (m_thumbnailJob == job) {
+            m_thumbnailJob = nullptr;
+            loadThumbnails();
+        }
+    });
+}
+
+void LibraryWidget::stopThumbnails()
+{
+    const auto job = m_thumbnailJob;
+    m_thumbnailJob = nullptr;
+    m_thumbnailQueue.clear();
+    m_requestedThumbnails.clear();
+    if (job) {
+        job->kill();
+    }
 }

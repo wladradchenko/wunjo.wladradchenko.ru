@@ -259,7 +259,7 @@ void WunjoTheme::apply()
 
 void WunjoTheme::init()
 {
-    m_dark = WunjoSettings::apptheme() == 0; // 0 = dark, 1 = light
+    m_dark = WunjoSettings::apptheme() == WunjoSettings::EnumApptheme::dark;
     const QColor c = WunjoSettings::accentcolor();
     if (c.isValid()) {
         m_accent = c;
@@ -267,21 +267,25 @@ void WunjoTheme::init()
     apply();
 }
 
-void WunjoTheme::setDark(bool dark)
-{
-    m_dark = dark;
-    WunjoSettings::setApptheme(dark ? 0 : 1);
-    WunjoSettings::self()->save();
-    apply();
-}
-
-void WunjoTheme::setAccent(const QColor &accent)
+void WunjoTheme::setAppearance(bool dark, const QColor &accent)
 {
     if (!accent.isValid()) {
         return;
     }
+    m_dark = dark;
     m_accent = accent;
+    WunjoSettings::setApptheme(dark ? WunjoSettings::EnumApptheme::dark : WunjoSettings::EnumApptheme::light);
     WunjoSettings::setAccentcolor(accent);
     WunjoSettings::self()->save();
     apply();
+}
+
+void WunjoTheme::setDark(bool dark)
+{
+    setAppearance(dark, m_accent);
+}
+
+void WunjoTheme::setAccent(const QColor &accent)
+{
+    setAppearance(m_dark, accent);
 }

@@ -1,406 +1,555 @@
 /*
     SPDX-FileCopyrightText: 2008 Jean-Baptiste Mardelle <jb@kdenlive.org>
-
-SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+    SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
 #include "noteswidget.h"
 #include "bin/bin.h"
-#include "bin/projectclip.h"
 #include "bin/projectitemmodel.h"
 #include "core.h"
+#include "monitor/monitormanager.h"
 
 #include <KLocalizedString>
-#include <QMenu>
+#include <KStandardAction>
+#include <QAction>
+#include <QClipboard>
+#include <QDesktopServices>
+#include <QEvent>
+#include <QGuiApplication>
 #include <QMimeData>
-#include <QMouseEvent>
+#include <QQuickItem>
+#include <QQuickTextDocument>
+#include <QRegularExpression>
+#include <QSignalBlocker>
+#include <QSyntaxHighlighter>
+#include <QTextBlock>
 #include <QTextDocumentFragment>
-#include <QToolTip>
-#include <QUuid>
+#include <limits>
+#include <optional>
+
+namespace {
+// Apply theme colors to the displayed links without changing the saved HTML.
+class NotesLinkColors final : public QSyntaxHighlighter
+{
+public:
+    using QSyntaxHighlighter::QSyntaxHighlighter;
+
+protected:
+    void highlightBlock(const QString &) override
+    {
+        const auto block = currentBlock();
+        QTextCharFormat style;
+        style.setForeground(QGuiApplication::palette().link().color());
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const auto part = it.fragment();
+            if (!part.charFormat().anchorHref().isEmpty()) {
+                setFormat(part.position() - block.position(), part.length(), style);
+            }
+        }
+    }
+};
+
+struct TimecodeLink {
+    QString clip;
+    QUuid sequence;
+    int frame;
+};
+
+std::optional<TimecodeLink> parseTimecodeLink(const QString &href)
+{
+    static const QRegularExpression syntax(QStringLiteral(R"(^(?:([\w{}-]+)([#!]))?(-?\d+)(?:\?-?\d+)?$)"));
+    const auto match = syntax.match(href);
+    if (!match.hasMatch()) {
+        return std::nullopt;
+    }
+    bool ok;
+    const int frame = match.captured(3).toInt(&ok);
+    const auto separator = match.capturedView(2);
+    const QString owner = match.captured(1);
+    const QUuid sequence = separator == QLatin1String("!") ? QUuid(owner) : QUuid();
+    if (!ok || (separator == QLatin1String("!") && sequence.isNull())) {
+        return std::nullopt;
+    }
+    return TimecodeLink{separator == QLatin1String("#") ? owner : QString(), sequence, frame};
+}
+
+QTextCharFormat withoutAnchor(QTextCharFormat format)
+{
+    if (format.isAnchor()) {
+        format.setAnchor(false);
+        format.clearProperty(QTextFormat::AnchorHref);
+        format.clearProperty(QTextFormat::AnchorName);
+        format.clearProperty(QTextFormat::ForegroundBrush);
+        format.clearProperty(QTextFormat::TextUnderlineStyle);
+        format.clearProperty(QTextFormat::FontUnderline);
+    }
+    return format;
+}
+
+void insertLink(QTextCursor &cursor, const QString &href, const QString &label, const QColor &color)
+{
+    auto format = cursor.charFormat();
+    format.setAnchor(true);
+    format.setAnchorHref(href);
+    format.setForeground(color);
+    format.setFontUnderline(true);
+    cursor.insertText(label, format);
+}
+} // namespace
 
 NotesWidget::NotesWidget(QWidget *parent)
-    : QTextEdit(parent)
+    : QQuickWidget(Core::sharedQmlEngine(), parent)
 {
-    setMouseTracking(true);
+    setResizeMode(SizeRootObjectToView);
+    setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
+    setMinimumWidth(200);
+    setFocusPolicy(Qt::StrongFocus);
+    setInitialProperties({{QStringLiteral("backend"), QVariant::fromValue(this)}});
+    loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("ProjectNotes"));
+
+    if (auto *root = rootObject()) {
+        auto *document = root->property("notesDocument").value<QQuickTextDocument *>();
+        if (document) {
+            m_document = document->textDocument();
+        }
+    }
+    if (!m_document) {
+        m_document = new QTextDocument(this);
+    }
+    m_linkColors = new NotesLinkColors(m_document.data());
+    connect(m_document, &QTextDocument::contentsChanged, this, [this] {
+        Q_EMIT textChanged();
+        Q_EMIT selectionChanged();
+    });
+    const auto call = [this](const char *name) {
+        if (auto *root = rootObject()) {
+            QMetaObject::invokeMethod(root, name);
+        }
+    };
+    for (auto *action : {KStandardAction::find(this, [call] { call("toggleSearch"); }, this),
+                         KStandardAction::findNext(this, [call] { call("findNext"); }, this),
+                         KStandardAction::findPrev(this, [call] { call("findPrevious"); }, this)}) {
+        action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+        addAction(action);
+    }
+    connect(pCore->projectItemModel().get(), &ProjectItemModel::clipRenamed, this, &NotesWidget::renameClipLinks);
 }
 
-NotesWidget::~NotesWidget() = default;
-
-void NotesWidget::contextMenuEvent(QContextMenuEvent *event)
+void NotesWidget::changeEvent(QEvent *event)
 {
-    QMenu *menu = createStandardContextMenu();
-    if (menu) {
-        QAction *a = new QAction(i18n("Insert current timecode"), menu);
-        connect(a, &QAction::triggered, this, &NotesWidget::insertNotesTimecode);
-        menu->insertAction(menu->actions().at(0), a);
-        QPair<QStringList, QList<QPoint>> result = getSelectedAnchors();
-        QStringList anchors = result.first;
-        QList<QPoint> anchorPoints = result.second;
-        if (anchors.isEmpty()) {
-            const QString anchor = anchorAt(event->pos());
-            if (!anchor.isEmpty()) {
-                anchors << anchor;
-            }
-        }
-        if (!anchors.isEmpty()) {
-            a = new QAction(i18np("Create marker", "create markers", anchors.count()), menu);
-            connect(a, &QAction::triggered, this, [this, anchors]() { createMarker(anchors); });
-            menu->insertAction(menu->actions().at(1), a);
-            if (!anchorPoints.isEmpty()) {
-                a = new QAction(i18n("Assign timestamps to current Bin Clip"), menu);
-                connect(a, &QAction::triggered, this, [this, anchors, anchorPoints]() { Q_EMIT reAssign(anchors, anchorPoints); });
-                menu->insertAction(menu->actions().at(2), a);
-            }
-        }
-        menu->exec(event->globalPos());
-        delete menu;
+    QQuickWidget::changeEvent(event);
+    if (event->type() == QEvent::PaletteChange && m_linkColors) {
+        m_linkColors->rehighlight();
     }
 }
 
-void NotesWidget::createMarker(const QStringList &anchors, const QList<QPoint> &points)
+void NotesWidget::setHtml(const QString &html)
 {
+    if (m_document) {
+        {
+            const QSignalBlocker block(this);
+            m_document->setHtml(html);
+            setSelection(0, 0);
+        }
+        Q_EMIT selectionChanged();
+        if (auto *root = rootObject()) {
+            QMetaObject::invokeMethod(root, "clearSearch");
+        }
+    }
+}
+
+QString NotesWidget::toHtml() const
+{
+    return m_document ? m_document->toHtml() : QString();
+}
+
+QString NotesWidget::toPlainText() const
+{
+    return m_document ? m_document->toPlainText() : QString();
+}
+
+QTextCursor NotesWidget::cursor() const
+{
+    if (!m_document) {
+        return {};
+    }
+    QTextCursor result(m_document.data());
+    if (const auto *root = rootObject(); root && !result.isNull()) {
+        const int start = root->property("selectionStart").toInt();
+        const int end = root->property("selectionEnd").toInt();
+        const int position = root->property("cursorPosition").toInt();
+        const int maximum = m_document->characterCount() - 1;
+        result.setPosition(qBound(0, position == start ? end : start, maximum));
+        result.setPosition(qBound(0, position, maximum), QTextCursor::KeepAnchor);
+    } else if (!result.isNull()) {
+        result.movePosition(QTextCursor::End);
+    }
+    return result;
+}
+
+void NotesWidget::setSelection(int start, int end)
+{
+    if (auto *root = rootObject()) {
+        QMetaObject::invokeMethod(root, "setEditorSelection", Q_ARG(QVariant, QVariant(start)), Q_ARG(QVariant, QVariant(end)));
+    }
+}
+
+QList<NotesWidget::Link> NotesWidget::timecodeLinks(int start, int end) const
+{
+    QList<Link> links;
+    if (!m_document || end <= start) {
+        return links;
+    }
+    for (auto block = m_document->findBlock(start); block.isValid() && block.position() < end; block = block.next()) {
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const auto fragment = it.fragment();
+            const auto href = fragment.charFormat().anchorHref();
+            const int position = fragment.position();
+            const int finish = position + fragment.length();
+            if (!parseTimecodeLink(href)) {
+                continue;
+            }
+            if (!links.isEmpty() && links.last().end == position && links.last().href == href) {
+                links.last().end = finish;
+            } else {
+                links.append({href, position, finish});
+            }
+        }
+    }
+    links.removeIf([start, end](const Link &link) { return link.end <= start || link.start >= end; });
+    return links;
+}
+
+QList<NotesWidget::Link> NotesWidget::selectedLinks() const
+{
+    const auto selection = cursor();
+    return timecodeLinks(selection.selectionStart(), selection.selectionEnd());
+}
+
+bool NotesWidget::selectedTimecodes() const
+{
+    return !selectedLinks().isEmpty();
+}
+
+void NotesWidget::notifySelectionChanged()
+{
+    Q_EMIT selectionChanged();
+}
+
+bool NotesWidget::insertMonitorTimecode(QTextCursor &edit)
+{
+    auto *monitors = pCore->monitorManager();
+    const bool inClip = monitors->isActive(Wunjo::ClipMonitor);
+    const int frame = inClip ? monitors->clipMonitor()->position() : monitors->projectMonitor()->position();
+    QString href;
+    QString prefix;
+    if (inClip) {
+        const QString binId = monitors->clipMonitor()->activeClipId();
+        const QString uuid = pCore->projectItemModel()->getBinClipUuid(binId);
+        if (binId.isEmpty() || uuid.isEmpty()) {
+            pCore->displayMessage(i18n("Cannot add note, no clip selected in project bin"), ErrorMessage);
+            return false;
+        }
+        href = QStringLiteral("%1#%2").arg(uuid).arg(frame);
+        prefix = pCore->bin()->getBinClipName(binId);
+    } else {
+        const auto track = pCore->currentTrackInfo();
+        href = QStringLiteral("%1!%2").arg(pCore->currentTimelineId().toString()).arg(frame);
+        if (track.first != -1) {
+            href += QStringLiteral("?%1").arg(track.first);
+            prefix = track.second;
+        }
+    }
+    const auto format = withoutAnchor(edit.charFormat());
+    const QString timecode = pCore->timecode().getTimecodeFromFrames(frame);
+    insertLink(edit, href, prefix.isEmpty() ? timecode : prefix + QLatin1Char(' ') + timecode, palette().link().color());
+    edit.insertText(QStringLiteral(" "), format);
+    return true;
+}
+
+void NotesWidget::insertTimecode()
+{
+    auto edit = cursor();
+    if (!edit.isNull() && insertMonitorTimecode(edit)) {
+        setSelection(edit.position(), edit.position());
+    }
+}
+
+void NotesWidget::addProjectNote()
+{
+    auto edit = cursor();
+    if (edit.isNull()) {
+        return;
+    }
+    if (pCore->monitorManager()->isActive(Wunjo::ClipMonitor) && pCore->monitorManager()->clipMonitor()->activeClipId().isEmpty()) {
+        pCore->displayMessage(i18n("Cannot add note, no clip selected in project bin"), ErrorMessage);
+        return;
+    }
+    edit.beginEditBlock();
+    if (!edit.atBlockStart()) {
+        edit.movePosition(QTextCursor::EndOfBlock);
+        edit.insertBlock();
+    }
+    const bool inserted = insertMonitorTimecode(edit);
+    edit.endEditBlock();
+    if (inserted) {
+        setSelection(edit.position(), edit.position());
+    }
+}
+
+void NotesWidget::addTextNote(const QString &text)
+{
+    if (m_document) {
+        QTextCursor edit(m_document.data());
+        edit.movePosition(QTextCursor::End);
+        edit.insertHtml(text);
+        setSelection(edit.position(), edit.position());
+    }
+}
+
+QString NotesWidget::linkAtPosition(int position) const
+{
+    if (!m_document || position < 0 || position >= m_document->characterCount() - 1) {
+        return {};
+    }
+    const auto block = m_document->findBlock(position);
+    for (auto it = block.begin(); !it.atEnd(); ++it) {
+        const auto part = it.fragment();
+        if (position >= part.position() && position < part.position() + part.length()) {
+            return part.charFormat().anchorHref();
+        }
+    }
+    return {};
+}
+
+void NotesWidget::followLink(const QString &href)
+{
+    const auto link = parseTimecodeLink(href);
+    if (!link) {
+        const QUrl url(href);
+        if (url.scheme() == QLatin1String("https") || url.scheme() == QLatin1String("http")) {
+            QDesktopServices::openUrl(url);
+        }
+        return;
+    }
+    if (!link->clip.isEmpty()) {
+        const QString binId = pCore->projectItemModel()->getBinClipIdByUuid(link->clip);
+        if (binId.isEmpty()) {
+            pCore->displayMessage(i18n("Cannot find project clip"), ErrorMessage);
+        } else {
+            pCore->selectBinClip(binId, true, link->frame, QPoint());
+        }
+        return;
+    }
+    Q_EMIT seekProject(href);
+}
+
+QString NotesWidget::linkDescription(const QString &href) const
+{
+    const auto link = parseTimecodeLink(href);
+    if (link && !link->sequence.isNull()) {
+        const QString binId = pCore->projectItemModel()->getSequenceId(link->sequence);
+        if (!binId.isEmpty()) {
+            return pCore->bin()->getBinClipName(binId);
+        }
+    }
+    return {};
+}
+
+bool NotesWidget::canCreateMarkerAt(int position) const
+{
+    return position >= 0 && !timecodeLinks(position, position + 1).isEmpty();
+}
+
+void NotesWidget::createMarkers(int clickedPosition)
+{
+    auto links = selectedLinks();
+    if (links.isEmpty() && clickedPosition >= 0) {
+        links = timecodeLinks(clickedPosition, clickedPosition + 1);
+    }
+    if (links.isEmpty()) {
+        return;
+    }
+
     QMap<QString, QMap<int, QString>> clipMarkers;
     QMap<QUuid, QMap<int, QString>> guides;
-    int ix = 0;
-    for (const QString &anchor : anchors) {
-        // Find out marker text
-        int startPos = -1;
-        int endPos = -1;
-        QString markerText;
-        if (points.size() > ix) {
-            startPos = points.at(ix).y();
-            QTextCursor cur = textCursor();
-            cur.setPosition(startPos);
-            cur.movePosition(QTextCursor::EndOfLine, QTextCursor::KeepAnchor);
-            endPos = cur.position();
-            // Check if we have another anchor before line end
-            bool modified = false;
-            for (auto &p : points) {
-                if (p.x() > startPos && p.x() < endPos) {
-                    endPos = p.x() - 1;
-                    modified = true;
-                }
-            }
-            if (modified) {
-                cur.setPosition(startPos);
-                cur.setPosition(endPos, QTextCursor::KeepAnchor);
-            }
-            markerText = cur.selectedText().simplified();
-            markerText.truncate(40);
+    for (qsizetype i = 0; i < links.size(); ++i) {
+        const auto &anchor = links.at(i);
+        const auto timecode = parseTimecodeLink(anchor.href);
+        QTextCursor comment(m_document.data());
+        comment.setPosition(anchor.end);
+        int limit = comment.block().position() + comment.block().length() - 1;
+        if (i + 1 < links.size()) {
+            limit = qMin(limit, links.at(i + 1).start);
         }
-        if (anchor.contains(QLatin1Char('#'))) {
-            // That's a Bin Clip reference.
-            const QString uuid = anchor.section(QLatin1Char('#'), 0, 0);
-            const QString binId = pCore->projectItemModel()->getBinClipIdByUuid(uuid);
-            QMap<int, QString> timecodes;
-            if (clipMarkers.contains(binId)) {
-                timecodes = clipMarkers.value(binId);
+        comment.setPosition(limit, QTextCursor::KeepAnchor);
+        const QString text = comment.selectedText().simplified().left(40);
+        if (timecode->clip.isEmpty()) {
+            if (timecode->sequence.isNull() || !pCore->projectItemModel()->getSequenceId(timecode->sequence).isEmpty()) {
+                guides[timecode->sequence].insert(timecode->frame, text);
             }
-            timecodes.insert(anchor.section(QLatin1Char('#'), 1).toInt(), markerText);
-            clipMarkers.insert(binId, timecodes);
         } else {
-            // That is a guide
-            QUuid uuid;
-            QString anchorLink = anchor;
-            if (anchorLink.contains(QLatin1Char('!'))) {
-                // Linked to a timeline sequence
-                uuid = QUuid(anchorLink.section(QLatin1Char('!'), 0, 0));
-                anchorLink = anchorLink.section(QLatin1Char('!'), 1);
+            const QString binId = pCore->projectItemModel()->getBinClipIdByUuid(timecode->clip);
+            if (!binId.isEmpty()) {
+                clipMarkers[binId].insert(timecode->frame, text);
             }
-            if (anchorLink.contains(QLatin1Char('?'))) {
-                anchorLink = anchorLink.section(QLatin1Char('?'), 0, 0);
-            }
-            QMap<int, QString> guidesToAdd;
-            if (guides.contains(uuid)) {
-                guidesToAdd = guides.value(uuid);
-            }
-            guidesToAdd.insert(anchorLink.toInt(), markerText);
-            guides.insert(uuid, guidesToAdd);
         }
-        ix++;
     }
-    QMapIterator<QString, QMap<int, QString>> i(clipMarkers);
-    while (i.hasNext()) {
-        i.next();
-        // That's a Bin Clip reference.
-        pCore->bin()->addClipMarker(i.key(), i.value());
+    for (auto it = clipMarkers.cbegin(); it != clipMarkers.cend(); ++it) {
+        pCore->bin()->addClipMarker(it.key(), it.value());
     }
     if (!clipMarkers.isEmpty()) {
-        const QString &binId = clipMarkers.firstKey();
-        pCore->selectBinClip(binId, true, clipMarkers.value(binId).firstKey(), QPoint());
+        const auto first = clipMarkers.cbegin();
+        pCore->selectBinClip(first.key(), true, first.value().firstKey(), QPoint());
     }
     if (!guides.isEmpty()) {
         pCore->addGuides(guides);
     }
 }
 
-void NotesWidget::mouseMoveEvent(QMouseEvent *e)
+void NotesWidget::replaceLink(const Link &link, const QString &href, const QString &label)
 {
-    const QString anchor = anchorAt(e->pos());
-    if (anchor.isEmpty()) {
-        viewport()->setCursor(Qt::IBeamCursor);
+    QTextCursor edit(m_document.data());
+    edit.setPosition(link.end);
+    edit.setPosition(link.start, QTextCursor::KeepAnchor);
+    insertLink(edit, href, label, palette().link().color());
+}
+
+void NotesWidget::renameClipLinks(const QString &uuid, const QString &name)
+{
+    if (!m_document) {
+        return;
+    }
+    const QString prefix = uuid + QLatin1Char('#');
+    const auto links = timecodeLinks(0, m_document->characterCount() - 1);
+    QTextCursor edit(m_document.data());
+    edit.beginEditBlock();
+    for (auto it = links.crbegin(); it != links.crend(); ++it) {
+        if (it->href.startsWith(prefix)) {
+            const int frame = parseTimecodeLink(it->href)->frame;
+            replaceLink(*it, it->href, name + QLatin1Char(' ') + pCore->timecode().getTimecodeFromFrames(frame));
+        }
+    }
+    edit.endEditBlock();
+}
+
+void NotesWidget::reassignTimecodes(bool timelineClip)
+{
+    const auto links = selectedLinks();
+    if (links.isEmpty()) {
+        return;
+    }
+    QString binId;
+    int offset = 0;
+    if (timelineClip) {
+        const auto clipAndOffset = pCore->getSelectedClipAndOffset();
+        binId = clipAndOffset.first;
+        offset = clipAndOffset.second;
+        if (binId.isEmpty()) {
+            pCore->displayMessage(i18n("No clip selected in timeline"), ErrorMessage);
+            return;
+        }
     } else {
-        viewport()->setCursor(Qt::PointingHandCursor);
+        binId = pCore->monitorManager()->clipMonitor()->activeClipId();
     }
-    QTextEdit::mouseMoveEvent(e);
+    const QString uuid = binId.isEmpty() ? QString() : pCore->projectItemModel()->getBinClipUuid(binId);
+    const QString prefix = uuid.isEmpty() ? QString() : pCore->bin()->getBinClipName(binId) + QLatin1Char(' ');
+    QTextCursor edit(m_document.data());
+    edit.beginEditBlock();
+    for (auto it = links.crbegin(); it != links.crend(); ++it) {
+        const qint64 position = qint64(parseTimecodeLink(it->href)->frame) - offset;
+        if (position < -std::numeric_limits<int>::max() || position > std::numeric_limits<int>::max()) {
+            continue;
+        }
+        const QString href = uuid.isEmpty() ? QString::number(position) : QStringLiteral("%1#%2").arg(uuid).arg(position);
+        if (href != it->href) {
+            replaceLink(*it, href, prefix + pCore->timecode().getTimecodeFromFrames(int(position)));
+        }
+    }
+    edit.endEditBlock();
 }
 
-void NotesWidget::mousePressEvent(QMouseEvent *e)
+void NotesWidget::linkify(int start, int end)
 {
-    QString anchor = anchorAt(e->pos());
-    if (anchor.isEmpty() || e->button() != Qt::LeftButton) {
-        QTextEdit::mousePressEvent(e);
+    static const QRegularExpression timecode(QStringLiteral(R"(\b\d{2}:[0-5]\d:[0-5]\d[:;]\d{2,3}\b)"));
+    for (auto token = m_document->find(timecode, start); !token.isNull() && token.selectionEnd() <= end;
+         token = m_document->find(timecode, token.selectionEnd())) {
+        const auto formats = token.block();
+        bool linked = false;
+        for (auto it = formats.begin(); !it.atEnd(); ++it) {
+            const auto part = it.fragment();
+            if (part.position() < token.selectionEnd() && part.position() + part.length() > token.selectionStart() && part.charFormat().isAnchor()) {
+                linked = true;
+                break;
+            }
+        }
+        if (!linked) {
+            const int frame = pCore->timecode().getFrameCount(token.selectedText());
+            QTextCharFormat format;
+            format.setAnchor(true);
+            format.setAnchorHref(QString::number(frame));
+            format.setForeground(palette().link().color());
+            format.setFontUnderline(true);
+            token.mergeCharFormat(format);
+        }
+    }
+}
+
+void NotesWidget::pasteNotes()
+{
+    const auto *data = QGuiApplication::clipboard()->mimeData();
+    auto edit = cursor();
+    if (edit.isNull() || !data || (!data->hasHtml() && !data->hasText())) {
         return;
     }
-    if (anchor.contains(QLatin1Char('#'))) {
-        // That's a Bin Clip reference.
-        const QString uuid = anchor.section(QLatin1Char('#'), 0, 0);
-        const QString binId = pCore->projectItemModel()->getBinClipIdByUuid(uuid);
-        if (!binId.isEmpty()) {
-            pCore->selectBinClip(binId, true, anchor.section(QLatin1Char('#'), 1).toInt(), QPoint());
-        } else {
-            pCore->displayMessage(i18n("Cannot find project clip"), ErrorMessage);
-        }
+    const int start = edit.selectionStart();
+    edit.beginEditBlock();
+    if (data->hasHtml()) {
+        edit.insertFragment(QTextDocumentFragment::fromHtml(data->html(), m_document));
     } else {
-        Q_EMIT seekProject(anchor);
+        edit.insertText(data->text(), withoutAnchor(edit.charFormat()));
     }
-    e->setAccepted(true);
+    linkify(start, edit.position());
+    edit.endEditBlock();
+    setSelection(edit.position(), edit.position());
 }
 
-bool NotesWidget::selectionHasAnchors() const
+void NotesWidget::insertLineBreak(bool softBreak)
 {
-    int startPos = textCursor().selectionStart();
-    int endPos = textCursor().selectionEnd();
-    QTextCursor cur = textCursor();
-    for (int p = startPos; p <= endPos; ++p) {
-        cur.setPosition(p, QTextCursor::MoveAnchor);
-        if (!anchorAt(cursorRect(cur).center()).isEmpty()) {
-            return true;
-        }
-    }
-    return false;
-}
-
-QPair<QStringList, QList<QPoint>> NotesWidget::getAnchors(int startPos, int endPos)
-{
-    QStringList anchors;
-    QList<QPoint> anchorPoints;
-    if (endPos > startPos) {
-        textCursor().clearSelection();
-        QTextCursor cur(textCursor());
-        // Ensure we are at the start of current selection
-        if (!cur.atBlockStart()) {
-            cur.setPosition(startPos, QTextCursor::MoveAnchor);
-            int pos = startPos;
-            const QString an = anchorAt(cursorRect(cur).center());
-            while (!cur.atBlockStart()) {
-                pos--;
-                cur.setPosition(pos, QTextCursor::MoveAnchor);
-                if (anchorAt(cursorRect(cur).center()) == an) {
-                    startPos = pos;
-                } else {
-                    break;
-                }
-            }
-        }
-        bool isInAnchor = false;
-        QPoint anchorPoint;
-        for (int p = startPos; p <= endPos; ++p) {
-            cur.setPosition(p, QTextCursor::MoveAnchor);
-            const QString anchor = anchorAt(cursorRect(cur).center());
-            if (isInAnchor && !anchor.isEmpty() && p == endPos) {
-                endPos++;
-            }
-            if (isInAnchor && (anchor.isEmpty() || !anchors.contains(anchor) || cur.atEnd())) {
-                // End of current anchor
-                anchorPoint.setY(p);
-                anchorPoints.prepend(anchorPoint);
-                isInAnchor = false;
-            }
-            if (!anchor.isEmpty() && !anchors.contains(anchor)) {
-                anchors.prepend(anchor);
-                if (!isInAnchor) {
-                    isInAnchor = true;
-                    anchorPoint.setX(p);
-                }
-            }
-        }
-    }
-    return {anchors, anchorPoints};
-}
-
-QPair<QStringList, QList<QPoint>> NotesWidget::getSelectedAnchors()
-{
-    int startPos = textCursor().selectionStart();
-    int endPos = textCursor().selectionEnd();
-    return getAnchors(startPos, endPos);
-}
-
-QPair<QStringList, QList<QPoint>> NotesWidget::getAllAnchors()
-{
-    int startPos = 0;
-    QTextCursor cur = textCursor();
-    cur.movePosition(QTextCursor::End);
-    int endPos = cur.position();
-    return getAnchors(startPos, endPos);
-}
-
-void NotesWidget::assignProjectNoteToTimelineClip()
-{
-    QPair<QStringList, QList<QPoint>> result = getSelectedAnchors();
-    QStringList anchors = result.first;
-    QList<QPoint> anchorPoints = result.second;
-    if (anchors.isEmpty()) {
-        pCore->displayMessage(i18n("Select some timecodes to reassign"), ErrorMessage);
+    auto edit = cursor();
+    if (edit.isNull()) {
         return;
     }
-    auto clipAndOffset = pCore->getSelectedClipAndOffset();
-    if (clipAndOffset.first.isEmpty()) {
-        pCore->displayMessage(i18n("No clip selected in timeline"), ErrorMessage);
-        return;
+    edit.beginEditBlock();
+    if (!edit.hasSelection()) {
+        linkify(edit.block().position(), edit.block().position() + edit.block().length() - 1);
     }
-    Q_EMIT reAssign(anchors, anchorPoints, clipAndOffset.first, clipAndOffset.second);
-}
-
-void NotesWidget::assignProjectNote()
-{
-    QPair<QStringList, QList<QPoint>> result = getSelectedAnchors();
-    QStringList anchors = result.first;
-    QList<QPoint> anchorPoints = result.second;
-    if (anchors.isEmpty()) {
-        pCore->displayMessage(i18n("Select some timecodes to reassign"), ErrorMessage);
-        return;
-    }
-    Q_EMIT reAssign(anchors, anchorPoints);
-}
-
-void NotesWidget::createMarkers()
-{
-    QPair<QStringList, QList<QPoint>> result = getSelectedAnchors();
-    QStringList anchors = result.first;
-    if (!anchors.isEmpty()) {
-        createMarker(anchors, result.second);
+    const auto format = withoutAnchor(edit.charFormat());
+    if (softBreak) {
+        edit.insertText(QString(QChar::LineSeparator), format);
     } else {
-        pCore->displayMessage(i18n("Select some timecodes to create markers"), ErrorMessage);
+        edit.insertBlock(edit.blockFormat(), format);
     }
+    edit.endEditBlock();
+    setSelection(edit.position(), edit.position());
 }
 
-void NotesWidget::addProjectNote()
+bool NotesWidget::findText(const QString &query, bool backward, bool restart)
 {
-    if (!textCursor().atBlockStart()) {
-        QTextCursor cur = textCursor();
-        cur.movePosition(QTextCursor::EndOfBlock);
-        setTextCursor(cur);
-        insertPlainText(QStringLiteral("\n"));
+    if (!m_document || query.isEmpty()) {
+        return false;
     }
-    Q_EMIT insertNotesTimecode();
-}
-
-void NotesWidget::addTextNote(const QString &text)
-{
-    if (!textCursor().atEnd()) {
-        QTextCursor cur = textCursor();
-        cur.movePosition(QTextCursor::End);
-        setTextCursor(cur);
+    QTextDocument::FindFlags flags = backward ? QTextDocument::FindBackward : QTextDocument::FindFlags();
+    const int boundary = backward ? m_document->characterCount() - 1 : 0;
+    const auto saved = cursor();
+    const int start = restart ? boundary : backward ? saved.selectionStart() : saved.selectionEnd();
+    auto match = m_document->find(query, start, flags);
+    if (match.isNull() && start != boundary) {
+        match = m_document->find(query, boundary, flags);
     }
-    Q_EMIT insertTextNote(text);
-}
-
-void NotesWidget::insertFromMimeData(const QMimeData *source)
-{
-    bool enforceHtml = false;
-    // Check for timecodes
-    const QStringList sentences = source->text().split(QLatin1Char('\n'));
-    for (auto &s : sentences) {
-        QString pastedText = s;
-        const QStringList words = s.split(QLatin1Char(' '));
-        for (const QString &w : words) {
-            if (w.size() > 4 && w.size() < 13 && w.count(QLatin1Char(':')) > 1) {
-                // This is probably a timecode
-                int frames = pCore->timecode().getFrameCount(w);
-                if (frames > 0) {
-                    pastedText.replace(w, QStringLiteral("<a href=\"") + QString::number(frames) + QStringLiteral("\">") + w + QStringLiteral("</a> "));
-                    enforceHtml = true;
-                }
-            }
-        }
-        if (enforceHtml || Qt::mightBeRichText(pastedText)) {
-            if (s != sentences.last()) {
-                pastedText.append(QStringLiteral("<br/>"));
-            }
-            insertHtml(pastedText);
-        } else {
-            if (s != sentences.last()) {
-                pastedText.append(QLatin1Char('\n'));
-            }
-            insertPlainText(pastedText);
-        }
+    if (match.isNull()) {
+        return false;
     }
-}
-
-bool NotesWidget::event(QEvent *event)
-{
-    if (event->type() == QEvent::KeyPress) {
-        QKeyEvent *keyEvent = dynamic_cast<QKeyEvent *>(event);
-        const auto key = keyEvent->key();
-        if (key == Qt::Key_Return || key == Qt::Key_Enter) {
-            // Check if current line contains a timecode
-            QTextCursor cur = textCursor();
-            if (!cur.hasSelection()) {
-                cur.select(QTextCursor::LineUnderCursor);
-                int startPos = cur.selectionStart();
-                QTextDocumentFragment selectedText = cur.selection();
-                QString pastedText = selectedText.toPlainText();
-                const QStringList words = pastedText.split(QLatin1Char(' '));
-                bool enforceHtml = false;
-                for (const QString &w : words) {
-                    if (w.size() > 4 && w.size() < 13 && w.count(QLatin1Char(':')) > 1) {
-                        // This is probably a timecode
-                        // Check if it already has a link
-                        int wordPosition = pastedText.indexOf(w) + 2;
-                        QTextCursor cur2 = cur;
-                        cur2.setPosition(startPos + wordPosition);
-                        if (anchorAt(cursorRect(cur2).center()).isEmpty()) {
-                            int frames = pCore->timecode().getFrameCount(w);
-                            if (frames > 0) {
-                                pastedText.replace(w, QStringLiteral("<a href=\"") + QString::number(frames) + QStringLiteral("\">") + w +
-                                                          QStringLiteral("</a> "));
-                                enforceHtml = true;
-                            }
-                        }
-                    }
-                }
-                if (enforceHtml) {
-                    // Replace line
-                    cur.removeSelectedText();
-                    cur.insertHtml(pastedText);
-                }
-            }
-        }
-    } else if (event->type() == QEvent::ToolTip) {
-        QHelpEvent *helpEvent = static_cast<QHelpEvent *>(event);
-        const QString anchor = anchorAt(helpEvent->pos());
-        if (!anchor.isEmpty()) {
-            QString sequenceName;
-            if (anchor.contains(QLatin1Char('!'))) {
-                // We have a sequence reference
-                const QString binId = pCore->projectItemModel()->getSequenceId(QUuid(anchor.section(QLatin1Char('!'), 0, 0)));
-                if (!binId.isEmpty()) {
-                    std::shared_ptr<ProjectClip> clip = pCore->bin()->getBinClip(binId);
-                    if (clip) {
-                        sequenceName = clip->clipName();
-                    }
-                }
-            }
-            if (!sequenceName.isEmpty()) {
-                QToolTip::showText(helpEvent->globalPos(), sequenceName);
-            } else {
-                QToolTip::hideText();
-            }
-        } else {
-            QToolTip::hideText();
-        }
-        return true;
-    }
-    return QTextEdit::event(event);
+    setSelection(match.selectionStart(), match.selectionEnd());
+    return true;
 }

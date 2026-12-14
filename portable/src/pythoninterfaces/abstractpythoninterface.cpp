@@ -48,6 +48,22 @@ QMutex *venvInstallLock(const QString &python)
     }
     return lock;
 }
+
+bool waitForPython(QProcess &process, const std::atomic_bool &cancelled)
+{
+    if (!process.waitForStarted()) {
+        return false;
+    }
+    while (process.state() != QProcess::NotRunning) {
+        if (cancelled.load()) {
+            process.kill();
+            process.waitForFinished();
+            return false;
+        }
+        process.waitForFinished(100);
+    }
+    return process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
+}
 } // namespace
 static bool installInProgress;
 
@@ -255,7 +271,17 @@ AbstractPythonInterface::AbstractPythonInterface(QObject *parent)
 
 AbstractPythonInterface::~AbstractPythonInterface()
 {
-    qDebug() << ":::: DELETING ABSTRACT PYTHON INTERFACE.....";
+    stopJobs();
+}
+
+void AbstractPythonInterface::stopJobs()
+{
+    if (m_stopping.exchange(true)) {
+        return;
+    }
+    Q_EMIT abortScript();
+    m_setupJob.waitForFinished();
+    m_packageJob.waitForFinished();
     if (m_watcher.isRunning()) {
         m_watcher.waitForFinished();
     }
@@ -282,34 +308,31 @@ const QString AbstractPythonInterface::getVenvBinPath()
     return pythonPath;
 }
 
-void AbstractPythonInterface::rebuildVenv()
+bool AbstractPythonInterface::rebuildVenv()
 {
-#ifdef Q_OS_WIN
-    const QString pythonName = QStringLiteral("python");
-#else
-    const QString pythonName = QStringLiteral("python3");
-#endif
-    QDir pluginDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation));
-    QFileInfo pyPath(pluginDir.absoluteFilePath(pythonName));
-    if (!pyPath.exists()) { // && pyPath.isSymLink()) {
-        // Recreate venv with updated python path
-        QFile::remove(pyPath.absoluteFilePath());
-        QProcess envProcess;
-        if (pluginDir.cd(getVenvPath())) {
-            QStringList args = {QStringLiteral("-m"), QStringLiteral("venv"), pluginDir.absolutePath(), QStringLiteral("--upgrade")};
-            const QString pythonExec = systemPythonExec();
-            envProcess.start(pythonExec, args);
-            envProcess.waitForStarted();
-            envProcess.waitForFinished(-1);
-            if (envProcess.exitStatus() != QProcess::NormalExit) {
-                Q_EMIT setupMessage(envProcess.readAllStandardError(), KMessageWidget::Warning);
-            } else {
-                Q_EMIT setupMessage(i18n("Successfully rebuilt environment"), KMessageWidget::Positive);
-            }
-        } else {
-            qDebug() << ":::: CANNOT ENTER PLUGIN DIR: " << pluginDir.absoluteFilePath(getVenvPath());
-        }
+    QDir environment(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation));
+    if (!environment.cd(getVenvPath()) || m_stopping.load()) {
+        return false;
     }
+    const QString python = systemPythonExec();
+    if (python.isEmpty()) {
+        return false;
+    }
+
+    QProcess process;
+    process.setProcessChannelMode(QProcess::MergedChannels);
+    const auto cancelled = std::make_shared<std::atomic_bool>(false);
+    connect(this, &AbstractPythonInterface::abortScript, &process, [cancelled] { cancelled->store(true); }, Qt::DirectConnection);
+    if (m_stopping.load()) {
+        return false;
+    }
+    process.start(python, {QStringLiteral("-m"), QStringLiteral("venv"), QStringLiteral("--upgrade"), environment.absolutePath()});
+    const bool repaired = waitForPython(process, *cancelled);
+    const QString output = QString::fromUtf8(process.readAllStandardOutput()).trimmed();
+    if (!output.isEmpty()) {
+        Q_EMIT installFeedback(output);
+    }
+    return repaired;
 }
 
 void AbstractPythonInterface::deleteVenv()
@@ -670,12 +693,12 @@ bool AbstractPythonInterface::setupVenv()
         }
     }
     installInProgress = true;
-    // Ensure the message is displayed before starting the busy work
-    qApp->processEvents();
     QDir pluginDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation));
     pluginDir.mkpath(QStringLiteral("."));
 
     QProcess envProcess;
+    const auto cancelled = std::make_shared<std::atomic_bool>(false);
+    connect(this, &AbstractPythonInterface::abortScript, &envProcess, [cancelled] { cancelled->store(true); }, Qt::DirectConnection);
     // For some reason, this fails in AppImage, but when extracting the Appimage it works...
     // No workaround found yet for AppImage
     QStringList args = {QStringLiteral("-m"), QStringLiteral("venv"), pluginDir.absoluteFilePath(getVenvPath())};
@@ -694,10 +717,12 @@ bool AbstractPythonInterface::setupVenv()
         env.insert(QStringLiteral("UV_PYTHON_INSTALL_DIR"), uvPythonDir());
         envProcess.setProcessEnvironment(env);
     }
+    if (m_stopping.load()) {
+        installInProgress = false;
+        return false;
+    }
     envProcess.start(creator, args);
-    envProcess.waitForStarted();
-    envProcess.waitForFinished(-1);
-    if (envProcess.exitStatus() == QProcess::NormalExit) {
+    if (waitForPython(envProcess, *cancelled)) {
         PythonExec exes = venvPythonExecs(true);
         if (!exes.python.isEmpty() && !exes.pip.isEmpty()) {
             installPackage({QStringLiteral("importlib")});
@@ -753,10 +778,12 @@ const QString AbstractPythonInterface::getScript(const QString &scriptName) cons
     return m_scripts.value(scriptName);
 }
 
-void AbstractPythonInterface::checkDependenciesConcurrently()
+QFuture<bool> AbstractPythonInterface::checkDependenciesConcurrently(bool force)
 {
-    m_depsJob = QtConcurrent::run(&AbstractPythonInterface::checkDependencies, this, false, false);
+    auto job = QtConcurrent::run(&AbstractPythonInterface::checkDependencies, this, force, false);
+    m_depsJob = job;
     m_depsWatcher.setFuture(m_depsJob);
+    return job;
 }
 
 void AbstractPythonInterface::checkVersionsConcurrently()
@@ -848,9 +875,11 @@ bool AbstractPythonInterface::confirmInstall()
     return true;
 }
 
-void AbstractPythonInterface::checkVenvConcurrently(bool forceInstall)
+QFuture<bool> AbstractPythonInterface::checkVenvConcurrently(bool forceInstall)
 {
-    (void)QtConcurrent::run([this, forceInstall]() { checkVenv(false, forceInstall); });
+    auto job = QtConcurrent::run([this, forceInstall]() { return checkVenv(false, forceInstall); });
+    m_setupJob = job;
+    return job;
 }
 
 bool AbstractPythonInterface::installMissingDependencies()
@@ -999,7 +1028,7 @@ QString AbstractPythonInterface::runPackageScript(QString mode, bool concurrent,
     QStringList deps = parseDependencies(m_dependencies.keys(), !installAction);
 
     if (concurrent) {
-        (void)QtConcurrent::run(&AbstractPythonInterface::runScript, this, QStringLiteral("checkpackages.py"), deps, mode, concurrent, displayFeedback);
+        m_packageJob = QtConcurrent::run(&AbstractPythonInterface::runScript, this, QStringLiteral("checkpackages.py"), deps, mode, concurrent, displayFeedback);
         return {};
     } else {
         return runScript(QStringLiteral("checkpackages.py"), deps, mode, concurrent, displayFeedback);
@@ -1021,7 +1050,7 @@ bool AbstractPythonInterface::installRequirements(QString reqFile)
     qDebug() << "=== CHECKING SETUP...OK";
 
     const QStringList deps = {reqFile};
-    (void)QtConcurrent::run(&AbstractPythonInterface::runScript, this, QStringLiteral("checkpackages.py"), deps, QStringLiteral("--force-install"), true, true);
+    m_packageJob = QtConcurrent::run(&AbstractPythonInterface::runScript, this, QStringLiteral("checkpackages.py"), deps, QStringLiteral("--force-install"), true, true);
     return true;
 }
 
@@ -1063,7 +1092,8 @@ QString AbstractPythonInterface::runScript(const QString &script, QStringList ar
     }
     args.prepend(scriptpath);
     QProcess scriptJob;
-    connect(this, &AbstractPythonInterface::abortScript, &scriptJob, &QProcess::kill, Qt::DirectConnection);
+    const auto cancelled = std::make_shared<std::atomic_bool>(false);
+    connect(this, &AbstractPythonInterface::abortScript, &scriptJob, [cancelled] { cancelled->store(true); }, Qt::DirectConnection);
     if (installAction) {
         setStatus(InProgress);
         // checkpackages.py installs with whichever of the two it is handed. uv
@@ -1104,12 +1134,12 @@ QString AbstractPythonInterface::runScript(const QString &script, QStringList ar
     if (installAction) {
         venvLocker.emplace(venvInstallLock(pythonExe));
     }
+    if (m_stopping.load()) {
+        return {};
+    }
     scriptJob.start(pythonExe, args);
-    // Don't timeout
     qDebug() << "::: RUNNING SCRIPT: " << pythonExe << " = " << args;
-    scriptJob.waitForFinished(-1);
-
-    if (scriptJob.exitStatus() != QProcess::NormalExit || scriptJob.exitCode() != 0) {
+    if (!waitForPython(scriptJob, *cancelled)) {
         const QString errorMessage = concurrent ? scriptJob.readAllStandardOutput() : scriptJob.readAllStandardError();
         Q_EMIT setupError(i18n("Error while running python3 script:\n %1\n%2", scriptpath, errorMessage));
         if (installAction) {

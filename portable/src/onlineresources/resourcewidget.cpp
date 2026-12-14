@@ -15,229 +15,280 @@
 #include "wunjosettings.h"
 
 #include <KConfigGroup>
-#include <KDateComboBox>
-#include <KFileItem>
-
 #include <KIO/JobTracker>
 #include <KJobTrackerInterface>
-#include <KIO/Global>
 #include <KLocalizedString>
 #include <KMessageBox>
 #include <KRecentDirs>
-#include <KSelectAction>
 #include <KSharedConfig>
-#include <KSqueezedTextLabel>
-#include <QComboBox>
-#include <QApplication>
+
+#include <QAbstractListModel>
 #include <QDesktopServices>
 #include <QDir>
 #include <QDrag>
-#include <QFileDialog>
-#include <QFontDatabase>
-#include <QGridLayout>
-#include <QIcon>
-#include <QInputDialog>
-#include <QMenu>
+#include <QFileInfo>
+#include <QLocale>
 #include <QMimeData>
-#include <QMouseEvent>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QProcess>
+#include <QQmlEngine>
+#include <QQuickImageProvider>
 #include <QRegularExpression>
+#include <QSortFilterProxyModel>
 #include <QStandardPaths>
-#include <QTimer>
-#include <QToolBar>
-#include <QToolButton>
+#include <QUuid>
+
+#include <utility>
+
+class ResourceResultsModel final : public QAbstractListModel
+{
+public:
+    struct Entry {
+        ResourceItemInfo item;
+        QString title;
+        QString subtitle;
+        QString icon;
+        QPixmap thumbnail;
+        int revision{0};
+    };
+
+    using QAbstractListModel::QAbstractListModel;
+    enum Role { Title = Qt::UserRole + 1, Subtitle, Icon, ImageKey, Revision };
+
+    int rowCount(const QModelIndex &parent = {}) const override { return parent.isValid() ? 0 : m_entries.size(); }
+
+    QHash<int, QByteArray> roleNames() const override
+    {
+        return {{Title, "entryTitle"}, {Subtitle, "entrySubtitle"}, {Icon, "entryIcon"}, {ImageKey, "imageKey"}, {Revision, "imageRevision"}};
+    }
+
+    QVariant data(const QModelIndex &index, int role) const override
+    {
+        const auto *row = entry(index.row());
+        if (!row) {
+            return {};
+        }
+        switch (role) {
+        case Title: return row->title;
+        case Subtitle: return row->subtitle;
+        case Icon: return row->icon;
+        case ImageKey: return QStringLiteral("%1/%2").arg(m_generation).arg(index.row());
+        case Revision: return row->revision;
+        default: return {};
+        }
+    }
+
+    const Entry *entry(int row) const
+    {
+        return row >= 0 && row < m_entries.size() ? &m_entries.at(row) : nullptr;
+    }
+
+    const QList<Entry> &entries() const { return m_entries; }
+
+    int rowForId(const QString &id) const
+    {
+        for (int row = 0; row < m_entries.size(); ++row) {
+            if (m_entries.at(row).item.id == id) {
+                return row;
+            }
+        }
+        return -1;
+    }
+
+    const Entry *imageEntry(const QString &key) const
+    {
+        if (key.section(QLatin1Char('/'), 0, 0) != QString::number(m_generation)) {
+            return nullptr;
+        }
+        return entry(key.section(QLatin1Char('/'), 1, 1).toInt());
+    }
+
+    void replace(QList<Entry> entries)
+    {
+        beginResetModel();
+        m_entries = std::move(entries);
+        ++m_generation;
+        endResetModel();
+    }
+
+    void updateThumbnail(int row, const QPixmap &thumbnail)
+    {
+        if (entry(row)) {
+            m_entries[row].thumbnail = thumbnail;
+            ++m_entries[row].revision;
+            Q_EMIT dataChanged(index(row), index(row), {Revision});
+        }
+    }
+
+    void updateSubtitle(int row, const QString &subtitle)
+    {
+        if (entry(row) && m_entries.at(row).subtitle != subtitle) {
+            m_entries[row].subtitle = subtitle;
+            Q_EMIT dataChanged(index(row), index(row), {Subtitle});
+        }
+    }
+
+private:
+    QList<Entry> m_entries;
+    int m_generation{0};
+};
+
+class ResourceResultsFilter final : public QSortFilterProxyModel
+{
+public:
+    explicit ResourceResultsFilter(ResourceResultsModel *source, QObject *parent)
+        : QSortFilterProxyModel(parent)
+        , m_source(source)
+    {
+        setSourceModel(source);
+        setDynamicSortFilter(false);
+    }
+
+    void setCriteria(const QString &query, const QString &group)
+    {
+        if (m_query == query && m_group == group) {
+            return;
+        }
+        beginFilterChange();
+        m_query = query;
+        m_group = group;
+        endFilterChange(Direction::Rows);
+    }
+
+protected:
+    bool filterAcceptsRow(int sourceRow, const QModelIndex &) const override
+    {
+        const auto &item = m_source->entry(sourceRow)->item;
+        return (m_group.isEmpty() || item.group == m_group) && (m_query.isEmpty() || item.name.contains(m_query, Qt::CaseInsensitive));
+    }
+
+private:
+    ResourceResultsModel *const m_source;
+    QString m_query;
+    QString m_group;
+};
+
+namespace {
+class ResourceImages final : public QQuickImageProvider
+{
+public:
+    explicit ResourceImages(ResourceWidget *widget)
+        : QQuickImageProvider(QQuickImageProvider::Pixmap)
+        , m_widget(widget)
+    {
+    }
+
+    QPixmap requestPixmap(const QString &id, QSize *size, const QSize &requestedSize) override
+    {
+        const auto image = m_widget->thumbnail(id, requestedSize);
+        if (size) {
+            *size = image.size();
+        }
+        return image;
+    }
+
+private:
+    ResourceWidget *const m_widget;
+};
+
+QString mediaIcon(ProviderModel::SERVICETYPE type, const QString &contentType = {})
+{
+    if (type == ProviderModel::AUDIO || contentType.startsWith(QLatin1String("audio/"))) {
+        return QStringLiteral("audio-x-generic");
+    }
+    if (type == ProviderModel::IMAGE || contentType.startsWith(QLatin1String("image/"))) {
+        return QStringLiteral("image-x-generic");
+    }
+    return QStringLiteral("video-x-generic");
+}
+
+bool ready(const ResourceItemInfo &item)
+{
+    return item.status == QLatin1String("done") && !item.downloadUrl.isEmpty();
+}
+
+bool webLink(const QUrl &url)
+{
+    return url.scheme() == QLatin1String("https") || url.scheme() == QLatin1String("http");
+}
+} // namespace
 
 ResourceWidget::ResourceWidget(QWidget *parent)
-    : QWidget(parent)
-    , m_showloadingWarning(true)
+    : QQuickWidget(Core::sharedQmlEngine(), parent)
+    , m_results(new ResourceResultsModel(this))
+    , m_filter(new ResourceResultsFilter(m_results, this))
+    , m_imageProvider(QStringLiteral("online-resources-") + QUuid::createUuid().toString(QUuid::WithoutBraces))
+    , m_networkManager(new QNetworkAccessManager(this))
 {
-    setFont(QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont));
-    setupUi(this);
+    setResizeMode(SizeRootObjectToView);
+    setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
+    setMouseTracking(true);
+    setFocusPolicy(Qt::StrongFocus);
 
-    int iconHeight = int(QFontInfo(font()).pixelSize() * 3.5);
-    m_iconSize = QSize(int(iconHeight * pCore->getCurrentDar()), iconHeight);
+    const KConfigGroup config(KSharedConfig::openConfig(), QStringLiteral("OnlineResources"));
+    m_stockZoom = qBound(0, config.readEntry("zoom", 7), 15);
+    m_libraryZoom = qBound(0, config.readEntry("libraryZoom", 2), 15);
+    rebuildProviders();
+    const int saved = m_providerNames.indexOf(config.readEntry("provider", m_providerNames.value(0)));
+    changeProvider(saved < 0 && !m_providerNames.isEmpty() ? 0 : saved);
 
-    slider_zoom->setRange(0, 15);
-    connect(slider_zoom, &QAbstractSlider::valueChanged, this, &ResourceWidget::slotSetIconSize);
-    connect(button_zoomin, &QToolButton::clicked, this, [&]() { slider_zoom->setValue(qMin(slider_zoom->value() + 1, slider_zoom->maximum())); });
-    connect(button_zoomout, &QToolButton::clicked, this, [&]() { slider_zoom->setValue(qMax(slider_zoom->value() - 1, slider_zoom->minimum())); });
-
-    message_line->hide();
-
-    m_stopAction = new QAction(i18n("Abort"), this);
-    connect(m_stopAction, &QAction::triggered, this, &ResourceWidget::abortDownload);
-
-    // The bar a plugin's library adds over the list: which days, which tool
-    m_libraryBar = new QWidget(this);
-    auto *bar = new QGridLayout(m_libraryBar);
-    bar->setContentsMargins(0, QFontInfo(font()).pixelSize() / 2, 0, 0);
-    m_from = new KDateComboBox(m_libraryBar);
-    m_from->setToolTip(i18nc("@info:tooltip first day of a date range", "From"));
-    m_from->setDate(QDate());
-    m_to = new KDateComboBox(m_libraryBar);
-    m_to->setToolTip(i18nc("@info:tooltip last day of a date range", "To"));
-    m_to->setDate(QDate());
-    m_group = new QComboBox(m_libraryBar);
-    m_refresh = new QToolButton(m_libraryBar);
-    m_refresh->setIcon(QIcon::fromTheme(QStringLiteral("view-refresh")));
-    m_refresh->setToolTip(i18n("Refresh"));
-    m_refresh->setAutoRaise(true);
-    // A date field squeezed by a narrow tab showed only its arrow: it keeps room
-    // for a whole date, and the dates get a row of their own
-    for (KDateComboBox *field : {m_from, m_to}) {
-        field->setMinimumContentsLength(10);
-        field->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    }
-    bar->addWidget(m_from, 0, 0);
-    bar->addWidget(m_to, 0, 1, 1, 2);
-    bar->addWidget(m_group, 1, 0, 1, 2);
-    bar->addWidget(m_refresh, 1, 2);
-    bar->setColumnStretch(0, 1);
-    bar->setColumnStretch(1, 1);
-    left_box->insertWidget(1, m_libraryBar);
-    m_libraryBar->hide();
-    // a date is "entered" also when the field only loses focus: ask again only
-    // when the days really changed
-    auto datesEntered = [this]() {
-        if (m_from->date() != m_rangeFrom || m_to->date() != m_rangeTo) {
-            reloadLibrary();
-        }
-    };
-    connect(m_from, &KDateComboBox::dateEntered, this, datesEntered);
-    connect(m_to, &KDateComboBox::dateEntered, this, datesEntered);
-    connect(m_refresh, &QToolButton::clicked, this, &ResourceWidget::reloadLibrary);
-    connect(m_group, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), this, &ResourceWidget::applyFilter);
-
-    fillServices();
-    connect(service_list, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), this, &ResourceWidget::slotChangeProvider);
-    // picked by the user, not restored from the settings: that may go online
-    connect(service_list, static_cast<void (QComboBox::*)(int)>(&QComboBox::activated), this, &ResourceWidget::loadIfEmpty);
-    connect(&PluginManager::instance(), &PluginManager::pluginsChanged, this, &ResourceWidget::slotPluginsChanged);
-    loadConfig();
-    connect(provider_info, &KUrlLabel::leftClickedUrl, this, [&]() { slotOpenUrl(provider_info->url()); });
-    connect(label_license, &KUrlLabel::leftClickedUrl, this, [&]() { slotOpenUrl(label_license->url()); });
-    connect(search_text, &KLineEdit::returnKeyPressed, this, [this]() {
-        if (isLibrary()) {
-            applyFilter();
-        } else {
-            slotStartSearch();
+    m_noteTimer.setSingleShot(true);
+    connect(&m_noteTimer, &QTimer::timeout, this, [this]() { showNote({}); });
+    connect(&PluginManager::instance(), &PluginManager::pluginsChanged, this, [this]() {
+        const QString providerKey = m_providerKeys.value(m_providerIndex);
+        changeProvider(-1);
+        auto &repository = ProvidersRepository::get();
+        repository->refresh();
+        rebuildProviders();
+        const int restored = m_providerKeys.indexOf(providerKey);
+        changeProvider(restored < 0 && !m_providerNames.isEmpty() ? 0 : restored);
+        if (isVisible() && m_started) {
+            loadIfEmpty();
         }
     });
-    connect(search_text, &QLineEdit::textChanged, this, &ResourceWidget::applyFilter);
-    connect(search_results, &QListWidget::currentRowChanged, this, &ResourceWidget::slotUpdateCurrentItem);
-    connect(search_results, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *item) {
-        if (isLibrary()) {
-            importLibraryItem(item);
-        }
-    });
-    search_results->viewport()->installEventFilter(this);
-    connect(this, &ResourceWidget::gotPixmap, this, &ResourceWidget::slotShowPixmap);
-    connect(button_preview, &QAbstractButton::clicked, this, [&]() {
-        if (!m_currentProvider) {
-            return;
-        }
-        if (isLibrary()) {
-            previewLibraryItem(m_currentItem);
-            return;
-        }
-
-        slotPreviewItem();
-    });
-
-    connect(button_import, &QAbstractButton::clicked, this, [&]() {
-        if (!m_currentProvider) {
-            return;
-        }
-        if (isLibrary()) {
-            importLibraryItem(m_currentItem);
-            return;
-        }
-        if (m_currentProvider->get()->downloadOAuth2()) {
-            if (m_currentProvider->get()->requiresLogin()) {
-                KMessageBox::information(this, i18n("Login is required to download this item.\nYou will be redirected to the login page now."));
-            }
-            m_currentProvider->get()->authorize();
-        } else {
-            if (m_currentItem->data(singleDownloadRole).toBool()) {
-                if (m_currentItem->data(downloadRole).toString().isEmpty()) {
-                    m_currentProvider->get()->slotFetchFiles(m_currentItem->data(idRole).toString());
-                    return;
-                } else {
-                    slotSaveItem();
-                }
-            } else {
-                slotChooseVersion(m_currentItem->data(downloadRole).toStringList(), m_currentItem->data(downloadLabelRole).toStringList());
-            }
-        }
-    });
-
-    page_number->setEnabled(false);
-
-    connect(page_number, static_cast<void (QSpinBox::*)(int)>(&QSpinBox::valueChanged), this, &ResourceWidget::slotStartSearch);
-    adjustSize();
+    engine()->addImageProvider(m_imageProvider, new ResourceImages(this));
+    setInitialProperties({{QStringLiteral("backend"), QVariant::fromValue(this)}});
+    loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("OnlineResources"));
 }
 
 ResourceWidget::~ResourceWidget()
 {
+    if (m_provider) {
+        m_provider->disconnect(this);
+    }
+    if (m_searchReply) {
+        m_searchReply->abort();
+    }
+    cancelImport();
+    stopImages();
     stopThumbnails();
     saveConfig();
+    engine()->removeImageProvider(m_imageProvider);
 }
 
-void ResourceWidget::fillServices()
+void ResourceWidget::rebuildProviders()
 {
-    const QString previous = service_list->currentData().toString();
-    QSignalBlocker blocker(service_list);
-    service_list->clear();
-    const QVector<QPair<QString, QString>> providers = ProvidersRepository::get()->getAllProviers();
-    // the files of the user's own plugins come before the stock libraries
-    for (const bool libraries : {true, false}) {
-        for (const QPair<QString, QString> &provider : providers) {
-            ProviderModel *model = ProvidersRepository::get()->getProvider(provider.second).get();
-            if (model->isLibrary() != libraries) {
-                continue;
+    m_providerKeys.clear();
+    m_providerNames.clear();
+    auto &repository = ProvidersRepository::get();
+    const auto providers = repository->getAllProviers();
+    for (const bool library : {true, false}) {
+        for (const auto &[name, key] : providers) {
+            if (repository->getProvider(key)->isLibrary() == library) {
+                m_providerNames << name;
+                m_providerKeys << key;
             }
-            QIcon icon;
-            if (model->isLibrary()) {
-                icon = PluginManager::instance().plugin(model->pluginId()).icon();
-            } else {
-                switch (model->type()) {
-                case ProviderModel::AUDIO:
-                    icon = QIcon::fromTheme(QStringLiteral("player-volume"));
-                    break;
-                case ProviderModel::VIDEO:
-                    icon = QIcon::fromTheme(QStringLiteral("camera-video"));
-                    break;
-                case ProviderModel::IMAGE:
-                    icon = QIcon::fromTheme(QStringLiteral("camera-photo"));
-                    break;
-                default:
-                    icon = QIcon();
-                }
-            }
-            service_list->addItem(icon, provider.first, provider.second);
         }
     }
-    const int index = previous.isEmpty() ? -1 : service_list->findData(previous);
-    if (index >= 0) {
-        service_list->setCurrentIndex(index);
-    }
 }
 
-void ResourceWidget::slotPluginsChanged()
+void ResourceWidget::saveConfig() const
 {
-    // The repository is about to rebuild every service: nothing may point into it
-    stopThumbnails();
-    if (m_currentProvider != nullptr) {
-        m_currentProvider->get()->disconnect(this);
-        m_currentProvider = nullptr;
-    }
-    m_searching = false;
-    blockUI(false);
-    ProvidersRepository::get()->refresh();
-    fillServices();
-    slotChangeProvider();
+    KConfigGroup config(KSharedConfig::openConfig(), QStringLiteral("OnlineResources"));
+    config.writeEntry(QStringLiteral("provider"), m_providerNames.value(m_providerIndex));
+    config.writeEntry(QStringLiteral("zoom"), m_stockZoom);
+    config.writeEntry(QStringLiteral("libraryZoom"), m_libraryZoom);
+    config.sync();
 }
 
 void ResourceWidget::started()
@@ -247,492 +298,425 @@ void ResourceWidget::started()
 
 void ResourceWidget::showEvent(QShowEvent *event)
 {
-    QWidget::showEvent(event);
+    QQuickWidget::showEvent(event);
     if (m_started) {
         QTimer::singleShot(0, this, &ResourceWidget::loadIfEmpty);
     }
 }
 
-/**
- * @brief ResourceWidget::saveConfig
- * Load current provider and zoom value from config file
- */
-void ResourceWidget::loadConfig()
+void ResourceWidget::setService(ResourceService *service)
 {
-    KSharedConfigPtr config = KSharedConfig::openConfig();
-    KConfigGroup resourceConfig(config, "OnlineResources");
-    m_stockZoom = resourceConfig.readEntry("zoom", 7);
-    m_libraryZoom = resourceConfig.readEntry("libraryZoom", 2);
-    slider_zoom->setValue(m_stockZoom);
-    if (resourceConfig.readEntry("provider", service_list->itemText(0)).isEmpty()) {
-        service_list->setCurrentIndex(0);
-    } else {
-        service_list->setCurrentItem(resourceConfig.readEntry("provider", service_list->itemText(0)));
+    m_service = service;
+}
+
+QString ResourceWidget::imagePrefix() const
+{
+    return QStringLiteral("image://") + m_imageProvider + QLatin1Char('/');
+}
+
+QAbstractItemModel *ResourceWidget::results() const
+{
+    return m_filter;
+}
+
+QPixmap ResourceWidget::thumbnail(const QString &key, const QSize &size) const
+{
+    const auto *entry = m_results->imageEntry(key);
+    if (!entry || entry->thumbnail.isNull()) {
+        QPixmap blank(1, 1);
+        blank.fill(Qt::transparent);
+        return blank;
     }
-    slotChangeProvider();
+    return size.isValid() ? entry->thumbnail.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation) : entry->thumbnail;
 }
 
-/**
- * @brief ResourceWidget::saveConfig
- * Save current provider and zoom value to config file
- */
-void ResourceWidget::saveConfig()
+const ResourceItemInfo *ResourceWidget::selected() const
 {
-    KSharedConfigPtr config = KSharedConfig::openConfig();
-    KConfigGroup resourceConfig(config, "OnlineResources");
-    resourceConfig.writeEntry(QStringLiteral("provider"), service_list->currentText());
-    (m_zoomForLibrary ? m_libraryZoom : m_stockZoom) = slider_zoom->value();
-    resourceConfig.writeEntry(QStringLiteral("zoom"), m_stockZoom);
-    resourceConfig.writeEntry(QStringLiteral("libraryZoom"), m_libraryZoom);
-    config->sync();
+    const auto *entry = m_results->entry(m_selected.row());
+    return entry ? &entry->item : nullptr;
 }
 
-/**
- * @brief ResourceWidget::blockUI
- * @param block
- * Block or unblock the online resource ui
- */
-void ResourceWidget::blockUI(bool block)
+QVariantMap ResourceWidget::state() const
 {
-    m_libraryBar->setEnabled(!block);
-    buildin_box->setEnabled(!block);
-    search_text->setEnabled(!block);
-    service_list->setEnabled(!block);
-    setCursor(block ? Qt::WaitCursor : Qt::ArrowCursor);
+    const bool library = isLibrary();
+    const auto *item = selected();
+    const bool hasPreview = item && (library ? ready(*item) : m_provider->type() != ProviderModel::IMAGE && !item->previewUrl.isEmpty());
+    const bool importPending = m_import && m_import->source.isEmpty() && m_import->versions.isEmpty();
+    return {{QStringLiteral("providers"), m_providerNames},
+            {QStringLiteral("providerIndex"), m_providerIndex},
+            {QStringLiteral("providerLabel"), !m_provider ? QString() : library ? i18n("Your files from %1", m_provider->name())
+                                                                                 : i18n("Media provided by %1", m_provider->name())},
+            {QStringLiteral("providerUrl"), m_provider ? m_provider->homepage() : QString()},
+            {QStringLiteral("groups"), m_groupNames},
+            {QStringLiteral("groupIndex"), m_groupIndex},
+            {QStringLiteral("query"), m_query},
+            {QStringLiteral("from"), m_from.isValid() ? QLocale().toString(m_from, QLocale::ShortFormat) : QString()},
+            {QStringLiteral("to"), m_to.isValid() ? QLocale().toString(m_to, QLocale::ShortFormat) : QString()},
+            {QStringLiteral("fromIso"), m_from.toString(Qt::ISODate)},
+            {QStringLiteral("toIso"), m_to.toString(Qt::ISODate)},
+            {QStringLiteral("selectedRow"), m_filter->mapFromSource(m_selected).row()},
+            {QStringLiteral("details"), item ? detailsFor(*item) : QString()},
+            {QStringLiteral("license"), item && !library ? licenseNameFromUrl(item->license, true) : QString()},
+            {QStringLiteral("licenseTip"), item && !library ? licenseNameFromUrl(item->license, false) : QString()},
+            {QStringLiteral("licenseUrl"), item && !library ? item->license : QString()},
+            {QStringLiteral("canPreview"), hasPreview && !m_searching},
+            {QStringLiteral("canImport"), item && (!library || ready(*item)) && !m_searching && !m_import},
+            {QStringLiteral("page"), m_page},
+            {QStringLiteral("pageCount"), m_pageCount},
+            {QStringLiteral("zoom"), library ? m_libraryZoom : m_stockZoom},
+            {QStringLiteral("library"), library},
+            {QStringLiteral("searching"), m_searching},
+            {QStringLiteral("importPending"), importPending},
+            {QStringLiteral("note"), importPending && !m_searching ? i18nc("@info:status", "Preparing download…") : m_note},
+            {QStringLiteral("warning"), m_noteWarning}};
 }
 
-/**
- * @brief ResourceWidget::slotChangeProvider
- * Set m_currentProvider to the current selected provider of the service_list and update ui
- */
-void ResourceWidget::slotChangeProvider()
+void ResourceWidget::changeProvider(int index)
 {
-    if (m_currentProvider != nullptr) {
-        m_currentProvider->get()->disconnect(this);
+    if (m_provider) {
+        m_provider->disconnect(this);
     }
-    stopThumbnails();
     m_searching = false;
+    if (m_searchReply) {
+        m_searchReply->abort();
+        m_searchReply.clear();
+    }
+    stopImages();
+    stopThumbnails();
+    cancelImport();
     m_loaded = false;
-
-    // Reset backoff when provider changes assuming the new has not put us under rate limit (yet)
     m_backoff = 0;
-    m_backoffCooldownTimer.invalidate();
+    m_backoffCooldown.invalidate();
+    m_page = m_pageCount = 1;
+    m_providerIndex = index;
+    m_groupIndex = 0;
+    m_groupNames.clear();
+    m_groupKeys.clear();
+    m_provider = nullptr;
+    if (index >= 0) {
+        m_provider = ProvidersRepository::get()->getProvider(m_providerKeys.at(index)).get();
+        connect(m_provider, &ProviderModel::searchDone, this, &ResourceWidget::searchFinished);
+        connect(m_provider, &ProviderModel::searchError, this, &ResourceWidget::searchFailed);
+        connect(m_provider, &ProviderModel::fetchedFiles, this, &ResourceWidget::versionsReady);
+        connect(m_provider, &ProviderModel::authenticated, this, &ResourceWidget::accessTokenReady);
+    }
+    if (isLibrary()) {
+        m_groupNames << i18n("All");
+        m_groupKeys << QString();
+        const auto groups = m_provider->groups();
+        for (auto it = groups.cbegin(); it != groups.cend(); ++it) {
+            m_groupNames << i18n(it.value().toUtf8().constData());
+            m_groupKeys << it.key();
+        }
+    }
+    replaceResults({});
+    if (isLibrary()) {
+        showNote(m_provider->hasKey() ? i18n("Press Refresh to load the list") : i18n("Add the key in the plugin's settings"), !m_provider->hasKey());
+    } else {
+        showNote({});
+    }
+}
 
-    details_box->setEnabled(false);
-    button_import->setEnabled(false);
-    button_preview->setEnabled(false);
-    info_browser->clear();
-    search_results->clear();
-    page_number->blockSignals(true);
-    page_number->setValue(1);
-    page_number->setMaximum(1);
-    page_number->blockSignals(false);
-
-    if (service_list->currentData().toString().isEmpty()) {
-        provider_info->clear();
-        buildin_box->setEnabled(false);
+void ResourceWidget::activateProvider(int index)
+{
+    if (m_searching || index < 0 || index >= m_providerKeys.size()) {
         return;
-    } else {
-        buildin_box->setEnabled(true);
-        message_line->hide();
     }
-
-    m_currentProvider = &ProvidersRepository::get()->getProvider(service_list->currentData().toString());
-
-    const bool library = m_currentProvider->get()->isLibrary();
-    // A plugin's list is read by its text, a stock library by its pictures:
-    // each keeps a size of its own
-    if (library != m_zoomForLibrary) {
-        (m_zoomForLibrary ? m_libraryZoom : m_stockZoom) = slider_zoom->value();
-        m_zoomForLibrary = library;
-        slider_zoom->setValue(library ? m_libraryZoom : m_stockZoom);
+    const bool changed = m_providerIndex != index;
+    if (changed) {
+        changeProvider(index);
     }
-    m_libraryBar->setVisible(library);
-    label_license->setVisible(!library);
-    if (library) {
-        provider_info->setText(i18n("Your files from %1", m_currentProvider->get()->name()));
-        QSignalBlocker blocker(m_group);
-        m_group->clear();
-        m_group->addItem(i18n("All"), QString());
-        const QMap<QString, QString> groups = m_currentProvider->get()->groups();
-        for (auto it = groups.constBegin(); it != groups.constEnd(); ++it) {
-            m_group->addItem(i18n(it.value().toUtf8().constData()), it.key());
-        }
-        if (m_currentProvider->get()->hasKey()) {
-            showNote(i18n("Press Refresh to load the list"), KMessageWidget::Information);
-        } else {
-            showNote(i18n("Add the key in the plugin's settings"), KMessageWidget::Warning);
-        }
-    } else {
-        provider_info->setText(i18n("Media provided by %1", m_currentProvider->get()->name()));
-    }
-    provider_info->setUrl(m_currentProvider->get()->homepage());
-    connect(m_currentProvider->get(), &ProviderModel::searchDone, this, &ResourceWidget::slotSearchFinished);
-    connect(m_currentProvider->get(), &ProviderModel::searchError, this, &ResourceWidget::slotDisplayError);
-
-    connect(m_currentProvider->get(), &ProviderModel::fetchedFiles, this, &ResourceWidget::slotChooseVersion);
-    connect(m_currentProvider->get(), &ProviderModel::authenticated, this, &ResourceWidget::slotAccessTokenReceived);
-
-    // automatically kick of a search if we have search text and we switch services.
-    if (!library && !search_text->text().isEmpty()) {
-        slotStartSearch();
+    if (isLibrary()) {
+        loadIfEmpty();
+    } else if (changed && !m_query.trimmed().isEmpty()) {
+        submitSearch();
     }
 }
 
-/**
- * @brief ResourceWidget::slotOpenUrl
- * @param url link to open in external browser
- * Open a url in a external browser
- */
-void ResourceWidget::slotOpenUrl(const QString &url)
+bool ResourceWidget::isLibrary() const
 {
-    QDesktopServices::openUrl(QUrl(url));
+    return m_provider && m_provider->isLibrary();
 }
 
-/**
- * @brief ResourceWidget::slotStartSearch
- * Calls slotStartSearch on the object for the currently selected service.
- */
-void ResourceWidget::slotStartSearch()
+void ResourceWidget::loadIfEmpty()
 {
-    if (m_currentProvider == nullptr) {
+    if (isLibrary() && !m_loaded && !m_searching) {
+        refreshLibrary();
+    }
+}
+
+void ResourceWidget::setQuery(const QString &query)
+{
+    m_query = query;
+    applyFilter();
+    Q_EMIT stateChanged();
+}
+
+void ResourceWidget::submitSearch()
+{
+    if (isLibrary()) {
+        applyFilter();
+        return;
+    }
+    goToPage(1);
+}
+
+void ResourceWidget::goToPage(int page)
+{
+    if (!m_searching && m_provider && page >= 1 && page <= m_pageCount && m_provider->canRequestPage(page)) {
+        m_page = page;
+        startSearch();
+    }
+}
+
+void ResourceWidget::setGroup(int index)
+{
+    if (index >= 0 && index < m_groupKeys.size() && m_groupIndex != index) {
+        m_groupIndex = index;
+        applyFilter();
+        Q_EMIT stateChanged();
+    }
+}
+
+void ResourceWidget::setZoom(int zoom)
+{
+    int &current = isLibrary() ? m_libraryZoom : m_stockZoom;
+    if (current != qBound(0, zoom, 15)) {
+        current = qBound(0, zoom, 15);
+        Q_EMIT stateChanged();
+    }
+}
+
+QString ResourceWidget::setDate(bool isFrom, const QString &text)
+{
+    auto &current = isFrom ? m_from : m_to;
+    const auto input = text.trimmed();
+    auto date = QDate::fromString(input, Qt::ISODate);
+    if (!date.isValid() && !input.isEmpty()) {
+        date = QLocale().toDate(input, QLocale::ShortFormat);
+    }
+    if (isLibrary() && !m_searching && (date.isValid() || input.isEmpty()) && current != date) {
+        current = date;
+        refreshLibrary();
+    }
+    return current.isValid() ? QLocale().toString(current, QLocale::ShortFormat) : QString();
+}
+
+void ResourceWidget::refreshLibrary()
+{
+    if (isLibrary()) {
+        goToPage(1);
+    }
+}
+
+void ResourceWidget::applyFilter()
+{
+    m_filter->setCriteria(isLibrary() ? m_query.trimmed() : QString(), isLibrary() ? m_groupKeys.value(m_groupIndex) : QString());
+    if (m_selected.isValid() && !m_filter->mapFromSource(m_selected).isValid()) {
+        m_selected = QPersistentModelIndex();
+    }
+}
+
+void ResourceWidget::select(int row)
+{
+    const auto selection = m_filter->mapToSource(m_filter->index(row, 0));
+    if (m_selected != selection) {
+        m_selected = selection;
+        Q_EMIT stateChanged();
+    }
+}
+
+void ResourceWidget::showNote(const QString &text, bool warning, int timeout)
+{
+    m_noteTimer.stop();
+    m_note = text;
+    m_noteWarning = warning;
+    if (timeout > 0) {
+        m_noteTimer.start(timeout);
+    }
+    Q_EMIT stateChanged();
+}
+
+void ResourceWidget::startSearch()
+{
+    if (isLibrary() && !m_provider->hasKey()) {
+        replaceResults({});
+        showNote(i18n("Add the key in the plugin's settings"), true);
         return;
     }
     if (isLibrary()) {
-        stopThumbnails();
-        if (!m_currentProvider->get()->hasKey()) {
-            search_results->clear();
-            showNote(i18n("Add the key in the plugin's settings"), KMessageWidget::Warning);
-            return;
-        }
-        m_rangeFrom = m_from->date();
-        m_rangeTo = m_to->date();
-        m_currentProvider->get()->setDateRange(m_rangeFrom, m_rangeTo);
+        m_provider->setDateRange(m_from, m_to);
     }
+
+    stopImages();
+    stopThumbnails();
     m_searching = true;
-    // Abort and clear all active image downloads from previous searches
-    for (QNetworkReply *reply : std::as_const(m_activeImageReplies)) {
+    replaceResults({});
+    showNote(i18nc("@info:status", "Search pending…"));
+    m_searchReply = m_provider->slotStartSearch(m_query, m_page);
+    if (!m_searchReply) {
+        searchFailed(i18n("Search could not start"));
+    }
+}
+
+void ResourceWidget::cancelSearch()
+{
+    if (!m_searching) {
+        return;
+    }
+    m_searching = false;
+    if (m_searchReply) {
+        m_searchReply->abort();
+        m_searchReply.clear();
+    }
+    showNote({});
+}
+
+void ResourceWidget::searchFailed(const QString &message)
+{
+    if (m_searching) {
+        m_searching = false;
+        if (m_searchReply && !m_searchReply->isFinished()) {
+            m_searchReply->abort();
+        }
+        showNote(isLibrary() ? message : i18n("Search failed! %1", message), true);
+    }
+}
+
+void ResourceWidget::replaceResults(const QList<ResourceItemInfo> &items)
+{
+    m_selected = QPersistentModelIndex();
+    QList<ResourceResultsModel::Entry> results;
+    results.reserve(items.size());
+    const bool library = isLibrary();
+    for (const auto &item : items) {
+        const auto title = library ? libraryTitle(item) : !item.name.isEmpty() ? item.name
+                                                           : !item.author.isEmpty() ? i18nc("Created by author name", "Created by %1", item.author)
+                                                                                    : i18n("Unnamed");
+        results.append({item, title, library ? librarySubtitle(item) : QString(),
+                        mediaIcon(m_provider->type(), item.contentType), {}, 0});
+    }
+    m_results->replace(std::move(results));
+    applyFilter();
+}
+
+void ResourceWidget::searchFinished(const QList<ResourceItemInfo> &items, int pageCount)
+{
+    if (!m_searching) {
+        return;
+    }
+    m_searching = false;
+    m_loaded = true;
+    m_pageCount = qMax(m_page, pageCount);
+    replaceResults(items);
+    const bool library = isLibrary();
+    const QString empty = library ? i18n("No files yet") : i18nc("@info", "No items found.");
+    showNote(items.isEmpty() ? empty : QString(), !library && items.isEmpty());
+    if (library) {
+        requestThumbnails();
+        return;
+    }
+    QSet<QString> images;
+    for (const auto &item : items) {
+        if (!item.imageUrl.isEmpty()) {
+            images.insert(item.imageUrl);
+        }
+    }
+    for (const auto &url : std::as_const(images)) {
+        downloadImage(url);
+    }
+}
+
+void ResourceWidget::stopImages()
+{
+    const auto replies = std::exchange(m_imageReplies, {});
+    for (auto *reply : replies) {
+        reply->disconnect(this);
         reply->abort();
         reply->deleteLater();
     }
-    m_activeImageReplies.clear();
-    // Stop and delete all active delay timers from previous searches
-    for (QTimer *timer : std::as_const(m_imageBackoffTimers)) {
+    const auto timers = std::exchange(m_imageTimers, {});
+    for (auto *timer : timers) {
         timer->stop();
         timer->deleteLater();
     }
-    m_imageBackoffTimers.clear();
-    message_line->clearActions();
-    message_line->setText(i18nc("@info:status", "Search pending…"));
-    message_line->setMessageType(KMessageWidget::Information);
-    message_line->addAction(m_stopAction);
-    message_line->show();
-
-    blockUI(true);
-    details_box->setEnabled(false);
-    button_import->setEnabled(false);
-    button_preview->setEnabled(false);
-    info_browser->clear();
-    search_results->clear();
-    m_currentProvider->get()->slotStartSearch(search_text->text(), page_number->value());
 }
 
-/**
- * @brief ResourceWidget::slotDisplayError
- * @param message the error text
- * Displays the items of list in the search_results ListView
- */
-void ResourceWidget::slotDisplayError(const QString &message)
+void ResourceWidget::downloadImage(const QString &url, int attempt)
 {
-    m_searching = false;
-    message_line->clearActions();
-    // a plugin's library says in a whole sentence what went wrong
-    message_line->setText(isLibrary() ? message : i18n("Search failed! %1", message));
-    message_line->setMessageType(KMessageWidget::Error);
-    message_line->show();
-    page_number->setEnabled(isLibrary() && page_number->maximum() > 1);
-    service_list->setEnabled(true);
-    buildin_box->setEnabled(true);
-    search_text->setEnabled(true);
-    m_libraryBar->setEnabled(true);
-    setCursor(Qt::ArrowCursor);
-}
-
-/**
- * @brief ResourceWidget::slotSearchFinished
- * @param list list of the found items
- * @param pageCount number of found pages
- * Displays the items of list in the search_results ListView
- */
-void ResourceWidget::slotSearchFinished(const QList<ResourceItemInfo> &list, int pageCount)
-{
-    if (isLibrary()) {
-        if (m_searching) {
-            showLibraryList(list, pageCount);
-        }
+    if (!webLink(QUrl(url))) {
         return;
     }
-    m_searching = false;
-    QMutexLocker lock(&m_imageLock);
-    m_imagesUrl.clear();
-    if (list.isEmpty()) {
-        message_line->setText(i18nc("@info", "No items found."));
-        message_line->setMessageType(KMessageWidget::Error);
-        message_line->show();
-        blockUI(false);
-        return;
-    }
-
-    message_line->setMessageType(KMessageWidget::Information);
-    message_line->show();
-    int count = 0;
-    for (const ResourceItemInfo &item : std::as_const(list)) {
-        message_line->setText(i18nc("@info:progress", "Parsing item %1 of %2…", count, list.count()));
-        // if item has no name use "Created by Author", if item even has no author use "Unnamed"
-        QListWidgetItem *listItem = new QListWidgetItem(
-            item.name.isEmpty() ? (item.author.isEmpty() ? i18n("Unnamed") : i18nc("Created by author name", "Created by %1", item.author)) : item.name);
-        if (!item.imageUrl.isEmpty()) {
-            m_imagesUrl << item.imageUrl;
-        }
-
-        listItem->setData(idRole, item.id);
-        listItem->setData(nameRole, item.name);
-        listItem->setData(filetypeRole, item.filetype);
-        listItem->setData(descriptionRole, item.description);
-        listItem->setData(imageRole, item.imageUrl);
-        listItem->setData(previewRole, item.previewUrl);
-        listItem->setData(authorUrl, item.authorUrl);
-        listItem->setData(authorRole, item.author);
-        listItem->setData(widthRole, item.width);
-        listItem->setData(heightRole, item.height);
-        listItem->setData(durationRole, item.duration);
-        listItem->setData(urlRole, item.infoUrl);
-        listItem->setData(licenseRole, item.license);
-        if (item.downloadUrl.isEmpty() && item.downloadUrls.length() > 0) {
-            listItem->setData(singleDownloadRole, false);
-            listItem->setData(downloadRole, item.downloadUrls);
-            listItem->setData(downloadLabelRole, item.downloadLabels);
-        } else {
-            listItem->setData(singleDownloadRole, true);
-            listItem->setData(downloadRole, item.downloadUrl);
-        }
-        search_results->addItem(listItem);
-        count++;
-    }
-    m_imagesUrl.removeDuplicates();
-    message_line->hide();
-    page_number->setMaximum(pageCount);
-    page_number->setEnabled(true);
-    blockUI(false);
-    lock.unlock();
-    slotLoadImages();
-}
-
-void ResourceWidget::slotShowPixmap(const QString &url, const QPixmap &pixmap)
-{
-    for (int i = 0; i < search_results->count(); i++) {
-        auto item = search_results->item(i);
-        if (item->data(imageRole).toString() == url) {
-            item->setIcon(pixmap);
-            break;
-        }
-    }
-}
-
-void ResourceWidget::abortDownload()
-{
-    message_line->clearActions();
-    if (isLibrary()) {
-        // the answer that still comes is thrown away
-        m_searching = false;
-        message_line->hide();
-        blockUI(false);
-        return;
-    }
-    slotSearchFinished({}, 1);
-    delete m_networkManager;
-    m_networkManager = nullptr;
-}
-
-void ResourceWidget::slotLoadImages()
-{
-    if (!m_imageLock.tryLock()) {
-        // Another request is loading, wait
-        return;
-    }
-    if (m_imagesUrl.isEmpty()) {
-        // No images to load
-        m_imageLock.unlock();
-        return;
-    }
-    delete m_networkManager;
-    m_networkManager = new QNetworkAccessManager(this);
-    qDebug() << "Starting image download for" << m_imagesUrl.size() << "URLs";
-    QSharedPointer<QMap<QString, int>> retryCount(new QMap<QString, int>());
-
-    // Make a copy of the URLs before we start processing
-    QStringList urls = m_imagesUrl;
-    // Clear the original list to avoid reprocessing
-    m_imagesUrl.clear();
-    m_imageLock.unlock();
-
-    // Start downloads for all URLs
-    for (const QString &url : urls) {
-        retryCount->insert(url, 0);
-        downloadImage(url, retryCount);
-    }
-}
-
-void ResourceWidget::downloadImage(const QString &url, QSharedPointer<QMap<QString, int>> retryCount)
-{
-    // Apply delay if needed (for handling rate limiting)
-    if (m_backoff > 0) {
-        QTimer *timer = new QTimer(this);
-        timer->setSingleShot(true);
-        connect(timer, &QTimer::timeout, this, [this, url, retryCount, timer]() {
-            m_imageBackoffTimers.remove(timer);
-            timer->deleteLater();
-            downloadImage(url, retryCount);
-        });
-        m_imageBackoffTimers.insert(timer);
-        timer->start(m_backoff);
-        return;
-    }
-
-    QNetworkRequest request(QUrl::fromUserInput(url));
-    QNetworkReply *reply = m_networkManager->get(request);
-    m_activeImageReplies.insert(reply);
-
-    connect(
-        reply, &QNetworkReply::finished, this,
-        [this, reply, url, retryCount]() {
-            m_activeImageReplies.remove(reply);
+    auto *timer = new QTimer(this);
+    timer->setSingleShot(true);
+    m_imageTimers.insert(timer);
+    connect(timer, &QTimer::timeout, this, [this, url, attempt, timer]() {
+        m_imageTimers.remove(timer);
+        timer->deleteLater();
+        auto *reply = m_networkManager->get(QNetworkRequest(QUrl(url)));
+        m_imageReplies.insert(reply);
+        connect(reply, &QNetworkReply::finished, this, [this, reply, url, attempt]() {
+            m_imageReplies.remove(reply);
             if (reply->error() == QNetworkReply::NoError) {
-                QByteArray imageData = reply->readAll();
                 QPixmap pixmap;
-                if (pixmap.loadFromData(imageData)) {
-                    Q_EMIT gotPixmap(url, pixmap);
-                } else {
-                    qDebug() << "Failed to load image from URL:" << url << "- Invalid image format";
-                }
-                // Decay backoff after successful download
-                if (m_backoff > 0) {
-                    m_backoff = m_backoff / 2;
-                    if (m_backoff < 1000) m_backoff = 0;
-                    qDebug() << "Backoff decreased to" << m_backoff << "ms after successful download";
-                }
-            } else if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 429) {
-                // Rate limited, retry with exponential backoff
-                int attempts = retryCount->value(url);
-                if (attempts < 3) {
-                    retryCount->insert(url, attempts + 1);
-                    // Exponential backoff: 1s, 3s, 7s (2**attempts - 1)
-                    int backoffSingleImageCurrentAttempt = 1000 * ((1 << (attempts + 1)) - 1);
-                    int newBackoff = qMin(qMax(m_backoff * 2, backoffSingleImageCurrentAttempt), 15000); // cap at 15s
-                    // Only increase backoff if the last backoff period has expired
-                    if (!m_backoffCooldownTimer.isValid() || m_backoffCooldownTimer.elapsed() > m_backoff) {
-                        if (newBackoff > m_backoff) {
-                            m_backoff = newBackoff;
-                            m_backoffCooldownTimer.restart();
-                            qDebug() << "Backoff increased to" << m_backoff << "ms due to 429 on URL:" << url;
+                if (pixmap.loadFromData(reply->readAll())) {
+                    for (int row = 0; row < m_results->rowCount(); ++row) {
+                        if (m_results->entry(row)->item.imageUrl == url) {
+                            m_results->updateThumbnail(row, pixmap);
                         }
-                    } else {
-                        qDebug() << "Backoff not increased due to recent increase, current backoff:" << m_backoff;
                     }
-                    qDebug() << "Rate limited, retrying URL:" << url << "attempt:" << attempts + 1 << "with delay:" << m_backoff;
-                    downloadImage(url, retryCount);
-                } else {
-                    qDebug() << "Maximum retry attempts reached for URL:" << url << "giving up";
                 }
-            } else {
-                qDebug() << "Error downloading image from URL:" << url << "- Error:" << reply->errorString();
+                m_backoff = m_backoff < 2000 ? 0 : m_backoff / 2;
+            } else if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 429 && attempt < 3) {
+                if (!m_backoffCooldown.isValid() || m_backoffCooldown.elapsed() > m_backoff) {
+                    m_backoff = qMin(qMax(m_backoff * 2, 1000 * ((1 << (attempt + 1)) - 1)), 15000);
+                    m_backoffCooldown.restart();
+                }
+                downloadImage(url, attempt + 1);
             }
             reply->deleteLater();
-        },
-        Qt::DirectConnection);
+        });
+    });
+    timer->start(m_backoff);
 }
 
-/**
- * @brief ResourceWidget::slotUpdateCurrentItem
- * Set m_currentItem to the current selected item of the search_results ListView and
- * show its details within the details_box
- */
-void ResourceWidget::slotUpdateCurrentItem()
+void ResourceWidget::openLink(const QString &text)
 {
-    details_box->setEnabled(false);
-    button_import->setEnabled(false);
-    button_preview->setEnabled(false);
-
-    // get the item the user selected
-    m_currentItem = search_results->currentItem();
-    if (!m_currentItem) {
-        return;
+    const QUrl url(text);
+    if (webLink(url)) {
+        QDesktopServices::openUrl(url);
     }
+}
 
+QString ResourceWidget::detailsFor(const ResourceItemInfo &item) const
+{
     if (isLibrary()) {
-        const bool ready = m_currentItem->data(statusRole).toString() == QLatin1String("done") && !m_currentItem->data(downloadRole).toString().isEmpty();
-        const QString tool = toolName(m_currentItem->data(groupRole).toString());
-        const QStringList lines = libraryRowText(m_currentItem).split(QLatin1Char('\n'));
-        QString details = QStringLiteral("<h3>%1</h3>").arg(tool.toHtmlEscaped());
-        details.append(lines.value(1).toHtmlEscaped() + QStringLiteral("<br />"));
-        if (m_currentItem->data(priceRole).toInt() >= 0) {
-            details.append(i18n("Price %1", m_currentItem->data(priceRole).toInt()).toHtmlEscaped() + QStringLiteral("<br />"));
+        QString details = QStringLiteral("<b>%1</b><br />%2<br />").arg(toolName(item.group).toHtmlEscaped(), librarySubtitle(item).toHtmlEscaped());
+        if (item.price >= 0) {
+            details += i18n("Price %1", item.price).toHtmlEscaped() + QStringLiteral("<br />");
         }
-        details.append(QStringLiteral("<br />"));
-        details.append(m_currentItem->data(descriptionRole).toString().toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br />")));
-        info_browser->setHtml(details);
-        button_preview->show();
-        details_box->setEnabled(true);
-        button_import->setEnabled(ready);
-        button_preview->setEnabled(ready);
-        return;
+        return details + item.name.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br />"));
     }
 
-    if (m_currentProvider->get()->type() != ProviderModel::IMAGE && !m_currentItem->data(previewRole).toString().isEmpty()) {
-        button_preview->show();
-    } else {
-        button_preview->hide();
+    const auto *entry = m_results->entry(m_selected.row());
+    QString details = QStringLiteral("<b>") + entry->title.toHtmlEscaped();
+    if (webLink(QUrl(item.infoUrl))) {
+        details += QStringLiteral(" <a href=\"%1\">%2</a>").arg(item.infoUrl.toHtmlEscaped(), i18nc("the url link pointing to a web page", "link"));
     }
-
-    QString details = "<h3>" + m_currentItem->text();
-
-    if (!m_currentItem->data(urlRole).toString().isEmpty()) {
-        details += QStringLiteral(" <a href=\"%1\">%2</a>").arg(m_currentItem->data(urlRole).toString(), i18nc("the url link pointing to a web page", "link"));
+    details += QStringLiteral("</b><br />");
+    if (webLink(QUrl(item.authorUrl))) {
+        const QString author = item.author.isEmpty() ? i18n("Author") : item.author.toHtmlEscaped();
+        details += i18n("Created by <a href=\"%1\">", item.authorUrl.toHtmlEscaped()) + author + QStringLiteral("</a><br />");
+    } else if (!item.author.isEmpty()) {
+        details += i18n("Created by %1", item.author.toHtmlEscaped()) + QStringLiteral("<br />");
     }
-
-    details.append(QStringLiteral("</h3>"));
-
-    if (!m_currentItem->data(authorUrl).toString().isEmpty()) {
-        details += i18n("Created by <a href=\"%1\">", m_currentItem->data(authorUrl).toString());
-        if (!m_currentItem->data(authorRole).toString().isEmpty()) {
-            details.append(m_currentItem->data(authorRole).toString());
-        } else {
-            details.append(i18n("Author"));
-        }
-        details.append(QStringLiteral("</a><br />"));
-    } else if (!m_currentItem->data(authorRole).toString().isEmpty()) {
-        details.append(i18n("Created by %1", m_currentItem->data(authorRole).toString()) + QStringLiteral("<br />"));
-    } else {
-        details.append(QStringLiteral("<br />"));
+    if (m_provider->type() != ProviderModel::AUDIO && item.width != 0) {
+        details += i18n("Size: %1 x %2", item.width, item.height) + QStringLiteral("<br />");
     }
-
-    if (m_currentProvider->get()->type() != ProviderModel::AUDIO && m_currentItem->data(widthRole).toInt() != 0) {
-        details.append(i18n("Size: %1 x %2", m_currentItem->data(widthRole).toInt(), m_currentItem->data(heightRole).toInt()) + QStringLiteral("<br />"));
+    if (item.duration != 0) {
+        details += i18n("Duration: %1 sec", item.duration) + QStringLiteral("<br />");
     }
-    if (m_currentItem->data(durationRole).toInt() != 0) {
-        details.append(i18n("Duration: %1 sec", m_currentItem->data(durationRole).toInt()) + QStringLiteral("<br />"));
-    }
-    details.append(m_currentItem->data(descriptionRole).toString());
-    info_browser->setHtml(details);
-
-    label_license->setText(licenseNameFromUrl(m_currentItem->data(licenseRole).toString(), true));
-    label_license->setTipText(licenseNameFromUrl(m_currentItem->data(licenseRole).toString(), false));
-    label_license->setUseTips(true);
-    label_license->setUrl(m_currentItem->data(licenseRole).toString());
-
-    details_box->setEnabled(true);
-    button_import->setEnabled(true);
-    button_preview->setEnabled(true);
+    return details + item.description;
 }
 
 QString ResourceWidget::attributionText(const QString &name, const QString &url, const QString &author, const QString &licenseUrl)
@@ -818,390 +802,320 @@ QString ResourceWidget::licenseNameFromUrl(const QString &licenseUrl, const bool
     }
 }
 
-/**
- * @brief ResourceWidget::slotSetIconSize
- * @param size
- * Set the icon size for the search_results ListView
- */
-void ResourceWidget::slotSetIconSize(int size)
+void ResourceWidget::previewSelected()
 {
-    if (!search_results) {
+    const auto *item = selected();
+    if (!item || !m_provider || m_searching) {
         return;
     }
-    QSize zoom = m_iconSize;
-    zoom = zoom * (size / 4.0);
-    search_results->setIconSize(zoom);
-}
-
-/**
- * @brief ResourceWidget::slotPreviewItem
- * Emits the previewClip signal if m_currentItem is valid to display a preview in the Clip Monitor
- */
-void ResourceWidget::slotPreviewItem()
-{
-    if (!m_currentItem) {
-        return;
-    }
-    blockUI(true);
-    const QString path = m_currentItem->data(previewRole).toString();
-    if (m_showloadingWarning && !QUrl::fromUserInput(path).isLocalFile()) {
-        message_line->setText(i18n("It maybe takes a while until the preview is loaded"));
-        message_line->setMessageType(KMessageWidget::Warning);
-        message_line->show();
-        QTimer::singleShot(6000, message_line, &KMessageWidget::animatedHide);
-        repaint();
-        // Only show this warning once
-        m_showloadingWarning = false;
-    }
-    Q_EMIT previewClip(path, i18n("Online Resources Preview"));
-    blockUI(false);
-}
-
-/**
- * @brief ResourceWidget::slotChooseVersion
- * @param urls list of download urls pointing to the certain file version
- * @param labels list of labels for the certain file version (needs to have the same order than urls)
- * @param accessToken access token to pass through to slotSaveItem
- * Displays a dialog to let the user choose a file version (e.g. filetype, quality) if there are multiple versions
- * available
- */
-void ResourceWidget::slotChooseVersion(const QStringList &urls, const QStringList &labels, const QString &accessToken)
-{
-    if (urls.isEmpty() || labels.isEmpty()) {
-        return;
-    }
-    if (urls.length() == 1) {
-        slotSaveItem(urls.first(), accessToken);
-        return;
-    }
-    bool ok;
-    QString name = QInputDialog::getItem(this, i18nc("@title:window", "Choose File Version"), i18n("Please choose the version you want to download"), labels, 0,
-                                         false, &ok);
-    if (!ok || name.isEmpty()) {
-        return;
-    }
-    slotSaveItem(urls.at(labels.indexOf(name)), accessToken);
-}
-
-/**
- * @brief ResourceWidget::slotSaveItem
- * @param originalUrl url pointing to the download file
- * @param accessToken the access token (optional)
- * Opens a dialog for user to choose a save location and start the download of the file
- */
-void ResourceWidget::slotSaveItem(const QString &originalUrl, const QString &accessToken)
-{
-    QUrl saveUrl;
-
-    if (!m_currentItem) {
-        return;
-    }
-
-    QUrl srcUrl(originalUrl.isEmpty() ? m_currentItem->data(downloadRole).toString() : originalUrl);
-    if (srcUrl.isEmpty()) {
-        return;
-    }
-
-    QString path = KRecentDirs::dir(QStringLiteral(":WunjoOnlineResourceFolder"));
-    QString ext;
-
-    if (path.isEmpty()) {
-        path = QStandardPaths::writableLocation(QStandardPaths::HomeLocation);
-    }
-    if (!path.endsWith(QLatin1Char('/'))) {
-        path.append(QLatin1Char('/'));
-    }
-    if (!srcUrl.fileName().isEmpty()) {
-        path.append(srcUrl.fileName());
-        ext = "*." + srcUrl.fileName().section(QLatin1Char('.'), -1);
-    } else if (!m_currentItem->data(filetypeRole).toString().isEmpty()) {
-        ext = "*." + m_currentItem->data(filetypeRole).toString();
-    } else {
-        if (m_currentProvider->get()->type() == ProviderModel::AUDIO) {
-            ext = i18n("Audio") + QStringLiteral(" (*.wav *.mp3 *.ogg *.aif *.aiff *.m4a *.flac)") + QStringLiteral(";;");
-        } else if (m_currentProvider->get()->type() == ProviderModel::VIDEO) {
-            ext = i18n("Video") + QStringLiteral(" (*.mp4 *.webm *.mpg *.mov *.avi *.mkv)") + QStringLiteral(";;");
-        } else if (m_currentProvider->get()->type() == ProviderModel::ProviderModel::IMAGE) {
-            ext = i18n("Images") + QStringLiteral(" (*.png *.jpg *.jpeg *.svg") + QStringLiteral(";;");
+    if (isLibrary()) {
+        const QString title = libraryTitle(*item);
+        fetchLibraryItem(*item, [this, title](const QString &path) { Q_EMIT previewClip(path, title); });
+    } else if (!item->previewUrl.isEmpty() && m_provider->type() != ProviderModel::IMAGE) {
+        const QString path = item->previewUrl;
+        if (m_showLoadingWarning && !QUrl::fromUserInput(path).isLocalFile()) {
+            m_showLoadingWarning = false;
+            showNote(i18n("It maybe takes a while until the preview is loaded"), true, 6000);
         }
-        ext.append(i18n("All Files") + QStringLiteral(" (*)"));
+        Q_EMIT previewClip(path, i18n("Online Resources Preview"));
     }
-    if (path.endsWith(QLatin1Char('/'))) {
-        if (m_currentItem->data(nameRole).toString().isEmpty()) {
-            path.append(i18n("Unnamed"));
+}
+
+void ResourceWidget::importSelected()
+{
+    const auto *item = selected();
+    if (!item || m_searching || m_import) {
+        return;
+    }
+    if (isLibrary()) {
+        importLibraryItem(*item);
+        return;
+    }
+    m_import.emplace();
+    m_import->item = *item;
+    m_import->project = pCore->currentDoc();
+    Q_EMIT stateChanged();
+    if (m_provider->downloadOAuth2()) {
+        if (m_provider->requiresLogin()) {
+            Q_EMIT loginRequired();
         } else {
-            path.append(m_currentItem->data(nameRole).toString());
+            authorizeImport();
         }
-        path.append(srcUrl.fileName().section(QLatin1Char('.'), -1));
+    } else {
+        resolveStockFile();
+    }
+}
+
+void ResourceWidget::authorizeImport()
+{
+    if (m_import && m_provider) {
+        m_provider->authorize();
+    }
+}
+
+void ResourceWidget::accessTokenReady(const QString &token)
+{
+    if (!m_import) {
+        return;
+    }
+    if (token.isEmpty()) {
+        cancelImport();
+        Q_EMIT notificationRequested(i18n("Error Getting Access Token from %1.", m_provider->name()), i18n("Try importing again to obtain a new connection"));
+    } else {
+        m_import->accessToken = token;
+        resolveStockFile();
+    }
+}
+
+void ResourceWidget::resolveStockFile()
+{
+    const auto &item = m_import->item;
+    if (!item.downloadUrl.isEmpty()) {
+        saveStockVersion(QUrl(item.downloadUrl));
+    } else if (!item.downloadUrls.isEmpty()) {
+        versionsReady(item.downloadUrls, item.downloadLabels, m_import->accessToken);
+    } else if (m_provider->hasFilesRequest()) {
+        m_import->request = m_provider->slotFetchFiles(item.id);
+        if (!m_import->request) {
+            versionsReady({}, {}, {});
+        }
+    } else {
+        cancelImport();
+        showNote(i18n("No downloadable files are available for this item."), true);
+    }
+}
+
+void ResourceWidget::versionsReady(const QStringList &urls, const QStringList &labels, const QString &accessToken)
+{
+    if (!m_import || !m_import->source.isEmpty() || !m_import->versions.isEmpty()) {
+        return;
+    }
+    if (!accessToken.isEmpty()) {
+        m_import->accessToken = accessToken;
+    }
+    QStringList displayLabels;
+    for (int index = 0; index < urls.size(); ++index) {
+        const QUrl source(urls.at(index));
+        if (source.isEmpty() || !source.isValid()) {
+            continue;
+        }
+        m_import->versions << source.toString();
+        const QString label = labels.value(index);
+        displayLabels << (label.isEmpty() ? source.fileName() : label);
+    }
+    if (displayLabels.isEmpty()) {
+        cancelImport();
+        showNote(i18n("No downloadable files are available for this item."), true);
+    } else if (displayLabels.size() == 1) {
+        chooseVersion(0);
+    } else {
+        Q_EMIT stateChanged();
+        Q_EMIT versionRequested(displayLabels);
+    }
+}
+
+void ResourceWidget::chooseVersion(int index)
+{
+    if (m_import && index >= 0 && index < m_import->versions.size()) {
+        saveStockVersion(QUrl(m_import->versions.at(index)));
+    }
+}
+
+void ResourceWidget::saveStockVersion(const QUrl &source)
+{
+    if (source.isEmpty() || !source.isValid()) {
+        cancelImport();
+        return;
+    }
+    m_import->source = source;
+    Q_EMIT stateChanged();
+    KMessageBox::ButtonCode saved = KMessageBox::SecondaryAction;
+    if (KMessageBox::shouldBeShownTwoActions(i18n("Remember this decision"), saved)) {
+        Q_EMIT attributionRequested();
+    } else {
+        confirmAttribution(saved == KMessageBox::PrimaryAction, false);
+    }
+}
+
+void ResourceWidget::confirmAttribution(bool include, bool remember)
+{
+    if (!m_import || m_import->source.isEmpty()) {
+        return;
+    }
+    if (remember) {
+        KMessageBox::saveDontShowAgainTwoActions(i18n("Remember this decision"), include ? KMessageBox::PrimaryAction : KMessageBox::SecondaryAction);
+    }
+    const auto &item = m_import->item;
+    if (include) {
+        m_import->attribution = attributionText(item.name, item.infoUrl, item.author, item.license);
     }
 
-    QString attribution;
-    if (KMessageBox::questionTwoActions(this,
-                                        i18n("Be aware that the usage of the resource is maybe restricted by license terms or law!\n"
-                                             "Do you want to add license attribution to your Project Notes?"),
-                                        QString(), KStandardGuiItem::add(), KGuiItem(i18nc("@action:button", "Continue without")),
-                                        i18n("Remember this decision")) == KMessageBox::PrimaryAction) {
-        attribution = attributionText(m_currentItem->data(nameRole).toString(), m_currentItem->data(urlRole).toString(),
-                                      m_currentItem->data(authorRole).toString(), m_currentItem->data(licenseRole).toString());
+    QString folder = KRecentDirs::dir(QStringLiteral(":WunjoOnlineResourceFolder"));
+    if (folder.isEmpty()) {
+        folder = QStandardPaths::writableLocation(QStandardPaths::HomeLocation);
     }
+    QString filename = m_import->source.fileName();
+    const QString suffix = filename.isEmpty() ? item.filetype : QFileInfo(filename).suffix();
+    if (filename.isEmpty()) {
+        filename = item.name.isEmpty() ? i18n("Unnamed") : item.name;
+        filename.replace(QLatin1Char('/'), QLatin1Char('_'));
+        filename.replace(QLatin1Char('\\'), QLatin1Char('_'));
+        if (!suffix.isEmpty()) {
+            filename += QLatin1Char('.') + suffix;
+        }
+    }
+    QStringList filters;
+    if (!suffix.isEmpty()) {
+        filters << i18n("%1 Files (*.%2)", suffix.toUpper(), suffix);
+    } else {
+        switch (m_provider->type()) {
+        case ProviderModel::AUDIO:
+            filters << i18n("Audio") + QStringLiteral(" (*.wav *.mp3 *.ogg *.aif *.aiff *.m4a *.flac)");
+            break;
+        case ProviderModel::VIDEO:
+            filters << i18n("Video") + QStringLiteral(" (*.mp4 *.webm *.mpg *.mov *.avi *.mkv)");
+            break;
+        case ProviderModel::IMAGE:
+            filters << i18n("Images") + QStringLiteral(" (*.png *.jpg *.jpeg *.svg)");
+            break;
+        default:
+            break;
+        }
+    }
+    filters << i18n("All Files") + QStringLiteral(" (*)");
+    Q_EMIT saveRequested(QUrl::fromLocalFile(QDir(folder).filePath(filename)), filters);
+}
 
-    QString saveUrlstring = QFileDialog::getSaveFileName(this, QString(), path, ext);
-
-    // if user cancels save
-    if (saveUrlstring.isEmpty()) {
+void ResourceWidget::saveStockFile(const QUrl &destination)
+{
+    if (!m_import || m_import->source.isEmpty() || !destination.isLocalFile() || destination.toLocalFile().isEmpty()) {
+        cancelImport();
         return;
     }
 
-    saveUrl = QUrl::fromLocalFile(saveUrlstring);
-
-    // Not KIO: its http worker is a kio-extras package the Windows and macOS
-    // builds do not have, and a stock clip of several hundred megabytes deserves
-    // a transfer that picks itself up after a broken line.
-    auto *getJob = new FileDownloadJob(srcUrl, saveUrl.toLocalFile(), this);
-    if (!accessToken.isEmpty()) {
-        getJob->setHeader("Authorization", QStringLiteral("Bearer %1").arg(accessToken).toUtf8());
+    auto *job = new FileDownloadJob(m_import->source, destination.toLocalFile(), this);
+    if (!m_import->accessToken.isEmpty()) {
+        job->setHeader("Authorization", QStringLiteral("Bearer %1").arg(m_import->accessToken).toUtf8());
     }
-    getJob->setProperty("attribution", attribution);
-    getJob->setProperty("usedOAuth2", !accessToken.isEmpty());
-
-    connect(getJob, &KJob::result, this, &ResourceWidget::slotGotFile);
-    KIO::getJobTracker()->registerJob(getJob);
-    getJob->start();
+    job->setProperty("attribution", m_import->attribution);
+    job->setProperty("usedOAuth2", !m_import->accessToken.isEmpty());
+    const auto project = m_import->project;
+    connect(job, &KJob::result, this, [this, project](KJob *finished) { stockFileFinished(finished, project); });
+    cancelImport();
+    KIO::getJobTracker()->registerJob(job);
+    job->start();
 }
 
-/**
- * @brief ResourceWidget::slotGotFile
- * @param job
- * Finish the download by emitting addClip and if necessary addLicenseInfo
- * Enables the import button
- */
-void ResourceWidget::slotGotFile(KJob *job)
+void ResourceWidget::cancelImport()
+{
+    if (m_import) {
+        const auto request = m_import->request;
+        m_import.reset();
+        if (request && !request->isFinished()) {
+            request->abort();
+        }
+        Q_EMIT stateChanged();
+    }
+}
 
+void ResourceWidget::stockFileFinished(KJob *job, const QPointer<WunjoDoc> &project)
 {
     if (job->error() != 0) {
-        const QString errTxt = job->errorString();
-        if (job->property("usedOAuth2").toBool()) {
-            KMessageBox::error(this, i18n("%1 Try again.", errTxt), i18n("Error Loading Data"));
-        } else {
-            KMessageBox::error(this, errTxt, i18n("Error Loading Data"));
-        }
-        qCDebug(WUNJO_LOG) << "//file import job errored: " << errTxt;
+        const QString error = job->property("usedOAuth2").toBool() ? i18n("%1 Try again.", job->errorString()) : job->errorString();
+        Q_EMIT notificationRequested(i18n("Error Loading Data"), error);
         return;
     }
-    auto *copyJob = qobject_cast<FileDownloadJob *>(job);
-    if (copyJob == nullptr) {
+
+    const auto *copy = static_cast<FileDownloadJob *>(job);
+    const QUrl path = QUrl::fromLocalFile(copy->destination());
+    KRecentDirs::add(QStringLiteral(":WunjoOnlineResourceFolder"), path.adjusted(QUrl::RemoveFilename).toLocalFile());
+    if (!project || project.data() != pCore->currentDoc()) {
+        Q_EMIT notificationRequested(i18n("Download Complete"), i18n("Resource saved to %1", path.toLocalFile()));
         return;
     }
-    const QUrl filePath = QUrl::fromLocalFile(copyJob->destination());
-    KRecentDirs::add(QStringLiteral(":WunjoOnlineResourceFolder"), filePath.adjusted(QUrl::RemoveFilename).toLocalFile());
-
-    KMessageBox::information(this, i18n("Resource saved to %1", filePath.toLocalFile()), i18n("Data Imported"));
-    Q_EMIT addClip(filePath, QString());
-
-    if (!copyJob->property("attribution").toString().isEmpty()) {
-        Q_EMIT addLicenseInfo(copyJob->property("attribution").toString());
+    Q_EMIT addClip(path, {});
+    const QString attribution = job->property("attribution").toString();
+    if (!attribution.isEmpty()) {
+        Q_EMIT addLicenseInfo(attribution);
     }
-}
-
-/**
- * @brief ResourceWidget::slotAccessTokenReceived
- * @param accessToken - the access token obtained from the provider
- * Calls slotSaveItem or slotChooseVersion for auth protected files
- */
-void ResourceWidget::slotAccessTokenReceived(const QString &accessToken)
-{
-    if (!accessToken.isEmpty()) {
-        if (m_currentItem->data(singleDownloadRole).toBool()) {
-            if (m_currentItem->data(downloadRole).toString().isEmpty()) {
-                m_currentProvider->get()->slotFetchFiles(m_currentItem->data(idRole).toString());
-                return;
-            } else {
-                slotSaveItem(QString(), accessToken);
-            }
-        } else {
-            slotChooseVersion(m_currentItem->data(downloadRole).toStringList(), m_currentItem->data(downloadLabelRole).toStringList(), accessToken);
-        }
-
-    } else {
-        KMessageBox::error(this, i18n("Try importing again to obtain a new connection"),
-                           i18n("Error Getting Access Token from %1.", m_currentProvider->get()->name()));
-    }
-}
-
-/*
- * A plugin's library
- */
-
-bool ResourceWidget::isLibrary() const
-{
-    return m_currentProvider != nullptr && m_currentProvider->get() != nullptr && m_currentProvider->get()->isLibrary();
-}
-
-void ResourceWidget::showNote(const QString &text, KMessageWidget::MessageType type)
-{
-    message_line->clearActions();
-    message_line->setText(text);
-    message_line->setMessageType(type);
-    message_line->show();
-}
-
-void ResourceWidget::reloadLibrary()
-{
-    if (!isLibrary()) {
-        return;
-    }
-    page_number->blockSignals(true);
-    page_number->setValue(1);
-    page_number->blockSignals(false);
-    slotStartSearch();
-}
-
-void ResourceWidget::loadIfEmpty()
-{
-    if (isLibrary() && !m_loaded && !m_searching) {
-        reloadLibrary();
-    }
+    Q_EMIT notificationRequested(i18n("Data Imported"), i18n("Resource saved to %1", path.toLocalFile()));
 }
 
 QString ResourceWidget::toolName(const QString &group) const
 {
-    if (!isLibrary()) {
-        return group;
-    }
-    const QString name = m_currentProvider->get()->groups().value(group);
-    return name.isEmpty() ? group : i18n(name.toUtf8().constData());
+    const QString tool = isLibrary() ? m_provider->groups().value(group) : QString();
+    return tool.isEmpty() ? group : i18n(tool.toUtf8().constData());
 }
 
-QString ResourceWidget::libraryRowText(const QListWidgetItem *item) const
+QString ResourceWidget::libraryTitle(const ResourceItemInfo &item) const
 {
-    const QString tool = toolName(item->data(groupRole).toString());
-    QString title = item->data(nameRole).toString().simplified();
+    QString title = item.name.simplified();
     if (title.isEmpty()) {
-        title = tool.isEmpty() ? i18n("Unnamed") : tool;
+        title = toolName(item.group);
     }
-    if (title.size() > 60) {
-        title = title.left(59).trimmed() + QChar(0x2026);
+    if (title.isEmpty()) {
+        return i18n("Unnamed");
     }
-    QStringList second;
-    const QString stamp = item->data(dateRole).toString();
-    QDateTime made = QDateTime::fromString(stamp, Qt::ISODateWithMs);
-    if (!made.isValid()) {
-        // the server writes microseconds
-        QString shorter = stamp;
+    return title.size() > 60 ? title.left(59).trimmed() + QChar(0x2026) : title;
+}
+
+QString ResourceWidget::librarySubtitle(const ResourceItemInfo &item) const
+{
+    QStringList parts;
+    auto created = QDateTime::fromString(item.date, Qt::ISODateWithMs);
+    if (!created.isValid()) {
+        QString shorter = item.date;
         shorter.remove(QRegularExpression(QStringLiteral("\\.\\d+")));
-        made = QDateTime::fromString(shorter, Qt::ISODate);
+        created = QDateTime::fromString(shorter, Qt::ISODate);
     }
-    if (made.isValid()) {
-        second << QLocale().toString(made.toLocalTime(), QLocale::ShortFormat);
+    if (created.isValid()) {
+        parts << QLocale().toString(created.toLocalTime(), QLocale::ShortFormat);
     }
+    const QString tool = toolName(item.group);
     if (!tool.isEmpty()) {
-        second << tool;
+        parts << tool;
     }
-    if (item->data(statusRole).toString() != QLatin1String("done") || item->data(downloadRole).toString().isEmpty()) {
-        second << i18n("in progress");
+    if (!ready(item)) {
+        parts << i18n("in progress");
     } else if (QFile::exists(libraryTarget(item))) {
-        second << i18n("downloaded");
+        parts << i18n("downloaded");
     }
-    return title + QLatin1Char('\n') + second.join(QStringLiteral(", "));
+    return parts.join(QStringLiteral(", "));
 }
 
-void ResourceWidget::showLibraryList(const QList<ResourceItemInfo> &list, int pageCount)
+QString ResourceWidget::libraryTarget(const ResourceItemInfo &item)
 {
-    m_searching = false;
-    m_loaded = true;
-    blockUI(false);
-    message_line->clearActions();
-    search_results->clear();
-    for (const ResourceItemInfo &item : list) {
-        const bool ready = item.status == QLatin1String("done") && !item.downloadUrl.isEmpty();
-        const bool audio = item.contentType.startsWith(QLatin1String("audio/"));
-        auto *row = new QListWidgetItem(QIcon::fromTheme(audio ? QStringLiteral("audio-x-generic") : QStringLiteral("video-x-generic")), QString());
-        row->setData(idRole, item.id);
-        row->setData(nameRole, item.name);
-        row->setData(descriptionRole, item.name);
-        row->setData(downloadRole, item.downloadUrl);
-        row->setData(previewRole, item.downloadUrl);
-        row->setData(singleDownloadRole, true);
-        row->setData(dateRole, item.date);
-        row->setData(contentTypeRole, item.contentType);
-        row->setData(fileNameRole, item.fileName);
-        row->setData(groupRole, item.group);
-        row->setData(statusRole, ready ? QStringLiteral("done") : item.status);
-        row->setData(priceRole, item.price);
-        row->setText(libraryRowText(row));
-        search_results->addItem(row);
-    }
-    if (list.isEmpty()) {
-        showNote(i18n("No files yet"), KMessageWidget::Information);
-    } else {
-        message_line->hide();
-    }
-    page_number->setMaximum(qMax(1, pageCount));
-    page_number->setEnabled(page_number->maximum() > 1);
-    applyFilter();
-    requestThumbnails();
+    return ResourceService::libraryTarget(item.fileName, item.id, item.contentType, item.downloadUrl);
 }
 
-void ResourceWidget::applyFilter()
+void ResourceWidget::fetchLibraryItem(const ResourceItemInfo &item, const std::function<void(const QString &)> &then)
 {
-    if (!isLibrary()) {
+    if (!ready(item) || !m_service) {
         return;
     }
-    const QString text = search_text->text().trimmed();
-    const QString group = m_group->currentData().toString();
-    for (int i = 0; i < search_results->count(); ++i) {
-        QListWidgetItem *row = search_results->item(i);
-        const bool otherTool = !group.isEmpty() && row->data(groupRole).toString() != group;
-        const bool otherText = !text.isEmpty() && !row->data(nameRole).toString().contains(text, Qt::CaseInsensitive);
-        row->setHidden(otherTool || otherText);
-    }
-}
-
-QListWidgetItem *ResourceWidget::itemById(const QString &id) const
-{
-    for (int i = 0; i < search_results->count(); ++i) {
-        if (search_results->item(i)->data(idRole).toString() == id) {
-            return search_results->item(i);
-        }
-    }
-    return nullptr;
-}
-
-QString ResourceWidget::libraryTarget(const QListWidgetItem *item) const
-{
-    if (item == nullptr) {
-        return QString();
-    }
-    return ResourceService::libraryTarget(item->data(fileNameRole).toString(), item->data(idRole).toString(), item->data(contentTypeRole).toString(),
-                                          item->data(downloadRole).toString());
-}
-
-void ResourceWidget::setService(ResourceService *service)
-{
-    m_service = service;
-}
-
-void ResourceWidget::fetchLibraryItem(QListWidgetItem *item, const std::function<void(const QString &)> &then)
-{
-    if (item == nullptr || item->data(statusRole).toString() != QLatin1String("done")) {
-        return;
-    }
-    const QString id = item->data(idRole).toString();
-    const QString url = item->data(downloadRole).toString();
     const QString dest = libraryTarget(item);
-    if (url.isEmpty() || dest.isEmpty() || m_service == nullptr) {
+    if (dest.isEmpty()) {
         return;
     }
-    // Shared with the assistant: a file it is already fetching is not fetched twice
-    m_service->fetch(QUrl(url), dest, [this, id, then](const QString &path, const QString &error) {
+
+    const auto key = m_providerKeys.value(m_providerIndex);
+    m_service->fetch(QUrl(item.downloadUrl), dest,
+                     [widget = QPointer<ResourceWidget>(this), key, id = item.id, then](const QString &path, const QString &error) {
+        if (!widget) {
+            return;
+        }
         if (path.isEmpty()) {
             if (!error.isEmpty()) {
-                showNote(error, KMessageWidget::Error);
+                widget->showNote(error, true);
             }
             return;
         }
-        if (QListWidgetItem *row = itemById(id)) {
-            row->setText(libraryRowText(row));
+        if (widget->m_providerKeys.value(widget->m_providerIndex) == key) {
+            const int row = widget->m_results->rowForId(id);
+            if (const auto *entry = widget->m_results->entry(row)) {
+                widget->m_results->updateSubtitle(row, widget->librarySubtitle(entry->item));
+                Q_EMIT widget->stateChanged();
+            }
         }
         if (then) {
             then(path);
@@ -1209,117 +1123,88 @@ void ResourceWidget::fetchLibraryItem(QListWidgetItem *item, const std::function
     });
 }
 
-void ResourceWidget::previewLibraryItem(QListWidgetItem *item)
+void ResourceWidget::importLibraryItem(const ResourceItemInfo &item)
 {
-    if (item == nullptr) {
-        return;
-    }
-    // Played from the disk: the monitor opens a link in the interface's thread
-    // and the editor stands still for as long as that takes
-    const QString title = libraryRowText(item).section(QLatin1Char('\n'), 0, 0);
-    fetchLibraryItem(item, [this, title](const QString &path) { Q_EMIT previewClip(path, title); });
-}
-
-void ResourceWidget::importLibraryItem(QListWidgetItem *item)
-{
-    if (item == nullptr || !isLibrary()) {
-        return;
-    }
-    // the same bin folder a run of that tool puts its result into
-    QString folder = m_currentProvider->get()->groups().value(item->data(groupRole).toString());
-    if (folder.isEmpty()) {
-        folder = m_currentProvider->get()->name();
-    }
-    fetchLibraryItem(item, [this, folder](const QString &path) {
-        std::shared_ptr<ProjectItemModel> model = pCore->projectItemModel();
+    const QString folder = m_provider->groups().value(item.group, m_provider->name());
+    const QPointer<WunjoDoc> project(pCore->currentDoc());
+    fetchLibraryItem(item, [this, folder, project](const QString &path) {
+        if (!project || project.data() != pCore->currentDoc()) {
+            Q_EMIT notificationRequested(i18n("Download Complete"), i18n("Resource saved to %1", path));
+            return;
+        }
+        const auto model = pCore->projectItemModel();
         const QStringList known = model ? model->getClipByUrl(QFileInfo(path)) : QStringList();
         if (!known.isEmpty() && pCore->activeBin() != nullptr) {
             pCore->activeBin()->selectClipById(known.first());
-            return;
+        } else {
+            Q_EMIT addClip(QUrl::fromLocalFile(path), PluginManager::resultsFolder(folder));
         }
-        Q_EMIT addClip(QUrl::fromLocalFile(path), PluginManager::resultsFolder(folder));
     });
 }
 
-void ResourceWidget::dragLibraryItem(QListWidgetItem *item)
+void ResourceWidget::activateRow(int row)
 {
-    if (item == nullptr || item->data(statusRole).toString() != QLatin1String("done")) {
+    select(row);
+    if (isLibrary()) {
+        importSelected();
+    }
+}
+
+void ResourceWidget::startDrag(int row)
+{
+    if (!isLibrary()) {
         return;
     }
-    const QString dest = libraryTarget(item);
+    select(row);
+    const auto *item = selected();
+    if (!item || !ready(*item)) {
+        return;
+    }
+    const QString dest = libraryTarget(*item);
     if (dest.isEmpty()) {
         return;
     }
     if (!QFile::exists(dest)) {
-        // nothing to drop yet: get it, and say so
-        fetchLibraryItem(item, {});
-        showNote(i18n("The file is downloading. Drag it when it is ready"), KMessageWidget::Information);
-        QTimer::singleShot(6000, message_line, &KMessageWidget::animatedHide);
+        showNote(i18n("The file is downloading. Drag it when it is ready"), false, 6000);
+        fetchLibraryItem(*item, {});
         return;
     }
     auto *mime = new QMimeData;
     mime->setUrls({QUrl::fromLocalFile(dest)});
-    auto *drag = new QDrag(search_results);
+    auto *drag = new QDrag(this);
     drag->setMimeData(mime);
-    drag->setPixmap(item->icon().pixmap(search_results->iconSize()));
+    const auto *entry = m_results->entry(m_selected.row());
+    const QSize size(72, 42);
+    const QPixmap preview = entry->thumbnail.isNull() ? QIcon::fromTheme(entry->icon).pixmap(24)
+                                                      : entry->thumbnail.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    drag->setPixmap(preview);
     drag->exec(Qt::CopyAction);
-}
-
-bool ResourceWidget::eventFilter(QObject *watched, QEvent *event)
-{
-    if (watched == search_results->viewport() && isLibrary()) {
-        if (event->type() == QEvent::MouseButtonPress) {
-            auto *mouse = static_cast<QMouseEvent *>(event);
-            if (mouse->button() == Qt::LeftButton) {
-                m_pressPos = mouse->position().toPoint();
-                QListWidgetItem *row = search_results->itemAt(m_pressPos);
-                m_pressedId = row ? row->data(idRole).toString() : QString();
-            }
-        } else if (event->type() == QEvent::MouseMove) {
-            auto *mouse = static_cast<QMouseEvent *>(event);
-            if ((mouse->buttons() & Qt::LeftButton) && !m_pressedId.isEmpty() &&
-                (mouse->position().toPoint() - m_pressPos).manhattanLength() >= QApplication::startDragDistance()) {
-                const QString id = m_pressedId;
-                m_pressedId.clear();
-                dragLibraryItem(itemById(id));
-                return true;
-            }
-        } else if (event->type() == QEvent::MouseButtonRelease) {
-            m_pressedId.clear();
-        }
-    }
-    return QWidget::eventFilter(watched, event);
 }
 
 QString ResourceWidget::thumbnailPath(const QString &id) const
 {
     QString safe = id;
     safe.replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9_-]")), QStringLiteral("_"));
-    return QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/library-thumbs/") + m_currentProvider->get()->pluginId() +
+    return QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/library-thumbs/") + m_provider->pluginId() +
            QLatin1Char('/') + safe + QStringLiteral(".jpg");
 }
 
 void ResourceWidget::requestThumbnails()
 {
     stopThumbnails();
-    if (!isLibrary()) {
-        return;
-    }
-    for (int i = 0; i < search_results->count(); ++i) {
-        QListWidgetItem *row = search_results->item(i);
-        if (!row->data(contentTypeRole).toString().startsWith(QLatin1String("video/")) || row->data(statusRole).toString() != QLatin1String("done")) {
+    for (int row = 0; row < m_results->rowCount(); ++row) {
+        const auto &item = m_results->entry(row)->item;
+        if (!ready(item) || !item.contentType.startsWith(QLatin1String("video/"))) {
             continue;
         }
-        const QString id = row->data(idRole).toString();
-        const QString cached = thumbnailPath(id);
-        if (QFile::exists(cached)) {
-            row->setIcon(QIcon(cached));
+        const QPixmap cached(thumbnailPath(item.id));
+        if (!cached.isNull()) {
+            m_results->updateThumbnail(row, cached);
         } else {
-            m_thumbQueue << id;
-            m_thumbUrls.insert(id, row->data(downloadRole).toString());
+            m_thumbQueue << item.id;
+            m_thumbUrls.insert(item.id, item.downloadUrl);
         }
     }
-    // two at a time: each one is a connection to the provider's storage
     nextThumbnail();
     nextThumbnail();
 }
@@ -1337,8 +1222,6 @@ void ResourceWidget::nextThumbnail()
 
     auto *process = new QProcess(this);
     m_thumbProcesses << process;
-    // ffmpeg reads the start of the file only, enough for one frame; a link
-    // that does not answer is given up after a while
     QTimer::singleShot(20000, process, [process]() { process->kill(); });
     auto finish = [this, process, id, target, part](bool ok) {
         if (!m_thumbProcesses.removeOne(process)) {
@@ -1348,8 +1231,9 @@ void ResourceWidget::nextThumbnail()
         if (ok && QFileInfo(part).size() > 0) {
             QFile::remove(target);
             QFile::rename(part, target);
-            if (QListWidgetItem *row = itemById(id)) {
-                row->setIcon(QIcon(target));
+            const QPixmap image(target);
+            if (!image.isNull()) {
+                m_results->updateThumbnail(m_results->rowForId(id), image);
             }
         } else {
             QFile::remove(part);
@@ -1363,6 +1247,7 @@ void ResourceWidget::nextThumbnail()
             finish(false);
         }
     });
+    process->setProperty("partialThumbnail", part);
     process->start(WunjoSettings::ffmpegpath(), {QStringLiteral("-hide_banner"), QStringLiteral("-loglevel"), QStringLiteral("error"), QStringLiteral("-y"),
                                                  QStringLiteral("-ss"), QStringLiteral("0"), QStringLiteral("-i"), url, QStringLiteral("-frames:v"),
                                                  QStringLiteral("1"), QStringLiteral("-vf"), QStringLiteral("scale=320:-2"), QStringLiteral("-update"),
@@ -1373,12 +1258,12 @@ void ResourceWidget::stopThumbnails()
 {
     m_thumbQueue.clear();
     m_thumbUrls.clear();
-    const QList<QProcess *> running = m_thumbProcesses;
-    m_thumbProcesses.clear();
-    for (QProcess *process : running) {
+    const auto running = std::exchange(m_thumbProcesses, {});
+    for (auto *process : running) {
         process->disconnect(this);
         process->kill();
         process->waitForFinished(1000);
+        QFile::remove(process->property("partialThumbnail").toString());
         process->deleteLater();
     }
 }

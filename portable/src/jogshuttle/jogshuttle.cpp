@@ -216,5 +216,6 @@ int JogShuttle::keysCount(const QString &devPath)
         keysCount = media_ctrl_get_keys_count(&mc);
     }
 
+    media_ctrl_close(&mc);
     return keysCount;
 }

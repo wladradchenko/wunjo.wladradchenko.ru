@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Controls
+import org.kde.kirigami as Kirigami
+
+ToolButton {
+    id: button
+    required property string symbol
+    required property string label
+    implicitWidth: 32
+    implicitHeight: 32
+    Accessible.name: label
+    ToolTip.visible: hovered
+    ToolTip.delay: 450
+    ToolTip.text: label
+    contentItem: Item {
+        Kirigami.Icon {
+            anchors.centerIn: parent
+            width: 16
+            height: 16
+            source: button.symbol
+            color: button.palette.windowText
+            isMask: true
+        }
+    }
+}

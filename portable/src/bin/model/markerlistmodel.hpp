@@ -15,7 +15,6 @@
 #include <map>
 #include <memory>
 
-class ProjectClip;
 class DocUndoStack;
 class SnapInterface;
 
@@ -78,7 +77,7 @@ public:
        @param oldPos is the old position of the marker
        @param pos defines the new position of the marker, relative to the clip
        @param comment is the text associated with the marker
-       @param type is the type (color) associated with the marker. If -1 is passed, then the value is pulled from wunjo's defaults
+       @param type is the category. Pass -1 to keep the existing category.
     */
     bool editMarker(GenTime oldPos, GenTime pos, QString comment = QString(), int type = -1);
 
@@ -147,29 +146,11 @@ public:
      */
     QString toJson(QList<int> categories = {}) const;
 
-    /** @brief Shows a dialog to edit a marker/guide
-       @param pos: position of the marker to edit, or new position for a marker
-       @param widget: qt widget that will be the parent of the dialog
-       @param createIfNotFound: if true, we create a marker if none is found at pos
-       @param clip: pointer to the clip if we are editing a marker
-       @return true if dialog was accepted and modification successful
-     */
-    bool editMarkerGui(const GenTime &pos, QWidget *parent, bool createIfNotFound, ProjectClip *clip = nullptr, bool createOnly = false);
-    /** @brief Shows a dialog to change the category of multiple markers/guides
-       @param positions: List of the markers positions to edit
-       @param widget: qt widget that will be the parent of the dialog
-       @return true if dialog was accepted and modification successful
-     */
-    bool editMultipleMarkersGui(const QList<GenTime> positions, QWidget *parent);
-    /** @brief Shows a dialog to add multiple markers/guide
-       @param pos: position of the marker to edit, or new position for a marker
-       @param widget: qt widget that will be the parent of the dialog
-       @param createIfNotFound: if true, we create a marker if none is found at pos
-       @param clip: pointer to the clip if we are editing a marker
-       @return true if dialog was accepted and modification successful
-     */
-    bool addMultipleMarkersGui(const GenTime &pos, QWidget *parent, bool createIfNotFound, ProjectClip *clip = nullptr);
-    void exportGuidesGui(QWidget *parent, GenTime projectDuration) const;
+    /** @brief Changes the category of the given markers in one undo step. */
+    bool setMarkerCategory(const QList<GenTime> &positions, int category);
+    /** @brief Adds evenly spaced markers in one undo step, within the supplied frame limit. */
+    bool addRepeatedMarkers(const CommentedTime &marker, int count, int intervalFrames, int maximumFrame);
+
     /** @brief Load the marker categories from a stringList
      *  @return the list of deleted categories ids (if any)
      */
@@ -209,9 +190,6 @@ protected:
        (those that are still valid)*/
     void removeSnapPoint(GenTime pos);
 
-    /** @brief Helper function that generate a lambda to change comment / type of given marker */
-    Fun changeComment_lambda(GenTime pos, const QString &comment, int type);
-
     /** @brief Helper function that generate a lambda to add given marker */
     Fun addMarker_lambda(GenTime pos, const QString &comment, int type);
     /** @brief Helper function that generate a lambda to add or update a given range marker */
@@ -219,9 +197,6 @@ protected:
 
     /** @brief Helper function that generate a lambda to remove given marker */
     Fun deleteMarker_lambda(GenTime pos);
-
-    /** @brief Helper function that retrieves a pointer to the markermodel, given whether it's a guide model and its clipId*/
-    std::shared_ptr<MarkerListModel> getModel(const QString &clipId);
 
     /** @brief Connects the signals of this object */
     void setup();

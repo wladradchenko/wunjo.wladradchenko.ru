@@ -16,7 +16,6 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QProgressDialog>
 #include <QShortcut>
 #include <QString>
-#include <QUndoView>
 #include <QUuid>
 
 #include <KActionCategory>
@@ -45,6 +44,7 @@ class AssetPanel;
 class AudioGraphSpectrum;
 class AutomaskHelper;
 class ChatWidget;
+class QUndoGroup;
 class ResourceWidget;
 class ResourceService;
 class SpendGuard;
@@ -139,7 +139,6 @@ public:
                                                   KDDockWidgets::QtWidgets::DockWidget *otherDockWidget = nullptr, const QSize preferredSize = QSize());
 
     QUndoGroup *m_commandStack{nullptr};
-    QUndoView *m_undoView;
     /** @brief holds info about whether movit is available on this system */
     bool m_gpuAllowed;
     int m_exitCode{EXIT_SUCCESS};

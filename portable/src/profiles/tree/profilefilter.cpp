@@ -60,17 +60,10 @@ bool ProfileFilter::filterAcceptsRow(int sourceRow, const QModelIndex &sourcePar
     }
 
     std::unique_ptr<ProfileModel> &profile = ProfileRepository::get()->getProfile(profile_path);
-    if (!m_searchString.isEmpty()) {
-        QModelIndex index0 = sourceModel()->index(sourceRow, 0, sourceParent);
-        if (!index0.isValid()) {
-            return false;
-        }
-        auto data = sourceModel()->data(index0, Qt::DisplayRole);
-        if (!data.toString().contains(m_searchString, Qt::CaseInsensitive)) {
-            return false;
-        }
+    if (!m_searchString.isEmpty() && !sourceParent.data().toString().contains(m_searchString, Qt::CaseInsensitive)
+        && !row.data().toString().contains(m_searchString, Qt::CaseInsensitive)) {
+        return false;
     }
-
     return filterInterlaced(profile) && filterFps(profile);
 }
 

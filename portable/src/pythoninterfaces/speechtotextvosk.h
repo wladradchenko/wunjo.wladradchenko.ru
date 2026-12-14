@@ -23,6 +23,6 @@ public:
     QString speechScript() override;
     QString voskModelPath();
     const QStringList getInstalledModels() override;
-    bool installNewModel(const QString &modelName = QString()) override;
+    static QStringList modelsInFolder(const QString &folder);
     QMap<QString, QString> whisperLanguages();
 };

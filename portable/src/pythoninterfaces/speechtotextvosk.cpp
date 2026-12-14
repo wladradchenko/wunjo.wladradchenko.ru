@@ -8,21 +8,10 @@
 #include "speechtotextvosk.h"
 #include "wunjosettings.h"
 
-#include <KIO/Global>
 #include <KLocalizedString>
 
-#include <QApplication>
-#include <QDebug>
-#include <QDialog>
-#include <QDialogButtonBox>
 #include <QDir>
-#include <QHBoxLayout>
-#include <QLabel>
-#include <QListWidget>
-#include <QListWidgetItem>
-#include <QPushButton>
 #include <QStandardPaths>
-#include <QVBoxLayout>
 
 SpeechToTextVosk::SpeechToTextVosk(QObject *parent)
     : SpeechToText(SpeechToTextEngine::EngineVosk, parent)
@@ -44,12 +33,15 @@ const QString SpeechToTextVosk::modelFolder(bool, bool)
 
 const QStringList SpeechToTextVosk::getInstalledModels()
 {
-    QString modelDirectory = modelFolder();
-    if (modelDirectory.isEmpty()) {
-        qDebug() << "=== /// CANNOT ACCESS SPEECH DICTIONARIES FOLDER";
+    return modelsInFolder(modelFolder());
+}
+
+QStringList SpeechToTextVosk::modelsInFolder(const QString &folder)
+{
+    if (folder.isEmpty()) {
         return {};
     }
-    QDir dir = QDir(modelDirectory);
+    const QDir dir(folder);
     QStringList dicts = dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
     QStringList final;
     for (auto &d : dicts) {
@@ -60,12 +52,6 @@ const QStringList SpeechToTextVosk::getInstalledModels()
     }
     return final;
 }
-
-bool SpeechToTextVosk::installNewModel(const QString &)
-{
-    return true;
-}
-
 QString SpeechToTextVosk::subtitleScript()
 {
     return m_scripts.value(QStringLiteral("vosk/speech.py"));

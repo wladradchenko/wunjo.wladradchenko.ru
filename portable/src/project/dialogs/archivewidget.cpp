@@ -12,7 +12,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "bin/projectitemmodel.h"
 #include "core.h"
 #include "mainwindow.h"
-#include "projectsettings.h"
+#include "projectfiles.h"
 #include "titler/titlewidget.h"
 #include "utils/qstringutils.h"
 #include "xml/xml.hpp"
@@ -163,7 +163,7 @@ ArchiveWidget::ArchiveWidget(const QString &projectName, const QString &xmlData,
         } else if (t == ClipType::Playlist) {
             playlistUrls.insert(id, url);
             handledUrls << url;
-            const QStringList files = ProjectSettings::extractPlaylistUrls(clip->clipUrl());
+            const QStringList files = ProjectFiles::extractPlaylistUrls(clip->clipUrl());
             for (auto &f : files) {
                 if (handledUrls.contains(f, sensitivity)) {
                     continue;

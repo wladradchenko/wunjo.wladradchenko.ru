@@ -433,25 +433,26 @@ Rectangle {
         Loader {
             // Thumbs container
             id: thumbsLoader
+            readonly property bool audioTrack: clipRoot.parentTrack?.isAudio ?? false
             anchors.fill: parent
-            anchors.leftMargin: clipRoot.parentTrack.isAudio ? clipRoot.xIntegerOffset : itemBorder.border.width + mixContainer.width
-            anchors.rightMargin: clipRoot.parentTrack.isAudio ? clipRoot.width - Math.floor(clipRoot.width) : itemBorder.border.width + clipRoot.mixEndDuration * clipRoot.timeScale
+            anchors.leftMargin: thumbsLoader.audioTrack ? clipRoot.xIntegerOffset : itemBorder.border.width + mixContainer.width
+            anchors.rightMargin: thumbsLoader.audioTrack ? clipRoot.width - Math.floor(clipRoot.width) : itemBorder.border.width + clipRoot.mixEndDuration * clipRoot.timeScale
             anchors.topMargin: itemBorder.border.width
             anchors.bottomMargin: itemBorder.border.width
 
             //clip: true
             asynchronous: true
             visible: status == Loader.Ready
-            active: clipRoot.visible
+            active: clipRoot.visible && !!clipRoot.parentTrack
                     && !(clipRoot.hideClipViews
                          || clipRoot.itemType == K.ClipType.Unknown
                          || clipRoot.itemType === K.ClipType.Color
                          // not if it is a audio clip, but audio thumbs are disabled
-                         || clipRoot.parentTrack.isAudio && !K.WunjoSettings.audiothumbnails
+                         || thumbsLoader.audioTrack && !K.WunjoSettings.audiothumbnails
                          // not if it is a video clip, but video thumbs are disabled
-                         || !clipRoot.parentTrack.isAudio && !K.WunjoSettings.videothumbnails
+                         || !thumbsLoader.audioTrack && !K.WunjoSettings.videothumbnails
                          )
-            sourceComponent:  clipRoot.parentTrack.isAudio ? audioThumb : videoThumb
+            sourceComponent:  thumbsLoader.audioTrack ? audioThumb : videoThumb
         }
 
         Rectangle {

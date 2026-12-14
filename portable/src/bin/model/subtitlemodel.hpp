@@ -228,7 +228,7 @@ public:
     /** @brief Delete a layer from the subtitle model */
     void deleteLayer(int layer);
     /** @brief Create a new layer in the subtitle model */
-    void createLayer(int position = -1);
+    void createLayer(int position = -1, const QString &defaultStyle = QStringLiteral("Default"));
     /** @brief Reload the subtitle model */
     void reload();
     /** @brief Get all subtitle styles */
@@ -236,7 +236,7 @@ public:
     /** @brief Get a subtitle style by name */
     const SubtitleStyle &getSubtitleStyle(const QString &name, bool global = false) const;
     /** @brief Set a subtitle style */
-    void setSubtitleStyle(const QString &name, const SubtitleStyle &style, bool global = false);
+    void setSubtitleStyle(const QString &name, const SubtitleStyle &style, bool global = false, bool refreshModel = true);
     /** @brief Delete a subtitle style */
     void deleteSubtitleStyle(const QString &name, bool global = false);
     /** @brief Get true if a subtitle is dialogue */
@@ -271,8 +271,6 @@ public:
     int activeSubLayer() const;
     /** @brief Set the active subtitle layer */
     void setActiveSubLayer(int layer);
-    /** @brief Get the preview subtitle path */
-    QString previewSubtitlePath() const;
     /** @brief Get the script info */
     const std::map<QString, QString> &scriptInfo() const;
     /** @brief Set default style for subtitle layer */

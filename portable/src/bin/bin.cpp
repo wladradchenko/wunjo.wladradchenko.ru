@@ -51,12 +51,13 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "projectclip.h"
 #include "projectfolder.h"
 #include "projectitemmodel.h"
+#include "projectbincontrols.h"
+#include "projectbinview.h"
 #include "projectsortproxymodel.h"
 #include "projectsubclip.h"
 #include "tagwidget.hpp"
 #include "timeline2/model/timelineitemmodel.hpp"
 #include "titler/titlewidget.h"
-#include "ui_newtimeline_ui.h"
 #include "ui_qtextclip_ui.h"
 #include "undohelper.hpp"
 #include "utils/thumbnailcache.hpp"
@@ -67,7 +68,6 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <KIO/ApplicationLauncherJob>
 #include <KIO/FileCopyJob>
 #include <KIO/OpenFileManagerWindowJob>
-#include <KIconEffect>
 #include <KIconTheme>
 #include <KMessageBox>
 #include <KOpenWithDialog>
@@ -79,15 +79,18 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QCryptographicHash>
 #include <QButtonGroup>
 #include <QDrag>
+#include <QEventLoop>
 #include <QFile>
 #include <QHBoxLayout>
 #include <QHelpEvent>
 #include <QMenu>
 #include <QMimeData>
 #include <QSlider>
-#include <QStyledItemDelegate>
-#include <QTimeLine>
-#include <QToolBar>
+#include <QHeaderView>
+#include <QQmlComponent>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QQuickWidget>
 #include <QToolButton>
 #include <QToolTip>
 #include <QUndoCommand>
@@ -96,1190 +99,8 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <memory>
+#include <optional>
 #include <utility>
-
-static QImage m_videoIcon;
-static QImage m_audioIcon;
-static QImage m_audioUsedIcon;
-static QImage m_videoUsedIcon;
-static QImage m_effectIcon;
-static QImage m_subClipIcon;
-static QSize m_iconSize;
-static QIcon m_folderIcon;
-static QIcon m_sequenceFolderIcon;
-
-/**
- * @brief Draws the placeholder text when user has not yet imported any media
- */
-static void drawDropFilesPlaceholder(QPainter &painter, const QRect &rect, const QPalette &palette)
-{
-    // Increment default font size by this amount to make it slightly stand out
-    static constexpr int FONT_SIZE_INCREASE = 3;
-
-    QFont font = painter.font();
-    font.setPointSize(font.pointSize() + FONT_SIZE_INCREASE);
-    painter.setFont(font);
-
-    // Use a muted color for the placeholder text
-    QColor textColor = palette.color(QPalette::PlaceholderText);
-    if (!textColor.isValid()) {
-        textColor = palette.color(QPalette::Disabled, QPalette::Text);
-    }
-    painter.setPen(textColor);
-
-    const QString text = i18n("Double click or drop files here to import media");
-    const int margin = painter.fontMetrics().height();
-    painter.drawText(rect.adjusted(margin, margin, -margin, -margin), Qt::AlignCenter | Qt::TextWordWrap, text);
-}
-
-/**
- * @class BinItemDelegate
- * @brief This class is responsible for drawing items in the QTreeView.
- */
-class BinItemDelegate : public QStyledItemDelegate
-{
-public:
-    explicit BinItemDelegate(QObject *parent = nullptr)
-        : QStyledItemDelegate(parent)
-
-    {
-        connect(this, &QStyledItemDelegate::closeEditor, [&]() { m_editorOpen = false; });
-    }
-    void setEditorData(QWidget *w, const QModelIndex &i) const override
-    {
-        if (!m_editorOpen) {
-            QStyledItemDelegate::setEditorData(w, i);
-            m_editorOpen = true;
-        }
-    }
-    bool editorEvent(QEvent *event, QAbstractItemModel *model, const QStyleOptionViewItem &option, const QModelIndex &index) override
-    {
-        if (event->type() == QEvent::MouseButtonPress) {
-            auto *me = static_cast<QMouseEvent *>(event);
-            if (index.column() == 0) {
-                QPoint pos = me->pos();
-                if (m_audioDragRect.contains(pos)) {
-                    dragType = PlaylistState::AudioOnly;
-                } else if (m_videoDragRect.contains(pos)) {
-                    dragType = PlaylistState::VideoOnly;
-                } else {
-                    dragType = PlaylistState::Disabled;
-                }
-            } else {
-                dragType = PlaylistState::Disabled;
-                if (index.column() == 7) {
-                    // Rating
-                    QRect rect = option.rect;
-                    rect.adjust(option.rect.width() / 12, 0, 0, 0);
-                    int rate = 0;
-                    if (me->pos().x() > rect.x()) {
-                        rate = KRatingPainter::getRatingFromPosition(rect, Qt::AlignLeft | Qt::AlignVCenter, qApp->layoutDirection(), me->pos());
-                    }
-                    if (rate > -1) {
-                        // Full star rating only
-                        if (rate % 2 == 1) {
-                            rate++;
-                        }
-                        Q_EMIT static_cast<ProjectSortProxyModel *>(model)->updateRating(index, uint(rate));
-                    }
-                }
-            }
-        }
-        event->ignore();
-        return false;
-    }
-
-    bool helpEvent(QHelpEvent *event, QAbstractItemView *view, const QStyleOptionViewItem &option, const QModelIndex &index) override
-    {
-        // We override this function to show custom tooltips for audio/video drag areas inside of the name column.
-
-        // Preserve default behavior...
-        // ... for non-name column
-        if (index.column() != 0 || !index.isValid()) {
-            return QStyledItemDelegate::helpEvent(event, view, option, index);
-        }
-        // ... for non-tooltip events
-        if (event->type() != QEvent::ToolTip) {
-            return QStyledItemDelegate::helpEvent(event, view, option, index);
-        }
-        // ... for non-clip/subclip/subsequence items
-        int itemType = index.data(AbstractProjectItem::ItemTypeRole).toInt();
-        if (itemType != AbstractProjectItem::ClipItem && itemType != AbstractProjectItem::SubClipItem && itemType != AbstractProjectItem::SubSequenceItem) {
-            return QStyledItemDelegate::helpEvent(event, view, option, index);
-        }
-
-        // Show custom tooltips when over audio/video drag areas
-        const QPoint pos = event->pos();
-        if (m_audioDragRect.contains(pos)) {
-            QToolTip::showText(event->globalPos(), i18n("Drag to add only audio to timeline"), view);
-            return true;
-        }
-        if (m_videoDragRect.contains(pos)) {
-            QToolTip::showText(event->globalPos(), i18n("Drag to add only video to timeline"), view);
-            return true;
-        }
-
-        // Otherwise, show default tooltip
-        return QStyledItemDelegate::helpEvent(event, view, option, index);
-    }
-
-    void updateEditorGeometry(QWidget *editor, const QStyleOptionViewItem &option, const QModelIndex &index) const override
-    {
-        if (index.column() != 0) {
-            QStyledItemDelegate::updateEditorGeometry(editor, option, index);
-            return;
-        }
-        QStyleOptionViewItem opt = option;
-        initStyleOption(&opt, index);
-        QRect r1 = option.rect;
-        int type = index.data(AbstractProjectItem::ItemTypeRole).toInt();
-        int decoWidth = 0;
-        int mid = 0;
-        if (type == AbstractProjectItem::ClipItem || type == AbstractProjectItem::SubClipItem || type == AbstractProjectItem::SubSequenceItem) {
-            mid = int((r1.height() / 2));
-            if (opt.decorationSize.height() > 0) {
-                decoWidth = int(r1.height() * pCore->getCurrentDar());
-            }
-        } else if (type == AbstractProjectItem::FolderItem) {
-            if (opt.decorationSize.height() > 0) {
-                decoWidth = r1.height();
-            }
-        }
-        r1.adjust(decoWidth, 0, 0, -mid);
-        QFont ft = option.font;
-        ft.setBold(true);
-        QFontMetricsF fm(ft);
-        QRect r2 = fm.boundingRect(r1, Qt::AlignLeft | Qt::AlignTop, index.data(AbstractProjectItem::DataName).toString()).toRect();
-        editor->setGeometry(r2);
-    }
-
-    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override
-    {
-        QSize hint = QStyledItemDelegate::sizeHint(option, index);
-        QString text = index.data(AbstractProjectItem::DataName).toString();
-        QRectF r = option.rect;
-        QFont ft = option.font;
-        ft.setBold(true);
-        QFontMetricsF fm(ft);
-        QStyle *style = option.widget ? option.widget->style() : QApplication::style();
-        const int textMargin = style->pixelMetric(QStyle::PM_FocusFrameHMargin) + 1;
-        int width = int(fm.boundingRect(r, Qt::AlignLeft | Qt::AlignTop, text).width() + option.decorationSize.width()) + 2 * textMargin;
-        hint.setWidth(width);
-        int type = index.data(AbstractProjectItem::ItemTypeRole).toInt();
-        if (type == AbstractProjectItem::FolderItem) {
-            return QSize(hint.width(), qMin(option.fontMetrics.lineSpacing() + 4, hint.height()));
-        }
-        if (type == AbstractProjectItem::ClipItem) {
-            return QSize(hint.width(), qMax(option.fontMetrics.lineSpacing() * 2 + 4, qMax(hint.height(), option.decorationSize.height())));
-        }
-        if (type == AbstractProjectItem::SubClipItem || type == AbstractProjectItem::SubSequenceItem) {
-            return QSize(hint.width(), qMax(option.fontMetrics.lineSpacing() * 2 + 4, qMin(hint.height(), int(option.decorationSize.height() / 1.5))));
-        }
-        QIcon icon = qvariant_cast<QIcon>(index.data(Qt::DecorationRole));
-        QString line1 = index.data(Qt::DisplayRole).toString();
-        QString line2 = index.data(Qt::UserRole).toString();
-
-        int textW = qMax(option.fontMetrics.horizontalAdvance(line1), option.fontMetrics.horizontalAdvance(line2));
-        QSize iconSize = icon.actualSize(option.decorationSize);
-        return {qMax(textW, iconSize.width()) + 4, option.fontMetrics.lineSpacing() * 2 + 4};
-    }
-
-    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
-    {
-        if (index.column() == 0 && !index.data().isNull()) {
-            QRect r1 = option.rect;
-            painter->save();
-            painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
-            painter->setClipRect(r1);
-            QStyleOptionViewItem opt(option);
-            initStyleOption(&opt, index);
-            int type = index.data(AbstractProjectItem::ItemTypeRole).toInt();
-            QStyle *style = opt.widget ? opt.widget->style() : QApplication::style();
-            const int textMargin = style->pixelMetric(QStyle::PM_FocusFrameHMargin) + 1;
-            // QRect r = QStyle::alignedRect(opt.direction, Qt::AlignVCenter | Qt::AlignLeft, opt.decorationSize, r1);
-            // Draw alternate background
-            style->drawPrimitive(QStyle::PE_PanelItemViewItem, &opt, painter, opt.widget);
-            if ((option.state & static_cast<int>(QStyle::State_Selected)) != 0) {
-                painter->setPen(option.palette.highlightedText().color());
-            } else {
-                painter->setPen(option.palette.text().color());
-            }
-            QRect r = r1;
-            QFont font = painter->font();
-            font.setBold(true);
-            painter->setFont(font);
-            if (type == AbstractProjectItem::ClipItem || type == AbstractProjectItem::SubClipItem || type == AbstractProjectItem::SubSequenceItem) {
-                int decoWidth = 0;
-                FileStatus::ClipStatus clipStatus = FileStatus::ClipStatus(index.data(AbstractProjectItem::ClipStatus).toInt());
-                int cType = index.data(AbstractProjectItem::ClipType).toInt();
-                if (opt.decorationSize.height() > 0) {
-                    r.setWidth(int(r.height() * pCore->getCurrentDar()));
-                    QPixmap pix = opt.icon.pixmap(opt.icon.actualSize(r.size()));
-                    if (!pix.isNull()) {
-                        // Draw icon
-                        decoWidth += r.width() + textMargin;
-                        r.setWidth(r.height() * pix.width() / pix.height());
-                        // thumbs wider than the reserved (project DAR) width must
-                        // push the text away instead of having it drawn on top
-                        decoWidth = qMax(decoWidth, r.width() + textMargin);
-                        painter->drawPixmap(r, pix, QRect(0, 0, pix.width(), pix.height()));
-                    }
-                    m_thumbRect = r;
-
-                    // Draw frame in case of missing source
-                    if (clipStatus == FileStatus::StatusMissing || clipStatus == FileStatus::StatusProxyOnly) {
-                        painter->save();
-                        painter->setPen(QPen(clipStatus == FileStatus::StatusProxyOnly ? Qt::yellow : Qt::red, 3));
-                        painter->drawRect(m_thumbRect.adjusted(0, 0, -1, -1));
-                        painter->restore();
-                    } else if (cType == ClipType::Image || cType == ClipType::SlideShow) {
-                        // Draw 'photo' frame to identify image clips
-                        painter->save();
-                        int penWidth = m_thumbRect.height() / 14;
-                        penWidth += penWidth % 2;
-                        painter->setPen(QPen(QColor(255, 255, 255, 160), penWidth));
-                        penWidth /= 2;
-                        painter->drawRoundedRect(m_thumbRect.adjusted(penWidth, penWidth, -penWidth - 1, -penWidth - 1), 4, 4);
-                        painter->setPen(QPen(Qt::black, 1));
-                        painter->drawRoundedRect(m_thumbRect.adjusted(0, 0, -1, -1), 4, 4);
-                        painter->restore();
-                    }
-                    if (type == AbstractProjectItem::ClipItem) {
-                        if (clipStatus == FileStatus::StatusProxy || clipStatus == FileStatus::StatusProxyOnly) {
-                            // Overlay proxy icon
-                            painter->save();
-                            int rectSize = qMin(m_thumbRect.height() / 2.5, style->pixelMetric(QStyle::PM_SmallIconSize) * 1.5);
-                            const QRect proxyRect(m_thumbRect.x(), m_thumbRect.y(), rectSize, rectSize);
-                            painter->fillRect(proxyRect, QColor(220, 220, 10, 200));
-                            QFont font = painter->font();
-                            font.setPixelSize(proxyRect.height());
-                            font.setBold(true);
-                            painter->setFont(font);
-                            painter->setPen(Qt::black);
-                            painter->drawText(proxyRect, Qt::AlignCenter, i18nc("@label The first letter of Proxy, used as abbreviation", "P"));
-                            painter->restore();
-                        }
-                    }
-                }
-                int mid = int((r1.height() / 2));
-                r1.adjust(decoWidth, 0, 0, -mid);
-                QRect r2 = option.rect;
-                r2.adjust(decoWidth, mid, 0, 0);
-                QRectF bounding;
-                painter->drawText(r1, Qt::AlignLeft | Qt::AlignTop, index.data(AbstractProjectItem::DataName).toString(), &bounding);
-                font.setBold(false);
-                painter->setFont(font);
-                QString subText = index.data(AbstractProjectItem::DataDuration).toString();
-                QString tags = index.data(AbstractProjectItem::DataTag).toString();
-                if (!tags.isEmpty()) {
-                    QStringList t = tags.split(QLatin1Char(';'));
-                    QRectF tagRect = m_thumbRect.adjusted(2, 2, 0, 2);
-                    tagRect.setWidth(r1.height() / 3.5);
-                    tagRect.setHeight(tagRect.width());
-                    for (const QString &color : std::as_const(t)) {
-                        painter->setBrush(QColor(color));
-                        painter->drawRoundedRect(tagRect, tagRect.height() / 2, tagRect.height() / 2);
-                        tagRect.moveTop(tagRect.bottom() + tagRect.height() / 4);
-                    }
-                    painter->setBrush(Qt::NoBrush);
-                }
-                if (!subText.isEmpty()) {
-                    r2.adjust(0, int(bounding.bottom() - r2.top()), 0, 0);
-                    QColor subTextColor = painter->pen().color();
-                    bool selected = opt.state & QStyle::State_Selected;
-                    if (!selected) {
-                        subTextColor.setAlphaF(.7);
-                    }
-                    painter->setPen(subTextColor);
-                    // Draw usage counter
-                    const QString usage = index.data(AbstractProjectItem::UsageCount).toString();
-                    if (!usage.isEmpty()) {
-                        subText.append(QStringLiteral(" [%1]").arg(usage));
-                    }
-                    painter->drawText(r2, Qt::AlignLeft | Qt::AlignTop, subText, &bounding);
-                    // Add audio/video icons for selective drag
-                    bool hasAudioAndVideo = index.data(AbstractProjectItem::ClipHasAudioAndVideo).toBool();
-                    int logicalIconSize = style->pixelMetric(QStyle::PM_SmallIconSize);
-                    if (hasAudioAndVideo && (cType == ClipType::AV || cType == ClipType::Playlist || cType == ClipType::Timeline)) {
-                        QRect audioRect(0, 0, logicalIconSize, logicalIconSize);
-                        audioRect.moveTop(bounding.top() + 1);
-                        QRect videoIconRect = audioRect;
-                        videoIconRect.moveRight(
-                            qMax(int(bounding.right() + (2 * textMargin) + 2 * (1 + logicalIconSize)), option.rect.right() - (2 * textMargin)));
-                        audioRect.moveRight(videoIconRect.left() - (2 * textMargin) - 1);
-                        if (opt.state & QStyle::State_MouseOver) {
-                            m_audioDragRect = audioRect.adjusted(-1, -1, 1, 1);
-                            m_videoDragRect = videoIconRect.adjusted(-1, -1, 1, 1);
-                            painter->drawImage(audioRect.topLeft(), m_audioIcon);
-                            painter->drawImage(videoIconRect.topLeft(), m_videoIcon);
-                            // Use text color when selected (for better contrast) as selected background color is pretty close to highlight color
-                            // Use main window palette as highlight color of "option" was too dark
-                            QColor rectColor = selected ? qApp->palette().text().color() : qApp->palette().highlight().color();
-                            painter->save();
-                            painter->setPen(rectColor);
-                            painter->setRenderHint(QPainter::Antialiasing);
-                            painter->drawRoundedRect(m_audioDragRect, 3, 3);
-                            painter->drawRoundedRect(m_videoDragRect, 3, 3);
-                            painter->restore();
-                        } else if (!usage.isEmpty()) {
-                            if (index.data(AbstractProjectItem::AudioUsed).toBool()) {
-                                painter->drawImage(audioRect.topLeft(), selected ? m_audioIcon : m_audioUsedIcon);
-                            }
-                            if (index.data(AbstractProjectItem::VideoUsed).toBool()) {
-                                painter->drawImage(videoIconRect.topLeft(), selected ? m_videoIcon : m_videoUsedIcon);
-                            }
-                        }
-                    } else if (!usage.isEmpty()) {
-                        QRect iconRect(0, 0, logicalIconSize, logicalIconSize);
-                        iconRect.moveTop(bounding.top() + 1);
-                        int minPos = bounding.right() + (2 * textMargin) + logicalIconSize;
-                        iconRect.moveRight(qMax(minPos, option.rect.right() - (2 * textMargin)));
-                        if (index.data(AbstractProjectItem::AudioUsed).toBool()) {
-                            painter->drawImage(iconRect.topLeft(), selected ? m_audioIcon : m_audioUsedIcon);
-                        } else {
-                            painter->drawImage(iconRect.topLeft(), selected ? m_videoIcon : m_videoUsedIcon);
-                        }
-                    }
-                }
-                if (type == AbstractProjectItem::ClipItem) {
-                    // Overlay icon if necessary
-                    QVariant v = index.data(AbstractProjectItem::IconOverlay);
-                    if (!v.isNull()) {
-                        int size = style->pixelMetric(QStyle::PM_SmallIconSize);
-                        if (v.toString() == QLatin1String("tools-wizard")) {
-                            painter->drawImage(QRect(r.left() + 2, r.bottom() - size - 2, size, size), m_effectIcon);
-                        } else {
-                            QIcon reload = QIcon::fromTheme(v.toString());
-                            QPixmap pix = reload.pixmap(size);
-                            reload.paint(painter, QRect(r.left() + 2, r.bottom() - size - 2, size, size));
-                        }
-                    }
-                    int jobProgress = index.data(AbstractProjectItem::JobProgress).toInt();
-                    auto status = index.data(AbstractProjectItem::JobStatus).value<TaskManagerStatus>();
-                    if (jobProgress < 100 && (status == TaskManagerStatus::Pending || status == TaskManagerStatus::Running)) {
-                        // Draw job progress bar
-                        int progressWidth = option.fontMetrics.averageCharWidth() * 8;
-                        int progressHeight = option.fontMetrics.ascent() / 4;
-                        QRect progress(r1.x() + 1, opt.rect.bottom() - progressHeight - 2, progressWidth, progressHeight);
-                        painter->setPen(Qt::NoPen);
-                        painter->setBrush(Qt::darkGray);
-                        if (status == TaskManagerStatus::Running) {
-                            painter->drawRoundedRect(progress, 2, 2);
-                            painter->setBrush((option.state & static_cast<int>((QStyle::State_Selected) != 0)) != 0 ? option.palette.text()
-                                                                                                                    : option.palette.highlight());
-                            progress.setWidth((progressWidth - 2) * jobProgress / 100);
-                            painter->drawRoundedRect(progress, 2, 2);
-                        } else {
-                            // Draw kind of a pause icon
-                            progress.setWidth(3);
-                            painter->drawRect(progress);
-                            progress.moveLeft(progress.right() + 3);
-                            painter->drawRect(progress);
-                        }
-                    }
-                    bool jobsucceeded = index.data(AbstractProjectItem::JobSuccess).toBool();
-                    if (!jobsucceeded) {
-                        QIcon warning = QIcon::fromTheme(QStringLiteral("process-stop"));
-                        warning.paint(painter, r2);
-                    }
-                }
-            } else {
-                // Folder
-                int decoWidth = 0;
-                if (opt.decorationSize.height() > 0) {
-                    QIcon icon = index.data(AbstractProjectItem::SequenceFolder).toBool() ? m_sequenceFolderIcon : m_folderIcon;
-                    r.setWidth(r.height());
-                    QPixmap pix = icon.pixmap(icon.actualSize(r.size()));
-                    // Draw icon
-                    decoWidth = r.width() + textMargin;
-                    painter->drawPixmap(r, pix, QRect(0, 0, pix.width(), pix.height()));
-                }
-                r1.adjust(decoWidth, 0, 0, 0);
-                QRectF bounding;
-                painter->drawText(r1, Qt::AlignLeft | Qt::AlignTop, index.data(AbstractProjectItem::DataName).toString(), &bounding);
-            }
-            painter->restore();
-        } else if (index.column() == 7) {
-            // Rating
-            QStyleOptionViewItem opt(option);
-            initStyleOption(&opt, index);
-            QRect r1 = opt.rect;
-            // Tweak bg opacity since breeze dark star has same color as highlighted background
-            painter->setOpacity(0.5);
-            QStyle *style = opt.widget ? opt.widget->style() : QApplication::style();
-            style->drawPrimitive(QStyle::PE_PanelItemViewItem, &opt, painter, opt.widget);
-            painter->setOpacity(1);
-            if (index.data(AbstractProjectItem::ItemTypeRole).toInt() != AbstractProjectItem::FolderItem) {
-                r1.adjust(r1.width() / 12, 0, 0, 0);
-                KRatingPainter::paintRating(painter, r1, Qt::AlignLeft | Qt::AlignVCenter, index.data().toInt());
-            }
-        } else {
-            QStyledItemDelegate::paint(painter, option, index);
-        }
-    }
-
-    int getFrame(const QModelIndex &index, int mouseX)
-    {
-        int type = index.data(AbstractProjectItem::ItemTypeRole).toInt();
-        if ((type != AbstractProjectItem::ClipItem && type != AbstractProjectItem::SubClipItem && type != AbstractProjectItem::SubSequenceItem)) {
-            return 0;
-        }
-        if (mouseX < m_thumbRect.x() || mouseX > m_thumbRect.right()) {
-            return -1;
-        }
-        return 100 * (mouseX - m_thumbRect.x()) / m_thumbRect.width();
-    }
-
-private:
-    mutable bool m_editorOpen{false};
-    mutable QRect m_audioDragRect;
-    mutable QRect m_videoDragRect;
-    mutable QRect m_thumbRect;
-
-public:
-    PlaylistState::ClipState dragType{PlaylistState::Disabled};
-};
-
-/**
- * @class BinListItemDelegate
- * @brief This class is responsible for drawing items in the QListView (Icon view).
- */
-
-class BinListItemDelegate : public QStyledItemDelegate
-{
-public:
-    explicit BinListItemDelegate(QObject *parent = nullptr)
-        : QStyledItemDelegate(parent)
-
-    {
-        connect(this, &QStyledItemDelegate::closeEditor, [&]() { m_editorOpen = false; });
-    }
-    bool editorEvent(QEvent *event, QAbstractItemModel *model, const QStyleOptionViewItem &option, const QModelIndex &index) override
-    {
-        Q_UNUSED(model);
-        Q_UNUSED(option);
-        Q_UNUSED(index);
-        if (event->type() == QEvent::MouseButtonPress) {
-            auto *me = static_cast<QMouseEvent *>(event);
-            if (m_audioDragRect.contains(me->pos())) {
-                dragType = PlaylistState::AudioOnly;
-            } else if (m_videoDragRect.contains(me->pos())) {
-                dragType = PlaylistState::VideoOnly;
-            } else {
-                dragType = PlaylistState::Disabled;
-            }
-        }
-        event->ignore();
-        return false;
-    }
-
-    bool helpEvent(QHelpEvent *event, QAbstractItemView *view, const QStyleOptionViewItem &option, const QModelIndex &index) override
-    {
-        // We override this function to show custom tooltips for audio/video drag areas and usage icons.
-
-        // Preserve default behavior...
-        // ... for non-tooltip events
-        if (event->type() != QEvent::ToolTip) {
-            return QStyledItemDelegate::helpEvent(event, view, option, index);
-        }
-        // ... for non-clip/subclip/subsequence items
-        int itemType = index.data(AbstractProjectItem::ItemTypeRole).toInt();
-        if (itemType != AbstractProjectItem::ClipItem && itemType != AbstractProjectItem::SubClipItem && itemType != AbstractProjectItem::SubSequenceItem) {
-            return QStyledItemDelegate::helpEvent(event, view, option, index);
-        }
-
-        // Show custom tooltips when over audio/video drag areas
-        const QPoint pos = event->pos();
-        if (m_audioDragRect.contains(pos)) {
-            QToolTip::showText(event->globalPos(), i18n("Drag to add only audio to timeline"), view);
-            return true;
-        }
-        if (m_videoDragRect.contains(pos)) {
-            QToolTip::showText(event->globalPos(), i18n("Drag to add only video to timeline"), view);
-            return true;
-        }
-
-        // Otherwise, show default tooltip
-        return QStyledItemDelegate::helpEvent(event, view, option, index);
-    }
-
-    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
-    {
-        if (!index.data().isNull()) {
-            painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
-            QStyleOptionViewItem opt(option);
-            initStyleOption(&opt, index);
-            // QStyledItemDelegate::paint(painter, opt, index);
-            QStyle *style = opt.widget ? opt.widget->style() : QApplication::style();
-            style->drawPrimitive(QStyle::PE_PanelItemViewItem, &opt, painter, opt.widget);
-            // style->drawControl(QStyle::CE_ItemViewItem, &opt, painter, opt.widget);
-            QRect r = opt.rect;
-            r.setHeight(r.width() / pCore->getCurrentDar());
-            int type = index.data(AbstractProjectItem::ItemTypeRole).toInt();
-            bool isFolder = type == AbstractProjectItem::FolderItem;
-            bool isSequenceFolder = index.data(AbstractProjectItem::SequenceFolder).toBool();
-            QPixmap pix = isFolder ? (isSequenceFolder ? m_sequenceFolderIcon.pixmap(m_sequenceFolderIcon.actualSize(r.size()))
-                                                       : m_folderIcon.pixmap(m_folderIcon.actualSize(r.size())))
-                                   : opt.icon.pixmap(opt.icon.actualSize(r.size()));
-            if (!pix.isNull()) {
-                // Draw icon
-                painter->drawPixmap(r, pix, QRect(0, 0, pix.width(), pix.height()));
-            }
-            m_thumbRect = r;
-            QRect textRect = opt.rect;
-            const int textMargin = style->pixelMetric(QStyle::PM_FocusFrameHMargin) + 1;
-            textRect.adjust(textMargin, 0, -textMargin, -textMargin);
-            QRectF bounding;
-            QString itemText = index.data(AbstractProjectItem::DataName).toString();
-            // Draw usage counter
-            const QString usage = isFolder ? QString() : index.data(AbstractProjectItem::UsageCount).toString();
-            if (!usage.isEmpty()) {
-                int usageWidth = option.fontMetrics.horizontalAdvance(QStringLiteral(" [%1]").arg(usage));
-                int availableWidth = textRect.width() - usageWidth;
-                if (option.fontMetrics.horizontalAdvance(itemText) > availableWidth) {
-                    itemText = option.fontMetrics.elidedText(itemText, Qt::ElideRight, availableWidth);
-                }
-                itemText.append(QStringLiteral(" [%1]").arg(usage));
-            } else {
-                if (option.fontMetrics.horizontalAdvance(itemText) > textRect.width()) {
-                    itemText = option.fontMetrics.elidedText(itemText, Qt::ElideRight, textRect.width());
-                }
-            }
-            painter->drawText(textRect, Qt::AlignCenter | Qt::AlignBottom, itemText, &bounding);
-
-            if (isFolder) {
-                return;
-            }
-
-            // Tags
-            QString tags = index.data(AbstractProjectItem::DataTag).toString();
-            if (!tags.isEmpty()) {
-                QStringList t = tags.split(QLatin1Char(';'));
-                QRectF tagRect = m_thumbRect.adjusted(2, 2, 0, 2);
-                tagRect.setWidth(m_thumbRect.height() / 5);
-                tagRect.setHeight(tagRect.width());
-                painter->save();
-                for (const QString &color : std::as_const(t)) {
-                    painter->setBrush(QColor(color));
-                    painter->drawRoundedRect(tagRect, tagRect.height() / 2, tagRect.height() / 2);
-                    tagRect.moveTop(tagRect.bottom() + tagRect.height() / 4);
-                }
-                painter->restore();
-            }
-            // Add child items indicator
-            int logicalIconSize = style->pixelMetric(QStyle::PM_SmallIconSize);
-            if (index.model()->hasChildren(index)) {
-                QRect thumbRect = m_thumbRect;
-                thumbRect.translate(1, 1);
-                thumbRect.setSize(QSize(logicalIconSize + 4, logicalIconSize + 4));
-                QColor bgColor = option.palette.window().color();
-                bgColor.setAlphaF(.7);
-                painter->fillRect(thumbRect, bgColor);
-                thumbRect.translate(2, 2);
-                painter->drawImage(thumbRect.topLeft(), m_subClipIcon);
-            }
-
-            // Add audio/video icons for selective drag
-            int cType = index.data(AbstractProjectItem::ClipType).toInt();
-            bool hasAudioAndVideo = index.data(AbstractProjectItem::ClipHasAudioAndVideo).toBool();
-            if (hasAudioAndVideo && (cType == ClipType::AV || cType == ClipType::Playlist || cType == ClipType::Timeline) &&
-                m_thumbRect.height() > 2.5 * logicalIconSize) {
-                QRect thumbRect = m_thumbRect;
-                thumbRect.setLeft(opt.rect.right() - logicalIconSize - 6);
-                if (opt.state & QStyle::State_MouseOver || !usage.isEmpty()) {
-                    QColor bgColor = option.palette.window().color();
-                    bgColor.setAlphaF(.7);
-                    painter->fillRect(thumbRect, bgColor);
-                }
-                thumbRect.setSize(QSize(logicalIconSize, logicalIconSize));
-                thumbRect.translate(3, 2);
-                QRect videoThumbRect = thumbRect;
-                videoThumbRect.moveTop(thumbRect.bottom() + 2);
-                if (opt.state & QStyle::State_MouseOver) {
-                    m_audioDragRect = thumbRect;
-                    m_videoDragRect = videoThumbRect;
-                    painter->drawImage(m_audioDragRect.topLeft(), m_audioIcon);
-                    painter->drawImage(m_videoDragRect.topLeft(), m_videoIcon);
-                } else if (!usage.isEmpty()) {
-                    if (index.data(AbstractProjectItem::AudioUsed).toBool()) {
-                        painter->drawImage(thumbRect.topLeft(), m_audioUsedIcon);
-                    }
-                    if (index.data(AbstractProjectItem::VideoUsed).toBool()) {
-                        painter->drawImage(videoThumbRect.topLeft(), m_videoUsedIcon);
-                    }
-                }
-            }
-            // Draw frame in case of missing source
-            FileStatus::ClipStatus clipStatus = FileStatus::ClipStatus(index.data(AbstractProjectItem::ClipStatus).toInt());
-            if (clipStatus == FileStatus::StatusMissing || clipStatus == FileStatus::StatusProxyOnly) {
-                painter->save();
-                painter->setPen(QPen(clipStatus == FileStatus::StatusProxyOnly ? Qt::yellow : Qt::red, 3));
-                painter->drawRect(m_thumbRect);
-                painter->restore();
-            } else if (cType == ClipType::Image || cType == ClipType::SlideShow) {
-                // Draw 'photo' frame to identify image clips
-                painter->save();
-                int penWidth = m_thumbRect.height() / 14;
-                penWidth += penWidth % 2;
-                painter->setPen(QPen(QColor(255, 255, 255, 160), penWidth));
-                penWidth /= 2;
-                painter->drawRoundedRect(m_thumbRect.adjusted(penWidth, penWidth, -penWidth - 1, -penWidth + 1), 4, 4);
-                painter->setPen(QPen(Qt::black, 1));
-                painter->drawRoundedRect(m_thumbRect.adjusted(0, 0, -1, 1), 4, 4);
-                painter->restore();
-            }
-            // Overlay icon if necessary
-            QVariant v = index.data(AbstractProjectItem::IconOverlay);
-            if (!v.isNull()) {
-                QRect r = m_thumbRect;
-                QIcon reload = QIcon::fromTheme(v.toString());
-                r.setTop(r.bottom() - (opt.rect.height() - r.height()));
-                r.setWidth(r.height());
-                reload.paint(painter, r);
-            }
-            if (type == AbstractProjectItem::ClipItem) {
-                if (clipStatus == FileStatus::StatusProxy || clipStatus == FileStatus::StatusProxyOnly) {
-                    // Overlay proxy icon
-                    painter->save();
-                    int rectSize = qMin(m_thumbRect.height() / 2.5, logicalIconSize * 1.5);
-                    const QRect proxyRect(m_thumbRect.x(), m_thumbRect.y(), rectSize, rectSize);
-                    painter->fillRect(proxyRect, QColor(220, 220, 10, 200));
-                    QFont font = painter->font();
-                    font.setPixelSize(proxyRect.height());
-                    font.setBold(true);
-                    painter->setFont(font);
-                    painter->setPen(Qt::black);
-                    painter->drawText(proxyRect, Qt::AlignCenter, i18nc("@label The first letter of Proxy, used as abbreviation", "P"));
-                    painter->restore();
-                }
-            }
-            int jobProgress = index.data(AbstractProjectItem::JobProgress).toInt();
-            auto status = index.data(AbstractProjectItem::JobStatus).value<TaskManagerStatus>();
-            if (jobProgress < 100 && (status == TaskManagerStatus::Pending || status == TaskManagerStatus::Running)) {
-                // Draw job progress bar
-                int progressHeight = option.fontMetrics.ascent() / 4;
-                QRect thumbRect = m_thumbRect.adjusted(2, 2, -2, -2);
-                QRect progress(thumbRect.x(), thumbRect.bottom() - progressHeight - 2, thumbRect.width(), progressHeight);
-                painter->setPen(Qt::NoPen);
-                painter->setBrush(Qt::darkGray);
-                if (status == TaskManagerStatus::Running) {
-                    painter->drawRoundedRect(progress, 2, 2);
-                    painter->setBrush((option.state & static_cast<int>((QStyle::State_Selected) != 0)) != 0 ? option.palette.text()
-                                                                                                            : option.palette.highlight());
-                    progress.setWidth((thumbRect.width() - 2) * jobProgress / 100);
-                    painter->drawRoundedRect(progress, 2, 2);
-                } else {
-                    // Draw kind of a pause icon
-                    progress.setWidth(3);
-                    painter->drawRect(progress);
-                    progress.moveLeft(progress.right() + 3);
-                    painter->drawRect(progress);
-                }
-            }
-            bool jobsucceeded = index.data(AbstractProjectItem::JobSuccess).toBool();
-            if (!jobsucceeded) {
-                QIcon warning = QIcon::fromTheme(QStringLiteral("process-stop"));
-                QRect thumbRect = m_thumbRect.adjusted(2, 2, 2, 2);
-                warning.paint(painter, thumbRect);
-            }
-        }
-    }
-
-    int getFrame(const QModelIndex &index, QPoint pos)
-    {
-        int type = index.data(AbstractProjectItem::ItemTypeRole).toInt();
-        if ((type != AbstractProjectItem::ClipItem && type != AbstractProjectItem::SubClipItem && type != AbstractProjectItem::SubSequenceItem) ||
-            !m_thumbRect.contains(pos)) {
-            return 0;
-        }
-        return 100 * (pos.x() - m_thumbRect.x()) / m_thumbRect.width();
-    }
-
-    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &) const override
-    {
-        int textHeight = int(option.fontMetrics.height() * 1.5);
-        return (QSize(m_iconSize.width(), m_iconSize.height() + textHeight));
-    }
-
-private:
-    mutable bool m_editorOpen{false};
-    mutable QRect m_audioDragRect;
-    mutable QRect m_videoDragRect;
-    mutable QRect m_thumbRect;
-
-public:
-    PlaylistState::ClipState dragType{PlaylistState::Disabled};
-};
-
-MyListView::MyListView(QWidget *parent)
-    : QListView(parent)
-{
-    setViewMode(QListView::IconMode);
-    setMovement(QListView::Static);
-    setResizeMode(QListView::Adjust);
-    setWordWrap(true);
-    setDragDropMode(QAbstractItemView::DragDrop);
-    setUniformItemSizes(true);
-    setDragEnabled(true);
-    setAcceptDrops(true);
-    // setDropIndicatorShown(true);
-    viewport()->setAcceptDrops(true);
-}
-
-void MyListView::focusInEvent(QFocusEvent *event)
-{
-    QListView::focusInEvent(event);
-    if (event->reason() == Qt::MouseFocusReason || event->reason() == Qt::ActiveWindowFocusReason) {
-        Q_EMIT focusView();
-    }
-}
-
-void MyListView::dropEvent(QDropEvent *event)
-{
-    pCore->projectItemModel()->dropBinSource.clear();
-    if (event->mimeData()->hasFormat(QStringLiteral("text/producerslist"))) {
-        // Internal drag/drop, ensure it is not a zone drop
-        if (!QString(event->mimeData()->data(QStringLiteral("text/producerslist"))).contains(QLatin1Char('/'))) {
-            bool isSameRoot = false;
-            QString rootId = QString(event->mimeData()->data(QStringLiteral("text/rootId")));
-            if (rootIndex().data(AbstractProjectItem::DataId).toString() == rootId) {
-                isSameRoot = true;
-            }
-            // Check if we are dropping from same bin
-            pCore->projectItemModel()->dropBinSource = parentWidget()->parentWidget()->objectName();
-            if (isSameRoot && !indexAt(event->position().toPoint()).isValid()) {
-                event->ignore();
-                return;
-            }
-        }
-    }
-    QListView::dropEvent(event);
-}
-
-void MyListView::enterEvent(QEnterEvent *event)
-{
-    QListView::enterEvent(event);
-    pCore->setWidgetKeyBinding(i18n("<b>Double click</b> to add a file to the project"));
-}
-
-void MyListView::leaveEvent(QEvent *event)
-{
-    QListView::leaveEvent(event);
-    pCore->setWidgetKeyBinding();
-}
-
-void MyListView::mousePressEvent(QMouseEvent *event)
-{
-    QListView::mousePressEvent(event);
-    if (event->button() == Qt::LeftButton) {
-        QModelIndex clickedIndex = indexAt(event->pos());
-        auto selected = selectedIndexes();
-        if (clickedIndex.isValid()) {
-            QModelIndexList selection;
-            if (selected.contains(clickedIndex)) {
-                selection = selected;
-            } else {
-                selection = {clickedIndex};
-            }
-            m_clickedIndexes.clear();
-            // Ensure the clicked item is first in the list
-            if (clickedIndex.column() == 0) {
-                m_clickedIndexes << clickedIndex;
-            }
-            for (auto &s : selection) {
-                if (s.column() == 0 && s != clickedIndex) {
-                    m_clickedIndexes << s;
-                }
-            }
-            QAbstractItemDelegate *del = itemDelegateForIndex(m_clickedIndexes.first());
-            m_dragType = static_cast<BinListItemDelegate *>(del)->dragType;
-            m_startPos = event->pos();
-        } else {
-            m_dragType = PlaylistState::Disabled;
-            m_startPos = QPoint();
-        }
-        Q_EMIT updateDragMode(m_dragType);
-    }
-}
-
-void MyListView::mouseReleaseEvent(QMouseEvent *event)
-{
-    m_startPos = QPoint();
-    QListView::mouseReleaseEvent(event);
-}
-
-void MyListView::mouseMoveEvent(QMouseEvent *event)
-{
-    if ((event->buttons() & Qt::LeftButton) != 0u) {
-        if (!m_startPos.isNull() && (event->pos() - m_startPos).manhattanLength() > QApplication::startDragDistance()) {
-            Q_EMIT updateDragMode(m_dragType);
-            Q_EMIT performDrag(m_clickedIndexes);
-            event->accept();
-        } else {
-            event->ignore();
-        }
-        return;
-    }
-
-    QModelIndex index = indexAt(event->pos());
-    if (index.isValid()) {
-        if (WunjoSettings::hoverPreview()) {
-            QAbstractItemDelegate *del = itemDelegateForIndex(index);
-            if (del) {
-                auto delegate = static_cast<BinListItemDelegate *>(del);
-                QRect vRect = visualRect(index);
-                if (vRect.contains(event->pos())) {
-                    if (m_lastHoveredItem != index) {
-                        if (m_lastHoveredItem.isValid()) {
-                            Q_EMIT displayBinFrame(m_lastHoveredItem, -1);
-                        }
-                        m_lastHoveredItem = index;
-                    }
-                    int frame = delegate->getFrame(index, event->pos());
-                    Q_EMIT displayBinFrame(index, frame, event->modifiers() & Qt::ShiftModifier);
-                } else if (m_lastHoveredItem == index) {
-                    Q_EMIT displayBinFrame(m_lastHoveredItem, -1);
-                    m_lastHoveredItem = QModelIndex();
-                }
-            } else {
-                if (m_lastHoveredItem.isValid()) {
-                    Q_EMIT displayBinFrame(m_lastHoveredItem, -1);
-                    m_lastHoveredItem = QModelIndex();
-                }
-            }
-            pCore->bin()->updateKeyBinding(i18n("<b>Shift+seek</b> over thumbnail to set default thumbnail, <b>F2</b> to rename selected item"));
-        } else {
-            pCore->bin()->updateKeyBinding(i18n("<b>F2</b> to rename selected item"));
-        }
-    } else {
-        pCore->bin()->updateKeyBinding();
-        if (m_lastHoveredItem.isValid()) {
-            Q_EMIT displayBinFrame(m_lastHoveredItem, -1);
-            m_lastHoveredItem = QModelIndex();
-        }
-    }
-    if (m_startPos.isNull() && event->buttons() == Qt::NoButton) {
-        QListView::mouseMoveEvent(event);
-    }
-}
-
-void MyListView::paintEvent(QPaintEvent *event)
-{
-    QListView::paintEvent(event);
-
-    // Check if there are no user media clips (excluding sequences) and show placeholder text
-    if (model() && !pCore->bin()->hasUserClip()) {
-        QPainter painter(viewport());
-        painter.setRenderHint(QPainter::Antialiasing);
-
-        // Get the viewport rect
-        QRect rect = viewport()->rect();
-
-        drawDropFilesPlaceholder(painter, rect, palette());
-    }
-}
-
-MyTreeView::MyTreeView(QWidget *parent)
-    : QTreeView(parent)
-{
-    setEditing(false);
-    setAcceptDrops(true);
-}
-
-void MyTreeView::mousePressEvent(QMouseEvent *event)
-{
-    QTreeView::mousePressEvent(event);
-    if (event->button() == Qt::LeftButton) {
-        QModelIndex clickedIndex = indexAt(event->pos());
-        auto selected = selectedIndexes();
-        if (clickedIndex.isValid()) {
-            QModelIndexList selection;
-            if (selected.contains(clickedIndex)) {
-                selection = selected;
-            } else {
-                selection = {clickedIndex};
-            }
-            m_clickedIndexes.clear();
-            // Ensure the clicked item is first in the list
-            if (clickedIndex.column() == 0) {
-                m_clickedIndexes << clickedIndex;
-            }
-            for (auto &s : selection) {
-                if (s.column() == 0 && s != clickedIndex) {
-                    m_clickedIndexes << s;
-                }
-            }
-            /*qDebug() << "****************************************\n***   MOUSE CLICKED   ***\n\n******************************";
-            qDebug() << ":::::: CLICKED ON ROW: " << clickedIndex.row() << " / " << clickedIndex;
-            qDebug() << ":::::: FINAL SELECTION: " << m_clickedIndexes << "// INTERNAL ID: " << m_clickedIndexes.first().internalId()
-                     << "\n\n***************************************";*/
-            QAbstractItemDelegate *del = itemDelegateForIndex(clickedIndex);
-            m_dragType = static_cast<BinItemDelegate *>(del)->dragType;
-            m_startPos = event->pos();
-        } else {
-            m_dragType = PlaylistState::Disabled;
-            m_startPos = QPoint();
-        }
-    }
-    event->accept();
-}
-
-void MyTreeView::mouseReleaseEvent(QMouseEvent *event)
-{
-    m_startPos = QPoint();
-    QTreeView::mouseReleaseEvent(event);
-}
-
-void MyTreeView::focusInEvent(QFocusEvent *event)
-{
-    QTreeView::focusInEvent(event);
-    if (event->reason() == Qt::MouseFocusReason || event->reason() == Qt::ActiveWindowFocusReason) {
-        Q_EMIT focusView();
-    }
-}
-
-void MyTreeView::enterEvent(QEnterEvent *event)
-{
-    QTreeView::enterEvent(event);
-    pCore->setWidgetKeyBinding(i18n("<b>Double click</b> to add a file to the project"));
-}
-
-void MyTreeView::leaveEvent(QEvent *event)
-{
-    QTreeView::leaveEvent(event);
-    pCore->setWidgetKeyBinding();
-}
-
-void MyTreeView::dropEvent(QDropEvent *event)
-{
-    pCore->projectItemModel()->dropBinSource.clear();
-    if (event->mimeData()->hasFormat(QStringLiteral("text/producerslist"))) {
-        // Internal drag/drop, ensure it is not a zone drop
-        if (!QString(event->mimeData()->data(QStringLiteral("text/producerslist"))).contains(QLatin1Char('/'))) {
-            // Check if we are dropping from same bin
-            pCore->projectItemModel()->dropBinSource = parentWidget()->parentWidget()->objectName();
-        }
-    }
-    QTreeView::dropEvent(event);
-}
-
-void MyTreeView::mouseMoveEvent(QMouseEvent *event)
-{
-    if ((event->buttons() & Qt::LeftButton) != 0u) {
-        if (!m_startPos.isNull() && (event->pos() - m_startPos).manhattanLength() > QApplication::startDragDistance()) {
-            Q_EMIT updateDragMode(m_dragType);
-            Q_EMIT performDrag(m_clickedIndexes);
-            event->accept();
-        } else {
-            event->ignore();
-        }
-        return;
-    } else {
-        QModelIndex index = indexAt(event->pos());
-        if (index.isValid()) {
-            if (WunjoSettings::hoverPreview()) {
-                QAbstractItemDelegate *del = itemDelegateForIndex(index);
-                int frame = static_cast<BinItemDelegate *>(del)->getFrame(index, event->pos().x());
-                if (frame >= 0) {
-                    Q_EMIT displayBinFrame(index, frame, event->modifiers() & Qt::ShiftModifier);
-                    if (m_lastHoveredItem != index) {
-                        if (m_lastHoveredItem.isValid()) {
-                            Q_EMIT displayBinFrame(m_lastHoveredItem, -1);
-                        }
-                        m_lastHoveredItem = index;
-                    }
-                } else if (m_lastHoveredItem.isValid()) {
-                    Q_EMIT displayBinFrame(m_lastHoveredItem, -1);
-                    m_lastHoveredItem = QModelIndex();
-                }
-                pCore->bin()->updateKeyBinding(i18n("<b>Shift+seek</b> over thumbnail to set default thumbnail, <b>F2</b> to rename selected item"));
-            } else {
-                pCore->bin()->updateKeyBinding(i18n("<b>F2</b> to rename selected item"));
-            }
-        } else {
-            if (m_lastHoveredItem.isValid()) {
-                Q_EMIT displayBinFrame(m_lastHoveredItem, -1);
-                m_lastHoveredItem = QModelIndex();
-            }
-            pCore->bin()->updateKeyBinding();
-        }
-    }
-    if (m_startPos.isNull() && event->buttons() == Qt::NoButton) {
-        QTreeView::mouseMoveEvent(event);
-    }
-}
-
-void MyTreeView::closeEditor(QWidget *editor, QAbstractItemDelegate::EndEditHint hint)
-{
-    QAbstractItemView::closeEditor(editor, hint);
-    setEditing(false);
-}
-
-void MyTreeView::editorDestroyed(QObject *editor)
-{
-    QAbstractItemView::editorDestroyed(editor);
-    setEditing(false);
-}
-
-bool MyTreeView::isEditing() const
-{
-    return state() == QAbstractItemView::EditingState;
-}
-
-void MyTreeView::setEditing(bool edit)
-{
-    setState(edit ? QAbstractItemView::EditingState : QAbstractItemView::NoState);
-    if (!edit) {
-        // Ensure edited item is selected
-        Q_EMIT selectCurrent();
-    }
-}
-
-void MyTreeView::paintEvent(QPaintEvent *event)
-{
-    QTreeView::paintEvent(event);
-
-    // Check if there are no user media clips (excluding sequences) and show placeholder text
-    if (model() && !pCore->bin()->hasUserClip()) {
-        QPainter painter(viewport());
-        painter.setRenderHint(QPainter::Antialiasing);
-
-        // Get the viewport rect
-        QRect rect = viewport()->rect();
-
-        drawDropFilesPlaceholder(painter, rect, palette());
-    }
-}
-
-SmallJobLabel::SmallJobLabel(QWidget *parent)
-    : QPushButton(parent)
-
-{
-    setFixedWidth(0);
-    setFlat(true);
-    if (style()->styleHint(QStyle::QStyle::SH_Widget_Animation_Duration, nullptr, this) > 0) {
-        m_timeLine = new QTimeLine(500, this);
-        QObject::connect(m_timeLine, &QTimeLine::valueChanged, this, &SmallJobLabel::slotTimeLineChanged);
-        QObject::connect(m_timeLine, &QTimeLine::finished, this, &SmallJobLabel::slotTimeLineFinished);
-    }
-    hide();
-}
-
-const QString SmallJobLabel::getStyleSheet(const QPalette &p)
-{
-    KColorScheme scheme(p.currentColorGroup(), KColorScheme::Window);
-    QColor bg = scheme.background(KColorScheme::LinkBackground).color();
-    QColor fg = scheme.foreground(KColorScheme::LinkText).color();
-    QString style =
-        QStringLiteral("QPushButton {margin:3px;padding:2px;background-color: rgb(%1, %2, %3);border-radius: 4px;border: none;color: rgb(%4, %5, %6)}")
-            .arg(bg.red())
-            .arg(bg.green())
-            .arg(bg.blue())
-            .arg(fg.red())
-            .arg(fg.green())
-            .arg(fg.blue());
-
-    bg = scheme.background(KColorScheme::ActiveBackground).color();
-    fg = scheme.foreground(KColorScheme::ActiveText).color();
-    style.append(
-        QStringLiteral("\nQPushButton:hover {margin:3px;padding:2px;background-color: rgb(%1, %2, %3);border-radius: 4px;border: none;color: rgb(%4, %5, %6)}")
-            .arg(bg.red())
-            .arg(bg.green())
-            .arg(bg.blue())
-            .arg(fg.red())
-            .arg(fg.green())
-            .arg(fg.blue()));
-
-    return style;
-}
-
-void SmallJobLabel::setAction(QAction *action)
-{
-    m_action = action;
-}
-
-void SmallJobLabel::slotTimeLineChanged(qreal value)
-{
-    setFixedWidth(int(qMin(value * 2, qreal(1.0)) * sizeHint().width()));
-    update();
-}
-
-void SmallJobLabel::slotTimeLineFinished()
-{
-    if (m_timeLine->direction() == QTimeLine::Forward) {
-        // Show
-        m_action->setVisible(true);
-    } else {
-        // Hide
-        m_action->setVisible(false);
-        setText(QString());
-    }
-}
-
-void SmallJobLabel::slotSetJobCount(int jobCount)
-{
-    QMutexLocker lk(&m_locker);
-    if (jobCount > 0) {
-        // prepare animation
-        setText(i18np("%1 job", "%1 jobs", jobCount));
-        setToolTip(i18np("%1 pending job", "%1 pending jobs", jobCount));
-
-        if (m_timeLine == nullptr) {
-            setFixedWidth(sizeHint().width());
-            m_action->setVisible(true);
-            return;
-        }
-
-        if (m_action->isVisible()) {
-            setFixedWidth(sizeHint().width());
-            update();
-            return;
-        }
-
-        setFixedWidth(0);
-        m_action->setVisible(true);
-        int wantedWidth = sizeHint().width();
-        setGeometry(-wantedWidth, 0, wantedWidth, height());
-        m_timeLine->setDirection(QTimeLine::Forward);
-        if (m_timeLine->state() == QTimeLine::NotRunning) {
-            m_timeLine->start();
-        }
-    } else {
-        if (m_timeLine == nullptr) {
-            setFixedWidth(0);
-            m_action->setVisible(false);
-            return;
-        }
-        // hide
-        m_timeLine->setDirection(QTimeLine::Backward);
-        if (m_timeLine->state() == QTimeLine::NotRunning) {
-            m_timeLine->start();
-        }
-    }
-}
-
-LineEventEater::LineEventEater(QObject *parent)
-    : QObject(parent)
-{
-}
-
-bool LineEventEater::eventFilter(QObject *obj, QEvent *event)
-{
-    switch (event->type()) {
-    case QEvent::ShortcutOverride:
-        if (static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
-            Q_EMIT clearSearchLine();
-        }
-        break;
-    case QEvent::Resize:
-        // Workaround Qt BUG 54676
-        Q_EMIT showClearButton(static_cast<QResizeEvent *>(event)->size().width() > QFontMetrics(QApplication::font()).averageCharWidth() * 8);
-        break;
-    default:
-        break;
-    }
-    return QObject::eventFilter(obj, event);
-}
 
 Bin::Bin(std::shared_ptr<ProjectItemModel> model, QWidget *parent, bool isMainBin, BinViewType type)
     : QWidget(parent)
@@ -1288,8 +109,6 @@ Bin::Bin(std::shared_ptr<ProjectItemModel> model, QWidget *parent, bool isMainBi
     , m_isMainBin(isMainBin)
     , m_itemModel(model)
     , m_itemView(nullptr)
-    , m_binTreeViewDelegate(nullptr)
-    , m_binListViewDelegate(nullptr)
     , m_doc(nullptr)
     , m_extractAudioAction(nullptr)
     , m_transcodeAction(nullptr)
@@ -1312,29 +131,12 @@ Bin::Bin(std::shared_ptr<ProjectItemModel> model, QWidget *parent, bool isMainBi
 {
     m_layout = new QVBoxLayout(this);
 
-    // Create toolbar for buttons
-    m_toolbar = new QToolBar(this);
-    int iconSize = style()->pixelMetric(QStyle::PM_SmallIconSize);
-    m_toolbar->setIconSize(QSize(iconSize, iconSize));
-    m_toolbar->setToolButtonStyle(Qt::ToolButtonIconOnly);
-    m_layout->addWidget(m_toolbar);
-
-    if (m_isMainBin) {
-        // Init icons
-        qreal dpr = this->devicePixelRatioF();
-        QSize iconPxSize = QSize(iconSize, iconSize) * dpr;
-        m_audioIcon = QImage(iconPxSize, QImage::Format_ARGB32_Premultiplied);
-        m_audioIcon.setDevicePixelRatio(dpr);
-        m_videoIcon = QImage(iconPxSize, QImage::Format_ARGB32_Premultiplied);
-        m_videoIcon.setDevicePixelRatio(dpr);
-        m_effectIcon = QImage(iconPxSize, QImage::Format_ARGB32_Premultiplied);
-        m_effectIcon.setDevicePixelRatio(dpr);
-        m_folderIcon = QIcon::fromTheme(QStringLiteral("folder"));
-        m_sequenceFolderIcon = QIcon::fromTheme(QStringLiteral("folder-yellow"));
-        // Ensure icons are correctly created
-        slotUpdatePalette();
-    }
-
+    m_controlsView = new QQuickWidget(Core::sharedQmlEngine(), this);
+    m_controlsView->setResizeMode(QQuickWidget::SizeRootObjectToView);
+    m_controlsView->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    m_controlsView->setFocusPolicy(Qt::StrongFocus);
+    m_controls = new ProjectBinControls(m_controlsView);
+    m_layout->addWidget(m_controlsView);
     // Tags panel
     m_tagsWidget = new TagWidget(this);
     connect(m_tagsWidget, &TagWidget::switchTag, this, &Bin::switchTag);
@@ -1345,40 +147,25 @@ Bin::Bin(std::shared_ptr<ProjectItemModel> model, QWidget *parent, bool isMainBi
 
     m_layout->setSpacing(0);
     m_layout->setContentsMargins(0, 0, 0, 0);
-    // Search line
-    m_searchLine = new QLineEdit(this);
-    m_searchLine->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
-    m_searchLine->setFont(QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont));
-    // m_searchLine->setClearButtonEnabled(true);
-    m_searchLine->setPlaceholderText(i18n("Search…"));
-    m_searchLine->setFocusPolicy(Qt::ClickFocus);
-    m_searchLine->setAccessibleName(i18n("Bin Search"));
-    QAction *findAction = KStandardAction::find(m_searchLine, SLOT(setFocus()), this);
+    QAction *findAction = KStandardAction::find(this, SLOT(focusSearch()), this);
     addAction(findAction);
     findAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
-
-    connect(m_searchLine, &QLineEdit::textChanged, this, [this](const QString &str) {
-        m_proxyModel->slotSetSearchString(str);
-        if (str.isEmpty()) {
-            // focus last selected item when clearing search line
-            QModelIndex current = m_proxyModel->selectionModel()->currentIndex();
+    connect(m_controls, &ProjectBinControls::searchTextChanged, this, [this] {
+        if (!m_proxyModel || !m_itemView) {
+            return;
+        }
+        const auto search = m_controls->searchText();
+        m_proxyModel->slotSetSearchString(search);
+        if (search.isEmpty()) {
+            const auto current = m_proxyModel->selectionModel()->currentIndex();
             if (current.isValid()) {
-                m_itemView->scrollTo(current, QAbstractItemView::EnsureVisible);
+                m_itemView->scrollTo(current);
             }
-        } else {
-            if (m_listType == BinTreeView) {
-                auto *tView = static_cast<QTreeView *>(m_itemView);
-                if (tView) {
-                    tView->expandAll();
-                }
-            }
+        } else if (m_listType == BinTreeView) {
+            m_itemView->expandAll();
         }
     });
-
-    auto *leventEater = new LineEventEater(this);
-    m_searchLine->installEventFilter(leventEater);
-    connect(leventEater, &LineEventEater::clearSearchLine, m_searchLine, &QLineEdit::clear);
-    connect(leventEater, &LineEventEater::showClearButton, this, &Bin::showClearButton);
+    connect(m_controls, &ProjectBinControls::mediaTypeChanged, this, &Bin::applyMediaTypeFilter);
 
     setFocusPolicy(Qt::ClickFocus);
     connect(this, &Bin::refreshPanel, this, &Bin::doRefreshPanel);
@@ -1434,7 +221,7 @@ Bin::Bin(std::shared_ptr<ProjectItemModel> model, QWidget *parent, bool isMainBi
         if (m_sortGroup->checkedAction()) {
             int actionData = m_sortGroup->checkedAction()->data().toInt();
             if ((m_itemView != nullptr) && m_listType == BinTreeView) {
-                auto *view = static_cast<QTreeView *>(m_itemView);
+                auto *view = m_itemView;
                 view->header()->setSortIndicator(actionData, m_sortDescend->isChecked() ? Qt::DescendingOrder : Qt::AscendingOrder);
             } else {
                 m_proxyModel->sort(actionData, m_sortDescend->isChecked() ? Qt::DescendingOrder : Qt::AscendingOrder);
@@ -1486,7 +273,7 @@ Bin::Bin(std::shared_ptr<ProjectItemModel> model, QWidget *parent, bool isMainBi
     connect(m_sortGroup, &QActionGroup::triggered, this, [&](QAction *ac) {
         int actionData = ac->data().toInt();
         if ((m_itemView != nullptr) && m_listType == BinTreeView) {
-            auto *view = static_cast<QTreeView *>(m_itemView);
+            auto *view = m_itemView;
             view->header()->setSortIndicator(actionData, m_sortDescend->isChecked() ? Qt::DescendingOrder : Qt::AscendingOrder);
         } else {
             m_proxyModel->sort(actionData, m_sortDescend->isChecked() ? Qt::DescendingOrder : Qt::AscendingOrder);
@@ -1545,7 +332,6 @@ Bin::Bin(std::shared_ptr<ProjectItemModel> model, QWidget *parent, bool isMainBi
     // Show tags panel
     m_tagAction = new QAction(QIcon::fromTheme(QStringLiteral("tag")), i18n("Tags Panel"), this);
     m_tagAction->setCheckable(true);
-    m_toolbar->addAction(m_tagAction);
     connect(m_tagAction, &QAction::triggered, this, [&](bool triggered) {
         if (triggered) {
             m_tagsWidget->setVisible(true);
@@ -1560,17 +346,9 @@ Bin::Bin(std::shared_ptr<ProjectItemModel> model, QWidget *parent, bool isMainBi
     m_filterUsageGroup.setExclusive(true);
     m_filterTypeGroup.setExclusive(false);
     m_filterMenu = new QMenu(i18n("Filter"), this);
-    m_filterButton = new QToolButton(this);
-    m_filterButton->setCheckable(true);
-    m_filterButton->setPopupMode(QToolButton::MenuButtonPopup);
-    m_filterButton->setIcon(QIcon::fromTheme(QStringLiteral("view-filter")));
-    m_filterButton->setToolTip(i18n("Filter"));
-    m_filterButton->setWhatsThis(xi18nc("@info:whatsthis", "Filter the project bin contents. Click on the filter icon to toggle the filter display. Click on "
-                                                           "the arrow icon to open a list of possible filter settings."));
-    m_filterButton->setFont(QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont));
-    m_filterButton->setMenu(m_filterMenu);
-
-    connect(m_filterButton, &QToolButton::toggled, this, [this](bool toggle) {
+    m_filterAction = new QAction(QIcon::fromTheme(QStringLiteral("view-filter")), i18n("Filter"), this);
+    m_filterAction->setCheckable(true);
+    connect(m_filterAction, &QAction::triggered, this, [this](bool toggle) {
         if (!toggle) {
             m_proxyModel->slotClearSearchFilters();
             return;
@@ -1588,30 +366,25 @@ Bin::Bin(std::shared_ptr<ProjectItemModel> model, QWidget *parent, bool isMainBi
                 ac->setChecked(false);
             }
             m_proxyModel->slotClearSearchFilters();
-            m_filterButton->setChecked(false);
+            m_filterAction->setChecked(false);
             return;
         }
         slotApplyFilters(false);
     });
 
     m_tagAction->setCheckable(true);
-    m_toolbar->addAction(m_tagAction);
-    m_toolbar->addAction(settingsAction);
 
+    QAction *close = nullptr;
     if (!m_isMainBin) {
         // Add close action
-        QAction *close = new QAction(QIcon::fromTheme(QStringLiteral("dialog-close")), i18n("Close Current Bin"), this);
+        close = new QAction(QIcon::fromTheme(QStringLiteral("dialog-close")), i18n("Close Current Bin"), this);
         connect(close, &QAction::triggered, this, &Bin::requestBinClose);
         settingsAction->addAction(close);
-        m_toolbar->addAction(close);
     } else {
-        // small info button for pending jobs
-        m_infoLabel = new SmallJobLabel(this);
-        m_infoLabel->setStyleSheet(SmallJobLabel::getStyleSheet(palette()));
-        connect(&pCore->taskManager, &TaskManager::jobCount, m_infoLabel, &SmallJobLabel::slotSetJobCount);
-        QAction *infoAction = m_toolbar->addWidget(m_infoLabel);
+        m_jobsAction = new QAction(this);
+        m_jobsAction->setVisible(false);
         m_jobsMenu = new QMenu(this);
-        // connect(m_jobsMenu, &QMenu::aboutToShow, this, &Bin::slotPrepareJobsMenu);
+        connect(&pCore->taskManager, &TaskManager::jobCount, this, &Bin::updateJobCount);
         m_cancelJobs = new QAction(i18n("Cancel All Jobs"), this);
         m_cancelJobs->setCheckable(false);
         m_discardCurrentClipJobs = new QAction(i18n("Cancel Current Clip Jobs"), this);
@@ -1621,8 +394,6 @@ Bin::Bin(std::shared_ptr<ProjectItemModel> model, QWidget *parent, bool isMainBi
         m_jobsMenu->addAction(m_cancelJobs);
         m_jobsMenu->addAction(m_discardCurrentClipJobs);
         m_jobsMenu->addAction(m_discardPendingJobs);
-        m_infoLabel->setMenu(m_jobsMenu);
-        m_infoLabel->setAction(infoAction);
 
         connect(m_discardCurrentClipJobs, &QAction::triggered, this, [&]() {
             const QString currentId = pCore->getMonitor(Wunjo::ClipMonitor)->activeClipId();
@@ -1643,59 +414,14 @@ Bin::Bin(std::shared_ptr<ProjectItemModel> model, QWidget *parent, bool isMainBi
             }
         });
     }
-    // Hack, create toolbar spacer
-    QWidget *spacer = new QWidget();
-    spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    m_toolbar->addWidget(spacer);
-
-    // Add filter and search line
-    m_toolbar->addWidget(m_filterButton);
-    m_toolbar->addWidget(m_searchLine);
-
-    // Quick type-filter row (segmented All / Video / Image / Audio). Unlike the
-    // funnel "Filter by Type" submenu, folders stay visible so the tree is preserved.
-    auto *quickFilter = new QWidget(this);
-    quickFilter->setObjectName(QStringLiteral("binQuickFilter"));
-    auto *qfLayout = new QHBoxLayout(quickFilter);
-    qfLayout->setContentsMargins(4, 2, 4, 2);
-    qfLayout->setSpacing(4);
-    auto *qfGroup = new QButtonGroup(quickFilter);
-    qfGroup->setExclusive(true);
-    const QVector<QPair<QString, QList<int>>> quickSegments = {
-        {i18n("All"), {}},
-        {i18n("Video"), {ClipType::AV, ClipType::Video, ClipType::Playlist, ClipType::Timeline, ClipType::SlideShow, ClipType::Animation}},
-        {i18n("Image"), {ClipType::Image}},
-        {i18n("Audio"), {ClipType::Audio}},
-    };
-    bool firstSegment = true;
-    for (const auto &seg : quickSegments) {
-        auto *segBtn = new QToolButton(quickFilter);
-        segBtn->setText(seg.first);
-        segBtn->setToolButtonStyle(Qt::ToolButtonTextOnly);
-        segBtn->setCheckable(true);
-        segBtn->setFocusPolicy(Qt::NoFocus);
-        segBtn->setCursor(Qt::PointingHandCursor);
-        segBtn->setFont(QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont));
-        segBtn->setChecked(firstSegment);
-        firstSegment = false;
-        const QList<int> segTypes = seg.second;
-        connect(segBtn, &QToolButton::clicked, this, [this, segTypes]() { m_proxyModel->slotSetTypeFilters(segTypes); });
-        qfGroup->addButton(segBtn);
-        qfLayout->addWidget(segBtn);
-    }
-    qfLayout->addStretch();
-    m_layout->insertWidget(1, quickFilter);
-
-    // connect(pCore->projectManager(), SIGNAL(projectOpened(Project*)), this, SLOT(setProject(Project*)));
     m_headerInfo = QByteArray::fromBase64(WunjoSettings::treeviewheaders().toLatin1());
     if (m_isMainBin) {
         m_propertiesPanel = new QScrollArea(this);
         m_propertiesPanel->setFrameShape(QFrame::NoFrame);
         m_propertiesPanel->setAccessibleName(i18n("Bin Clip Properties"));
-        m_propertiesPanel->setMinimumWidth(m_toolbar->sizeHint().width());
     }
     // Insert listview
-    m_itemView = new MyTreeView(this);
+    m_itemView = new ProjectBinView(false, this);
     m_layout->addWidget(m_itemView);
     // Info widget for failed jobs, other errors
     m_infoMessage = new KMessageWidget(this);
@@ -1708,18 +434,39 @@ Bin::Bin(std::shared_ptr<ProjectItemModel> model, QWidget *parent, bool isMainBi
     // m_infoMessage->setWordWrap(true);
     m_infoMessage->hide();
     connect(this, &Bin::requesteInvalidRemoval, this, &Bin::slotQueryRemoval);
-    connect(pCore.get(), &Core::updatePalette, this, &Bin::slotUpdatePalette);
     connect(m_itemModel.get(), &QAbstractItemModel::rowsInserted, this, &Bin::updateClipsCount);
     connect(m_itemModel.get(), &QAbstractItemModel::rowsRemoved, this, &Bin::updateClipsCount);
     connect(this, &Bin::displayBinMessage, this, &Bin::doDisplaySimpleMessage);
     wheelAccumulatedDelta = 0;
     setupMenu();
+
+    m_controls->addControl(m_addClip, m_addClipMenu, ProjectBinControls::SplitMenu);
+    m_controls->addControl(m_upAction);
+    m_controls->addControl(m_createFolderAction);
+    m_controls->addControl(m_deleteAction);
+    m_controls->addControl(m_tagAction);
+    m_controls->addControl(settingsAction, settingsAction->menu(), ProjectBinControls::Menu);
+    m_controls->addControl(m_filterAction, m_filterMenu, ProjectBinControls::SplitMenu);
+    if (close) {
+        m_controls->addControl(close);
+    }
+    if (m_jobsAction) {
+        m_controls->addControl(m_jobsAction, m_jobsMenu, ProjectBinControls::Menu);
+    }
+
+    m_controlsView->setInitialProperties({{QStringLiteral("controls"), QVariant::fromValue(m_controls)}});
+    m_controlsView->loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("ProjectBinToolbar"));
+    if (auto *root = m_controlsView->rootObject()) {
+        const auto updateHeight = [this, root] { m_controlsView->setFixedHeight(qCeil(root->implicitHeight())); };
+        connect(root, &QQuickItem::implicitHeightChanged, this, updateHeight);
+        updateHeight();
+    }
 }
 
 Bin::~Bin()
 {
     if (m_isMainBin) {
-        disconnect(&pCore->taskManager, &TaskManager::jobCount, m_infoLabel, &SmallJobLabel::slotSetJobCount);
+        disconnect(&pCore->taskManager, &TaskManager::jobCount, this, &Bin::updateJobCount);
         pCore->taskManager.slotCancelJobs(true);
         blockSignals(true);
         if (m_proxyModel) {
@@ -1735,57 +482,6 @@ Bin::~Bin()
         if (m_proxyModel) {
             m_proxyModel->selectionModel()->blockSignals(true);
         }
-    }
-}
-
-void Bin::slotUpdatePalette()
-{
-    if (m_isMainBin) {
-        // Refresh icons
-        qreal dpr = this->devicePixelRatioF();
-        int iconSize = style()->pixelMetric(QStyle::PM_SmallIconSize);
-        QSize iconPxSize = QSize(iconSize, iconSize) * dpr;
-        QIcon audioIcon = QIcon::fromTheme(QStringLiteral("audio-volume-high"));
-        QIcon videoIcon = QIcon::fromTheme(QStringLiteral("wunjo-show-video"));
-        QIcon effectIcon = QIcon::fromTheme(QStringLiteral("tools-wizard"));
-        QIcon folderIcon = QIcon::fromTheme(QStringLiteral("folder"));
-
-        m_subClipIcon = QImage(iconPxSize, QImage::Format_ARGB32_Premultiplied);
-        m_subClipIcon.setDevicePixelRatio(dpr);
-        m_subClipIcon.fill(Qt::transparent);
-        QPainter p(&m_subClipIcon);
-        folderIcon.paint(&p, 0, 0, iconSize, iconSize);
-        p.end();
-        m_audioIcon = QImage(iconPxSize, QImage::Format_ARGB32_Premultiplied);
-        m_audioIcon.setDevicePixelRatio(dpr);
-        m_videoIcon = QImage(iconPxSize, QImage::Format_ARGB32_Premultiplied);
-        m_videoIcon.setDevicePixelRatio(dpr);
-        QImage effectIconFg = QImage(iconPxSize, QImage::Format_ARGB32_Premultiplied);
-        effectIconFg.setDevicePixelRatio(dpr);
-        effectIconFg.fill(Qt::transparent);
-        m_effectIcon = QImage(iconPxSize, QImage::Format_ARGB32_Premultiplied);
-        m_effectIcon.setDevicePixelRatio(dpr);
-        m_effectIcon.fill(QColor(QStringLiteral("#fdbc4b")));
-        m_audioIcon.fill(Qt::transparent);
-        m_videoIcon.fill(Qt::transparent);
-        p.begin(&m_audioIcon);
-        audioIcon.paint(&p, 0, 0, iconSize, iconSize);
-        p.end();
-        p.begin(&m_videoIcon);
-        videoIcon.paint(&p, 0, 0, iconSize, iconSize);
-        p.end();
-        p.begin(&effectIconFg);
-        effectIcon.paint(&p, 0, 0, iconSize, iconSize);
-        p.end();
-        m_audioUsedIcon = m_audioIcon;
-        QColor highlightColor = qApp->palette().highlight().color();
-        KIconEffect::toMonochrome(m_audioUsedIcon, highlightColor, highlightColor, 1);
-        m_videoUsedIcon = m_videoIcon;
-        KIconEffect::toMonochrome(m_videoUsedIcon, highlightColor, highlightColor, 1);
-        KIconEffect::toMonochrome(effectIconFg, Qt::black, Qt::black, 1);
-        p.begin(&m_effectIcon);
-        p.drawImage(0, 0, effectIconFg);
-        p.end();
     }
 }
 
@@ -1812,28 +508,13 @@ void Bin::abortOperations()
 
 bool Bin::eventFilter(QObject *obj, QEvent *event)
 {
-    if (event->type() == QEvent::MouseButtonPress) {
-        if (m_itemView && m_listType == BinTreeView) {
-            // Folder state is only valid in tree view mode
-            auto *mouseEvent = static_cast<QMouseEvent *>(event);
-            if (mouseEvent->button() == Qt::LeftButton && mouseEvent->modifiers() & Qt::ShiftModifier) {
-                QModelIndex idx = m_itemView->indexAt(mouseEvent->pos());
-                if (idx.isValid() && idx.column() == 0 && m_proxyModel) {
-                    std::shared_ptr<AbstractProjectItem> item = m_itemModel->getBinItemByIndex(m_proxyModel->mapToSource(idx));
-                    if (item->itemType() == AbstractProjectItem::FolderItem) {
-                        auto *tView = static_cast<QTreeView *>(m_itemView);
-                        QRect r = tView->visualRect(idx);
-                        if (mouseEvent->pos().x() < r.x()) {
-                            if (!tView->isExpanded(idx)) {
-                                tView->expandAll();
-                            } else {
-                                tView->collapseAll();
-                            }
-                            return true;
-                        }
-                    }
-                }
-            }
+    if (m_itemView && m_itemView->isEditing()) {
+        return QWidget::eventFilter(obj, event);
+    }
+    if (m_itemView && (event->type() == QEvent::MouseButtonRelease || event->type() == QEvent::MouseButtonDblClick)) {
+        const auto *mouse = static_cast<QMouseEvent *>(event);
+        if (!m_itemView->inViewport(mouse->pos())) {
+            return QWidget::eventFilter(obj, event);
         }
     }
     if (event->type() == QEvent::MouseButtonRelease) {
@@ -1929,7 +610,7 @@ void Bin::slotSaveHeaders()
 {
     if ((m_itemView != nullptr) && m_listType == BinTreeView) {
         // save current treeview state (column width)
-        auto *view = static_cast<QTreeView *>(m_itemView);
+        auto *view = m_itemView;
         m_headerInfo = view->header()->saveState();
         WunjoSettings::setTreeviewheaders(m_headerInfo.toBase64());
     }
@@ -2563,13 +1244,14 @@ void Bin::cleanDocument()
     // Cleanup references in the clip properties dialog
     Q_EMIT requestShowClipProperties(nullptr);
 
-    if (pCore->closing) {
-        m_proxyModel.reset(nullptr);
-    } else if (m_proxyModel) {
+    if (m_proxyModel) {
         m_proxyModel->selectionModel()->blockSignals(true);
     }
     delete m_itemView;
     m_itemView = nullptr;
+    if (pCore->closing) {
+        m_proxyModel.reset();
+    }
 
     // Cleanup previous project
     if (m_isMainBin) {
@@ -2599,9 +1281,7 @@ const QString Bin::setDocument(WunjoDoc *project, const QString &id)
     }
     m_doc = project;
     QString folderName;
-    if (m_isMainBin && m_infoLabel) {
-        m_infoLabel->slotSetJobCount(0);
-    }
+    updateJobCount(0);
     int iconHeight = int(QFontInfo(font()).pixelSize() * 3.5);
     m_baseIconSize = QSize(int(iconHeight * pCore->getCurrentDar()), iconHeight);
     setEnabled(true);
@@ -2610,9 +1290,10 @@ const QString Bin::setDocument(WunjoDoc *project, const QString &id)
         m_proxyModel->selectionModel()->blockSignals(false);
     }
     // reset filtering
-    QSignalBlocker bk(m_filterButton);
-    m_filterButton->setChecked(false);
-    m_filterButton->setToolTip(i18n("Filter"));
+    m_controls->setSearchText({});
+    m_controls->setMediaType(ProjectBinControls::All);
+    m_filterAction->setChecked(false);
+    m_filterAction->setToolTip(i18n("Filter"));
     connect(m_proxyAction, &QAction::toggled, m_doc, [&](bool doProxy) { m_doc->slotProxyCurrentItem(doProxy); });
 
     // connect(m_itemModel, SIGNAL(dataChanged(QModelIndex,QModelIndex)), m_itemView
@@ -2788,14 +1469,13 @@ void Bin::slotApplyFilters(bool fromFilterButton)
             typeFilters << ac->data().toInt();
         }
     }
-    QSignalBlocker bkt(m_filterButton);
     if (!rateFilters.isEmpty() || !tagFilters.isEmpty() || !typeFilters.isEmpty() || usageFilter != ProjectSortProxyModel::All) {
-        m_filterButton->setChecked(true);
+        m_filterAction->setChecked(true);
     } else {
         if (fromFilterButton) {
             doDisplayMessage(i18n("Select an option in the menu to enable filtering"), KMessageWidget::Information, {}, false, BinMessage::TimedMessage);
         }
-        m_filterButton->setChecked(false);
+        m_filterAction->setChecked(false);
     }
     m_proxyModel->slotSetFilters(tagFilters, rateFilters, typeFilters, usageFilter);
 }
@@ -2854,7 +1534,7 @@ void Bin::slotAddFolder()
         // Make sure parent folder is expanded
         if (parentFolder->clipId().toInt() > -1) {
             auto parentIx = m_itemModel->getIndexFromItem(parentFolder);
-            auto *view = static_cast<QTreeView *>(m_itemView);
+            auto *view = m_itemView;
             view->expand(m_proxyModel->mapFromSource(parentIx));
         }
     }
@@ -2864,7 +1544,7 @@ void Bin::slotAddFolder()
     auto ix = m_itemModel->getIndexFromItem(folder);
 
     // Scroll to ensure folder is visible
-    m_itemView->scrollTo(m_proxyModel->mapFromSource(ix), QAbstractItemView::EnsureVisible);
+    m_itemView->scrollTo(m_proxyModel->mapFromSource(ix));
     qDebug() << "selecting" << ix;
     if (ix.isValid()) {
         qDebug() << "ix valid";
@@ -2877,17 +1557,6 @@ void Bin::slotAddFolder()
                                                    QItemSelectionModel::Select);
         }
         m_itemView->edit(m_proxyModel->mapFromSource(ix));
-    }
-}
-
-void Bin::ensureCurrent()
-{
-    const QModelIndexList indexes = m_proxyModel->selectionModel()->selection().indexes();
-    for (const QModelIndex &ix : indexes) {
-        if (!ix.isValid() || ix.column() != 0) {
-            continue;
-        }
-        m_itemView->setCurrentIndex(ix);
     }
 }
 
@@ -2952,7 +1621,7 @@ void Bin::selectClipById(const QString &clipId, int frame, const QPoint &zone, b
             m_proxyModel->selectionModel()->select(QItemSelection(m_proxyModel->mapFromSource(id), m_proxyModel->mapFromSource(id2)),
                                                    QItemSelectionModel::SelectCurrent);
         }
-        m_itemView->scrollTo(m_proxyModel->mapFromSource(ix), QAbstractItemView::EnsureVisible);
+        m_itemView->scrollTo(m_proxyModel->mapFromSource(ix));
     }
     Monitor *monitor = pCore->getMonitor(Wunjo::ClipMonitor);
     if (!zone.isNull()) {
@@ -3204,7 +1873,7 @@ void Bin::slotInitView(QAction *action)
         }
         if (m_listType == BinTreeView) {
             // save current treeview state (column width)
-            auto *view = static_cast<QTreeView *>(m_itemView);
+            auto *view = m_itemView;
             m_headerInfo = view->header()->saveState();
             m_showDate->setEnabled(true);
             m_showDesc->setEnabled(true);
@@ -3216,37 +1885,16 @@ void Bin::slotInitView(QAction *action)
     if (m_itemView) {
         delete m_itemView;
     }
-    delete m_binTreeViewDelegate;
-    delete m_binListViewDelegate;
-    m_binTreeViewDelegate = nullptr;
-    m_binListViewDelegate = nullptr;
-
-    switch (m_listType) {
-    case BinIconView: {
-        auto *lv = new MyListView(this);
-        m_itemView = lv;
-        m_binListViewDelegate = new BinListItemDelegate(this);
-        m_showDate->setEnabled(false);
-        m_showDesc->setEnabled(false);
-        m_showRating->setEnabled(false);
-        m_upAction->setVisible(true);
-        connect(lv, &MyListView::performDrag, this, &Bin::performDrag, Qt::QueuedConnection);
-        break;
-    }
-    default: {
-        auto *tv = new MyTreeView(this);
-        m_itemView = tv;
-        m_binTreeViewDelegate = new BinItemDelegate(this);
-        m_showDate->setEnabled(true);
-        m_showDesc->setEnabled(true);
-        m_showRating->setEnabled(true);
-        m_upAction->setVisible(false);
-        connect(tv, &MyTreeView::performDrag, this, &Bin::performDrag, Qt::QueuedConnection);
-        break;
-    }
-    }
-    m_itemView->setMouseTracking(true);
-    m_itemView->viewport()->installEventFilter(this);
+    m_itemView = new ProjectBinView(m_listType == BinIconView, this);
+    const bool tree = m_listType == BinTreeView;
+    m_showDate->setEnabled(tree);
+    m_showDesc->setEnabled(tree);
+    m_showRating->setEnabled(tree);
+    m_upAction->setVisible(!tree);
+    connect(m_itemView, &ProjectBinView::performDrag, this, &Bin::performDrag, Qt::QueuedConnection);
+    connect(m_itemView, &ProjectBinView::focusView, this, &Bin::slotGotFocus);
+    connect(m_itemView, &ProjectBinView::displayBinFrame, this, &Bin::showBinFrame);
+    m_itemView->installEventFilter(this);
     m_iconSize = m_baseIconSize * ((m_listType == BinIconView ? qMax(1, m_slider->value()) : m_slider->value()) / 4.0);
     m_itemView->setIconSize(m_iconSize);
     QPixmap pix(m_iconSize);
@@ -3281,9 +1929,9 @@ void Bin::slotInitView(QAction *action)
     });
     connect(m_proxyModel.get(), &ProjectSortProxyModel::selectModel, this, &Bin::selectProxyModel);
     connect(m_proxyModel.get(), &QAbstractItemModel::layoutAboutToBeChanged, this, &Bin::slotSetSorting);
-    m_itemView->setModel(m_proxyModel.get());
-    m_itemView->setSelectionModel(m_proxyModel->selectionModel());
-    connect(m_itemView, &QAbstractItemView::clicked, this, [this](const QModelIndex &ix) {
+    m_itemView->setProjectModel(m_proxyModel.get());
+    m_itemView->setHasMedia(hasUserClip());
+    connect(m_itemView, &ProjectBinView::itemClicked, this, [this](const QModelIndex &ix) {
         // Clicking media brings the preview tab forward (the effect stack may share its tab group)
         std::shared_ptr<AbstractProjectItem> item = m_itemModel->getBinItemByIndex(m_proxyModel->mapToSource(ix));
         if (item && item->itemType() != AbstractProjectItem::FolderItem) {
@@ -3291,24 +1939,23 @@ void Bin::slotInitView(QAction *action)
         }
     });
     m_proxyModel->setDynamicSortFilter(true);
+    m_proxyModel->slotSetSearchString(m_controls->searchText());
+    applyMediaTypeFilter();
+    if (tree && !m_controls->searchText().isEmpty()) {
+        m_itemView->expandAll();
+    }
     m_layout->insertWidget(2, m_itemView);
     // Reset drag type to normal
     m_itemModel->setDragType(PlaylistState::Disabled);
 
     // setup some default view specific parameters
     if (m_listType == BinTreeView) {
-        m_itemView->setItemDelegate(m_binTreeViewDelegate);
-        auto *view = static_cast<MyTreeView *>(m_itemView);
-        view->setSortingEnabled(true);
-        view->setWordWrap(true);
-        connect(view, &MyTreeView::updateDragMode, m_itemModel.get(), &ProjectItemModel::setDragType, Qt::DirectConnection);
-        connect(view, &MyTreeView::selectCurrent, this, &Bin::ensureCurrent);
-        connect(view, &MyTreeView::displayBinFrame, this, &Bin::showBinFrame);
+        auto *view = m_itemView;
         if (!m_headerInfo.isEmpty()) {
             view->header()->restoreState(m_headerInfo);
         } else {
             view->header()->resizeSections(QHeaderView::ResizeToContents);
-            view->resizeColumnToContents(0);
+            view->header()->resizeSection(0, qMax(230, m_iconSize.width() + 95));
             // Date Column
             view->setColumnHidden(1, true);
             // Description Column
@@ -3335,6 +1982,8 @@ void Bin::slotInitView(QAction *action)
             view->header()->setSortIndicator(m_sortGroup->checkedAction()->data().toInt(),
                                              m_sortDescend->isChecked() ? Qt::DescendingOrder : Qt::AscendingOrder);
         }
+        view->header()->setSectionResizeMode(QHeaderView::Interactive);
+        m_proxyModel->sort(view->header()->sortIndicatorSection(), view->header()->sortIndicatorOrder());
         connect(view->header(), &QHeaderView::sectionResized, this, &Bin::slotSaveHeaders);
         connect(view->header(), &QHeaderView::sectionClicked, this, &Bin::slotSaveHeaders);
         connect(view->header(), &QHeaderView::sortIndicatorChanged, this, [this](int ix, Qt::SortOrder order) {
@@ -3350,15 +1999,7 @@ void Bin::slotInitView(QAction *action)
             }
             WunjoSettings::setBinSorting(ix + (order == Qt::DescendingOrder ? 100 : 0));
         });
-        connect(view, &MyTreeView::focusView, this, &Bin::slotGotFocus);
     } else if (m_listType == BinIconView) {
-        m_itemView->setItemDelegate(m_binListViewDelegate);
-        auto *view = static_cast<MyListView *>(m_itemView);
-        connect(view, &MyListView::updateDragMode, m_itemModel.get(), &ProjectItemModel::setDragType, Qt::DirectConnection);
-        int textHeight = int(QFontInfo(font()).pixelSize() * 1.5);
-        view->setGridSize(QSize(m_iconSize.width() + 2, m_iconSize.height() + textHeight));
-        connect(view, &MyListView::focusView, this, &Bin::slotGotFocus);
-        connect(view, &MyListView::displayBinFrame, this, &Bin::showBinFrame);
         if (!rootFolder.isEmpty()) {
             // Open view in a specific folder
             std::shared_ptr<AbstractProjectItem> folder = m_itemModel->getItemByBinId(rootFolder);
@@ -3380,10 +2021,6 @@ void Bin::slotInitView(QAction *action)
             }
         }
     }
-    m_itemView->setEditTriggers(QAbstractItemView::NoEditTriggers); // DoubleClicked);
-    m_itemView->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    m_itemView->setDragDropMode(QAbstractItemView::DragDrop);
-    m_itemView->setAlternatingRowColors(true);
     m_itemView->setFocus();
 }
 
@@ -3395,11 +2032,6 @@ void Bin::slotSetIconSize(int size)
     WunjoSettings::setBin_zoom(size);
     m_iconSize = m_baseIconSize * ((m_listType == BinIconView ? qMax(1, size) : size) / 4.0);
     m_itemView->setIconSize(m_iconSize);
-    if (m_listType == BinIconView) {
-        auto *view = static_cast<MyListView *>(m_itemView);
-        int textHeight = int(QFontInfo(font()).pixelSize() * 1.5);
-        view->setGridSize(QSize(m_iconSize.width() + 2, m_iconSize.height() + textHeight));
-    }
     QPixmap pix(m_iconSize);
     pix.fill(Qt::lightGray);
     m_blankThumb.addPixmap(pix);
@@ -3445,12 +2077,12 @@ void Bin::contextMenuEvent(QContextMenuEvent *event)
         // Clicked in empty area, will show main menu.
         // Before that `createFolderAction` is inserted - it allows to distinguish between showing that item by clicking on empty area and by clicking on "Add
         // Clip" menu.
-        m_addButton->menu()->insertAction(m_addClip, m_createFolderAction);
+        m_addClipMenu->insertAction(m_addClip, m_createFolderAction);
 
-        m_addButton->menu()->exec(event->globalPos());
+        m_addClipMenu->exec(event->globalPos());
 
         // Clear up this action to not show it on "Add Clip" menu from toolbar icon.
-        m_addButton->menu()->removeAction(m_createFolderAction);
+        m_addClipMenu->removeAction(m_createFolderAction);
     }
 }
 
@@ -3484,9 +2116,9 @@ void Bin::slotItemDoubleClicked(const QModelIndex &ix, const QPoint &pos, uint m
             }
             if (ix.column() == 0 && item->childCount() > 0) {
                 QRect IconRect = m_itemView->visualRect(ix);
-                IconRect.setWidth(int(double(IconRect.height()) / m_itemView->iconSize().height() * m_itemView->iconSize().width()));
+                IconRect.setWidth(m_itemView->iconSize().width());
                 if (!pos.isNull() && (IconRect.contains(pos) || pos.y() > (IconRect.y() + IconRect.height() / 2))) {
-                    auto *view = static_cast<QTreeView *>(m_itemView);
+                    auto *view = m_itemView;
                     bool expand = !view->isExpanded(ix);
                     // Expand all items on shift + double click
                     if (modifiers & Qt::ShiftModifier) {
@@ -3505,7 +2137,7 @@ void Bin::slotItemDoubleClicked(const QModelIndex &ix, const QPoint &pos, uint m
     }
 
     QRect IconRect = m_itemView->visualRect(ix);
-    IconRect.setWidth(int(double(IconRect.height()) / m_itemView->iconSize().height() * m_itemView->iconSize().width()));
+    IconRect.setWidth(m_itemView->iconSize().width());
     if (!pos.isNull() && ((ix.column() == 2 && item->itemType() == AbstractProjectItem::ClipItem) ||
                           (!IconRect.contains(pos) && pos.y() < (IconRect.y() + IconRect.height() / 2)))) {
         // User clicked outside icon, trigger rename
@@ -3802,10 +2434,12 @@ void Bin::selectClip(const std::shared_ptr<ProjectClip> &clip)
     const QModelIndex id = m_itemModel->index(row, 0, ix.parent());
     if (!m_proxyModel->filterAcceptsRow(row, ix.parent())) {
         // Wanted clip is currently hidden by a filter, disable all
-        if (m_filterButton->isChecked()) {
-            m_filterButton->setChecked(false);
+        if (m_filterAction->isChecked()) {
+            m_filterAction->setChecked(false);
+            m_proxyModel->slotClearSearchFilters();
         }
-        m_searchLine->clear();
+        m_controls->setSearchText({});
+        m_controls->setMediaType(ProjectBinControls::All);
     }
     // Ensure parent folder is expanded
     if (m_listType == BinTreeView) {
@@ -3813,7 +2447,7 @@ void Bin::selectClip(const std::shared_ptr<ProjectClip> &clip)
             m_itemView->setRootIndex(m_proxyModel->mapFromSource(ix.parent()));
         }
         // Make sure parent folder is expanded
-        auto *view = static_cast<QTreeView *>(m_itemView);
+        auto *view = m_itemView;
         view->expand(m_proxyModel->mapFromSource(ix.parent()));
         const QModelIndex id2 = m_itemModel->index(row, m_itemModel->columnCount() - 1, ix.parent());
         if (id.isValid() && id2.isValid()) {
@@ -3828,7 +2462,7 @@ void Bin::selectClip(const std::shared_ptr<ProjectClip> &clip)
             m_proxyModel->selectionModel()->select(m_proxyModel->mapFromSource(id), QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Current);
         }
     }
-    m_itemView->scrollTo(m_proxyModel->mapFromSource(ix), QAbstractItemView::EnsureVisible);
+    m_itemView->scrollTo(m_proxyModel->mapFromSource(ix));
 }
 
 void Bin::slotOpenCurrent()
@@ -3885,10 +2519,9 @@ void Bin::setupGeneratorMenu()
 
     auto *addMenu = qobject_cast<QMenu *>(pCore->window()->factory()->container(QStringLiteral("generators"), pCore->window()));
     if (addMenu) {
-        QMenu *menu = m_addButton->menu();
+        QMenu *menu = m_addClipMenu;
         menu->addMenu(addMenu);
         addMenu->setEnabled(!addMenu->isEmpty());
-        m_addButton->setMenu(menu);
     }
 
     addMenu = qobject_cast<QMenu *>(pCore->window()->factory()->container(QStringLiteral("extract_audio"), pCore->window()));
@@ -3976,7 +2609,7 @@ QMenu *Bin::addClipMenu() const
 {
     auto *menu = new QMenu(const_cast<Bin *>(this));
     menu->setTitle(i18n("Add Clip"));
-    menu->addActions(m_addButton->menu()->actions());
+    menu->addActions(m_addClipMenu->actions());
     return menu;
 }
 
@@ -4104,20 +2737,8 @@ void Bin::setupMenu()
 
     m_upAction = KStandardAction::up(this, SLOT(slotBack()), pCore->window()->actionCollection());
 
-    // Setup actions
-    QAction *first = m_toolbar->actions().at(0);
-    m_toolbar->insertAction(first, m_deleteAction);
-    m_toolbar->insertAction(m_deleteAction, m_createFolderAction);
-    m_toolbar->insertAction(m_createFolderAction, m_upAction);
-
-    auto *m = new QMenu(this);
-    m->setTitle(i18n("Add Clip"));
-    m->addActions(addClipMenu->actions());
-    m_addButton = new QToolButton(this);
-    m_addButton->setMenu(m);
-    m_addButton->setDefaultAction(m_addClip);
-    m_addButton->setPopupMode(QToolButton::MenuButtonPopup);
-    m_toolbar->insertWidget(m_upAction, m_addButton);
+    m_addClipMenu = addClipMenu;
+    m_addClipMenu->setTitle(i18n("Add Clip"));
     m_menu = new QMenu(this);
     connect(m_menu, &QMenu::aboutToShow, this, &Bin::updateTimelineOccurrences);
 
@@ -4129,7 +2750,7 @@ void Bin::setupMenu()
     m_folderContextMenu->addAction(m_sequencesFolderAction);
     m_folderContextMenu->addAction(m_audioCapturesFolderAction);
     m_folderContextMenu->addSeparator();
-    m_folderContextMenu->addMenu(m);
+    m_folderContextMenu->addMenu(m_addClipMenu);
     m_folderContextMenu->addAction(m_createFolderAction);
     m_folderContextMenu->addAction(m_renameAction);
     m_folderContextMenu->addSeparator();
@@ -4254,66 +2875,96 @@ void Bin::slotCreateProjectClip()
     pCore->window()->raiseBin();
 }
 
+namespace {
+struct SequenceOptions {
+    QString name;
+    std::pair<int, int> tracks;
+};
+
+std::optional<SequenceOptions> chooseSequenceOptions(QWidget *owner, WunjoDoc *project, const QString &name, int audioTracks, int videoTracks)
+{
+    QQmlComponent component(Core::sharedQmlEngine());
+    component.loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("NewSequenceDialog"));
+    const std::unique_ptr<QObject> object(component.createWithInitialProperties({
+        {QStringLiteral("initialName"), name},
+        {QStringLiteral("initialAudioTracks"), audioTracks == -1 ? WunjoSettings::audiotracks() : audioTracks},
+        {QStringLiteral("initialVideoTracks"), videoTracks == -1 ? WunjoSettings::videotracks() : videoTracks},
+    }));
+    auto *window = qobject_cast<QQuickWindow *>(object.get());
+    if (!window) {
+        qWarning().noquote() << component.errorString();
+        return std::nullopt;
+    }
+
+    auto *anchor = owner ? owner->windowHandle() : nullptr;
+    window->setTransientParent(anchor);
+    window->setModality(anchor ? Qt::WindowModal : Qt::ApplicationModal);
+    if (anchor) {
+        window->setScreen(anchor->screen());
+        window->setPosition(anchor->geometry().center() - QPoint(window->width() / 2, window->height() / 2));
+        QObject::connect(anchor, &QObject::destroyed, window, &QWindow::close);
+    }
+    QObject::connect(project, &QObject::destroyed, window, &QWindow::close);
+    QEventLoop loop;
+    QObject::connect(window, &QWindow::visibleChanged, &loop, [&loop](bool visible) {
+        if (!visible) {
+            loop.quit();
+        }
+    });
+    window->show();
+    window->requestActivate();
+    if (window->isVisible()) {
+        loop.exec();
+    }
+    if (!window->property("accepted").toBool()) {
+        return std::nullopt;
+    }
+    return SequenceOptions{window->property("sequenceName").toString(),
+                           {window->property("audioTracks").toInt(), window->property("videoTracks").toInt()}};
+}
+
+QString nextSequenceName(WunjoDoc *project)
+{
+    int sequenceCount = pCore->projectManager()->getTimelinesCount() + 1;
+    const QStringList names = project->getSequenceNames();
+    QString name = i18n("Sequence %1", sequenceCount);
+    while (names.contains(name)) {
+        name = i18n("Sequence %1", ++sequenceCount);
+    }
+    return name;
+}
+
+QString sequenceParentFolder(Bin &bin, const std::shared_ptr<ProjectItemModel> &model)
+{
+    const int defaultFolder = model->defaultSequencesFolder();
+    if (defaultFolder >= 0) {
+        const QString sequenceFolder = QString::number(defaultFolder);
+        if (model->getFolderByBinId(sequenceFolder)) {
+            return sequenceFolder;
+        }
+    }
+    return bin.getCurrentFolder();
+}
+} // namespace
+
 void Bin::buildSequenceClip(int aTracks, int vTracks)
 {
-    QScopedPointer<QDialog> dia(new QDialog(this));
-    Ui::NewTimeline_UI dia_ui;
-    dia_ui.setupUi(dia.data());
-    dia->setWindowTitle(i18nc("@title:window", "Create New Sequence"));
-    int timelinesCount = pCore->projectManager()->getTimelinesCount() + 1;
-    const QStringList seqNames = m_doc->getSequenceNames();
-    QString newSeqName = i18n("Sequence %1", timelinesCount);
-    while (seqNames.contains(newSeqName)) {
-        timelinesCount++;
-        newSeqName = i18n("Sequence %1", timelinesCount);
-    }
-    dia_ui.sequence_name->setText(newSeqName);
-    dia_ui.video_tracks->setValue(vTracks == -1 ? WunjoSettings::videotracks() : vTracks);
-    dia_ui.audio_tracks->setValue(aTracks == -1 ? WunjoSettings::audiotracks() : aTracks);
-    dia_ui.sequence_name->setFocus();
-    dia_ui.sequence_name->selectAll();
-    if (dia->exec() == QDialog::Accepted) {
-        int videoTracks = dia_ui.video_tracks->value();
-        int audioTracks = dia_ui.audio_tracks->value();
-        QString parentFolder = getCurrentFolder();
-        if (m_itemModel->defaultSequencesFolder() > -1) {
-            const QString sequenceFolder = QString::number(m_itemModel->defaultSequencesFolder());
-            std::shared_ptr<ProjectFolder> folderItem = m_itemModel->getFolderByBinId(sequenceFolder);
-            if (folderItem) {
-                parentFolder = sequenceFolder;
-            }
-        }
-        ClipCreationDialog::createPlaylistClip(dia_ui.sequence_name->text(), {audioTracks, videoTracks}, parentFolder, m_itemModel);
+    auto *owner = QApplication::activeWindow();
+    const auto options = chooseSequenceOptions(owner ? owner : window(), m_doc, nextSequenceName(m_doc), aTracks, vTracks);
+    if (options) {
+        ClipCreationDialog::createPlaylistClip(options->name, options->tracks, sequenceParentFolder(*this, m_itemModel), m_itemModel);
     }
 }
 
 const QString Bin::buildSequenceClipWithUndo(Fun &undo, Fun &redo, int aTracks, int vTracks, QString suggestedName)
 {
-    QScopedPointer<QDialog> dia(new QDialog(this));
-    Ui::NewTimeline_UI dia_ui;
-    dia_ui.setupUi(dia.data());
-    dia->setWindowTitle(i18nc("@title:window", "Create New Sequence"));
-    if (suggestedName.isEmpty()) {
-        int timelinesCount = pCore->projectManager()->getTimelinesCount() + 1;
-        suggestedName = i18n("Sequence %1", timelinesCount);
+    auto *owner = QApplication::activeWindow();
+    const QString name = suggestedName.isEmpty() ? nextSequenceName(m_doc) : suggestedName;
+    const auto options = chooseSequenceOptions(owner ? owner : window(), m_doc, name, aTracks, vTracks);
+    if (!options) {
+        return {};
     }
-    dia_ui.sequence_name->setText(suggestedName);
-    dia_ui.video_tracks->setValue(vTracks == -1 ? WunjoSettings::videotracks() : vTracks);
-    dia_ui.audio_tracks->setValue(aTracks == -1 ? WunjoSettings::audiotracks() : aTracks);
-    if (dia->exec() == QDialog::Accepted) {
-        int videoTracks = dia_ui.video_tracks->value();
-        int audioTracks = dia_ui.audio_tracks->value();
-        QString parentFolder = getCurrentFolder();
-        if (m_itemModel->defaultSequencesFolder() > -1) {
-            const QString sequenceFolder = QString::number(m_itemModel->defaultSequencesFolder());
-            std::shared_ptr<ProjectFolder> folderItem = m_itemModel->getFolderByBinId(sequenceFolder);
-            if (folderItem) {
-                parentFolder = sequenceFolder;
-            }
-        }
-        return ClipCreator::createPlaylistClipWithUndo(dia_ui.sequence_name->text(), {audioTracks, videoTracks}, parentFolder, m_itemModel, undo, redo);
-    }
-    return QString();
+    return ClipCreator::createPlaylistClipWithUndo(options->name, options->tracks, sequenceParentFolder(*this, m_itemModel), m_itemModel, undo, redo);
 }
 
 void Bin::slotItemDropped(const QStringList ids, const QModelIndex parent, bool dropFromSameSource)
@@ -4850,7 +3501,7 @@ const QString Bin::slotUrlsDropped(const QList<QUrl> urls, const QModelIndex par
         std::shared_ptr<AbstractProjectItem> item = m_itemModel->getItemByBinId(id);
         if (item) {
             QModelIndex ix = m_itemModel->getIndexFromItem(item);
-            m_itemView->scrollTo(m_proxyModel->mapFromSource(ix), QAbstractItemView::EnsureVisible);
+            m_itemView->scrollTo(m_proxyModel->mapFromSource(ix));
         }
     }
     return id;
@@ -5076,7 +3727,7 @@ void Bin::slotOpenClipExtern()
             QUrl url = KUrlRequesterDialog::getUrl(QUrl(), this, i18n("Enter path for your image editing application"));
             if (!url.isEmpty()) {
                 WunjoSettings::setDefaultimageapp(url.toLocalFile());
-                WunjoSettingsDialog *d = static_cast<WunjoSettingsDialog *>(KConfigDialog::exists(QStringLiteral("settings")));
+                WunjoSettingsDialog *d = WunjoSettingsDialog::instance();
                 if (d) {
                     d->updateExternalApps();
                 }
@@ -5093,7 +3744,7 @@ void Bin::slotOpenClipExtern()
             QUrl url = KUrlRequesterDialog::getUrl(QUrl(), this, i18n("Enter path for your audio editing application"));
             if (!url.isEmpty()) {
                 WunjoSettings::setDefaultaudioapp(url.toLocalFile());
-                WunjoSettingsDialog *d = static_cast<WunjoSettingsDialog *>(KConfigDialog::exists(QStringLiteral("settings")));
+                WunjoSettingsDialog *d = WunjoSettingsDialog::instance();
                 if (d) {
                     d->updateExternalApps();
                 }
@@ -5112,7 +3763,7 @@ void Bin::slotOpenClipExtern()
             QUrl url = KUrlRequesterDialog::getUrl(QUrl(), this, i18n("Enter path for your video editing application"));
             if (!url.isEmpty()) {
                 WunjoSettings::setDefaultvideoapp(url.toLocalFile());
-                WunjoSettingsDialog *d = static_cast<WunjoSettingsDialog *>(KConfigDialog::exists(QStringLiteral("settings")));
+                WunjoSettingsDialog *d = WunjoSettingsDialog::instance();
                 if (d) {
                     d->updateExternalApps();
                 }
@@ -5250,7 +3901,7 @@ void Bin::slotSetSorting()
         m_proxyModel->setFilterKeyColumn(0);
         return;
     }
-    auto *view = qobject_cast<QTreeView *>(m_itemView);
+    auto *view = m_itemView;
     if (view) {
         int ix = view->header()->sortIndicatorSection();
         m_proxyModel->setFilterKeyColumn(ix);
@@ -5263,7 +3914,7 @@ void Bin::slotShowColumn(bool show)
     if (act == nullptr) {
         return;
     }
-    auto *view = qobject_cast<QTreeView *>(m_itemView);
+    auto *view = m_itemView;
     if (view) {
         view->setColumnHidden(act->data().toInt(), !show);
     }
@@ -5591,9 +4242,34 @@ void Bin::rebuildProxies()
     }
 }
 
-void Bin::showClearButton(bool show)
+void Bin::updateJobCount(int count)
 {
-    m_searchLine->setClearButtonEnabled(show);
+    if (m_jobsAction) {
+        m_jobsAction->setVisible(count > 0);
+        m_jobsAction->setText(i18np("%1 job", "%1 jobs", count));
+        m_jobsAction->setToolTip(i18np("%1 pending job", "%1 pending jobs", count));
+    }
+}
+
+void Bin::applyMediaTypeFilter()
+{
+    if (!m_proxyModel) {
+        return;
+    }
+    switch (m_controls->mediaType()) {
+    case ProjectBinControls::Video:
+        m_proxyModel->slotSetTypeFilters({ClipType::AV, ClipType::Video, ClipType::Playlist, ClipType::Timeline, ClipType::SlideShow, ClipType::Animation});
+        break;
+    case ProjectBinControls::Image:
+        m_proxyModel->slotSetTypeFilters({ClipType::Image});
+        break;
+    case ProjectBinControls::Audio:
+        m_proxyModel->slotSetTypeFilters({ClipType::Audio});
+        break;
+    case ProjectBinControls::All:
+        m_proxyModel->slotSetTypeFilters({});
+        break;
+    }
 }
 
 void Bin::saveZone(const QStringList &info, const QDir &dir)
@@ -5940,7 +4616,7 @@ void Bin::saveFolderState()
         // Folder state is only valid in tree view mode
         return;
     }
-    auto *view = static_cast<QTreeView *>(m_itemView);
+    auto *view = m_itemView;
     QList<std::shared_ptr<ProjectFolder>> folders = m_itemModel->getFolders();
     QStringList expandedFolders;
     for (const auto &folder : std::as_const(folders)) {
@@ -5962,7 +4638,7 @@ void Bin::loadBinProperties(const QStringList &foldersToExpand, int zoomLevel)
         // Folder state is only valid in tree view mode
         return;
     }
-    auto *view = static_cast<QTreeView *>(m_itemView);
+    auto *view = m_itemView;
     for (const QString &id : foldersToExpand) {
         std::shared_ptr<ProjectFolder> folder = m_itemModel->getFolderByBinId(id);
         if (folder) {
@@ -5996,17 +4672,9 @@ void Bin::savePlaylist(const QString &binId, const QString &savePath, const QVec
     }
     Mlt::Tractor t(pCore->getProjectProfile());
     std::shared_ptr<Mlt::Producer> prod(new Mlt::Producer(clip->originalProducer().get()));
-    Mlt::Playlist main(pCore->getProjectProfile());
-    main.set("id", "main_bin");
-    main.set("xml_retain", 1);
-    // Here we could store some wunjo settings in the main playlist
-    /*QMapIterator<QString, QString> i(properties);
-    while (i.hasNext()) {
-        i.next();
-        main.set(i.key().toUtf8().constData(), i.value().toUtf8().constData());
-    }*/
-    main.append(*prod.get());
-    t.set("xml_retain main_bin", main.get_service(), 0);
+    for (auto property = properties.cbegin(); property != properties.cend(); ++property) {
+        t.set(property.key().toUtf8().constData(), property.value().toUtf8().constData());
+    }
     Mlt::Playlist pl(pCore->getProjectProfile());
     for (auto &zone : zones) {
         std::shared_ptr<Mlt::Producer> cut(prod->cut(zone.x(), zone.y()));
@@ -6019,16 +4687,26 @@ void Bin::savePlaylist(const QString &binId, const QString &savePath, const QVec
     cons.connect(t);
     cons.run();
     lock.unlock();
-    if (createNew) {
+    QStringList playlistIds = m_itemModel->getClipByUrl(QFileInfo(savePath));
+    const bool refreshExisting = !playlistIds.isEmpty();
+    if (createNew && !refreshExisting) {
         const QString id = slotAddClipToProject(QUrl::fromLocalFile(savePath));
-        // Set properties directly on the clip
-        std::shared_ptr<ProjectClip> playlistClip = m_itemModel->getClipByBinID(id);
-        QMapIterator<QString, QString> i(properties);
-        while (i.hasNext()) {
-            i.next();
-            playlistClip->setProducerProperty(i.key(), i.value());
+        if (!id.isEmpty()) {
+            playlistIds.append(id);
         }
-        selectClipById(id);
+    }
+    for (const QString &id : std::as_const(playlistIds)) {
+        if (const auto playlistClip = m_itemModel->getClipByBinID(id)) {
+            for (auto property = properties.cbegin(); property != properties.cend(); ++property) {
+                playlistClip->setProducerProperty(property.key(), property.value());
+            }
+            if (refreshExisting) {
+                playlistClip->reloadProducer(false, false, true);
+            }
+        }
+    }
+    if (createNew && !playlistIds.isEmpty()) {
+        selectClipById(playlistIds.constFirst());
     }
 }
 
@@ -6244,6 +4922,9 @@ bool Bin::addProjectClipInFolder(const QString &path, const QString &sourceClipI
 void Bin::updateClipsCount()
 {
     int count = m_itemModel->clipsCount();
+    if (m_itemView) {
+        m_itemView->setHasMedia(hasUserClip());
+    }
     if (count < 2) {
         m_clipsCountMessage = QString();
     } else if (m_proxyModel) {
@@ -6881,9 +5562,12 @@ void Bin::slotOpenNewBin()
     pCore.get()->addBin(id);
 }
 
-QLineEdit *Bin::searchLine()
+void Bin::focusSearch()
 {
-    return m_searchLine;
+    if (auto *root = m_controlsView->rootObject()) {
+        m_controlsView->setFocus(Qt::ShortcutFocusReason);
+        QMetaObject::invokeMethod(root, "focusSearch");
+    }
 }
 
 void Bin::expandCurrent()
@@ -6891,7 +5575,7 @@ void Bin::expandCurrent()
     QModelIndex currentSelection = m_proxyModel->selectionModel()->currentIndex();
     if (currentSelection.isValid()) {
         if ((m_itemView != nullptr) && m_listType == BinTreeView) {
-            auto *view = static_cast<QTreeView *>(m_itemView);
+            auto *view = m_itemView;
             view->setExpanded(currentSelection, !view->isExpanded(currentSelection));
         }
     }
@@ -6902,7 +5586,7 @@ void Bin::expandAll()
     QModelIndex currentSelection = m_proxyModel->selectionModel()->currentIndex();
     if (currentSelection.isValid()) {
         if ((m_itemView != nullptr) && m_listType == BinTreeView) {
-            auto *view = static_cast<QTreeView *>(m_itemView);
+            auto *view = m_itemView;
             if (!view->isExpanded(currentSelection)) {
                 view->expandAll();
             } else {

@@ -15,6 +15,7 @@
 #include "bin/projectfolder.h"
 #include "bin/projectitemmodel.h"
 #include "core.h"
+#include "dialogs/markerdialog.h"
 #include "theme.h"
 #include "dialogs/importsubtitle.h"
 #include "dialogs/managesubtitles.h"
@@ -52,6 +53,7 @@
 #include <KStandardGuiItem>
 #include <KUrlRequesterDialog>
 #include <QClipboard>
+#include <QFileDialog>
 #include <QFontDatabase>
 #include <QJsonArray>
 #include <QQuickItem>
@@ -1416,7 +1418,7 @@ void TimelineController::editMarker(int cid, int position)
     std::shared_ptr<ProjectClip> clip = pCore->bin()->getBinClip(getClipBinId(cid));
     if (clip->getMarkerModel()->hasMarker(position)) {
         GenTime pos(position, pCore->getCurrentFps());
-        clip->getMarkerModel()->editMarkerGui(pos, qApp->activeWindow(), false, clip.get());
+        MarkerDialog::edit(*clip->getMarkerModel(), pos, qApp->activeWindow(), false, clip);
     } else {
         pCore->displayMessage(i18n("Cannot find clip to edit marker"), ErrorMessage, 500);
     }
@@ -1444,7 +1446,7 @@ void TimelineController::addMarker(int cid, int position)
     }
     std::shared_ptr<ProjectClip> clip = pCore->bin()->getBinClip(getClipBinId(cid));
     GenTime pos(position, pCore->getCurrentFps());
-    clip->getMarkerModel()->editMarkerGui(pos, qApp->activeWindow(), true, clip.get());
+    MarkerDialog::edit(*clip->getMarkerModel(), pos, qApp->activeWindow(), true, clip);
 }
 
 int TimelineController::getMainSelectedClip()
@@ -1721,7 +1723,7 @@ void TimelineController::editGuide(int frame)
     }
     const QString binId = pCore->projectItemModel()->getSequenceId(m_model->uuid());
     auto clip = pCore->projectItemModel()->getClipByBinID(binId);
-    guideModel->editMarkerGui(pos, qApp->activeWindow(), false, clip.get());
+    MarkerDialog::edit(*guideModel, pos, qApp->activeWindow(), false, clip);
 }
 
 void TimelineController::moveGuideById(int id, int newFrame)
@@ -1798,7 +1800,7 @@ void TimelineController::switchGuide(int frame, bool deleteOnly, bool showGui)
         if (showGui) {
             const QString binId = pCore->projectItemModel()->getSequenceId(m_model->uuid());
             auto clip = pCore->projectItemModel()->getClipByBinID(binId);
-            m_model->getGuideModel()->editMarkerGui(pos, qApp->activeWindow(), true, clip.get());
+            MarkerDialog::edit(*m_model->getGuideModel(), pos, qApp->activeWindow(), true, clip);
         } else {
             m_model->getGuideModel()->addMarker(pos, i18n("Marker"));
             if (WunjoSettings::guidesShowThumbs()) {
@@ -5787,28 +5789,30 @@ void TimelineController::temporaryUnplug(const QList<int> &clipIds, bool hide)
 
 void TimelineController::importSubtitle(const QString &path)
 {
-    QScopedPointer<ImportSubtitle> d(new ImportSubtitle(path, QApplication::activeWindow()));
-    if (d->exec() == QDialog::Accepted && !d->subtitle_url->url().isEmpty()) {
-        auto subtitleModel = m_model->getSubtitleModel();
-        if (d->create_track->isChecked()) {
-            // Create a new subtitle entry
-            int ix = subtitleModel->createNewSubtitle(d->track_name->text());
-            Q_EMIT subtitlesListChanged();
-            // Activate the newly created subtitle track
-            subtitlesMenuActivated(ix - 1);
-        }
-        int offset = 0, startFramerate = 30.00, targetFramerate = 30.00;
-        if (d->cursor_pos->isChecked()) {
-            offset = pCore->getMonitorPosition();
-        }
-        if (d->transform_framerate_check_box->isChecked()) {
-            startFramerate = d->caption_original_framerate->value();
-            targetFramerate = d->caption_target_framerate->value();
-        }
-        subtitleModel->importSubtitle(d->subtitle_url->url().toLocalFile(), offset, true, startFramerate, targetFramerate,
-                                      d->codecs_list->currentData().toString().toUtf8());
-    }
+    const auto *parent = QApplication::activeWindow();
+    importSubtitleFromDialog(path, false, parent ? parent->windowHandle() : nullptr);
     Q_EMIT regainFocus();
+}
+
+int TimelineController::importSubtitleFromDialog(const QString &path, bool createTrack, QWindow *owner)
+{
+    const auto timeline = m_model;
+    const auto options = ImportSubtitle::getOptions(path, createTrack, owner);
+    if (!options || m_model != timeline || !timeline || !timeline->hasSubtitleModel() || !pCore->currentDoc()) {
+        return -1;
+    }
+    const auto subtitleModel = timeline->getSubtitleModel();
+    if (subtitleModel->isLocked()) {
+        pCore->displayMessage(i18n("The subtitle track is locked."), ErrorMessage);
+        return -1;
+    }
+    if (options->createTrack) {
+        const int count = subtitleModel->createNewSubtitle(options->trackName);
+        subtitlesMenuActivated(count - 1);
+    }
+    const int offset = options->atPlayhead ? pCore->getMonitorPosition() : 0;
+    subtitleModel->importSubtitle(options->path, offset, true, options->sourceRate, options->targetRate, options->encoding);
+    return pCore->currentDoc()->getSequenceProperty(timeline->uuid(), QStringLiteral("wunjo:activeSubtitleIndex"), QStringLiteral("0")).toInt();
 }
 
 void TimelineController::exportSubtitle()
@@ -5872,8 +5876,9 @@ void TimelineController::exportSubtitle()
 
 void TimelineController::subtitleSpeechRecognition()
 {
-    SpeechDialog d(m_model, m_zone, m_activeTrack, false, false, qApp->activeWindow());
-    d.exec();
+    auto *owner = qApp->activeWindow();
+    SpeechDialog dialog(m_model, m_zone, m_activeTrack);
+    dialog.exec(owner ? owner->windowHandle() : nullptr);
 }
 
 bool TimelineController::subtitlesWarning() const
@@ -6307,9 +6312,8 @@ void TimelineController::enableBuildInTransform()
 void TimelineController::showSubtitleManager(int page)
 {
     int currentIx = pCore->currentDoc()->getSequenceProperty(m_model->uuid(), QStringLiteral("wunjo:activeSubtitleIndex"), QStringLiteral("0")).toInt();
-    ManageSubtitles *d = new ManageSubtitles(m_model->getSubtitleModel(), this, currentIx, qApp->activeWindow());
-    d->tabWidget->setCurrentIndex(page);
-    d->exec();
+    ManageSubtitles dialog(m_model->getSubtitleModel(), this, currentIx, qApp->activeWindow());
+    dialog.exec(page);
 }
 
 void TimelineController::setTimelineMouseOffset(int offset)

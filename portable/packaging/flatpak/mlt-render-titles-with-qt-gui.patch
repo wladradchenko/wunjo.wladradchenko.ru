@@ -1,0 +1,716 @@
+diff --git a/src/modules/qt/CMakeLists.txt b/src/modules/qt/CMakeLists.txt
+index 1c2e5a0..f999c39 100644
+--- a/src/modules/qt/CMakeLists.txt
++++ b/src/modules/qt/CMakeLists.txt
+@@ -32,7 +32,6 @@ function(mlt_add_qt_module ARG_TARGET)
+       gps_drawing.cpp
+       gps_parser.cpp gps_parser.h
+       graph.cpp graph.h
+-      kdenlivegraphics.cpp
+       kdenlivetitle_wrapper.cpp
+       producer_kdenlivetitle.c
+       producer_qimage.c
+diff --git a/src/modules/qt/kdenlivetitle_wrapper.cpp b/src/modules/qt/kdenlivetitle_wrapper.cpp
+index 84191f8..dc343e5 100644
+--- a/src/modules/qt/kdenlivetitle_wrapper.cpp
++++ b/src/modules/qt/kdenlivetitle_wrapper.cpp
+@@ -20,7 +20,7 @@
+  */
+
+ #include "kdenlivetitle_wrapper.h"
+-#include "kdenlivegraphics.h"
++#include "titlescene.h"
+ #include "typewriter.h"
+
+ #include "common.h"
+@@ -29,14 +29,13 @@
+ #include <QDebug>
+ #include <QDir>
+ #include <QFileInfo>
+-#include <QGraphicsScene>
+-#include <QGraphicsSvgItem>
+-#include <QGraphicsTextItem>
+ #include <QImage>
+ #include <QMutex>
+ #include <QPainter>
++#include <QPainterPath>
++#include <QFontInfo>
++#include <QFontMetrics>
+ #include <QString>
+-#include <QStyleOptionGraphicsItem>
+ #include <QSvgRenderer>
+ #include <QTextCursor>
+ #include <QTextDocument>
+@@ -45,31 +44,26 @@
+ #include <QColor>
+ #include <QDomElement>
+ #include <QRectF>
+-#include <QWidget>
+
+-#include <QGraphicsBlurEffect>
+-#include <QGraphicsDropShadowEffect>
+-#include <QGraphicsEffect>
+
+ #include <memory>
+
+-Q_DECLARE_METATYPE(QTextCursor);
+-Q_DECLARE_METATYPE(std::shared_ptr<TypeWriter>);
++using namespace kdenlivetitle;
+
+ // Private Constants
+ static const double PI = 3.14159265358979323846;
+
+-class ImageItem : public QGraphicsItem
++class ImageItem : public Item
+ {
+ public:
+     ImageItem(QImage img) { m_img = img; }
+
+-    virtual QRectF boundingRect() const { return QRectF(0, 0, m_img.width(), m_img.height()); }
++    QRectF bounds() const override { return QRectF(0, 0, m_img.width(), m_img.height()); }
+
+-    virtual void paint(QPainter *painter, const QStyleOptionGraphicsItem * /*option*/, QWidget *)
++    void paint(QPainter &painter) const override
+     {
+-        painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
+-        painter->drawImage(QPoint(), m_img);
++        painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
++        painter.drawImage(QPoint(), m_img);
+     }
+
+ private:
+@@ -138,7 +132,7 @@ void blur(QImage &image, int radius)
+     }
+ }
+
+-class PlainTextItem : public QGraphicsItem
++class PlainTextItem : public Item
+ {
+ public:
+     PlainTextItem(QString text,
+@@ -167,6 +161,8 @@ public:
+         updateText(text);
+     }
+
++    std::shared_ptr<TypeWriter> typewriter;
++
+     void updateText(const QString text)
+     {
+         m_path.clear();
+@@ -218,17 +214,17 @@ public:
+         }
+     }
+
+-    virtual QRectF boundingRect() const { return m_boundingRect; }
++    QRectF bounds() const override { return m_boundingRect; }
+
+-    virtual void paint(QPainter *painter, const QStyleOptionGraphicsItem *option, QWidget *w)
++    void paint(QPainter &painter) const override
+     {
+         if (!m_shadow.isNull()) {
+-            painter->drawImage(m_shadowOffset, m_shadow);
++            painter.drawImage(m_shadowOffset, m_shadow);
+         }
+         if (m_outline > 0) {
+-            painter->strokePath(m_path.simplified(), m_pen);
++            painter.strokePath(m_path.simplified(), m_pen);
+         }
+-        painter->fillPath(m_path, m_brush);
++        painter.fillPath(m_path, m_brush);
+     }
+
+     void addShadow(QStringList params)
+@@ -287,6 +283,81 @@ private:
+     QStringList m_params;
+ };
+
++// Qt Gui exports the same raster blur used by the Qt Widgets graphics effects.
++Q_GUI_EXPORT void qt_blurImage(QPainter *, QImage &, qreal, bool, bool, int);
++Q_GUI_EXPORT bool qt_scaleForTransform(const QTransform &, qreal *);
++
++void Item::render(QPainter &painter) const
++{
++    if (effect == Effect::None || (effect == Effect::Blur && radius <= 1)
++        || (effect == Effect::Shadow && radius <= 0 && offset.isNull())) {
++        paint(painter);
++        return;
++    }
++
++    const QTransform transform = painter.worldTransform();
++    const qreal blurRadius = std::max(radius, 0);
++    if (effect == Effect::Blur) {
++        const qreal extendedRadius = 2.5 * blurRadius;
++        const qreal margin = extendedRadius + 1;
++        const QRect boundsWithMargin = bounds().adjusted(-margin, -margin, margin, margin).toAlignedRect();
++        QImage layer(boundsWithMargin.size(), QImage::Format_ARGB32_Premultiplied);
++        if (layer.isNull()) {
++            return;
++        }
++        layer.fill(Qt::transparent);
++        {
++            QPainter sourcePainter(&layer);
++            sourcePainter.setRenderHints(painter.renderHints());
++            sourcePainter.translate(-boundsWithMargin.topLeft());
++            paint(sourcePainter);
++        }
++        qreal scale = 1;
++        const qreal effectiveRadius = qt_scaleForTransform(transform, &scale) && scale > 0
++            ? extendedRadius / scale : extendedRadius;
++        painter.save();
++        painter.translate(boundsWithMargin.topLeft());
++        qt_blurImage(&painter, layer, effectiveRadius, false, false, 0);
++        painter.restore();
++        return;
++    }
++
++    const QRectF deviceBounds = transform.mapRect(bounds());
++    const QRect boundsWithShadow = deviceBounds.united(deviceBounds.translated(offset)
++        .adjusted(-blurRadius, -blurRadius, blurRadius, blurRadius)).toAlignedRect();
++    QImage layer(boundsWithShadow.size(), QImage::Format_ARGB32_Premultiplied);
++    QImage shifted(boundsWithShadow.size(), QImage::Format_ARGB32_Premultiplied);
++    QImage shadow(boundsWithShadow.size(), QImage::Format_ARGB32_Premultiplied);
++    if (layer.isNull() || shifted.isNull() || shadow.isNull()) {
++        return;
++    }
++
++    layer.fill(Qt::transparent);
++    shifted.fill(Qt::transparent);
++    shadow.fill(Qt::transparent);
++    {
++        QPainter sourcePainter(&layer);
++        sourcePainter.setRenderHints(painter.renderHints());
++        sourcePainter.setWorldTransform(transform * QTransform::fromTranslate(-boundsWithShadow.x(), -boundsWithShadow.y()));
++        paint(sourcePainter);
++    }
++    {
++        QPainter shiftPainter(&shifted);
++        shiftPainter.drawImage(offset, layer);
++    }
++    {
++        QPainter shadowPainter(&shadow);
++        qt_blurImage(&shadowPainter, shifted, blurRadius, false, true, 0);
++        shadowPainter.setCompositionMode(QPainter::CompositionMode_SourceIn);
++        shadowPainter.fillRect(shadow.rect(), QColor(63, 63, 63, 180));
++    }
++    painter.save();
++    painter.resetTransform();
++    painter.drawImage(boundsWithShadow.topLeft(), shadow);
++    painter.drawImage(boundsWithShadow.topLeft(), layer);
++    painter.restore();
++}
++
+ QRectF stringToRect(const QString &s)
+ {
+     const QStringList l = s.split(',');
+@@ -322,17 +393,14 @@ QTransform stringToTransform(const QString &s)
+
+ static void qscene_delete(void *data)
+ {
+-    QGraphicsScene *scene = (QGraphicsScene *) data;
+-    delete scene;
+-    scene = NULL;
++    delete static_cast<Scene *>(data);
+ }
+
+ void loadFromXml(producer_ktitle self,
+-                 QGraphicsScene *scene,
++                 Scene *scene,
+                  const char *templateXml,
+                  const char *templateText)
+ {
+-    scene->clear();
+     mlt_producer producer = &self->parent;
+     self->has_alpha = true;
+     mlt_properties producer_props = MLT_PRODUCER_PROPERTIES(producer);
+@@ -357,10 +425,10 @@ void loadFromXml(producer_ktitle self,
+     if (title.hasAttribute("width")) {
+         originalWidth = title.attribute("width").toInt();
+         originalHeight = title.attribute("height").toInt();
+-        scene->setSceneRect(0, 0, originalWidth, originalHeight);
++        scene->setRect(0, 0, originalWidth, originalHeight);
+     } else {
+-        originalWidth = scene->sceneRect().width();
+-        originalHeight = scene->sceneRect().height();
++        originalWidth = scene->rect().width();
++        originalHeight = scene->rect().height();
+     }
+     if (title.hasAttribute("out")) {
+         mlt_properties_set_position(producer_props,
+@@ -377,9 +445,8 @@ void loadFromXml(producer_ktitle self,
+
+     QDomNode node;
+     QDomNodeList items = title.elementsByTagName("item");
+-    int itemId = 1;
+     for (int i = 0; i < items.count(); i++) {
+-        QGraphicsItem *gitem = NULL;
++        Item *item = nullptr;
+         node = items.item(i);
+         QDomNamedNodeMap nodeAttributes = node.attributes();
+         int zValue = nodeAttributes.namedItem("z-index").nodeValue().toInt();
+@@ -439,12 +506,10 @@ void loadFromXml(producer_ktitle self,
+                 double boxHeight = 0;
+                 if (txtProperties.namedItem("box-width").isNull()) {
+                     // This is an old version title, find out dimensions from QGraphicsTextItem
+-                    QGraphicsTextItem *txt = scene->addText(text, font);
+-                    QRectF br = txt->boundingRect();
+-                    boxWidth = br.width();
+-                    boxHeight = br.height();
+-                    scene->removeItem(txt);
+-                    delete txt;
++                    DocumentText textItem(text, font);
++                    const QRectF bounds = textItem.bounds();
++                    boxWidth = bounds.width();
++                    boxHeight = bounds.height();
+                 } else {
+                     boxWidth = txtProperties.namedItem("box-width").nodeValue().toDouble();
+                     boxHeight = txtProperties.namedItem("box-height").nodeValue().toDouble();
+@@ -536,19 +601,13 @@ void loadFromXml(producer_ktitle self,
+                             tw->setPattern(pattern.toStdString());
+                             tw->parse();
+                             tw->printParseResult();
+-                            scene->setProperty(QString::number(itemId).toLatin1(),
+-                                               QVariant::fromValue<std::shared_ptr<TypeWriter>>(tw));
+-                            txt->setData(0, itemId);
+-                            itemId++;
+-                        } else {
+-                            txt->setData(0, QVariant());
++                            txt->typewriter = std::move(tw);
+                         }
+                     }
+-                    scene->addItem(txt);
+-                    gitem = txt;
++                    item = txt;
+                 } else {
+-                    QGraphicsTextItem *txt = scene->addText(text, font);
+-                    gitem = txt;
++                    auto *txt = new DocumentText(text, font);
++                    item = txt;
+                     if (txtProperties.namedItem("font-outline").nodeValue().toDouble() > 0.0) {
+                         QTextDocument *doc = txt->document();
+                         // Make sure some that the text item does not request refresh by itself
+@@ -569,32 +628,17 @@ void loadFromXml(producer_ktitle self,
+                         txt->setDefaultTextColor(col);
+                     }
+
+-                    // Effects
+                     if (!txtProperties.namedItem("typewriter").isNull()) {
+-                        // typewriter effect
+                         mlt_properties_set_int(producer_props, "_animated", 1);
+-                        const QStringList effetData
+-                            = {"typewriter",
+-                               text,
+-                               txtProperties.namedItem("typewriter").nodeValue()};
+-                        txt->setData(0, effetData);
+-                        if (!txtProperties.namedItem("textwidth").isNull())
+-                            txt->setData(1, txtProperties.namedItem("textwidth").nodeValue());
+                     }
+
+                     if (txtProperties.namedItem("alignment").isNull() == false) {
+-                        txt->setTextWidth(txt->boundingRect().width());
++                        txt->setTextWidth(txt->bounds().width());
+                         QTextOption opt = txt->document()->defaultTextOption();
+                         opt.setAlignment(
+                             (Qt::Alignment) txtProperties.namedItem("alignment").nodeValue().toInt());
+                         txt->document()->setDefaultTextOption(opt);
+                     }
+-                    if (!txtProperties.namedItem("kdenlive-axis-x-inverted").isNull()) {
+-                        //txt->setData(OriginXLeft, txtProperties.namedItem("kdenlive-axis-x-inverted").nodeValue().toInt());
+-                    }
+-                    if (!txtProperties.namedItem("kdenlive-axis-y-inverted").isNull()) {
+-                        //txt->setData(OriginYTop, txtProperties.namedItem("kdenlive-axis-y-inverted").nodeValue().toInt());
+-                    }
+                     if (!txtProperties.namedItem("preferred-width").isNull()) {
+                         txt->setTextWidth(
+                             txtProperties.namedItem("preferred-width").nodeValue().toInt());
+@@ -650,14 +694,9 @@ void loadFromXml(producer_ktitle self,
+                                Qt::RoundJoin);
+                 }
+                 if (nodeAttributes.namedItem("type").nodeValue() == "QGraphicsEllipseItem") {
+-                    QGraphicsEllipseItem *ellipse = scene->addEllipse(rect, pen, brush);
+-                    gitem = ellipse;
++                    item = new Shape(rect, pen, brush, Shape::Kind::Ellipse);
+                 } else {
+-                    // QGraphicsRectItem
+-                    KdenliveGraphicsRect *rec
+-                        = new KdenliveGraphicsRect(rect, brush, pen, cornerRadius);
+-                    scene->addItem(rec);
+-                    gitem = rec;
++                    item = new Shape(rect, pen, brush, Shape::Kind::RoundedRectangle, cornerRadius);
+                 }
+             } else if (nodeAttributes.namedItem("type").nodeValue() == "QGraphicsPixmapItem") {
+                 const QString base64
+@@ -673,79 +712,56 @@ void loadFromXml(producer_ktitle self,
+                     }
+                     img.load(url);
+                 }
+-                ImageItem *rec = new ImageItem(img);
+-                scene->addItem(rec);
+-                gitem = rec;
++                item = new ImageItem(img);
+             } else if (nodeAttributes.namedItem("type").nodeValue() == "QGraphicsSvgItem") {
+                 QString base64
+                     = items.item(i).namedItem("content").attributes().namedItem("base64").nodeValue();
+-                QGraphicsSvgItem *rec = NULL;
++                auto *svg = new Svg;
+                 if (!base64.isEmpty()) {
+-                    rec = new QGraphicsSvgItem();
+-                    QSvgRenderer *renderer
+-                        = new QSvgRenderer(QByteArray::fromBase64(base64.toLatin1()), rec);
+-                    rec->setSharedRenderer(renderer);
++                    svg->renderer.load(QByteArray::fromBase64(base64.toLatin1()));
+                 } else {
+-                    QString url = items.item(i)
+-                                      .namedItem("content")
+-                                      .attributes()
+-                                      .namedItem("url")
+-                                      .nodeValue();
++                    QString url = node.namedItem("content").attributes().namedItem("url").nodeValue();
+                     if (QFileInfo(url).isRelative()) {
+                         url = QDir::cleanPath(rootDir.absoluteFilePath(url));
+                     }
+-                    rec = new QGraphicsSvgItem(url);
+-                }
+-                if (rec) {
+-                    scene->addItem(rec);
+-                    gitem = rec;
++                    svg->renderer.load(url);
+                 }
++                item = svg;
+             }
+         }
+         //pos and transform
+-        if (gitem) {
++        if (item) {
+             QPointF p(node.namedItem("position").attributes().namedItem("x").nodeValue().toDouble(),
+                       node.namedItem("position").attributes().namedItem("y").nodeValue().toDouble());
+-            gitem->setPos(p);
+-            gitem->setTransform(stringToTransform(
+-                node.namedItem("position").firstChild().firstChild().nodeValue()));
+-            int zValue = nodeAttributes.namedItem("z-index").nodeValue().toInt();
+-            gitem->setZValue(zValue);
+-
+-            // effects
+-            QDomNode eff = items.item(i).namedItem("effect");
+-            if (!eff.isNull()) {
+-                QDomElement e = eff.toElement();
+-                if (e.attribute("type") == "blur") {
+-                    QGraphicsBlurEffect *blur = new QGraphicsBlurEffect();
+-                    blur->setBlurRadius(e.attribute("blurradius").toInt());
+-                    gitem->setGraphicsEffect(blur);
+-                } else if (e.attribute("type") == "shadow") {
+-                    QGraphicsDropShadowEffect *shadow = new QGraphicsDropShadowEffect();
+-                    shadow->setBlurRadius(e.attribute("blurradius").toInt());
+-                    shadow->setOffset(e.attribute("xoffset").toInt(),
+-                                      e.attribute("yoffset").toInt());
+-                    gitem->setGraphicsEffect(shadow);
+-                }
++            item->position = p;
++            item->transform = stringToTransform(node.namedItem("position").firstChild().firstChild().nodeValue());
++            item->z = zValue;
++            const QDomElement effect = node.namedItem("effect").toElement();
++            if (effect.attribute("type") == "blur") {
++                item->effect = Item::Effect::Blur;
++                item->radius = effect.attribute("blurradius").toInt();
++            } else if (effect.attribute("type") == "shadow") {
++                item->effect = Item::Effect::Shadow;
++                item->radius = effect.attribute("blurradius").toInt();
++                item->offset = QPoint(effect.attribute("xoffset").toInt(), effect.attribute("yoffset").toInt());
+             }
++            scene->add(item);
+         }
+     }
+
+-    QDomNode n = title.firstChildElement("background");
+-    if (!n.isNull()) {
+-        QColor color = QColor(stringToColor(n.attributes().namedItem("color").nodeValue()));
++    const QDomElement background = title.firstChildElement("background");
++    if (!background.isNull()) {
++        const QColor color = stringToColor(background.attribute("color"));
+         self->has_alpha = color.alpha() != 255;
+         if (color.alpha() > 0) {
+-            QGraphicsRectItem *rec = scene->addRect(0,
+-                                                    0,
+-                                                    scene->width(),
+-                                                    scene->height(),
+-                                                    QPen(Qt::NoPen),
+-                                                    QBrush(color));
+-            rec->setZValue(-1100);
++            auto *item = new Shape(scene->rect(), QPen(Qt::NoPen), QBrush(color), Shape::Kind::Rectangle);
++            item->z = -1100;
++            scene->add(item);
+         }
+     }
++    scene->sort();
+
++    QDomNode n;
+     QString startRect;
+     n = title.firstChildElement("startviewport");
+     // Check if node exists, if it has an x attribute, it is an old version title, don't use viewport
+@@ -820,8 +836,8 @@ void drawKdenliveTitle(producer_ktitle self,
+     }
+     int image_size = width * height * 4;
+     if (self->current_image == NULL || animated) {
+-        // restore QGraphicsScene
+-        QGraphicsScene *scene = static_cast<QGraphicsScene *>(
++        // Restore the parsed title scene
++        Scene *scene = static_cast<Scene *>(
+             mlt_properties_get_data(producer_props, "qscene", NULL));
+         self->current_alpha = NULL;
+
+@@ -831,9 +847,8 @@ void drawKdenliveTitle(producer_ktitle self,
+         }
+
+         if (scene == NULL) {
+-            scene = new QGraphicsScene();
+-            scene->setItemIndexMethod(QGraphicsScene::NoIndex);
+-            scene->setSceneRect(0,
++            scene = new Scene;
++            scene->setRect(0,
+                                 0,
+                                 mlt_properties_get_int(properties, "width"),
+                                 mlt_properties_get_int(properties, "height"));
+@@ -872,16 +887,11 @@ void drawKdenliveTitle(producer_ktitle self,
+         }
+
+         // Effects
+-        QList<QGraphicsItem *> items = scene->items();
+-        PlainTextItem *titem = NULL;
+-        for (int i = 0; i < items.count(); i++) {
+-            titem = dynamic_cast<PlainTextItem *>(items.at(i));
+-            if (titem && !titem->data(0).isNull()) {
+-                int itemId = titem->data(0).toInt();
+-                std::shared_ptr<TypeWriter> ptr = scene->property(QString::number(itemId).toLatin1())
+-                                                      .value<std::shared_ptr<TypeWriter>>();
+-                titem->updateText(ptr->render(position).c_str());
+-                titem->updateShadows();
++        for (const auto &item : scene->items()) {
++            auto *textItem = dynamic_cast<PlainTextItem *>(item.get());
++            if (textItem && textItem->typewriter) {
++                textItem->updateText(QString::fromUtf8(textItem->typewriter->render(position).c_str()));
++                textItem->updateShadows();
+             }
+         }
+
+@@ -901,9 +911,9 @@ void drawKdenliveTitle(producer_ktitle self,
+         mlt_position anim_out = mlt_properties_get_position(producer_props, "_animation_out");
+
+         if (end.isNull()) {
+-            scene->render(&p1, source, start, Qt::IgnoreAspectRatio);
++            scene->render(p1, source, start);
+         } else if (position > anim_out) {
+-            scene->render(&p1, source, end, Qt::IgnoreAspectRatio);
++            scene->render(p1, source, end);
+         } else {
+             double percentage = 0;
+             if (position && anim_out)
+@@ -912,7 +922,7 @@ void drawKdenliveTitle(producer_ktitle self,
+             QPointF bottomRight = start.bottomRight()
+                                   + (end.bottomRight() - start.bottomRight()) * percentage;
+             const QRectF r1(topleft, bottomRight);
+-            scene->render(&p1, source, r1, Qt::IgnoreAspectRatio);
++            scene->render(p1, source, r1);
+             if (profile && !profile->progressive) {
+                 int line = 0;
+                 double percentage_next_filed = (position + 0.5) / anim_out;
+@@ -932,7 +942,7 @@ void drawKdenliveTitle(producer_ktitle self,
+                                   | QPainter::HighQualityAntialiasing
+ #endif
+                 );
+-                scene->render(&p2, source, r2, Qt::IgnoreAspectRatio);
++                scene->render(p2, source, r2);
+                 p2.end();
+                 int next_field_line = (mlt_properties_get_int(producer_props, "top_field_first")
+                                            ? 1
+diff --git a/src/modules/qt/titlescene.h b/src/modules/qt/titlescene.h
+new file mode 100644
+index 0000000..c758a37
+--- /dev/null
++++ b/src/modules/qt/titlescene.h
+@@ -0,0 +1,187 @@
++/*
++ * Title drawing for MLT's kdenlivetitle producer.
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ */
++
++#pragma once
++
++#include <QAbstractTextDocumentLayout>
++#include <QImage>
++#include <QPainter>
++#include <QPalette>
++#include <QSvgRenderer>
++#include <QTextDocument>
++
++#include <algorithm>
++#include <cmath>
++#include <memory>
++#include <vector>
++
++namespace kdenlivetitle
++{
++
++class Item
++{
++public:
++    enum class Effect { None, Blur, Shadow };
++
++    virtual ~Item() = default;
++    virtual QRectF bounds() const = 0;
++    virtual void paint(QPainter &painter) const = 0;
++
++    void render(QPainter &painter) const;
++
++    QPointF position;
++    QTransform transform;
++    int z = 0;
++    Effect effect = Effect::None;
++    int radius = 0;
++    QPoint offset;
++};
++
++class Shape final : public Item
++{
++public:
++    enum class Kind { Rectangle, Ellipse, RoundedRectangle };
++
++    Shape(QRectF rect, QPen pen, QBrush brush, Kind kind, int radius = 0)
++        : m_rect(rect)
++        , m_pen(std::move(pen))
++        , m_brush(std::move(brush))
++        , m_kind(kind)
++        , m_radius(radius)
++    {
++    }
++
++    QRectF bounds() const override
++    {
++        const qreal margin = m_pen.style() == Qt::NoPen ? 0 : m_pen.widthF() / 2;
++        return m_rect.adjusted(-margin, -margin, margin, margin);
++    }
++
++    void paint(QPainter &painter) const override
++    {
++        painter.setBrush(m_brush);
++        painter.setPen(m_pen);
++        switch (m_kind) {
++        case Kind::Rectangle:
++            painter.drawRect(m_rect);
++            break;
++        case Kind::Ellipse:
++            painter.drawEllipse(m_rect);
++            break;
++        case Kind::RoundedRectangle: {
++            const int radius = std::min(m_radius, int(std::min(m_rect.width(), m_rect.height())) / 2);
++            painter.drawRoundedRect(m_rect, radius, radius);
++            break;
++        }
++        }
++    }
++
++private:
++    QRectF m_rect;
++    QPen m_pen;
++    QBrush m_brush;
++    Kind m_kind;
++    int m_radius;
++};
++
++class Svg final : public Item
++{
++public:
++    mutable QSvgRenderer renderer;
++
++    QRectF bounds() const override { return QRectF(QPointF(), QSizeF(renderer.defaultSize())); }
++
++    void paint(QPainter &painter) const override
++    {
++        const QTransform transform = painter.worldTransform();
++        const QRect target = transform.mapRect(bounds()).toAlignedRect();
++        QImage cached(target.size(), QImage::Format_ARGB32_Premultiplied);
++        if (cached.isNull()) {
++            return;
++        }
++        cached.fill(Qt::transparent);
++        {
++            QPainter sourcePainter(&cached);
++            sourcePainter.setRenderHints(painter.renderHints());
++            sourcePainter.setWorldTransform(transform * QTransform::fromTranslate(-target.x(), -target.y()));
++            renderer.render(&sourcePainter, bounds());
++        }
++        painter.save();
++        painter.resetTransform();
++        painter.drawImage(target.topLeft(), cached);
++        painter.restore();
++    }
++};
++
++class DocumentText final : public Item
++{
++public:
++    DocumentText(const QString &text, const QFont &font)
++    {
++        m_document.setDefaultFont(font);
++        m_document.setPlainText(text);
++        document()->documentLayout()->documentSize();
++    }
++
++    QTextDocument *document() { return &m_document; }
++    void setTextWidth(qreal width) { m_document.setTextWidth(width); }
++    void setDefaultTextColor(const QColor &color) { m_color = color; }
++
++    QRectF bounds() const override { return QRectF(QPointF(), m_document.size()); }
++
++    void paint(QPainter &painter) const override
++    {
++        QAbstractTextDocumentLayout::PaintContext context;
++        context.palette.setColor(QPalette::Text, m_color);
++        m_document.documentLayout()->draw(&painter, context);
++    }
++
++private:
++    QTextDocument m_document;
++    QColor m_color = Qt::black;
++};
++
++class Scene
++{
++public:
++    void add(Item *item) { m_items.emplace_back(item); }
++    const std::vector<std::unique_ptr<Item>> &items() const { return m_items; }
++
++    void setRect(qreal x, qreal y, qreal width, qreal height) { m_rect.setRect(x, y, width, height); }
++    QRectF rect() const { return m_rect; }
++
++    void sort()
++    {
++        std::stable_sort(m_items.begin(), m_items.end(),
++                         [](const auto &left, const auto &right) { return left->z < right->z; });
++    }
++
++    void render(QPainter &painter, const QRectF &target, const QRectF &source) const
++    {
++        if (source.isEmpty() || target.isEmpty()) {
++            return;
++        }
++        painter.save();
++        painter.setClipRect(target);
++        painter.translate(target.topLeft());
++        painter.scale(target.width() / source.width(), target.height() / source.height());
++        painter.translate(-source.topLeft());
++
++        for (const auto &item : m_items) {
++            painter.save();
++            painter.translate(item->position);
++            painter.setTransform(item->transform, true);
++            item->render(painter);
++            painter.restore();
++        }
++        painter.restore();
++    }
++
++private:
++    QRectF m_rect;
++    std::vector<std::unique_ptr<Item>> m_items;
++};
++
++} // namespace kdenlivetitle

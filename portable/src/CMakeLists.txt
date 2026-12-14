@@ -83,6 +83,8 @@ list(APPEND wunjo_SRCS
     mltconnection.cpp
     statusbarmessagelabel.cpp
     undohelper.cpp
+    undohistorymodel.cpp
+    undohistorymodel.h
     glaxnimatelauncher.cpp
     filefilter.cpp
     powermanagementinterface.cpp
@@ -129,6 +131,68 @@ ecm_add_qml_module(wunjoLib
 ecm_target_qml_sources(wunjoLib
     SOURCES
     qml/ZoomBar.qml
+    qml/UndoHistory.qml
+    qml/ProjectBinToolbar.qml
+    qml/ProjectBinTags.qml
+    qml/ProjectBinViewport.qml
+    qml/ClipProperties.qml
+    qml/UnderlineTabButton.qml
+    qml/MediaBrowser.qml
+    qml/LibraryPanel.qml
+    qml/OnlineResources.qml
+    qml/MarkersPanel.qml
+    qml/ProjectNotes.qml
+    qml/SpeechEditor.qml
+    qml/AutomaticSubtitlingDialog.qml
+    qml/SettingsActionButton.qml
+    qml/SettingsConfirmation.qml
+    qml/SettingsNotice.qml
+    qml/SpeechSettings.qml
+    qml/ObjectDetectionSettings.qml
+    qml/AppearanceSettings.qml
+    qml/MiscSettings.qml
+    qml/ProjectDefaultsSettings.qml
+    qml/ProjectTreeList.qml
+    qml/ProjectProfilePicker.qml
+    qml/ProjectProfileEditor.qml
+    qml/EncodingProfileManager.qml
+    qml/ProxySettings.qml
+    qml/TimelineSettings.qml
+    qml/ToolsSettings.qml
+    qml/SettingsWindow.qml
+    qml/ProjectSettingsWindow.qml
+    qml/MarkerCategories.qml
+    qml/ProjectFiles.qml
+    qml/ProjectMetadata.qml
+    qml/ProjectCache.qml
+    qml/SettingsIconButton.qml
+    qml/SettingsField.qml
+    qml/SettingsChoice.qml
+    qml/SettingsSpinBox.qml
+    qml/SettingsNumber.qml
+    qml/SettingsOption.qml
+    qml/EnvironmentSettings.qml
+    qml/ColorsSettings.qml
+    qml/PlaybackSettings.qml
+    qml/CaptureSettings.qml
+    qml/JogSettings.qml
+    qml/TranscodeSettings.qml
+    qml/CamcorderProfilesEditor.qml
+    qml/PluginsSettings.qml
+    qml/SettingsScrollView.qml
+    qml/PluginEnvironmentPane.qml
+    qml/SettingsLogDialog.qml
+    qml/ImportedPluginSettings.qml
+    qml/NewSequenceDialog.qml
+    qml/ManageSubtitlesDialog.qml
+    qml/SubtitleStyleDialog.qml
+    qml/ImportSubtitleDialog.qml
+    qml/SubtitlesPanel.qml
+    qml/SubtitlesDetails.qml
+    qml/MarkerCategoryField.qml
+    qml/MarkerEditor.qml
+    qml/MarkerExport.qml
+    qml/MarkerTimecodeField.qml
     monitor/view/AudioView.qml
     monitor/view/AudioZoomBar.qml
     monitor/view/ProjectMonitor.qml
@@ -254,6 +318,7 @@ target_include_directories(wunjoLib PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/monitor
     ${CMAKE_CURRENT_SOURCE_DIR}/utils
     ${CMAKE_CURRENT_SOURCE_DIR}/capture
+    ${CMAKE_CURRENT_SOURCE_DIR}/bin
     ${CMAKE_CURRENT_SOURCE_DIR}/bin/model
     ${CMAKE_CURRENT_SOURCE_DIR}/timeline2/view
     ${CMAKE_CURRENT_SOURCE_DIR}/timeline2/view/qml

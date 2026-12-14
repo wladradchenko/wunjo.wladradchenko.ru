@@ -633,6 +633,10 @@
                     "type": "git",
                     "url": "https://github.com/mltframework/mlt.git",
                     "commit": "5780111da5f60d4cda8486b5d60090ab10ddf997"
+                },
+                {
+                    "type": "patch",
+                    "path": "mlt-render-titles-with-qt-gui.patch"
                 }
             ]
         },

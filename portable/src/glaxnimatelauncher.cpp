@@ -15,7 +15,6 @@
 #include "mainwindow.h"
 #include "timeline2/view/timelinewidget.h"
 
-#include <KConfigDialog>
 #include <KMessageBox>
 #include <KUrlRequesterDialog>
 #include <QLocalServer>
@@ -33,7 +32,7 @@ bool GlaxnimateLauncher::checkInstalled()
         return false;
     }
     WunjoSettings::setGlaxnimatePath(url.toLocalFile());
-    WunjoSettingsDialog *d = static_cast<WunjoSettingsDialog *>(KConfigDialog::exists(QStringLiteral("settings")));
+    WunjoSettingsDialog *d = WunjoSettingsDialog::instance();
     if (d) {
         d->updateExternalApps();
     }

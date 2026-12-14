@@ -522,7 +522,7 @@ QUrl ProviderModel::getSearchUrl(const QString &searchText, const int page)
  * @param page The page to request
  * Fetch metadata about the available files, if they are not included in the search response (e.g. archive.org)
  */
-void ProviderModel::slotStartSearch(const QString &searchText, const int page)
+QNetworkReply *ProviderModel::slotStartSearch(const QString &searchText, const int page)
 {
     if (page <= 1) {
         m_cursors.clear();
@@ -542,7 +542,7 @@ void ProviderModel::slotStartSearch(const QString &searchText, const int page)
         QNetworkReply *reply = m_networkManager->get(request);
 
         connect(reply, &QNetworkReply::finished, this, [this, reply, page]() {
-            if (isLibrary() && page != m_requestedPage) {
+            if (reply->error() == QNetworkReply::OperationCanceledError || (isLibrary() && page != m_requestedPage)) {
                 // an older request answering after a newer one was sent
                 reply->deleteLater();
                 return;
@@ -578,9 +578,10 @@ void ProviderModel::slotStartSearch(const QString &searchText, const int page)
             qCDebug(WUNJO_LOG) << reply->errorString();
         });
 
-    } else {
-        qCDebug(WUNJO_LOG) << "Only GET is implemented yet";
+        return reply;
     }
+    qCDebug(WUNJO_LOG) << "Only GET is implemented yet";
+    return nullptr;
 }
 
 /**
@@ -709,13 +710,13 @@ QUrl ProviderModel::getFilesUrl(const QString &id)
  * @param id The providers id of the item the date should be fetched for
  * Fetch metadata about the available files, if they are not included in the search response (e.g. archive.org)
  */
-void ProviderModel::slotFetchFiles(const QString &id)
+QNetworkReply *ProviderModel::slotFetchFiles(const QString &id)
 {
 
     QUrl uri = getFilesUrl(id);
 
     if (uri.isEmpty()) {
-        return;
+        return nullptr;
     }
 
     if (m_download.value("req").toObject().value("method").toString() == "GET") {
@@ -735,21 +736,21 @@ void ProviderModel::slotFetchFiles(const QString &id)
                 QByteArray response = reply->readAll();
                 std::pair<QStringList, QStringList> result = parseFilesResponse(response, id);
                 Q_EMIT fetchedFiles(result.first, result.second);
-                reply->deleteLater();
-            } else {
+            } else if (reply->error() != QNetworkReply::OperationCanceledError) {
                 Q_EMIT fetchedFiles(QStringList(), QStringList());
                 qCDebug(WUNJO_LOG) << reply->errorString();
             }
+            reply->deleteLater();
         });
 
         connect(reply, &QNetworkReply::sslErrors, this, [this, reply]() {
             Q_EMIT fetchedFiles(QStringList(), QStringList());
             qCDebug(WUNJO_LOG) << reply->errorString();
         });
-
-    } else {
-        qCDebug(WUNJO_LOG) << "Only GET is implemented yet";
+        return reply;
     }
+    qCDebug(WUNJO_LOG) << "Only GET is implemented yet";
+    return nullptr;
 }
 
 /**

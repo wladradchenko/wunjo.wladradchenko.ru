@@ -1,0 +1,606 @@
+/*
+    SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+*/
+
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import org.kde.ki18n
+import online.wunjo.make as Wunjo
+
+FocusScope {
+    id: root
+    required property Wunjo.ProjectBinViewModel entries
+    property int editRow: -1
+    property int editColumn: -1
+    property bool hasMedia: true
+    readonly property var activeView: content.item
+    readonly property real verticalGutter: activeView?.verticalGutter ?? 0
+    readonly property real horizontalGutter: activeView?.horizontalGutter ?? 0
+    readonly property real viewportWidth: content.width
+
+    SystemPalette { id: colors }
+
+    Connections {
+        target: root.entries
+        function onModelAboutToBeReset() { root.editRow = -1 }
+    }
+
+    function visibleColumnAt(x) {
+        let start = 0
+        for (const column of entries.columns) {
+            const width = columnWidth(column)
+            if (x >= start && x < start + width)
+                return column.id
+            start += width
+        }
+        return -1
+    }
+
+    function columnWidth(column) {
+        if (column.id !== Wunjo.ProjectBinViewModel.Name)
+            return column.width
+        let otherWidth = 0
+        for (const other of entries.columns)
+            if (other.id !== Wunjo.ProjectBinViewModel.Name)
+                otherWidth += other.width
+        return Math.max(column.width, root.viewportWidth - otherWidth)
+    }
+
+    function inViewport(position) {
+        const view = root.activeView
+        if (!view)
+            return false
+        const point = root.mapToItem(view, position.x, position.y)
+        return point.x >= 0 && point.y >= 0 && point.x < view.width && point.y < view.height
+    }
+
+    function hit(position) {
+        const view = root.activeView
+        if (!inViewport(position))
+            return []
+        const local = root.mapToItem(view.contentItem, position.x, position.y)
+        const row = view.indexAt(local.x, local.y)
+        const column = entries.grid ? Wunjo.ProjectBinViewModel.Name : visibleColumnAt(local.x)
+        return row >= 0 && column >= 0 ? [row, column] : []
+    }
+
+    function rowRect(index, column) {
+        const row = root.activeView?.itemAtIndex(index)
+        if (!row)
+            return Qt.rect(0, 0, 0, 0)
+        return row.geometryInRoot(column)
+    }
+
+    function showRow(index) {
+        root.activeView?.positionViewAtIndex(index, entries.grid ? GridView.Contain : ListView.Contain)
+        return 0
+    }
+
+    function beginEdit(index, column) {
+        showRow(index)
+        editColumn = column
+        editRow = index
+        return 0
+    }
+
+    function overDisclosure(position) {
+        const target = hit(position)
+        const row = target.length > 0 ? root.activeView.itemAtIndex(target[0]) : null
+        return row ? row.disclosureContains(position) : false
+    }
+
+    function thumbnailPosition(position) {
+        const target = hit(position)
+        const row = target.length > 0 ? root.activeView.itemAtIndex(target[0]) : null
+        return row ? row.previewPosition(position) : -1
+    }
+
+    function mediaDragMode(position) {
+        const target = hit(position)
+        const row = target.length > 0 ? root.activeView.itemAtIndex(target[0]) : null
+        return row ? row.dragMode(position) : 0
+    }
+
+    function dragPosition(position) {
+        const view = root.activeView
+        if (view) {
+            const y = root.mapToItem(view, position.x, position.y).y
+            if (y < 24)
+                view.contentY = Math.max(view.originY, view.contentY - 14)
+            else if (y >= view.height - 24)
+                view.contentY = Math.min(view.originY + Math.max(0, view.contentHeight - view.height), view.contentY + 14)
+        }
+        return 0
+    }
+
+    function moveSelection(key, modifiers) {
+        const view = root.activeView
+        if (!view || entries.rowCount() === 0)
+            return
+        const current = entries.currentRow
+        const columns = entries.grid ? Math.max(1, Math.floor(view.width / view.cellWidth)) : 1
+        const page = Math.max(1, Math.floor(view.height / (entries.grid ? view.cellHeight : 40))) * columns
+        let row = current
+        switch (key) {
+        case Qt.Key_Up: row -= columns; break
+        case Qt.Key_Down: row += columns; break
+        case Qt.Key_Left:
+        case Qt.Key_Right: {
+            if (entries.grid) {
+                row += key === Qt.Key_Left ? -1 : 1
+            } else {
+                const entry = view.itemAtIndex(current)
+                if (entry?.hasChildren && entry.opened !== (key === Qt.Key_Right)) {
+                    entries.toggleExpanded(current, false)
+                    return
+                }
+                row = key === Qt.Key_Left ? entries.parentRow(current) : current + (entry?.opened ? 1 : 0)
+            }
+            break
+        }
+        case Qt.Key_Home: row = 0; break
+        case Qt.Key_End: row = entries.rowCount() - 1; break
+        case Qt.Key_PageUp: row -= page; break
+        case Qt.Key_PageDown: row += page; break
+        }
+        row = Math.max(0, Math.min(entries.rowCount() - 1, row))
+        entries.select(row, modifiers)
+        showRow(row)
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        color: colors.base
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        spacing: 0
+
+        Item {
+            id: headings
+            visible: !root.entries.grid
+            clip: true
+            implicitHeight: 28
+            Layout.fillWidth: true
+            Layout.rightMargin: root.verticalGutter
+
+            Row {
+                x: -(root.activeView?.contentX ?? 0)
+
+                Repeater {
+                    model: root.entries.columns
+
+                    ItemDelegate {
+                        id: heading
+                        required property var modelData
+                        width: root.columnWidth(modelData)
+                        height: headings.height
+                        leftPadding: 8
+                        rightPadding: 12
+                        topPadding: 0
+                        bottomPadding: 0
+                        text: modelData.title + (modelData.sorted ? (modelData.descending ? "  ▾" : "  ▴") : "")
+                        onClicked: root.entries.sortBy(modelData.id)
+
+                        MouseArea {
+                            width: 8
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            cursorShape: Qt.SplitHCursor
+                            property int startWidth
+                            property real startX
+                            onPressed: function(mouse) {
+                                startX = mapToItem(root, mouse.x, 0).x
+                                startWidth = heading.width
+                            }
+                            onPositionChanged: function(mouse) {
+                                if (pressed)
+                                    root.entries.resizeColumn(heading.modelData.id, startWidth + mapToItem(root, mouse.x, 0).x - startX)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Item {
+            id: viewFrame
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+
+            Loader {
+                id: content
+                anchors.fill: parent
+                anchors.rightMargin: root.verticalGutter
+                anchors.bottomMargin: root.horizontalGutter
+                focus: true
+
+                sourceComponent: root.entries.grid ? gridView : treeView
+                Keys.onShortcutOverride: function(event) {
+                    if (!(event.modifiers & ~(Qt.ShiftModifier | Qt.ControlModifier)))
+                        event.accepted = [Qt.Key_Up, Qt.Key_Down, Qt.Key_Left, Qt.Key_Right, Qt.Key_Home, Qt.Key_End,
+                                          Qt.Key_PageUp, Qt.Key_PageDown].includes(event.key)
+                }
+                Keys.onPressed: function(event) {
+                    if (event.accepted)
+                        return
+                    if ([Qt.Key_Up, Qt.Key_Down, Qt.Key_Left, Qt.Key_Right, Qt.Key_Home, Qt.Key_End,
+                         Qt.Key_PageUp, Qt.Key_PageDown].includes(event.key)) {
+                        root.moveSelection(event.key, event.modifiers)
+                        event.accepted = true
+                    }
+                }
+            }
+        }
+    }
+
+    Label {
+        anchors.centerIn: parent
+        width: Math.min(parent.width * 0.8, 280)
+        visible: !root.hasMedia
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.WordWrap
+        text: KI18n.i18n("Double click or drop files here to import media")
+        color: colors.mid
+    }
+
+    component BinVerticalScrollBar: ScrollBar {
+        parent: viewFrame
+        width: implicitWidth
+        height: Math.max(0, content.height - 4)
+        x: viewFrame.width - width - 2
+        y: 2
+        policy: ScrollBar.AsNeeded
+    }
+
+    Component {
+        id: treeView
+        ListView {
+            id: list
+            readonly property real verticalGutter: verticalBar.implicitWidth + 4
+            readonly property real horizontalGutter: contentWidth > width ? horizontalBar.implicitHeight + 4 : 0
+            clip: true
+            focus: true
+            model: root.entries
+            contentWidth: Math.max(width, root.entries.columns.reduce((sum, col) => sum + root.columnWidth(col), 0))
+            flickableDirection: Flickable.AutoFlickIfNeeded
+            delegate: MediaEntry { width: list.contentWidth }
+            ScrollBar.vertical: BinVerticalScrollBar { id: verticalBar }
+            ScrollBar.horizontal: ScrollBar {
+                id: horizontalBar
+                parent: viewFrame
+                width: Math.max(0, content.width - 4)
+                height: implicitHeight
+                x: 2
+                y: viewFrame.height - height - 2
+                policy: ScrollBar.AsNeeded
+            }
+        }
+    }
+
+    Component {
+        id: gridView
+        GridView {
+            id: grid
+            readonly property real verticalGutter: verticalBar.implicitWidth + 4
+            readonly property real horizontalGutter: 0
+            readonly property real preferredCellWidth: Math.max(66, root.entries.thumbnailSize.width + 6)
+            readonly property int columnCount: Math.max(1, Math.floor(viewFrame.width / preferredCellWidth))
+            clip: true
+            focus: true
+            model: root.entries
+            cellWidth: Math.max(1, Math.floor(width / columnCount))
+            cellHeight: Math.max(68, root.entries.thumbnailSize.height + 34)
+            delegate: MediaEntry {
+                width: grid.cellWidth
+                height: grid.cellHeight
+                gridLayout: true
+            }
+            ScrollBar.vertical: BinVerticalScrollBar { id: verticalBar }
+        }
+    }
+
+    component MediaEntry: Item {
+        id: entry
+        required property int index
+        required property string label
+        required property url thumbnail
+        required property string duration
+        required property int depth
+        required property bool folder
+        required property bool opened
+        required property bool hasChildren
+        required property bool selected
+        required property var details
+        required property var tagColors
+        required property string usage
+        required property string info
+        required property int ratingValue
+        required property bool audioVideo
+        required property bool audioUsed
+        required property bool videoUsed
+        required property string overlay
+        required property int jobProgress
+        required property bool proxyClip
+        required property bool missing
+        required property bool waiting
+        required property bool ready
+        property bool gridLayout: false
+        readonly property real indentation: gridLayout ? 0 : entry.depth * 16
+        readonly property real nameWidth: gridLayout ? width : (root.entries.columns.length > 0 ? root.columnWidth(root.entries.columns[0]) : width)
+        readonly property bool editing: root.editRow === index
+        height: folder ? 25 : Math.max(40, root.entries.thumbnailSize.height + 4)
+        Accessible.name: label
+        Accessible.role: Accessible.ListItem
+        Accessible.selected: selected
+
+        function geometryInRoot(column) {
+            if (column === Wunjo.ProjectBinViewModel.Name) {
+                const p = entry.mapToItem(root, gridLayout ? 0 : indentation + 20, 0)
+                return Qt.rect(p.x, p.y, nameWidth, height)
+            }
+            let offset = nameWidth
+            for (const detail of root.entries.columns) {
+                if (detail.id === Wunjo.ProjectBinViewModel.Name)
+                    continue
+                const width = root.columnWidth(detail)
+                if (detail.id === column) {
+                    const p = entry.mapToItem(root, offset, 0)
+                    return Qt.rect(p.x, p.y, width, height)
+                }
+                offset += width
+            }
+            return Qt.rect(0, 0, 0, 0)
+        }
+
+        function disclosureContains(position) {
+            const local = root.mapToItem(disclosure, position.x, position.y)
+            return disclosure.visible && local.x >= 0 && local.y >= 0 && local.x < disclosure.width && local.y < disclosure.height
+        }
+
+        function previewPosition(position) {
+            const local = root.mapToItem(thumb, position.x, position.y)
+            return !folder && ready && local.y >= 0 && local.y < thumb.height && local.x >= 0 && local.x < thumb.width
+                    ? local.x / thumb.width : -1
+        }
+
+        function dragMode(position) {
+            if (!streams.visible)
+                return 0
+            const local = root.mapToItem(streams, position.x, position.y)
+            if (local.x < 0 || local.x >= streams.width || local.y < 0 || local.y >= streams.height)
+                return 0
+            return local.x < streams.width / 2 ? 1 : 2
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            color: entry.selected ? colors.highlight
+                                  : entry.index % 2 === 0 ? colors.base : colors.alternateBase
+        }
+
+        ToolButton {
+            id: disclosure
+            visible: !entry.gridLayout && entry.hasChildren
+            x: entry.indentation
+            width: 20
+            height: Math.min(entry.height, 24)
+            padding: 2
+            text: entry.opened ? "▾" : "▸"
+            focusPolicy: Qt.NoFocus
+            Accessible.name: entry.opened ? KI18n.i18n("Collapse folder") : KI18n.i18n("Expand folder")
+            MouseArea {
+                anchors.fill: parent
+                onClicked: function(mouse) {
+                    root.entries.toggleExpanded(entry.index, Boolean(mouse.modifiers & Qt.ShiftModifier))
+                }
+            }
+            onClicked: root.entries.toggleExpanded(entry.index, false)
+        }
+
+        Item {
+            id: thumb
+            x: entry.gridLayout ? 4 : entry.indentation + 21
+            y: entry.gridLayout ? 4 : 2
+            width: entry.gridLayout ? entry.width - 8 : entry.folder ? 18 : root.entries.thumbnailSize.width
+            height: entry.gridLayout ? Math.max(40, root.entries.thumbnailSize.height) : entry.folder ? 18 : root.entries.thumbnailSize.height
+            visible: width > 0 && height > 0
+
+            Image {
+                anchors.fill: parent
+                source: entry.thumbnail
+                fillMode: Image.PreserveAspectFit
+                sourceSize: Qt.size(thumb.width, thumb.height)
+                smooth: true
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                color: "transparent"
+                radius: 3
+                border.width: entry.missing || entry.waiting ? 1 : 0
+                border.color: entry.missing ? "#e46767" : colors.mid
+            }
+
+            Label {
+                visible: entry.proxyClip
+                anchors.left: parent.left
+                anchors.top: parent.top
+                padding: 2
+                text: KI18n.i18nc("@label The first letter of Proxy, used as abbreviation", "P")
+                color: "#191919"
+                background: Rectangle { color: "#dcdb49" }
+            }
+
+            Column {
+                anchors.left: parent.left
+                anchors.top: parent.top
+                anchors.margins: 3
+                spacing: 2
+                Repeater {
+                    model: entry.tagColors
+                    Rectangle {
+                        required property string modelData
+                        width: 7
+                        height: 7
+                        radius: 3.5
+                        color: modelData
+                    }
+                }
+            }
+
+            ToolButton {
+                visible: entry.overlay.length > 0
+                anchors.left: parent.left
+                anchors.bottom: parent.bottom
+                width: 17
+                height: 17
+                padding: 1
+                enabled: false
+                icon.name: entry.overlay
+            }
+
+            ProgressBar {
+                visible: entry.jobProgress >= 0 && entry.jobProgress < 100
+                anchors.bottom: parent.bottom
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: parent.width * .75
+                from: 0
+                to: 100
+                value: entry.jobProgress
+            }
+        }
+
+        Row {
+            id: streams
+            visible: entry.audioVideo && entry.ready
+            readonly property real viewportRight: (root.activeView?.contentX ?? 0) + root.viewportWidth - 4
+            x: entry.gridLayout ? Math.max(0, thumb.x + thumb.width - width)
+                                : Math.max(thumb.x + thumb.width, Math.min(entry.nameWidth - 3, viewportRight) - width)
+            y: entry.gridLayout ? thumb.y : 1
+            ToolButton {
+                width: 19; height: 20; padding: 2
+                focusPolicy: Qt.NoFocus
+                icon.name: "audio-volume-medium"
+                opacity: entry.audioUsed || dragHover.hovered ? 1.0 : 0.6
+                ToolTip.visible: hovered
+                ToolTip.text: KI18n.i18n("Drag to add only audio to timeline")
+            }
+            ToolButton {
+                width: 19; height: 20; padding: 2
+                focusPolicy: Qt.NoFocus
+                icon.name: "wunjo-show-video"
+                opacity: entry.videoUsed || dragHover.hovered ? 1.0 : 0.6
+                ToolTip.visible: hovered
+                ToolTip.text: KI18n.i18n("Drag to add only video to timeline")
+            }
+            HoverHandler { id: dragHover }
+        }
+
+        Column {
+            id: nameBlock
+            visible: !entry.editing || root.editColumn !== Wunjo.ProjectBinViewModel.Name
+            x: entry.gridLayout ? 4 : thumb.x + thumb.width + 5
+            y: entry.gridLayout ? thumb.y + thumb.height + 2 : 2
+            width: entry.gridLayout ? entry.width - 8
+                                    : Math.max(0, (streams.visible ? streams.x : entry.nameWidth) - x - 3)
+            spacing: 1
+            Label {
+                width: parent.width
+                text: entry.label
+                textFormat: Text.PlainText
+                color: entry.selected ? colors.highlightedText : colors.text
+                font.bold: true
+                elide: Text.ElideRight
+            }
+            Label {
+                width: parent.width
+                visible: !entry.folder && text.length > 0
+                text: (entry.gridLayout ? "" : entry.duration)
+                      + (entry.usage.length > 0 && entry.usage !== "0" ? (entry.gridLayout ? "" : "  ") + entry.usage : "")
+                color: entry.selected ? colors.highlightedText : colors.text
+                opacity: entry.selected ? 1 : 0.75
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+            }
+        }
+
+        Row {
+            id: detailsRow
+            visible: !entry.gridLayout
+            x: entry.nameWidth
+            height: parent.height
+            Repeater {
+                model: root.entries.columns.filter(column => column.id !== Wunjo.ProjectBinViewModel.Name)
+                Item {
+                    id: cell
+                    required property var modelData
+                    readonly property int columnId: modelData.id
+                    width: root.columnWidth(modelData)
+                    height: detailsRow.height
+
+                    Label {
+                        visible: cell.columnId !== Wunjo.ProjectBinViewModel.Rating
+                                 && (!entry.editing || root.editColumn !== cell.columnId)
+                        anchors.fill: parent
+                        anchors.margins: 4
+                        text: cell.columnId === Wunjo.ProjectBinViewModel.Date ? entry.details.date : entry.details.description
+                        textFormat: Text.PlainText
+                        color: entry.selected ? colors.highlightedText : colors.text
+                        elide: Text.ElideRight
+                        verticalAlignment: Text.AlignVCenter
+                    }
+
+                    Row {
+                        visible: cell.columnId === Wunjo.ProjectBinViewModel.Rating && !entry.folder
+                        anchors.centerIn: parent
+                        spacing: 0
+                        Repeater {
+                            model: 5
+                            ToolButton {
+                                required property int index
+                                width: Math.min(17, cell.width / 5)
+                                height: 24
+                                padding: 0
+                                focusPolicy: Qt.NoFocus
+                                text: entry.ratingValue >= 2 * (index + 1) ? "★" : "☆"
+                                Accessible.name: KI18n.i18np("%1 Star", "%1 Stars", index + 1)
+                                onClicked: root.entries.setRating(entry.index, entry.ratingValue === 2 * (index + 1) ? 0 : index + 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Loader {
+            active: entry.editing
+            width: root.editColumn === Wunjo.ProjectBinViewModel.Name ? nameBlock.width : 96
+            x: root.editColumn === Wunjo.ProjectBinViewModel.Name ? nameBlock.x : entry.nameWidth
+            y: nameBlock.y
+            sourceComponent: TextField {
+                text: root.editColumn === Wunjo.ProjectBinViewModel.Description ? entry.details.description : entry.label
+                Component.onCompleted: {
+                    forceActiveFocus(Qt.OtherFocusReason)
+                    selectAll()
+                }
+                onEditingFinished: {
+                    if (root.editRow === entry.index) {
+                        root.editRow = -1
+                        root.entries.commitEdit(text)
+                    }
+                }
+                Keys.onEscapePressed: root.editRow = -1
+            }
+        }
+
+        HoverHandler { id: hover }
+        ToolTip.visible: hover.hovered && entry.info.length > 0
+        ToolTip.text: entry.info
+    }
+}

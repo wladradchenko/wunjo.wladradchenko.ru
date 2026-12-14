@@ -47,6 +47,36 @@ QString EncodingProfilesManager::configGroupName(ProfileType type)
     return groupName;
 }
 
+QMap<QString, QString> EncodingProfilesManager::profiles(ProfileType type)
+{
+    KConfig config(QStringLiteral("encodingprofiles.rc"), KConfig::CascadeConfig, QStandardPaths::AppDataLocation);
+    return KConfigGroup(&config, configGroupName(type)).entryMap();
+}
+
+QString EncodingProfilesManager::hardwareCodec(const QString &profile)
+{
+    const auto tokens = profile.section(QLatin1Char(';'), 0, 0).split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    for (const auto &token : tokens) {
+        if (token.startsWith(QLatin1String("vcodec=")) || token.startsWith(QLatin1String("codec:v=")) || token.startsWith(QLatin1String("c:v="))) {
+            const auto codec = token.section(QLatin1Char('='), 1);
+            return Wizard::codecs().contains(codec) ? codec : QString();
+        }
+    }
+    return {};
+}
+
+bool EncodingProfilesManager::matchesFrameRate(const QString &profile, double fps)
+{
+    const auto tokens = profile.section(QLatin1Char(';'), 0, 0).split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    for (const auto &token : tokens) {
+        if (token.startsWith(QLatin1String("r="))) {
+            const auto value = QStringView(token).sliced(2).toDouble();
+            return value <= 0 || qAbs(value - fps) <= 0.01;
+        }
+    }
+    return true;
+}
+
 EncodingProfilesDialog::EncodingProfilesDialog(EncodingProfilesManager::ProfileType profileType, QWidget *parent)
     : QDialog(parent)
     , m_configGroup(nullptr)
@@ -430,33 +460,11 @@ void EncodingTimelinePreviewProfilesChooser::loadEncodingProfiles()
         }
     }
 
-    KConfig conf(QStringLiteral("encodingprofiles.rc"), KConfig::CascadeConfig, QStandardPaths::AppDataLocation);
-    KConfigGroup group(&conf, EncodingProfilesManager::configGroupName(m_type));
-    QMap<QString, QString> values = group.entryMap();
-    QMapIterator<QString, QString> i(values);
-    const QStringList allHWCodecs = Wizard::codecs();
-    while (i.hasNext()) {
-        i.next();
-        if (!i.key().isEmpty()) {
-            // We filter out incompatible profiles, find out vcodec if mentioned
-            QString itemCodec;
-            QStringList values = i.value().split(QLatin1Char(' '));
-            for (auto &v : values) {
-                if (v.startsWith(QLatin1String("vcodec=")) || v.startsWith(QLatin1String("codec:v=")) || v.startsWith(QLatin1String("c:v="))) {
-                    itemCodec = v.section(QLatin1Char('='), 1);
-                    break;
-                }
-            }
-            if (!itemCodec.isEmpty()) {
-                if (allHWCodecs.contains(itemCodec)) {
-                    // This is an HW codec, check if supported
-                    if (WunjoSettings::supportedHWCodecs().contains(itemCodec)) {
-                        m_profilesCombo->addItem(QIcon::fromTheme(QStringLiteral("speedometer")), i.key(), i.value());
-                    }
-                    continue;
-                }
-                m_profilesCombo->addItem(i.key(), i.value());
-            }
+    const auto profiles = EncodingProfilesManager::profiles(m_type);
+    for (auto profile = profiles.cbegin(); profile != profiles.cend(); ++profile) {
+        const auto codec = EncodingProfilesManager::hardwareCodec(profile.value());
+        if (!profile.key().isEmpty() && (codec.isEmpty() || WunjoSettings::supportedHWCodecs().contains(codec))) {
+            m_profilesCombo->addItem(codec.isEmpty() ? QIcon() : QIcon::fromTheme(QStringLiteral("speedometer")), profile.key(), profile.value());
         }
     }
     if (!currentItem.isEmpty()) {
@@ -474,19 +482,8 @@ void EncodingTimelinePreviewProfilesChooser::filterPreviewProfiles(const QString
     int current = m_profilesCombo->currentIndex();
     double projectFps = ProfileRepository::get()->getProfile(profile)->fps();
     for (int i = 0; i < max; i++) {
-        QString itemData = m_profilesCombo->itemData(i).toString();
-        double fps = 0.;
-        if (itemData.startsWith(QStringLiteral("r="))) {
-            QString fpsString = itemData.section(QLatin1Char('='), 1).section(QLatin1Char(' '), 0, 0);
-            fps = fpsString.toDouble();
-        } else if (itemData.contains(QStringLiteral(" r="))) {
-            QString fpsString = itemData.section(QLatin1String(" r="), 1).section(QLatin1Char(' '), 0, 0);
-            // This profile has a hardcoded framerate, check if same as project
-            fps = fpsString.toDouble();
-        }
         QStandardItem *item = model->item(i);
-        if (fps > 0. && qAbs(fps - projectFps) > 0.01) {
-            // Fps does not match, disable
+        if (!EncodingProfilesManager::matchesFrameRate(m_profilesCombo->itemData(i).toString(), projectFps)) {
             item->setFlags(item->flags() & ~Qt::ItemIsEnabled);
             continue;
         }

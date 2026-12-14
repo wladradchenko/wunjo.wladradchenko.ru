@@ -12,6 +12,8 @@
 
 #include <QObject>
 #include <QProcess>
+#include <QMutex>
+#include <optional>
 
 class SpeechToText: public AbstractPythonInterface
 {
@@ -25,10 +27,19 @@ public:
     virtual QMap<QString, QString> speechLanguages();
     virtual const QString modelFolder(bool mainFolder = true, bool create = false) = 0;
     virtual const QStringList getInstalledModels() = 0;
-    virtual bool installNewModel(const QString &modelName = QString()) = 0;
+    void setPythonConfiguration(bool useSystem, const QString &path);
     AbstractPythonInterface::PythonExec venvPythonExecs(bool checkPip = false) override;
     bool useSystemPython() override;
     QString featureName() override;
+
+private:
+    struct PythonConfiguration {
+        bool useSystem;
+        QString path;
+    };
+    PythonConfiguration pythonConfiguration() const;
+    mutable QMutex m_pythonConfigurationMutex;
+    std::optional<PythonConfiguration> m_pythonConfiguration;
 
 protected:
     SpeechToTextEngine::EngineType m_engineType;

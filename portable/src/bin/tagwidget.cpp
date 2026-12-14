@@ -26,133 +26,95 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QLabel>
 #include <QListWidget>
 #include <QMimeData>
-#include <QMouseEvent>
+#include <QToolButton>
 #include <QPainter>
+#include <QQuickItem>
+#include <QSignalBlocker>
 #include <QVBoxLayout>
 
-DragButton::DragButton(int ix, const QString &tag, const QString &description, QWidget *parent)
-    : QToolButton(parent)
-    , m_tag(tag.toLower())
-    , m_description(description)
-    , m_dragging(false)
-{
-    setToolTip(description);
-    QImage img(iconSize(), QImage::Format_ARGB32_Premultiplied);
-    img.fill(Qt::transparent);
-    QIcon icon = QIcon::fromTheme(QStringLiteral("tag"));
-    QPainter p(&img);
-    icon.paint(&p, 0, 0, img.width(), img.height());
-    p.end();
-    KIconEffect::toMonochrome(img, QColor(m_tag), QColor(m_tag), 1);
-    setAutoRaise(true);
-    setText(description);
-    setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-    setCheckable(true);
-    QAction *ac = new QAction(description.isEmpty() ? i18n("Tag %1", ix) : description, this);
-    ac->setData(m_tag);
-    ac->setIcon(QIcon(QPixmap::fromImage(img)));
-    ac->setCheckable(true);
-    setDefaultAction(ac);
-    pCore->window()->addAction(QStringLiteral("tag_%1").arg(ix), ac, {}, QStringLiteral("bintags"));
-    connect(ac, &QAction::triggered, this, [&](bool checked) { Q_EMIT switchTag(m_tag, checked); });
-}
-
-void DragButton::mousePressEvent(QMouseEvent *event)
-{
-    if (event->button() == Qt::LeftButton) m_dragStartPosition = event->pos();
-    QToolButton::mousePressEvent(event);
-    m_dragging = false;
-}
-
-void DragButton::mouseMoveEvent(QMouseEvent *event)
-{
-    QToolButton::mouseMoveEvent(event);
-    if (!(event->buttons() & Qt::LeftButton) || m_dragging) {
-        return;
-    }
-    if ((event->pos() - m_dragStartPosition).manhattanLength() < QApplication::startDragDistance()) {
-        return;
-    }
-
-    auto *drag = new QDrag(this);
-    auto *mimeData = new QMimeData;
-    mimeData->setData(QStringLiteral("wunjo/tag"), m_tag.toUtf8());
-    drag->setPixmap(defaultAction()->icon().pixmap(22, 22));
-    drag->setMimeData(mimeData);
-    m_dragging = true;
-    drag->exec(Qt::CopyAction | Qt::MoveAction);
-    // Disable / enable toolbutton to clear highlighted state because mouserelease is not triggered on drop end
-    setEnabled(false);
-    setEnabled(true);
-}
-
-void DragButton::mouseReleaseEvent(QMouseEvent *event)
-{
-    QToolButton::mouseReleaseEvent(event);
-    if ((event->button() == Qt::LeftButton) && !m_dragging) {
-        Q_EMIT switchTag(m_tag, isChecked());
-    }
-    m_dragging = false;
-}
-
-const QString &DragButton::tag() const
-{
-    return m_tag;
-}
-
-const QString &DragButton::description() const
-{
-    return m_description;
-}
-
 TagWidget::TagWidget(QWidget *parent)
-    : QWidget(parent)
+    : QQuickWidget(Core::sharedQmlEngine(), parent)
 {
-    setFont(QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont));
-    auto *lay = new QHBoxLayout;
-    lay->setContentsMargins(0, 0, 0, 0);
-    lay->addStretch(10);
-    auto *config = new QToolButton(this);
-    QAction *ca = new QAction(QIcon::fromTheme(QStringLiteral("configure")), i18n("Configure"), this);
-    config->setAutoRaise(true);
-    config->setDefaultAction(ca);
-    connect(config, &QToolButton::triggered, this, [&]() { showTagsConfig(); });
-    lay->addWidget(config);
-    setLayout(lay);
+    setResizeMode(SizeRootObjectToView);
+    setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    setFocusPolicy(Qt::StrongFocus);
+    setInitialProperties({{QStringLiteral("tagPanel"), QVariant::fromValue(this)}});
+    loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("ProjectBinTags"));
+    if (auto *root = rootObject()) {
+        const auto updateHeight = [this, root] { setFixedHeight(qCeil(root->implicitHeight())); };
+        connect(root, &QQuickItem::implicitHeightChanged, this, updateHeight);
+        updateHeight();
+    }
 }
 
 void TagWidget::setTagData(const QString &tagData)
 {
-    QStringList colors = tagData.toLower().split(QLatin1Char(';'));
-    for (DragButton *tb : std::as_const(tags)) {
-        const QString color = tb->tag();
-        tb->defaultAction()->setChecked(colors.contains(color));
+    const auto colors = tagData.toLower().split(QLatin1Char(';'));
+    for (auto *action : std::as_const(m_tags)) {
+        const QSignalBlocker blocker(action);
+        action->setChecked(colors.contains(action->data().toString()));
     }
+    Q_EMIT tagButtonsChanged();
 }
 
 void TagWidget::rebuildTags(const QMap<int, QStringList> &newTags)
 {
-    auto *lay = static_cast<QHBoxLayout *>(layout());
-    qDeleteAll(tags);
-    tags.clear();
-    int ix = 1;
-    int width = 30;
-    QMapIterator<int, QStringList> i(newTags);
-    while (i.hasNext()) {
-        i.next();
-        DragButton *tag1 = new DragButton(ix, i.value().at(1), i.value().at(2), this);
-        tag1->setFont(font());
-        connect(tag1, &DragButton::switchTag, this, &TagWidget::switchTag);
-        tags << tag1;
-        lay->insertWidget(ix - 1, tag1);
-        width += tag1->sizeHint().width();
-        ix++;
+    qDeleteAll(m_tags);
+    m_tags.clear();
+    int index = 1;
+    for (const auto &tag : newTags) {
+        const auto color = tag.at(1).toLower();
+        const auto description = tag.at(2);
+        QImage image(QSize(16, 16), QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        {
+            QPainter painter(&image);
+            QIcon::fromTheme(QStringLiteral("tag")).paint(&painter, image.rect());
+        }
+        KIconEffect::toMonochrome(image, QColor(color), QColor(color), 1);
+        auto *action = new QAction(QIcon(QPixmap::fromImage(image)), description.isEmpty() ? i18n("Tag %1", index) : description, this);
+        action->setProperty("tagDescription", description);
+        action->setData(color);
+        action->setCheckable(true);
+        connect(action, &QAction::triggered, this, [this, color](bool checked) { Q_EMIT switchTag(color, checked); });
+        connect(action, &QAction::changed, this, &TagWidget::tagButtonsChanged);
+        pCore->window()->addAction(QStringLiteral("tag_%1").arg(index), action, {}, QStringLiteral("bintags"));
+        m_tags.append(action);
+        ++index;
     }
-    setMinimumWidth(width);
-    if (!tags.isEmpty()) {
-        setFixedHeight(tags.first()->sizeHint().height());
+    Q_EMIT tagButtonsChanged();
+}
+
+QVariantList TagWidget::tagButtons() const
+{
+    QVariantList result;
+    for (auto *action : std::as_const(m_tags)) {
+        result.append(QVariantMap{{QStringLiteral("title"), action->text()}, {QStringLiteral("tint"), QColor(action->data().toString())},
+                                  {QStringLiteral("checked"), action->isChecked()}});
     }
-    updateGeometry();
+    return result;
+}
+
+void TagWidget::toggleTag(int row)
+{
+    if (row >= 0 && row < m_tags.size()) {
+        m_tags.at(row)->trigger();
+    }
+}
+
+void TagWidget::dragTag(int row)
+{
+    if (row < 0 || row >= m_tags.size()) {
+        return;
+    }
+    auto *action = m_tags.at(row);
+    auto *data = new QMimeData;
+    data->setData(QStringLiteral("wunjo/tag"), action->data().toString().toUtf8());
+    auto *drag = new QDrag(this);
+    drag->setMimeData(data);
+    drag->setPixmap(action->icon().pixmap(22, 22));
+    drag->exec(Qt::CopyAction | Qt::MoveAction);
+    drag->deleteLater();
 }
 
 void TagWidget::showTagsConfig()
@@ -174,13 +136,12 @@ void TagWidget::showTagsConfig()
     int ix = 1;
     // Build list of tags
     QMap<int, QStringList> originalTags;
-    for (DragButton *tb : std::as_const(tags)) {
-        const QString color = tb->tag();
+    list.setIconSize(QSize(16, 16));
+    for (auto *action : std::as_const(m_tags)) {
+        const QString color = action->data().toString();
         existingTagColors << color;
-        const QString desc = tb->description();
-        QIcon ic = tb->icon();
-        list.setIconSize(tb->iconSize());
-        auto *item = new QListWidgetItem(ic, desc, &list);
+        const QString desc = action->property("tagDescription").toString();
+        auto *item = new QListWidgetItem(action->icon(), desc, &list);
         item->setData(Qt::UserRole, color);
         item->setData(Qt::UserRole + 1, ix);
         originalTags.insert(ix, {QString::number(ix), color, desc});

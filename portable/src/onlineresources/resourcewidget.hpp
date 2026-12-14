@@ -7,172 +7,159 @@
 #pragma once
 
 #include "providersrepository.hpp"
-#include "ui_resourcewidget_ui.h"
 
-#include <KJob>
-#include <QDate>
 #include <QElapsedTimer>
-#include <QHash>
-#include <QListWidgetItem>
-#include <QMutex>
-#include <QNetworkReply>
-#include <QProcess>
+#include <QPersistentModelIndex>
+#include <QPointer>
+#include <QQuickWidget>
 #include <QSet>
-#include <QSlider>
 #include <QTimer>
-#include <QUrl>
-#include <QWidget>
+#include <QVariantMap>
 
 #include <functional>
+#include <optional>
 
-class KDateComboBox;
+class KJob;
+class QProcess;
+class QNetworkReply;
 class ResourceService;
-class QComboBox;
-class QToolButton;
+class WunjoDoc;
+class ResourceResultsModel;
+class ResourceResultsFilter;
 
-const int imageRole = Qt::UserRole;
-const int urlRole = Qt::UserRole + 1;
-const int downloadRole = Qt::UserRole + 2;
-const int durationRole = Qt::UserRole + 3;
-const int previewRole = Qt::UserRole + 4;
-const int authorRole = Qt::UserRole + 5;
-const int authorUrl = Qt::UserRole + 6;
-const int infoUrl = Qt::UserRole + 7;
-const int infoData = Qt::UserRole + 8;
-const int idRole = Qt::UserRole + 9;
-const int licenseRole = Qt::UserRole + 10;
-const int descriptionRole = Qt::UserRole + 11;
-const int widthRole = Qt::UserRole + 12;
-const int heightRole = Qt::UserRole + 13;
-const int nameRole = Qt::UserRole + 14;
-const int singleDownloadRole = Qt::UserRole + 15;
-const int filetypeRole = Qt::UserRole + 16;
-const int downloadLabelRole = Qt::UserRole + 17;
-// a plugin's library only
-const int dateRole = Qt::UserRole + 18;
-const int contentTypeRole = Qt::UserRole + 19;
-const int fileNameRole = Qt::UserRole + 20;
-const int groupRole = Qt::UserRole + 21;
-const int statusRole = Qt::UserRole + 22;
-const int priceRole = Qt::UserRole + 23;
-
-class ResourceWidget : public QWidget, public Ui::ResourceWidget_UI
+class ResourceWidget : public QQuickWidget
 {
     Q_OBJECT
+    Q_PROPERTY(QAbstractItemModel *results READ results CONSTANT)
+    Q_PROPERTY(QVariantMap state READ state NOTIFY stateChanged)
+    Q_PROPERTY(QString imagePrefix READ imagePrefix CONSTANT)
 
 public:
     explicit ResourceWidget(QWidget *parent = nullptr);
     ~ResourceWidget() override;
-    /** @brief The editor has finished starting: from now on showing the tab
-     *  loads a plugin's list. Before, the tab may be on screen without anyone
-     *  having asked for it, and nothing goes to the network unasked. */
     void started();
-    /** @brief The downloads into the project go through @p service, shared with
-     *  the assistant, so a file asked for by both is fetched once. */
     void setService(ResourceService *service);
-    /** @brief "CC BY 4.0" (short) or the full name of the license at @p licenseUrl. */
-    static QString licenseNameFromUrl(const QString &licenseUrl, const bool shortName);
-    /** @brief The line credited in the project notes for a stock item. */
+    static QString licenseNameFromUrl(const QString &licenseUrl, bool shortName);
     static QString attributionText(const QString &name, const QString &url, const QString &author, const QString &licenseUrl);
+
+    QAbstractItemModel *results() const;
+    QVariantMap state() const;
+    QString imagePrefix() const;
+    QPixmap thumbnail(const QString &key, const QSize &size) const;
+
+    Q_INVOKABLE void activateProvider(int index);
+    Q_INVOKABLE void setQuery(const QString &query);
+    Q_INVOKABLE void submitSearch();
+    Q_INVOKABLE void goToPage(int page);
+    Q_INVOKABLE void setGroup(int index);
+    Q_INVOKABLE void setZoom(int zoom);
+    Q_INVOKABLE QString setDate(bool isFrom, const QString &text);
+    Q_INVOKABLE void refreshLibrary();
+    Q_INVOKABLE void cancelSearch();
+    Q_INVOKABLE void select(int row);
+    Q_INVOKABLE void openLink(const QString &url);
+    Q_INVOKABLE void previewSelected();
+    Q_INVOKABLE void importSelected();
+    Q_INVOKABLE void activateRow(int row);
+    Q_INVOKABLE void startDrag(int row);
+    Q_INVOKABLE void authorizeImport();
+    Q_INVOKABLE void chooseVersion(int index);
+    Q_INVOKABLE void confirmAttribution(bool include, bool remember);
+    Q_INVOKABLE void saveStockFile(const QUrl &destination);
+    Q_INVOKABLE void cancelImport();
+
+Q_SIGNALS:
+    void addClip(const QUrl &url, const QString &folder);
+    void addLicenseInfo(const QString &text);
+    void previewClip(const QString &path, const QString &title);
+    void stateChanged();
+    void loginRequired();
+    void versionRequested(const QStringList &labels);
+    void attributionRequested();
+    void saveRequested(const QUrl &destination, const QStringList &filters);
+    void notificationRequested(const QString &title, const QString &message);
 
 protected:
     void showEvent(QShowEvent *event) override;
-    bool eventFilter(QObject *watched, QEvent *event) override;
-
-private Q_SLOTS:
-    void slotChangeProvider();
-    void slotOpenUrl(const QString &url);
-    void slotStartSearch();
-    void slotLoadImages();
-    void slotShowPixmap(const QString &url, const QPixmap &pixmap);
-    void slotSearchFinished(const QList<ResourceItemInfo> &list, const int pageCount);
-    void slotDisplayError(const QString &message);
-    void slotUpdateCurrentItem();
-    void slotSetIconSize(int size);
-    void slotPreviewItem();
-    void slotChooseVersion(const QStringList &urls, const QStringList &labels, const QString &accessToken = QString());
-    void slotSaveItem(const QString &originalUrl = QString(), const QString &accessToken = QString());
-    void slotGotFile(KJob *job);
-    void slotAccessTokenReceived(const QString &accessToken);
-    void abortDownload();
-    /** @brief Rebuild the services after a plugin was installed or removed. */
-    void slotPluginsChanged();
 
 private:
-    std::unique_ptr<ProviderModel> *m_currentProvider{nullptr};
-    QListWidgetItem *m_currentItem{nullptr};
-    QStringList m_imagesUrl;
-    QMutex m_imageLock;
-    /** @brief Default icon size for the views. */
-    QSize m_iconSize;
-    int wheelAccumulatedDelta;
-    bool m_showloadingWarning;
-    QSet<QNetworkReply *> m_activeImageReplies;
-    QSet<QTimer *> m_imageBackoffTimers;
-    int m_backoff = 0;
-    QElapsedTimer m_backoffCooldownTimer;
-    QAction *m_stopAction;
-    QNetworkAccessManager *m_networkManager{nullptr};
-    ResourceItemInfo getItemById(const QString &id);
-    void loadConfig();
-    void saveConfig();
-    void blockUI(bool block);
-    void downloadImage(const QString &url, QSharedPointer<QMap<QString, int>> retryCount);
-    void fillServices();
+    struct ImportRequest {
+        ResourceItemInfo item;
+        QPointer<WunjoDoc> project;
+        QPointer<QNetworkReply> request;
+        QStringList versions;
+        QUrl source;
+        QString accessToken;
+        QString attribution;
+    };
 
-    /* A plugin's library: the user's own files in the plugin's cloud. The list
-       comes with links only; a file is downloaded into the project when it is
-       watched, imported or dragged, and never twice. */
-    bool isLibrary() const;
-    /** @brief Ask for page 1 again, with the dates on the bar. */
-    void reloadLibrary();
-    /** @brief Ask for the list when it was never loaded for this service. */
+    void rebuildProviders();
+    void changeProvider(int index);
     void loadIfEmpty();
-    void showLibraryList(const QList<ResourceItemInfo> &list, int pageCount);
-    QString libraryRowText(const QListWidgetItem *item) const;
-    QString toolName(const QString &group) const;
-    /** @brief Hide the rows the tool filter and the search text leave out. */
+    void saveConfig() const;
+    bool isLibrary() const;
+    const ResourceItemInfo *selected() const;
     void applyFilter();
-    QListWidgetItem *itemById(const QString &id) const;
-    /** @brief Where the item's file is kept in the project. */
-    QString libraryTarget(const QListWidgetItem *item) const;
-    /** @brief Download the item's file unless it is already there, then @p then. */
-    void fetchLibraryItem(QListWidgetItem *item, const std::function<void(const QString &)> &then);
-    void previewLibraryItem(QListWidgetItem *item);
-    void importLibraryItem(QListWidgetItem *item);
-    void dragLibraryItem(QListWidgetItem *item);
-    void showNote(const QString &text, KMessageWidget::MessageType type);
-    /** @brief First frames of the videos, taken by ffmpeg from the links. */
+    void replaceResults(const QList<ResourceItemInfo> &items);
+    void showNote(const QString &text, bool warning = false, int timeout = 0);
+    void startSearch();
+    void searchFinished(const QList<ResourceItemInfo> &items, int pageCount);
+    void searchFailed(const QString &message);
+    void stopImages();
+    void downloadImage(const QString &url, int attempt = 0);
+
+    QString toolName(const QString &group) const;
+    QString libraryTitle(const ResourceItemInfo &item) const;
+    QString librarySubtitle(const ResourceItemInfo &item) const;
+    QString detailsFor(const ResourceItemInfo &item) const;
+    static QString libraryTarget(const ResourceItemInfo &item);
+    void fetchLibraryItem(const ResourceItemInfo &item, const std::function<void(const QString &)> &then);
+    void importLibraryItem(const ResourceItemInfo &item);
     void requestThumbnails();
     void nextThumbnail();
     void stopThumbnails();
     QString thumbnailPath(const QString &id) const;
 
-    QWidget *m_libraryBar{nullptr};
-    KDateComboBox *m_from{nullptr};
-    KDateComboBox *m_to{nullptr};
-    QComboBox *m_group{nullptr};
-    QToolButton *m_refresh{nullptr};
-    QDate m_rangeFrom;
-    QDate m_rangeTo;
-    /** @brief Picture size of the stock libraries and of a plugin's list, and
-     *  which of the two the slider shows now. */
+    void resolveStockFile();
+    void versionsReady(const QStringList &urls, const QStringList &labels, const QString &accessToken);
+    void accessTokenReady(const QString &token);
+    void saveStockVersion(const QUrl &source);
+    void stockFileFinished(KJob *job, const QPointer<WunjoDoc> &project);
+
+    ResourceResultsModel *const m_results;
+    ResourceResultsFilter *const m_filter;
+    const QString m_imageProvider;
+    ProviderModel *m_provider{nullptr};
+    ResourceService *m_service{nullptr};
+    QStringList m_providerKeys;
+    QStringList m_providerNames;
+    QStringList m_groupKeys;
+    QStringList m_groupNames;
+    QPersistentModelIndex m_selected;
+    QPointer<QNetworkReply> m_searchReply;
+    QNetworkAccessManager *const m_networkManager;
+    QSet<QNetworkReply *> m_imageReplies;
+    QSet<QTimer *> m_imageTimers;
+    int m_backoff{0};
+    QElapsedTimer m_backoffCooldown;
+    QTimer m_noteTimer;
+    QString m_query;
+    QString m_note;
+    QDate m_from;
+    QDate m_to;
+    int m_providerIndex{-1};
+    int m_groupIndex{0};
+    int m_page{1};
+    int m_pageCount{1};
     int m_stockZoom{7};
     int m_libraryZoom{2};
-    bool m_zoomForLibrary{false};
     bool m_started{false};
     bool m_searching{false};
     bool m_loaded{false};
+    bool m_noteWarning{false};
+    bool m_showLoadingWarning{true};
     QStringList m_thumbQueue;
     QHash<QString, QString> m_thumbUrls;
     QList<QProcess *> m_thumbProcesses;
-    ResourceService *m_service{nullptr};
-    QString m_pressedId;
-    QPoint m_pressPos;
-
-Q_SIGNALS:
-    void addClip(const QUrl &, const QString &);
-    void addLicenseInfo(const QString &);
-    void previewClip(const QString &path, const QString &title);
-    void gotPixmap(const QString &url, const QPixmap &pix);
+    std::optional<ImportRequest> m_import;
 };

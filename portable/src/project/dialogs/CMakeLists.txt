@@ -9,7 +9,8 @@ set(wunjo_SRCS
   project/dialogs/projectsettings.cpp
   project/dialogs/slideshowclip.cpp
   project/dialogs/temporarydata.cpp
-  project/dialogs/profilewidget.cpp
+  project/dialogs/projectfiles.cpp
+  project/dialogs/projectcache.cpp
   project/dialogs/guidecategories.cpp
   project/dialogs/guideslist.cpp
   PARENT_SCOPE)

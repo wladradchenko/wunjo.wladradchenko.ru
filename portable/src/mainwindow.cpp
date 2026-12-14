@@ -18,6 +18,8 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "jobs/facedetecttask.h"
 #include "chat/chatwidget.h"
 #include "core.h"
+#include "dialogs/exportguidesdialog.h"
+#include "dialogs/markerdialog.h"
 #include "theme.h"
 #include "dialogs/clipcreationdialog.h"
 #include "dialogs/clipjobmanager.h"
@@ -45,7 +47,6 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 // #include "wunjo_debug.h"
 
-#include "dialogs/markerdialog.h"
 #include "dialogs/textbasededit.h"
 #include "dialogs/timeremap.h"
 #include "filefilter.h"
@@ -74,6 +75,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "titler/titlewidget.h"
 #include "transitions/transitionlist/view/transitionlistwidget.hpp"
 #include "transitions/transitionsrepository.hpp"
+#include "undohistorymodel.h"
 #include "widgets/progressbutton.h"
 #include <config-wunjo.h>
 
@@ -89,7 +91,6 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <KActionMenu>
 #include <KColorScheme>
 #include <KColorSchemeMenu>
-#include <KConfigDialog>
 #include <KCoreAddons>
 #include <KDualAction>
 #include <KEditToolBar>
@@ -127,6 +128,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QPixmapCache>
 #include <QMenuBar>
 #include <QPushButton>
+#include <QQuickWidget>
 #include <QScreen>
 #include <QStandardPaths>
 #include <QStatusBar>
@@ -517,14 +519,16 @@ void MainWindow::init()
         }
     });
 
-    m_undoView = new QUndoView();
-    m_undoView->setCleanIcon(QIcon::fromTheme(QStringLiteral("edit-clear")));
-    m_undoView->setEmptyLabel(i18n("Clean"));
-    m_undoView->setGroup(m_commandStack);
-    m_undoView->addAction(cleanHistory);
-
-    m_undoView->setContextMenuPolicy(Qt::ActionsContextMenu);
-    m_undoViewDock = addDock(i18n("Undo History"), QStringLiteral("undo_history"), m_undoView, KDDockWidgets::Location_None, m_projectBinDock);
+    auto *undoView = new QQuickWidget(Core::sharedQmlEngine(), this);
+    undoView->setResizeMode(QQuickWidget::SizeRootObjectToView);
+    undoView->setFocusPolicy(Qt::StrongFocus);
+    auto *history = new UndoHistoryModel(*m_commandStack, *cleanHistory, i18n("Clean"), undoView);
+    undoView->setInitialProperties({
+        {QStringLiteral("history"), QVariant::fromValue(history)},
+        {QStringLiteral("savedLabel"), i18nc("@label Saved state in the undo history", "Saved")},
+    });
+    undoView->loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("UndoHistory"));
+    m_undoViewDock = addDock(i18n("Undo History"), QStringLiteral("undo_history"), undoView, KDDockWidgets::Location_None, m_projectBinDock);
 
     // Assistant chat (UI skeleton; the Claude/MCP backend plugs in later)
     m_chatWidget = new ChatWidget(this);
@@ -2645,7 +2649,7 @@ void MainWindow::slotRunWizard()
 
 void MainWindow::slotRefreshProfiles()
 {
-    WunjoSettingsDialog *d = static_cast<WunjoSettingsDialog *>(KConfigDialog::exists(QStringLiteral("settings")));
+    WunjoSettingsDialog *d = WunjoSettingsDialog::instance();
     if (d) {
         d->checkProfile();
     }
@@ -2656,16 +2660,12 @@ void MainWindow::slotEditProjectSettings(int ix)
     WunjoDoc *project = pCore->currentDoc();
     QPair<int, int> p = getCurrentTimeline()->getAvTracksCount();
     int channels = project->getDocumentProperty(QStringLiteral("audioChannels"), QStringLiteral("2")).toInt();
-    ProjectSettings *w =
-        new ProjectSettings(project, project->metadata(), p.second, p.first, channels, project->projectTempFolder(), true, !project->isModified(), this);
-    if (ix > 0) {
-        w->tabWidget->setCurrentIndex(ix);
-    }
+    auto *w = new ProjectSettings(project, p.second, p.first, channels, this);
     connect(w, &ProjectSettings::disableProxies, this, &MainWindow::slotDisableProxies);
-    // connect(w, SIGNAL(disablePreview()), pCore->projectManager()->currentTimeline(), SLOT(invalidateRange()));
+    connect(w, &ProjectSettings::disablePreview, this, [this] { slotClearPreviewRender(false); });
     connect(w, &ProjectSettings::refreshProfiles, this, &MainWindow::slotRefreshProfiles);
 
-    if (w->exec() == QDialog::Accepted) {
+    if (w->exec(ix)) {
         QString profile = w->selectedProfile();
         bool modified = false;
         if (m_renderWidget) {
@@ -3131,21 +3131,13 @@ void MainWindow::slotPreferences()
 
 void MainWindow::slotShowPreferencePage(Wunjo::ConfigPage page, int option)
 {
-    /*
-     * An instance of your dialog could be already created and could be
-     * cached, in which case you want to display the cached dialog
-     * instead of creating another one
-     */
-    if (KConfigDialog::showDialog(QStringLiteral("settings"))) {
+    if (auto *dialog = WunjoSettingsDialog::instance()) {
+        dialog->show();
         if (page != Wunjo::NoPage) {
-            WunjoSettingsDialog *d = static_cast<WunjoSettingsDialog *>(KConfigDialog::exists(QStringLiteral("settings")));
-            d->showPage(page, option);
+            dialog->showPage(page, option);
         }
         return;
     }
-
-    // KConfigDialog didn't find an instance of this dialog, so lets
-    // create it :
 
     // Get the mappable actions in localized form
     QMap<QString, QString> actions;
@@ -3156,9 +3148,8 @@ void MainWindow::slotShowPreferencePage(Wunjo::ConfigPage page, int option)
     }
 
     auto *dialog = new WunjoSettingsDialog(actions, m_gpuAllowed, this);
-    dialog->setAttribute(Qt::WA_DeleteOnClose);
-    connect(dialog, &KConfigDialog::settingsChanged, this, &MainWindow::updateConfiguration);
-    connect(dialog, &KConfigDialog::settingsChanged, this, &MainWindow::configurationChanged);
+    connect(dialog, &WunjoSettingsDialog::settingsChanged, this, &MainWindow::updateConfiguration);
+    connect(dialog, &WunjoSettingsDialog::settingsChanged, this, &MainWindow::configurationChanged);
     connect(dialog, &WunjoSettingsDialog::doResetConsumer, this, [this](bool fullReset) {
         m_scaleGroup->setEnabled(!WunjoSettings::external_display());
         pCore->projectManager()->slotResetConsumers(fullReset);
@@ -3167,7 +3158,7 @@ void MainWindow::slotShowPreferencePage(Wunjo::ConfigPage page, int option)
     connect(dialog, &WunjoSettingsDialog::restartWunjo, this, &MainWindow::slotRestart);
     connect(dialog, &WunjoSettingsDialog::updateLibraryFolder, pCore.get(), &Core::updateLibraryPath);
     connect(dialog, &WunjoSettingsDialog::resetView, this, &MainWindow::resetTimelineTracks);
-    connect(WunjoSettings::self(), &WunjoSettings::window_backgroundChanged, pCore->monitorManager(), &MonitorManager::updateBgColor);
+    connect(WunjoSettings::self(), &WunjoSettings::window_backgroundChanged, pCore->monitorManager(), &MonitorManager::updateBgColor, Qt::UniqueConnection);
 
     dialog->show();
     if (page != Wunjo::NoPage) {
@@ -3178,7 +3169,7 @@ void MainWindow::slotShowPreferencePage(Wunjo::ConfigPage page, int option)
 void MainWindow::showPluginSettings(const QString &pluginId)
 {
     slotShowPreferencePage(Wunjo::PageSpeech, -1);
-    if (auto *dialog = static_cast<WunjoSettingsDialog *>(KConfigDialog::exists(QStringLiteral("settings")))) {
+    if (auto *dialog = WunjoSettingsDialog::instance()) {
         dialog->showPluginTab(pluginId);
     }
 }
@@ -3292,8 +3283,10 @@ void MainWindow::slotDeleteItem()
             }
         }
     }
-    if (QApplication::focusWidget() != nullptr && pCore->textEditWidget()->isAncestorOf(QApplication::focusWidget())) {
-        pCore->textEditWidget()->deleteItem();
+    auto *speechEditor = pCore->textEditWidget();
+    QWidget *focus = QApplication::focusWidget();
+    if (focus && (focus == speechEditor || speechEditor->isAncestorOf(focus))) {
+        speechEditor->deleteItem();
     } else {
         QWidget *widget = QApplication::focusWidget();
         while ((widget != nullptr) && widget != this) {
@@ -3302,7 +3295,9 @@ void MainWindow::slotDeleteItem()
                 return;
             }
             if (widget == pCore->guidesList()) {
-                pCore->guidesList()->removeGuide();
+                if (pCore->guidesList()->hasListFocus()) {
+                    pCore->guidesList()->removeGuide();
+                }
                 return;
             }
             widget = widget->parentWidget();
@@ -3328,7 +3323,7 @@ void MainWindow::slotAddClipMarker()
         m_messageLabel->setMessage(i18n("Cannot find clip to add marker"), ErrorMessage);
         return;
     }
-    clip->getMarkerModel()->editMarkerGui(pos, this, true, clip.get());
+    MarkerDialog::edit(*clip->getMarkerModel(), pos, this, true, clip);
 }
 
 void MainWindow::slotDeleteClipMarker(bool allowGuideDeletion)
@@ -3413,7 +3408,7 @@ void MainWindow::slotEditClipMarker()
         return;
     }
 
-    clip->getMarkerModel()->editMarkerGui(pos, this, false, clip.get());
+    MarkerDialog::edit(*clip->getMarkerModel(), pos, this, false, clip);
     // Focus back clip monitor
     m_clipMonitor->setFocus();
 }
@@ -3588,7 +3583,7 @@ void MainWindow::slotSelectAllTracks()
                 }
             }
         }
-        if (QApplication::focusWidget()->objectName() == QLatin1String("guides_list")) {
+        if (QApplication::focusWidget() == pCore->guidesList() && pCore->guidesList()->hasListFocus()) {
             pCore->guidesList()->selectAll();
             return;
         }
@@ -3613,19 +3608,19 @@ void MainWindow::slotSearchGuide()
         dock->open();
         dock->setAsCurrentTab();
     }
-    pCore->guidesList()->filter_line->setFocus();
+    pCore->guidesList()->focusSearch();
 }
 
 void MainWindow::slotSearchBin()
 {
-    pCore->activeBin()->searchLine()->setFocus();
+    pCore->activeBin()->focusSearch();
 }
 
 void MainWindow::slotExportGuides()
 {
-    pCore->currentDoc()
-        ->getGuideModel(getCurrentTimeline()->getUuid())
-        ->exportGuidesGui(this, GenTime(getCurrentTimeline()->controller()->duration() - 1, pCore->getCurrentFps()));
+    auto *timeline = getCurrentTimeline();
+    const auto model = pCore->currentDoc()->getGuideModel(timeline->getUuid());
+    ExportGuidesDialog(model.get(), GenTime(qMax(0, timeline->controller()->duration() - 1), pCore->getCurrentFps()), this).exec();
 }
 
 void MainWindow::slotLockGuides(bool lock)

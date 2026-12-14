@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # SPDX-FileCopyrightText: Julius Künzel <julius.kuenzel@kde.org>
 
-add_subdirectory(dialogs)
 set(wunjo_SRCS
   ${wunjo_SRCS}
   pythoninterfaces/saminterface.cpp

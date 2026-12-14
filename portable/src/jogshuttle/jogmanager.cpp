@@ -30,7 +30,7 @@ void JogManager::slotConfigurationChanged()
     delete m_shuttle;
     m_shuttle = nullptr;
 
-    if (WunjoSettings::enableshuttle()) {
+    if (WunjoSettings::enableshuttle() && !WunjoSettings::shuttledevice().isEmpty()) {
         m_shuttle = new JogShuttle(JogShuttle::canonicalDevice(WunjoSettings::shuttledevice()));
         m_shuttleAction = new JogShuttleAction(m_shuttle, JogShuttleConfig::actionMap(WunjoSettings::shuttlebuttons()));
 

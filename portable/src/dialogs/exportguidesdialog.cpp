@@ -9,165 +9,19 @@
 #include "bin/model/markerlistmodel.hpp"
 #include "core.h"
 #include "doc/wunjodoc.h"
-#include "wunjosettings.h"
 #include "profiles/profilemodel.hpp"
 #include "project/projectmanager.h"
+#include "wunjosettings.h"
 
-#include <KMessageWidget>
-#include <QAction>
-#include <QButtonGroup>
+#include <KLocalizedString>
 #include <QClipboard>
-#include <QDateTimeEdit>
-#include <QFileDialog>
-#include <QFontDatabase>
-#include <QPushButton>
-#include <QTime>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QRegularExpression>
+#include <QSaveFile>
 
-#include "klocalizedstring.h"
-
-#define YT_FORMAT "{{timecode}} {{comment}}"
-
-ExportGuidesDialog::ExportGuidesDialog(const MarkerListModel *model, const GenTime duration, QWidget *parent)
-    : QDialog(parent)
-    , m_markerListModel(model)
-    , m_projectDuration(duration)
-{
-    //    setFont(QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont));
-    setupUi(this);
-    setWindowTitle(i18n("Export markers"));
-
-    // We should setup TimecodeDisplay since it requires a proper Timecode
-    offsetTimeSpinbox->setTimecode(Timecode(Timecode::HH_MM_SS_FF, pCore->getCurrentFps()));
-
-    const QString defaultFormat(YT_FORMAT);
-    formatEdit->setText(WunjoSettings::exportGuidesFormat().isEmpty() ? defaultFormat : WunjoSettings::exportGuidesFormat());
-    categoryChooser->setMarkerModel(m_markerListModel);
-    messageWidget->setText(i18n("If you are using the exported text for YouTube, you might want to check:\n"
-                                "1. The start time of 00:00 must have a chapter.\n"
-                                "2. There must be at least three timestamps in ascending order.\n"
-                                "3. The minimum length for video chapters is 10 seconds."));
-    messageWidget->setVisible(false);
-
-    updateContentByModel();
-
-    QPushButton *btn = buttonBox->addButton(i18n("Copy to Clipboard"), QDialogButtonBox::ActionRole);
-    btn->setIcon(QIcon::fromTheme("edit-copy"));
-    QPushButton *btn2 = buttonBox->addButton(i18n("Save"), QDialogButtonBox::ActionRole);
-    btn2->setIcon(QIcon::fromTheme("document-save"));
-
-    connect(categoryChooser, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this]() { updateContentByModel(); });
-
-    connect(offsetTimeComboBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int newIndex) {
-        offsetTimeSpinbox->setEnabled(newIndex != 0);
-        updateContentByModel();
-    });
-
-    connect(offsetTimeSpinbox, &TimecodeDisplay::timeCodeUpdated, this, [this]() { updateContentByModel(); });
-
-    connect(formatEdit, &QLineEdit::textEdited, this, [this]() { updateContentByModel(); });
-
-    connect(btn, &QAbstractButton::clicked, this, [this]() {
-        QClipboard *clipboard = QGuiApplication::clipboard();
-        clipboard->setText(this->generatedContent->toPlainText());
-    });
-
-    connect(btn2, &QAbstractButton::clicked, this, [this]() {
-        QString extension = QStringLiteral(".json");
-        QString formatName = i18n("JSON File");
-        if (format_text->isChecked()) {
-            extension = QStringLiteral(".txt");
-            formatName = i18n("Text File");
-        } else if (format_ffmpeg->isChecked()) {
-            extension = QStringLiteral(".ffmetadata");
-            formatName = i18n("FFmpeg Metadata File");
-        }
-        const QString filter = QStringLiteral("%1 (*%2)").arg(formatName, extension);
-        const QString startFolder = pCore->projectManager()->current()->projectDataFolder();
-        QString filename = QFileDialog::getSaveFileName(this, i18nc("@title:window", "Export Markers Data"), startFolder, filter);
-        if (filename.isEmpty()) {
-            return;
-        }
-        if (QFileInfo(filename).suffix().isEmpty()) {
-            filename.append(extension);
-        }
-        QFile file(filename);
-        if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-            messageWidget->setText(i18n("Cannot write to file %1", QUrl::fromLocalFile(filename).fileName()));
-            messageWidget->setMessageType(KMessageWidget::Warning);
-            messageWidget->animatedShow();
-            return;
-        }
-        file.write(generatedContent->toPlainText().toUtf8());
-        file.close();
-        messageWidget->setText(i18n("Markers saved to %1", QUrl::fromLocalFile(filename).fileName()));
-        messageWidget->setMessageType(KMessageWidget::Positive);
-        messageWidget->animatedShow();
-    });
-    QButtonGroup *exportType = new QButtonGroup(this);
-    exportType->addButton(format_text, 1);
-    exportType->addButton(format_ffmpeg, 2);
-    exportType->addButton(format_json, 3);
-
-    connect(exportType, QOverload<QAbstractButton *, bool>::of(&QButtonGroup::buttonToggled), this, [this, exportType](QAbstractButton *button, bool checked) {
-        if (checked) {
-            textOptions->setEnabled(exportType->id(button) == 1);
-            updateContentByModel();
-        }
-    });
-
-    connect(buttonReset, &QAbstractButton::clicked, this, [this, defaultFormat]() {
-        formatEdit->setText(defaultFormat);
-        updateContentByModel();
-    });
-
-    // fill info button menu
-    QMap<QString, QString> infoMenu;
-    infoMenu.insert(QStringLiteral("{{category}}"), i18n("Category name"));
-    infoMenu.insert(QStringLiteral("{{index}}"), i18n("Marker number"));
-    infoMenu.insert(QStringLiteral("{{realtimecode}}"), i18n("Marker position in HH:MM:SS:FF"));
-    infoMenu.insert(QStringLiteral("{{timecode}}"), i18n("Marker position in (HH:)MM.SS"));
-    infoMenu.insert(QStringLiteral("{{nexttimecode}}"), i18n("Next marker position in (HH:)MM.SS"));
-    infoMenu.insert(QStringLiteral("{{frame}}"), i18n("Marker position in frames"));
-    infoMenu.insert(QStringLiteral("{{nextframe}}"), i18n("Next marker position in frames"));
-    infoMenu.insert(QStringLiteral("{{comment}}"), i18n("Marker comment"));
-    infoMenu.insert(QStringLiteral("{{duration}}"), i18n("Marker duration in frames"));
-    infoMenu.insert(QStringLiteral("{{durationtimecode}}"), i18n("Marker duration in timecode"));
-    infoMenu.insert(QStringLiteral("{{endtimecode}}"), i18n("Marker end position in timecode"));
-    infoMenu.insert(QStringLiteral("{{endframe}}"), i18n("Marker end position in frames"));
-    infoMenu.insert(QStringLiteral("{{hasrange}}"), i18n("Whether marker has range (true/false)"));
-    QMapIterator<QString, QString> i(infoMenu);
-    QAction *a;
-    while (i.hasNext()) {
-        i.next();
-        a = new QAction(this);
-        a->setText(QStringLiteral("%1 - %2").arg(i.value(), i.key()));
-        a->setData(i.key());
-        infoButton->addAction(a);
-    }
-    connect(infoButton, &QToolButton::triggered, this, [this](QAction *a) {
-        formatEdit->insert(a->data().toString());
-        updateContentByModel();
-    });
-    adjustSize();
-}
-
-ExportGuidesDialog::~ExportGuidesDialog()
-{
-    WunjoSettings::setExportGuidesFormat(formatEdit->text());
-}
-
-GenTime ExportGuidesDialog::offsetTime() const
-{
-    switch (offsetTimeComboBox->currentIndex()) {
-    case 1: // Add
-        return offsetTimeSpinbox->gentime();
-    case 2: // Subtract
-        return -offsetTimeSpinbox->gentime();
-    case 0: // Disabled
-    default:
-        return GenTime(0);
-    }
-}
+namespace {
+const QString defaultFormat = QStringLiteral("{{timecode}} {{comment}}");
 
 QString chapterTimeStringFromMs(double timeMs)
 {
@@ -183,80 +37,166 @@ QString chapterTimeStringFromMs(double timeMs)
     }
 }
 
-void ExportGuidesDialog::updateContentByModel() const
+QString renderChapter(const QString &format, const QHash<QString, QString> &values)
 {
-    const int markerIndex = categoryChooser->currentCategory();
-    if (format_json->isChecked()) {
-        messageWidget->setVisible(false);
-        generatedContent->setPlainText(m_markerListModel->toJson({markerIndex}));
-        return;
+    static const QRegularExpression placeholder(QStringLiteral(R"(\{\{([a-z]+)\}\})"));
+    QString line;
+    qsizetype offset = 0;
+    auto matches = placeholder.globalMatch(format);
+    while (matches.hasNext()) {
+        const auto match = matches.next();
+        const auto value = values.constFind(match.captured(1));
+        if (value != values.cend()) {
+            line += QStringView(format).sliced(offset, match.capturedStart() - offset);
+            line += *value;
+            offset = match.capturedEnd();
+        }
     }
-    if (format_ffmpeg->isChecked()) {
-        messageWidget->setVisible(false);
-        generatedContent->setPlainText(getFFmpegChaptersData());
-        return;
+    return line + QStringView(format).sliced(offset);
+}
+
+QString escapeChapterTitle(const QString &title)
+{
+    QString escaped;
+    escaped.reserve(title.size());
+    for (const QChar character : title) {
+        if (character == QLatin1Char('\r')) {
+            continue;
+        }
+        if (character == QLatin1Char('\\') || character == QLatin1Char('=') || character == QLatin1Char(';')
+            || character == QLatin1Char('#') || character == QLatin1Char('\n')) {
+            escaped += QLatin1Char('\\');
+        }
+        escaped += character;
     }
-    const QString format(formatEdit->text());
-    const GenTime offset(offsetTime());
+    return escaped;
+}
+
+} // namespace
+
+ExportGuidesDialog::ExportGuidesDialog(const MarkerListModel *model, GenTime duration, QWidget *parent)
+    : MarkerDialogBase(parent)
+    , m_model(model)
+    , m_projectDuration(duration)
+{
+}
+
+void ExportGuidesDialog::exec()
+{
+    QMap<QString, QString> infoMenu;
+    infoMenu.insert(QStringLiteral("{{category}}"), i18n("Category name"));
+    infoMenu.insert(QStringLiteral("{{index}}"), i18n("Marker number"));
+    infoMenu.insert(QStringLiteral("{{realtimecode}}"), i18n("Marker position in HH:MM:SS:FF"));
+    infoMenu.insert(QStringLiteral("{{timecode}}"), i18n("Marker position in (HH:)MM.SS"));
+    infoMenu.insert(QStringLiteral("{{nexttimecode}}"), i18n("Next marker position in (HH:)MM.SS"));
+    infoMenu.insert(QStringLiteral("{{frame}}"), i18n("Marker position in frames"));
+    infoMenu.insert(QStringLiteral("{{nextframe}}"), i18n("Next marker position in frames"));
+    infoMenu.insert(QStringLiteral("{{comment}}"), i18n("Marker comment"));
+    infoMenu.insert(QStringLiteral("{{duration}}"), i18n("Marker duration in frames"));
+    infoMenu.insert(QStringLiteral("{{durationtimecode}}"), i18n("Marker duration in timecode"));
+    infoMenu.insert(QStringLiteral("{{endtimecode}}"), i18n("Marker end position in timecode"));
+    infoMenu.insert(QStringLiteral("{{endframe}}"), i18n("Marker end position in frames"));
+    infoMenu.insert(QStringLiteral("{{hasrange}}"), i18n("Whether marker has range (true/false)"));
+    QVariantList placeholders;
+    for (auto it = infoMenu.cbegin(); it != infoMenu.cend(); ++it) {
+        placeholders.append(QVariantMap{{QStringLiteral("token"), it.key()}, {QStringLiteral("description"), it.value()}});
+    }
+    const QString value = WunjoSettings::exportGuidesFormat();
+    openWindow(QStringLiteral("MarkerExport"), {
+        {QStringLiteral("categories"), categories(m_model)},
+        {QStringLiteral("format"), value.isEmpty() ? defaultFormat : value},
+        {QStringLiteral("defaultFormat"), defaultFormat},
+        {QStringLiteral("placeholders"), placeholders},
+        {QStringLiteral("startFolder"), QUrl::fromLocalFile(pCore->projectManager()->current()->projectDataFolder())},
+    });
+}
+
+void ExportGuidesDialog::rememberFormat(const QString &format) const
+{
+    WunjoSettings::setExportGuidesFormat(format);
+}
+
+void ExportGuidesDialog::copy(const QString &text) const
+{
+    QGuiApplication::clipboard()->setText(text);
+}
+
+QVariantMap ExportGuidesDialog::save(const QUrl &url, int type, const QString &text) const
+{
+    static const QStringList extensions{QStringLiteral(".txt"), QStringLiteral(".ffmetadata"), QStringLiteral(".json")};
+    QString path = url.toLocalFile();
+    if (path.isEmpty()) {
+        return {};
+    }
+    if (QFileInfo(path).suffix().isEmpty()) {
+        path.append(extensions.value(type, QStringLiteral(".txt")));
+    }
+    const QByteArray bytes = text.toUtf8();
+    QSaveFile file(path);
+    const bool saved = file.open(QIODevice::WriteOnly | QIODevice::Text) && file.write(bytes) == bytes.size() && file.commit();
+    return {{QStringLiteral("saved"), saved},
+            {QStringLiteral("message"), saved ? i18n("Markers saved to %1", QFileInfo(path).fileName())
+                                              : i18n("Cannot write to file %1", QFileInfo(path).fileName())}};
+}
+
+QVariantMap ExportGuidesDialog::generate(int category, int type, const QString &format, int offsetFrames) const
+{
+    if (type == 2) {
+        return {{QStringLiteral("text"), m_model->toJson({category})}, {QStringLiteral("help"), false}};
+    }
+    const GenTime offset(offsetFrames, pCore->getCurrentFps());
+    if (type == 1) {
+        return {{QStringLiteral("text"), ffmpegChapters(category, offset)}, {QStringLiteral("help"), false}};
+    }
 
     QStringList chapterTexts;
-    QList<CommentedTime> markers(m_markerListModel->getAllMarkers(markerIndex));
-    bool needCheck = format == YT_FORMAT;
-    bool needShowInfoMsg = false;
+    QList<CommentedTime> markers(m_model->getAllMarkers(category));
+    const bool usesChapterFormat = format == defaultFormat;
+    bool showChapterHelp = false;
 
     const int markerCount = markers.length();
     const double currentFps = pCore->getCurrentFps();
-    for (int i = 0; i < markers.length(); i++) {
+    const auto timecode = pCore->timecode();
+    chapterTexts.reserve(markerCount);
+    for (int i = 0; i < markerCount; ++i) {
         const CommentedTime &currentMarker = markers.at(i);
-        const GenTime &nextGenTime = markerCount - 1 == i ? m_projectDuration : markers.at(i + 1).time();
-
-        QString line(format);
-        GenTime currentTime = currentMarker.time() + offset;
-        GenTime nextTime = nextGenTime + offset;
-
-        if (i == 0 && needCheck && !qFuzzyCompare(currentTime.seconds(), 0)) {
-            needShowInfoMsg = true;
+        const GenTime currentTime = currentMarker.time() + offset;
+        const GenTime nextTime = (i + 1 < markerCount ? markers.at(i + 1).time() : m_projectDuration) + offset;
+        const GenTime endTime = currentMarker.endTime() + offset;
+        const GenTime duration = currentMarker.duration();
+        if (usesChapterFormat && ((i == 0 && !qFuzzyIsNull(currentTime.seconds())) || nextTime.seconds() - currentTime.seconds() < 10)) {
+            showChapterHelp = true;
         }
 
-        if (needCheck && std::abs(nextTime.seconds() - currentTime.seconds()) < 10) {
-            needShowInfoMsg = true;
-        }
-
-        line.replace("{{index}}", QString::number(i + 1));
-        line.replace("{{realtimecode}}", pCore->timecode().getDisplayTimecode(currentTime, false));
-        line.replace("{{timecode}}", chapterTimeStringFromMs(currentTime.ms()));
-        line.replace("{{nexttimecode}}", chapterTimeStringFromMs(nextTime.ms()));
-        line.replace("{{frame}}", QString::number(currentTime.frames(currentFps)));
-        line.replace("{{nextframe}}", QString::number(nextTime.frames(currentFps)));
-        line.replace("{{comment}}", currentMarker.comment());
-        line.replace("{{category}}", pCore->markerTypes[currentMarker.markerType()].displayName);
-        line.replace("{{duration}}", QString::number(currentMarker.duration().frames(currentFps)));
-        line.replace("{{durationtimecode}}", pCore->timecode().getDisplayTimecode(currentMarker.duration(), false));
-        line.replace("{{endtimecode}}", pCore->timecode().getDisplayTimecode(currentMarker.endTime() + offset, false));
-        line.replace("{{endframe}}", QString::number((currentMarker.endTime() + offset).frames(currentFps)));
-        line.replace("{{hasrange}}", currentMarker.hasRange() ? QStringLiteral("true") : QStringLiteral("false"));
-        chapterTexts.append(line);
+        chapterTexts.append(renderChapter(format, {
+            {QStringLiteral("index"), QString::number(i + 1)},
+            {QStringLiteral("realtimecode"), timecode.getDisplayTimecode(currentTime, false)},
+            {QStringLiteral("timecode"), chapterTimeStringFromMs(currentTime.ms())},
+            {QStringLiteral("nexttimecode"), chapterTimeStringFromMs(nextTime.ms())},
+            {QStringLiteral("frame"), QString::number(currentTime.frames(currentFps))},
+            {QStringLiteral("nextframe"), QString::number(nextTime.frames(currentFps))},
+            {QStringLiteral("comment"), currentMarker.comment()},
+            {QStringLiteral("category"), pCore->markerTypes.value(currentMarker.markerType()).displayName},
+            {QStringLiteral("duration"), QString::number(duration.frames(currentFps))},
+            {QStringLiteral("durationtimecode"), timecode.getDisplayTimecode(duration, false)},
+            {QStringLiteral("endtimecode"), timecode.getDisplayTimecode(endTime, false)},
+            {QStringLiteral("endframe"), QString::number(endTime.frames(currentFps))},
+            {QStringLiteral("hasrange"), currentMarker.hasRange() ? QStringLiteral("true") : QStringLiteral("false")},
+        }));
     }
 
-    generatedContent->setPlainText(chapterTexts.join('\n'));
-
-    if (needCheck && markerCount < 3) {
-        needShowInfoMsg = true;
-    }
-
-    messageWidget->setVisible(needShowInfoMsg);
+    return {{QStringLiteral("text"), chapterTexts.join(QLatin1Char('\n'))},
+            {QStringLiteral("help"), usesChapterFormat && (showChapterHelp || markerCount < 3)}};
 }
 
-const QString ExportGuidesDialog::getFFmpegChaptersData() const
+QString ExportGuidesDialog::ffmpegChapters(int category, const GenTime &offset) const
 {
     QString result = QStringLiteral(";FFMETADATA1\n\n");
     int frame_rate_num = pCore->getCurrentProfile()->frame_rate_num();
     int frame_rate_den = pCore->getCurrentProfile()->frame_rate_den();
     const double currentFps = pCore->getCurrentFps();
-    const GenTime offset(offsetTime());
     const QString frameRate = QStringLiteral("[CHAPTER]\nTIMEBASE=%1/%2\n").arg(frame_rate_den).arg(frame_rate_num);
-    const int markerIndex = categoryChooser->currentCategory();
-    QList<CommentedTime> markers(m_markerListModel->getAllMarkers(markerIndex));
+    QList<CommentedTime> markers(m_model->getAllMarkers(category));
     const int markerCount = markers.length();
     for (int i = 0; i < markers.length(); i++) {
         const CommentedTime &currentMarker = markers.at(i);
@@ -270,12 +210,13 @@ const QString ExportGuidesDialog::getFFmpegChaptersData() const
             endTime = nextGenTime + offset;
         }
 
+        const qint64 firstFrame = qRound64(currentTime.seconds() * currentFps);
+        // An empty or trimmed timeline can end before its last marker.
+        const qint64 endFrame = qMax(firstFrame + 1, qRound64(endTime.seconds() * currentFps));
         result.append(frameRate);
-        result.append(QStringLiteral("START=%1\n").arg(currentTime.frames(currentFps)));
-        result.append(QStringLiteral("END=%1\n").arg(endTime.frames(currentFps)));
-        result.append(QStringLiteral("title=%1\n\n").arg(currentMarker.comment()));
+        result.append(QStringLiteral("START=%1\n").arg(firstFrame));
+        result.append(QStringLiteral("END=%1\n").arg(endFrame));
+        result.append(QStringLiteral("title=%1\n\n").arg(escapeChapterTitle(currentMarker.comment())));
     }
     return result;
 }
-
-#undef YT_FORMAT

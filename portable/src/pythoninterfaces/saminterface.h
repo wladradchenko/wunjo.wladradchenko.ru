@@ -8,30 +8,31 @@
 
 #include "abstractpythoninterface.h"
 
-#include <QObject>
-#include <QProcess>
+#include <QMutex>
+#include <optional>
 
 class SamInterface : public AbstractPythonInterface
 {
     Q_OBJECT
 public:
     SamInterface(QObject *parent = nullptr);
-    QString runSubtitleScript(QString modelDirectory, QString language, QString audio, QString speech);
-    virtual QString subtitleScript();
-    virtual QString speechScript();
     const QString modelFolder(bool mainFolder = true);
-    virtual const QStringList getInstalledModels();
-    virtual bool installNewModel(const QString &modelName = QString());
+    const QStringList getInstalledModels();
     const QString getVenvPath() override;
+    static QMap<QString, QString> modelCatalog();
     static const QString configForModel();
+    void setPythonConfiguration(bool useSystem, const QString &path);
     AbstractPythonInterface::PythonExec venvPythonExecs(bool checkPip = false) override;
     bool useSystemPython() override;
     bool installRequirements(QString reqFile) override;
     QString featureName() override;
 
-public Q_SLOTS:
-
-Q_SIGNALS:
-    void subtitleProgressUpdate(int);
-    void subtitleFinished(int exitCode, QProcess::ExitStatus exitStatus);
+private:
+    struct PythonConfiguration {
+        bool useSystem;
+        QString path;
+    };
+    PythonConfiguration pythonConfiguration() const;
+    mutable QMutex m_pythonMutex;
+    std::optional<PythonConfiguration> m_python;
 };
