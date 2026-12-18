@@ -17,7 +17,6 @@
 
 #include <KConfigGroup>
 #include <KLocalizedString>
-#include <KMessageWidget>
 #include <KSharedConfig>
 #include <QDir>
 #include <QFile>

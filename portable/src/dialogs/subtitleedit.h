@@ -6,21 +6,21 @@
 
 #include "asssubtitletext.h"
 
-#include <QQuickWidget>
+#include "widgets/quickpanel.h"
 #include <QVariantMap>
 #include <memory>
 
 class SubtitleModel;
 class SubtitleDraftHighlighter;
 
-class SubtitleEdit : public QQuickWidget
+class SubtitleEdit : public QuickPanel
 {
     Q_OBJECT
     Q_PROPERTY(QVariantMap state READ state NOTIFY stateChanged)
     Q_PROPERTY(bool frameDisplay READ frameDisplay NOTIFY stateChanged)
 
 public:
-    explicit SubtitleEdit(QWidget *parent = nullptr);
+    explicit SubtitleEdit(QObject *parent = nullptr);
     void setModel(std::shared_ptr<SubtitleModel> model);
     QVariantMap state() const;
     bool frameDisplay() const;

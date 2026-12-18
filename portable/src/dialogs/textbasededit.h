@@ -7,7 +7,7 @@
 
 #include <QPointer>
 #include <QProcess>
-#include <QQuickWidget>
+#include "widgets/quickpanel.h"
 #include <QTemporaryFile>
 #include <QTimer>
 #include <QVariantMap>
@@ -18,7 +18,7 @@ class SpeechToText;
 class SpeechTranscript;
 class QTextCursor;
 
-class TextBasedEdit : public QQuickWidget
+class TextBasedEdit : public QuickPanel
 {
     Q_OBJECT
     Q_PROPERTY(QString clipName READ clipName NOTIFY clipNameChanged)
@@ -40,7 +40,7 @@ class TextBasedEdit : public QQuickWidget
     Q_PROPERTY(qreal transcriptFontSize READ transcriptFontSize NOTIFY transcriptFontSizeChanged)
 
 public:
-    explicit TextBasedEdit(QWidget *parent = nullptr);
+    explicit TextBasedEdit(QObject *parent = nullptr);
     ~TextBasedEdit() override;
     void openClip(const std::shared_ptr<ProjectClip> &clip);
 
@@ -98,9 +98,7 @@ Q_SIGNALS:
     void transcriptFontSizeChanged();
 
 protected:
-    bool event(QEvent *event) override;
-    void mousePressEvent(QMouseEvent *event) override;
-    void changeEvent(QEvent *event) override;
+    bool handlePanelEvent(QEvent *event) override;
 
 private:
     enum class MessageType { Information, Positive, Warning };

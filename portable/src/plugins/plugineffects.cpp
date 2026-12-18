@@ -21,7 +21,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
-#include <QMenu>
+#include "widgets/menumodel.h"
 #include <QSet>
 #include <QUrl>
 #include <QUuid>
@@ -148,7 +148,7 @@ int declaredActions(const PluginManifest &plugin)
     return clipActions + int(plugin.generators().size());
 }
 
-QAction *addToMenu(QMenu *menu, const PluginManifest &plugin, const QList<MenuEntry> &entries)
+QAction *addToMenu(MenuModel *menu, const PluginManifest &plugin, const QList<MenuEntry> &entries)
 {
     if (!menu || entries.isEmpty()) {
         return nullptr;
@@ -159,8 +159,8 @@ QAction *addToMenu(QMenu *menu, const PluginManifest &plugin, const QList<MenuEn
         QObject::connect(action, &QAction::triggered, menu, [trigger = entry.trigger]() { trigger(); });
         return action;
     }
-    auto *sub = new QMenu(plugin.name(), menu);
-    sub->setIcon(plugin.icon());
+    auto *sub = new MenuModel(plugin.name(), menu);
+    sub->menuAction()->setIcon(plugin.icon());
     for (const MenuEntry &entry : entries) {
         QAction *action = sub->addAction(entry.text);
         QObject::connect(action, &QAction::triggered, sub, [trigger = entry.trigger]() { trigger(); });
@@ -176,7 +176,7 @@ QAction *addToMenu(QMenu *menu, const PluginManifest &plugin, const QList<MenuEn
     return sub->menuAction();
 }
 
-void clearMenuEntries(QMenu *menu, const QString &objectName)
+void clearMenuEntries(MenuModel *menu, const QString &objectName)
 {
     if (!menu) {
         return;
@@ -187,7 +187,7 @@ void clearMenuEntries(QMenu *menu, const QString &objectName)
             continue;
         }
         // a submenu owns its own action: deleting the menu takes both away
-        if (QMenu *sub = action->menu(); sub && sub->parent() == menu) {
+        if (MenuModel *sub = MenuModel::submenu(action); sub && sub->parent() == menu) {
             delete sub;
         } else {
             menu->removeAction(action);

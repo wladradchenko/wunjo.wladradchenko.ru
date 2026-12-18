@@ -33,13 +33,14 @@ Rectangle {
         const overrides = searching ? searchExpansion : expansion
         for (const group of groups) {
             const header = result.length
-            const open = overrides[group.name] ?? (expandAll || searching)
-            result.push({name: group.name, icon: group.icon ?? (open ? "folder-open" : "folder"), expanded: open})
+            const key = group.key ?? group.name
+            const open = overrides[key] ?? (expandAll || searching)
+            result.push({name: group.name, key: key, icon: group.icon ?? (open ? "folder-open" : "folder"), expanded: open})
             if (!open)
                 continue
             for (let i = 0; i < group.items.length; ++i) {
                 const item = group.items[i]
-                result.push({name: item.name ?? item, id: item.id, parentIndex: header, last: i === group.items.length - 1})
+                result.push({name: item.name ?? item, id: item.id, icon: item.icon ?? leafIcon, excluded: item.excluded ?? false, parentIndex: header, last: i === group.items.length - 1})
             }
         }
         return result
@@ -52,7 +53,7 @@ Rectangle {
         if (selection && selectedIndex < 0 && !query.length) {
             const group = groups.find(entry => entry.items.some(item => item.id === selection))
             if (group)
-                expansion = Object.assign({}, expansion, { [group.name]: true })
+                expansion = Object.assign({}, expansion, { [group.key ?? group.name]: true })
         }
         list.forceLayout()
         list.currentIndex = Math.max(0, selectedIndex)
@@ -69,7 +70,7 @@ Rectangle {
     function toggle(index) {
         const row = rows[index]
         const offset = Math.max(0, list.contentY - list.originY)
-        const update = { [row.name]: !row.expanded }
+        const update = { [row.key]: !row.expanded }
         if (query.length)
             searchExpansion = Object.assign({}, searchExpansion, update)
         else
@@ -87,7 +88,7 @@ Rectangle {
         list.currentIndex = index
         if (row.expanded !== undefined)
             toggle(index)
-        else if (row.id)
+        else if (row.id && !row.excluded)
             selected(row.id)
     }
 
@@ -97,7 +98,7 @@ Rectangle {
             return
         list.currentIndex = index
         list.positionViewAtIndex(index, ListView.Contain)
-        if (rows[index].id)
+        if (rows[index].id && !rows[index].excluded)
             selected(rows[index].id)
     }
 
@@ -153,7 +154,8 @@ Rectangle {
             leftPadding: 4
             rightPadding: 4
             text: modelData.name
-            highlighted: !!modelData.id && tree.selection === modelData.id
+            enabled: !modelData.excluded
+            highlighted: enabled && !!modelData.id && tree.selection === modelData.id
             focusPolicy: Qt.NoFocus
             onClicked: {
                 list.forceActiveFocus()
@@ -196,10 +198,10 @@ Rectangle {
                     }
                 }
                 Kirigami.Icon {
-                    visible: entry.header || !!tree.leafIcon
+                    visible: !!entry.modelData.icon
                     Layout.preferredWidth: 16
                     Layout.preferredHeight: 16
-                    source: entry.header ? entry.modelData.icon : tree.leafIcon
+                    source: entry.modelData.icon
                     isMask: true
                     color: title.color
                 }

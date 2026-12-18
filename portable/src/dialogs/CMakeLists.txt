@@ -4,15 +4,13 @@
 set(wunjo_SRCS
   ${wunjo_SRCS}
   dialogs/clipcreationdialog.cpp
-  dialogs/clipjobmanager.cpp
   dialogs/camcorderprofiles.cpp
-  dialogs/encodingprofilesdialog.cpp
+  dialogs/encodingprofilesmanager.cpp
   dialogs/importsubtitle.cpp
   dialogs/markerdialog.cpp
   dialogs/markerdialogbase.cpp
   dialogs/managesubtitles.cpp
   dialogs/exportguidesdialog.cpp
-  dialogs/profilesdialog.cpp
   dialogs/proxytest.cpp
   dialogs/renderwidget.cpp
   dialogs/renderpresetdialog.cpp
@@ -22,7 +20,6 @@ set(wunjo_SRCS
   dialogs/subtitlestyleedit.cpp
   dialogs/textbasededit.cpp
   dialogs/timeremap.cpp
-  dialogs/titletemplatedialog.cpp
   dialogs/wizard.cpp
   dialogs/splash.cpp
   dialogs/settings/wunjosettingsdialog.cpp

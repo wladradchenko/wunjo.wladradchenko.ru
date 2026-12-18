@@ -308,7 +308,7 @@ Control {
                         RowLayout {
                             Layout.fillWidth: true
                             Label { text: KI18n.i18n("Gain:") }
-                            SpinBox {
+                            NumberInput {
                                 editable: true
                                 from: -100
                                 to: 60
@@ -323,7 +323,7 @@ Control {
                         Layout.margins: 5
                         visible: root.controller.audioStreams.length > 0
                         Label { text: KI18n.i18n("Audio sync:") }
-                        SpinBox {
+                        NumberInput {
                             editable: true
                             from: -1000
                             to: 1000
@@ -696,7 +696,7 @@ Control {
         Component {
             id: ratioEditor
             RowLayout {
-                SpinBox {
+                NumberInput {
                     id: numerator
                     Layout.minimumWidth: 62
                     Layout.preferredWidth: 80
@@ -708,7 +708,7 @@ Control {
                     onValueModified: row.commit([value, denominator.value])
                 }
                 Label { text: ":" }
-                SpinBox {
+                NumberInput {
                     id: denominator
                     Layout.minimumWidth: 62
                     Layout.preferredWidth: 80

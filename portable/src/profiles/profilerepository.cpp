@@ -4,11 +4,11 @@
 */
 
 #include "profilerepository.hpp"
+#include "dialogs/userprompt.h"
 #include "wunjo_debug.h"
 #include "wunjosettings.h"
 #include "profilemodel.hpp"
 #include <KLocalizedString>
-#include <KMessageBox>
 #include <QDir>
 #include <QSaveFile>
 #include <QStandardPaths>
@@ -188,7 +188,7 @@ const QString ProfileRepository::saveProfile(ProfileInfo *profile, QString profi
         if (error) {
             *error = message;
         } else {
-            KMessageBox::error(nullptr, message);
+            Prompt::error(nullptr, message);
         }
         return QString();
     };

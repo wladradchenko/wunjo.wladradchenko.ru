@@ -48,7 +48,6 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "plugins/spendguard.h"
 #include "wunjosettings.h"
 #include "dialogs/clipcreationdialog.h"
-#include "dialogs/clipjobmanager.h"
 #include "dialogs/renderwidget.h"
 #include "dialogs/settings/wunjosettingsdialog.h"
 #include "dialogs/subtitleedit.h"
@@ -67,12 +66,10 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "jobs/speedtask.h"
 #include "jobs/stabilizetask.h"
 #include "jobs/transcodetask.h"
-#include "kddocksetup.h"
 #include "layouts/layoutmanagement.h"
 #include "library/librarywidget.h"
 #include "render/renderrequest.h"
 #include "render/renderserver.h"
-#include <KEditToolBar>
 #include "bin/model/markerlistmodel.hpp"
 #include "dialogs/markerdialog.h"
 #include "dialogs/textbasededit.h"
@@ -89,11 +86,8 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "onlineresources/resourcewidget.hpp"
 #include "profiles/profilemodel.hpp"
 #include "profiles/profilerepository.hpp"
-#include "project/cliptranscode.h"
-#include "project/dialogs/archivewidget.h"
 #include "project/dialogs/guideslist.h"
 #include "project/dialogs/projectsettings.h"
-#include "project/dialogs/temporarydata.h"
 #include "project/projectmanager.h"
 #include "scopes/scopemanager.h"
 #include "timeline2/model/timelinefunctions.hpp"
@@ -101,11 +95,9 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "timeline2/view/timelinecontroller.h"
 #include "timeline2/view/timelinetabs.hpp"
 #include "timeline2/view/timelinewidget.h"
-#include "titler/titlewidget.h"
 #include "transitions/transitionlist/view/transitionlistwidget.hpp"
 #include "transitions/transitionsrepository.hpp"
 #include "effects/effectsrepository.hpp"
-#include "widgets/progressbutton.h"
 #include <config-wunjo.h>
 #include "jogshuttle/jogmanager.h"
 #include <kddockwidgets/core/FloatingWindow.h>
@@ -118,16 +110,8 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <KIconEffect>
 #include <KIconTheme>
 #include <KLocalizedString>
-#include <KMessageBox>
-#include <KNSWidgets/Dialog>
-#include <KNotifyConfigWidget>
 #include <KRecentDirs>
-#include <KShortcutsDialog>
 #include <KStandardAction>
-#include <KStyleManager>
-#include <KToggleFullScreenAction>
-#include <KToolBar>
-#include <KXMLGUIFactory>
 #include <kddockwidgets/kddockwidgets_version.h>
 #include <kwidgetsaddons_version.h>
 #include <kxmlgui_version.h>
@@ -136,18 +120,10 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QClipboard>
 #include <QCollator>
 #include <QDesktopServices>
-#include <QDialogButtonBox>
-#include <QFileDialog>
-#include <QMenu>
-#include <QMenuBar>
 #include <QRegularExpression>
-#include <QPushButton>
 #include <QScreen>
 #include <QStandardPaths>
-#include <QStatusBar>
-#include <QStyleFactory>
 #include <QUndoGroup>
-#include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
 
 // ── Local helpers (ported from the D-Ogi scripting patch set) ──
@@ -2850,15 +2826,9 @@ QString MainWindow::scriptRenderTimelineFrame(int frame, int width, int height, 
 
 QString MainWindow::scriptCaptureWindow(int maxSize, const QString &outputPath)
 {
-    QPixmap pixmap = grab();
-    if (pixmap.isNull()) {
-        qWarning() << "scriptCaptureWindow: grab() returned null";
-        return QString();
-    }
-
-    QImage img = pixmap.toImage();
+    QImage img = qobject_cast<QQuickWindow *>(editorWindow())->grabWindow();
     if (img.isNull()) {
-        qWarning() << "scriptCaptureWindow: toImage() returned null";
+        qWarning() << "scriptCaptureWindow: could not capture the editor";
         return QString();
     }
 
@@ -2879,7 +2849,7 @@ QString MainWindow::scriptGetPanelGeometries()
     QJsonArray panels;
 
     // Main window geometry
-    QRect mainGeo = geometry();
+    const QRect mainGeo = editorWindow()->geometry();
     QJsonObject mainObj;
     mainObj[QStringLiteral("name")] = QStringLiteral("main_window");
     mainObj[QStringLiteral("title")] = QStringLiteral("Main Window");
@@ -2891,7 +2861,7 @@ QString MainWindow::scriptGetPanelGeometries()
     panels.append(mainObj);
 
     // All dock widgets
-    auto docks = mainDockWindow->findChildren<KDDockWidgets::QtWidgets::DockWidget *>();
+    auto docks = mainDockWindow->findChildren<EditorDock *>();
     for (auto *dock : docks) {
         QJsonObject obj;
         obj[QStringLiteral("name")] = dock->objectName();
@@ -2900,7 +2870,7 @@ QString MainWindow::scriptGetPanelGeometries()
         obj[QStringLiteral("visible")] = vis;
         if (vis) {
             // Map dock widget coordinates to main window coordinates
-            QPoint topLeft = dock->mapToGlobal(QPoint(0, 0)) - this->mapToGlobal(QPoint(0, 0));
+            QPoint topLeft = QPointF(dock->mapToGlobal(QPoint(0, 0))).toPoint() - editorWindow()->mapToGlobal(QPoint(0, 0));
             obj[QStringLiteral("x")] = topLeft.x();
             obj[QStringLiteral("y")] = topLeft.y();
             obj[QStringLiteral("width")] = dock->width();
@@ -3810,7 +3780,7 @@ QString MainWindow::scriptRunPlugin(const QString &id, const QString &inputJson)
     // Non-blocking, and the answer is not "started": it is the id of the job, so the caller can ask what became of it — a plugin
     // that declines says so in one sentence, and an assistant that cannot read
     // it reports work that never happened. @ref scriptPluginJobStatus reads it.
-    return PluginManager::instance().runPlugin(id, doc.object(), this);
+    return PluginManager::instance().runPlugin(id, doc.object());
 }
 
 /** @brief A plugin effect on timeline clip @p clipId, with what a render or
@@ -3991,10 +3961,10 @@ AutomaskHelper *MainWindow::scriptMaskHelper()
         m_scriptMaskHelper = new AutomaskHelper(this);
         connect(m_scriptMaskHelper, &AutomaskHelper::samJobFinished, this, [this]() { m_scriptSamReady = true; });
         connect(m_scriptMaskHelper, &AutomaskHelper::showMessage, this,
-                [this](const QString &message, KMessageWidget::MessageType type) {
+                [this](const QString &message, bool failed) {
                     // The panel shows these in a banner; a script has nowhere to
                     // look, so the last one is kept for scriptSamStatus.
-                    if (type == KMessageWidget::Error || type == KMessageWidget::Warning) {
+                    if (failed) {
                         m_scriptMaskError = message;
                     }
                 });

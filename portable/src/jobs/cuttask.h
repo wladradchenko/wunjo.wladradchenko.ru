@@ -22,7 +22,7 @@ private:
     GenTime m_outPoint;
     const QString m_destination;
     QStringList m_encodingParams;
-    QString m_errorMessage;
     QString m_logDetails;
     bool m_addToProject;
+    bool m_overwrite{false};
 };

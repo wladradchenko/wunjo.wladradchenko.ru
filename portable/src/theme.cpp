@@ -28,10 +28,6 @@
 #include <cmath>
 
 namespace {
-QString hx(const QColor &c)
-{
-    return c.name(QColor::HexRgb).toUpper();
-}
 
 QColor blend(const QColor &a, const QColor &b, qreal t)
 {
@@ -52,7 +48,7 @@ qreal contrastOnWhite(const QColor &c)
     return 1.05 / (luminance(c) + 0.05);
 }
 
-// Canonical mint accent shades from data/color-schemes/Wunjo.colors + style.qss.
+// Canonical mint accent shades from data/color-schemes/Wunjo.colors.
 const QColor kMint(200, 237, 210);    // #C8EDD2
 const QColor kMintDim(162, 224, 178); // #A2E0B2
 const QColor kMintTint(43, 58, 50);   // #2B3A32
@@ -117,67 +113,6 @@ QColor WunjoTheme::accentTint() const
     return m_dark ? blend(m_accent, QColor(20, 20, 20), 0.20) : blend(m_accent, QColor(255, 255, 255), 0.26);
 }
 
-QString WunjoTheme::applyTokens(QString css) const
-{
-    struct Pair
-    {
-        QString from;
-        QString to;
-    };
-    QList<Pair> map;
-
-    // Accent tokens — substituted in both themes (identity for the dark default,
-    // where ink and fill are the same mint).
-    map.append({QStringLiteral("@accent-fill"), hx(m_accent)});
-    map.append({QStringLiteral("@on-accent"), hx(onAccent())});
-    map.append({QStringLiteral("#C8EDD2"), hx(accentInk())});
-    map.append({QStringLiteral("#A2E0B2"), hx(accentHover())});
-    map.append({QStringLiteral("#2B3A32"), hx(accentTint())});
-
-    if (!m_dark) {
-        // Theme greys — invert the dark-mode lightness hierarchy. Only in light
-        // mode, so dark mode keeps the original literals untouched.
-        // Matched to Wunjo Design's light palette: the page is white, panels sit
-        // a hair off it rather than a shade of grey, borders are barely there,
-        // and the text is a soft near-black — a hard #0D0D0D on white reads as
-        // harsher than anything else in the family.
-        map.append({QStringLiteral("#0D0D0D"), QStringLiteral("#FFFFFF")}); // base / on-accent text
-        map.append({QStringLiteral("#161616"), QStringLiteral("#FAFBFC")}); // menus, headers
-        map.append({QStringLiteral("#1F1F1F"), QStringLiteral("#F5F6F8")}); // surfaces, inputs, cards
-        map.append({QStringLiteral("#2D2D2D"), QStringLiteral("#E6E8EB")}); // borders, scrollbars
-        map.append({QStringLiteral("#2E2E2E"), QStringLiteral("#FFFFFF")}); // tooltips
-        map.append({QStringLiteral("#696969"), QStringLiteral("#6B7280")}); // dim text
-        map.append({QStringLiteral("#FFFFFF"), QStringLiteral("#1F2328")}); // primary text
-        // Chat-only tints (dark greens / error reds) kept legible on light.
-        map.append({QStringLiteral("#223529"), hx(accentTint())});
-        map.append({QStringLiteral("#3A5A46"), hx(accentHover())});
-        map.append({QStringLiteral("#3A181D"), QStringLiteral("#FBE4E7")});
-        map.append({QStringLiteral("#FF9C9C"), QStringLiteral("#C0392B")});
-    }
-
-    // Two-pass replace via unique private-use sentinels so overlapping swaps
-    // (e.g. #0D0D0D <-> #FFFFFF in light mode) never clobber each other.
-    const QChar sentOpen(0xE000);
-    const QChar sentClose(0xE001);
-    for (int i = 0; i < map.size(); ++i) {
-        const QString sentinel = QString(sentOpen) + QString::number(i) + sentClose;
-        css.replace(map.at(i).from, sentinel, Qt::CaseInsensitive);
-    }
-    for (int i = 0; i < map.size(); ++i) {
-        const QString sentinel = QString(sentOpen) + QString::number(i) + sentClose;
-        css.replace(sentinel, map.at(i).to);
-    }
-    return css;
-}
-
-QString WunjoTheme::buildStyleSheet() const
-{
-    QFile f(QStringLiteral(":/data/style.qss"));
-    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        return QString();
-    }
-    return applyTokens(QString::fromUtf8(f.readAll()));
-}
 
 void WunjoTheme::applyScheme()
 {
@@ -218,12 +153,7 @@ void WunjoTheme::applyPalette()
     if (qApp == nullptr) {
         return;
     }
-    // The colour scheme files carry the mint accent, so everything drawn from
-    // the palette rather than from our stylesheet — the selection in the bin and
-    // the effect lists, the highlighted row in every list — stayed mint while
-    // the user had chosen another accent. The scheme is loaded first and its
-    // highlight overwritten here, so one setting really does colour the whole
-    // application.
+    // Apply the selected accent after loading the colour scheme.
     QPalette palette = qApp->palette();
     // On the dark theme the selection is the accent damped towards the base
     // rather than the accent itself: text stays white on it, which is what
@@ -250,9 +180,6 @@ void WunjoTheme::apply()
     applyScheme();
     applyPalette();
     applyIconTheme();
-    if (qApp) {
-        qApp->setStyleSheet(buildStyleSheet());
-    }
     Q_EMIT themeChanged(m_dark);
     Q_EMIT accentChanged(m_accent);
 }

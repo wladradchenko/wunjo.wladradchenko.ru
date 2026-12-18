@@ -483,6 +483,26 @@ TEST_CASE("Simple Mix", "[SameTrackMix]")
         state0();
     }
 
+    SECTION("Undo alignment after resizing restores both mix boundaries")
+    {
+        REQUIRE(timeline->mixClip(cid4));
+        timeline->requestResizeMix(cid4, 10, MixAlignment::AlignCenter);
+        const auto centered = timeline->getMixInOut(cid4);
+        REQUIRE(timeline->getMixDuration(cid4) == 10);
+        REQUIRE(timeline->getMixCutPos(cid4) == 5);
+        timeline->requestResizeMix(cid4, 10, MixAlignment::AlignLeft);
+        const auto aligned = timeline->getMixInOut(cid4);
+        REQUIRE(timeline->getMixCutPos(cid4) == 10);
+        undoStack->undo();
+        CHECK(timeline->getMixDuration(cid4) == 10);
+        CHECK(timeline->getMixCutPos(cid4) == 5);
+        CHECK(timeline->getMixInOut(cid4) == centered);
+        undoStack->redo();
+        CHECK(timeline->getMixDuration(cid4) == 10);
+        CHECK(timeline->getMixCutPos(cid4) == 10);
+        CHECK(timeline->getMixInOut(cid4) == aligned);
+    }
+
     SECTION("Create mix on color clip and test resize")
     {
         state0();

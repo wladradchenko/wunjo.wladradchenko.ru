@@ -5,7 +5,10 @@
     SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
+#include "dialogs/taskprogress.h"
 #include "otioexport.h"
+#include "project/dialogs/filepicker.h"
+#include "dialogs/userprompt.h"
 
 #include "bin/model/markerlistmodel.hpp"
 #include "bin/projectclip.h"
@@ -18,13 +21,10 @@
 #include "project/projectmanager.h"
 #include "timeline2/model/clipmodel.hpp"
 #include "timeline2/model/timelineitemmodel.hpp"
-#include "utils/uiutils.h"
 
 #include <KLocalizedString>
-#include <KMessageBox>
 
 #include <QApplication>
-#include <QFileDialog>
 
 #include <opentimelineio/externalReference.h>
 #include <opentimelineio/gap.h>
@@ -38,15 +38,7 @@ OtioExport::OtioExport(QObject *parent)
 {
     // Create exporting dialog, unless the tests are running.
     if (auto window = pCore->window()) {
-        m_exportingDialog = new QProgressDialog(window);
-        m_exportingDialog->setWindowFlags((m_exportingDialog->windowFlags() | Qt::CustomizeWindowHint) & ~Qt::WindowCloseButtonHint &
-                                          ~Qt::WindowSystemMenuHint);
-        m_exportingDialog->setMinimumDuration(0);
-        m_exportingDialog->setMaximum(0);
-        m_exportingDialog->setWindowTitle(i18nc("@title:window", "Exporting OpenTimelineIO"));
-        m_exportingDialog->setCancelButton(nullptr);
-        m_exportingDialog->setModal(true);
-        m_exportingDialog->close();
+        m_exportingDialog = new TaskProgress(this, window->editorWindow(), i18nc("@title:window", "Exporting OpenTimelineIO"));
     }
 }
 
@@ -57,8 +49,8 @@ void OtioExport::exportFile(const QString &fileName)
 
 void OtioExport::slotExport()
 {
-    QString fileName = UiUtils::getSaveFileName(pCore->window(), i18n("OpenTimelineIO Export"), pCore->currentDoc()->projectDataFolder(),
-                                                QStringLiteral("%1 (*.otio)").arg(i18n("OpenTimelineIO Project")), QStringLiteral(".otio"));
+    QString fileName = FilePicker::save(i18n("OpenTimelineIO Export"), pCore->currentDoc()->projectDataFolder(),
+                                                QStringLiteral("%1 (*.otio)").arg(i18n("OpenTimelineIO Project")), {QStringLiteral("otio")}, pCore->window()->editorWindow());
     if (fileName.isNull()) {
         return;
     }
@@ -74,9 +66,7 @@ void OtioExport::exportTimeline(const std::shared_ptr<TimelineItemModel> &timeli
     // Show the exporting dialog.
     m_exportingProgress = 0;
     if (m_exportingDialog) {
-        m_exportingDialog->reset();
-        m_exportingDialog->show();
-        m_exportingDialog->setMaximum(timeline->getClipsCount());
+        m_exportingDialog->start({}, timeline->getClipsCount());
     }
 
     // Create the OTIO timeline.
@@ -103,11 +93,11 @@ void OtioExport::exportTimeline(const std::shared_ptr<TimelineItemModel> &timeli
     bool r = otioTimeline->to_json_file(fileName.toStdString(), &otioError);
     if (m_exportingDialog) {
         m_exportingDialog->setValue(timeline->getClipsCount());
-        m_exportingDialog->close();
+        m_exportingDialog->finish();
     }
     if (!r || OTIO_NS::is_error(otioError)) {
         if (pCore->window()) {
-            KMessageBox::error(qApp->activeWindow(), QString::fromStdString(otioError.details), i18n("Error exporting OpenTimelineIO file"));
+            Prompt::error(nullptr, QString::fromStdString(otioError.details), i18n("Error exporting OpenTimelineIO file"));
         } else {
             qWarning() << "Error exporting OpenTimelineIO file:" << QString::fromStdString(otioError.details);
         }

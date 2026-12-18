@@ -96,19 +96,18 @@ FocusScope {
             required property int index
             required property string label
             required property bool saved
-            readonly property bool current: list.currentIndex === index
+            readonly property bool current: ListView.isCurrentItem
 
-            x: 4
-            width: list.width - 8
+            leftInset: 4
+            width: list.width
             height: Math.max(28, implicitContentHeight + 8)
 
             padding: 0
-            leftPadding: 8
+            leftPadding: leftInset + 8
             topPadding: 0
             bottomPadding: 0
-            rightPadding: scrollBar.size < 1.0 ? scrollBar.width + leftPadding : leftPadding
-            leftInset: 0
-            rightInset: 0
+            rightPadding: rightInset + 8
+            rightInset: scrollBar.size < 1.0 ? scrollBar.width + 4 : 4
             topInset: 0
             bottomInset: 0
             hoverEnabled: true

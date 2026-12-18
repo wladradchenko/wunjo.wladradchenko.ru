@@ -223,7 +223,11 @@ void refreshRegistry(QObject *context, const std::function<void(bool ok)> &done)
 
 bool isInstalled(const QString &id)
 {
-    const QJsonObject entry = agent(id);
+    return isInstalled(agent(id));
+}
+
+bool isInstalled(const QJsonObject &entry)
+{
     return !entry.isEmpty() && QFileInfo::exists(markerPath(entry));
 }
 

@@ -67,6 +67,9 @@ protected:
     bool m_active;
     SceneType::MonitorSceneType m_requestedSceneType{SceneType::MonitorSceneNone};
 
+private:
+    QMetaObject::Connection m_sceneReady;
+
 private Q_SLOTS:
     virtual void slotUpdateFromMonitorData(const QVariantList &v);
 

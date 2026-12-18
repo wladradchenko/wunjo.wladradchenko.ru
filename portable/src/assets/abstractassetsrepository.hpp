@@ -60,6 +60,7 @@ protected:
         bool included{false};
         QMap<QString, QVariant> features;
         QDomElement xml;
+        QString sourceFile;
         AssetType type;
     };
 

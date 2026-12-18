@@ -444,10 +444,12 @@ void SpeechSettings::wireEngine(SpeechToText *engine)
             end(m_cancelled ? i18n("Installation cancelled.") : error, Notice::Warning);
         }
     });
-    connect(engine, &SpeechToText::setupMessage, this, [this, engine](const QString &message, KMessageWidget::MessageType type) {
+    using SetupMessageType = AbstractPythonInterface::SetupMessageType;
+    connect(engine, &SpeechToText::setupMessage, this, [this, engine](const QString &message, SetupMessageType type) {
         if (engine == activeEngine() && !message.isEmpty()) {
-            notice(message, type == KMessageWidget::Warning || type == KMessageWidget::Error ? Notice::Warning : Notice::Information);
-            if (m_operation == Operation::Check && type == KMessageWidget::Warning) {
+            const bool warning = type == SetupMessageType::Warning;
+            notice(message, warning ? Notice::Warning : Notice::Information);
+            if (m_operation == Operation::Check && warning) {
                 end(message, Notice::Warning);
             }
         }

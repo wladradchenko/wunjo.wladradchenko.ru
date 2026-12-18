@@ -3,7 +3,9 @@
     SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
+#include "layouts/editorcommands.h"
 #include <KLocalizedQmlContext>
+#include <QEvent>
 
 #include "../model/builders/meltBuilder.hpp"
 
@@ -34,7 +36,8 @@
 #include <QActionGroup>
 #include <QFontDatabase>
 #include <QJsonArray>
-#include <QMenu>
+#include "widgets/menumodel.h"
+#include "widgets/quickmenu.h"
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -62,32 +65,28 @@ QList<PluginEffects::MenuEntry> cardEntries(const PluginManifest &plugin)
 
 const int TimelineWidget::comboScale[] = {1, 2, 4, 8, 15, 30, 50, 75, 100, 150, 200, 300, 500, 800, 1000, 1500, 2000, 3000, 6000, 15000, 30000};
 
-TimelineWidget::TimelineWidget(const QUuid uuid, QWidget *parent)
-    : QQuickWidget(Core::sharedQmlEngine(), parent)
+TimelineWidget::TimelineWidget(const QUuid uuid, QQuickItem *viewport)
+    : QuickPanel(Core::sharedQmlEngine(), viewport)
     , timelineController(this)
     , m_uuid(uuid)
 {
-    setClearColor(palette().window().color());
     m_sortModel = std::make_unique<QSortFilterProxyModel>(this);
-    setResizeMode(QQuickWidget::SizeRootObjectToView);
-    setVisible(false);
-    setFont(QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont));
-    setFocusPolicy(Qt::StrongFocus);
-    m_favEffects = new QMenu(i18n("Insert an effect..."), this);
-    m_favCompositions = new QMenu(i18n("Insert a composition..."), this);
-    installEventFilter(this);
+    m_favEffects = new MenuModel(i18n("Insert an effect..."), this);
+    m_favCompositions = new MenuModel(i18n("Insert a composition..."), m_favEffects);
     connect(&timelineController, &TimelineController::zoneMoved, this, &TimelineWidget::zoneMoved);
     connect(&timelineController, &TimelineController::ungrabHack, this, &TimelineWidget::slotUngrabHack);
     connect(&timelineController, &TimelineController::regainFocus, this, &TimelineWidget::regainFocus, Qt::DirectConnection);
     connect(&timelineController, &TimelineController::stopAudioRecord, this, &TimelineWidget::stopAudioRecord, Qt::DirectConnection);
-    m_targetsMenu = new QMenu(this);
+    m_targetsMenu = new MenuModel(m_favEffects);
 }
 
 TimelineWidget::~TimelineWidget()
 {
-    rootObject()->blockSignals(true);
+    if (rootObject()) {
+        rootObject()->blockSignals(true);
+    }
     timelineController.prepareClose();
-    setSource(QUrl());
+    unload();
 }
 
 void TimelineWidget::updateEffectFavorites()
@@ -123,69 +122,59 @@ const QMap<QString, QString> TimelineWidget::sortedItems(const QStringList &item
     return sortedItems;
 }
 
-void TimelineWidget::setTimelineMenu(QMenu *clipMenu, QMenu *compositionMenu, QMenu *timelineMenu, QMenu *guideMenu, QMenu *timelineRulerMenu,
-                                     QAction *editGuideAction, QMenu *headerMenu, QMenu *thumbsMenu, QMenu *subtitleClipMenu, QMenu *addClipMenu)
+void TimelineWidget::refreshClipMenu(MenuModel *source)
 {
-    m_timelineClipMenu = new QMenu(this);
-    QList<QAction *> cActions = clipMenu->actions();
-    for (auto &a : cActions) {
-        m_timelineClipMenu->addAction(a);
-    }
-    m_timelineCompositionMenu = new QMenu(this);
-    cActions = compositionMenu->actions();
-    for (auto &a : cActions) {
-        m_timelineCompositionMenu->addAction(a);
-    }
-    m_timelineMixMenu = new QMenu(this);
-    QAction *deleteAction = pCore->window()->actionCollection()->action(QLatin1String("delete_timeline_clip"));
-    m_timelineMixMenu->addAction(deleteAction);
+    m_timelineClipMenu->clear();
+    m_timelineClipMenu->addActions(source->actions());
+    m_timelineClipMenu->addMenu(m_favEffects);
+    m_timelineClipMenu->addMenu(m_favCompositions);
+}
 
-    m_timelineMenu = new QMenu(this);
-    cActions = timelineMenu->actions();
-    for (auto &a : cActions) {
-        m_timelineMenu->addAction(a);
-    }
-    m_timelineRulerMenu = new QMenu(this);
-    cActions = timelineRulerMenu->actions();
-    for (auto &a : cActions) {
-        m_timelineRulerMenu->addAction(a);
-    }
+void TimelineWidget::setTimelineMenu(MenuModel *clipMenu, MenuModel *compositionMenu, MenuModel *timelineMenu, MenuModel *guideMenu, MenuModel *timelineRulerMenu,
+                                     QAction *editGuideAction, MenuModel *headerMenu, MenuModel *thumbsMenu, MenuModel *subtitleClipMenu, MenuModel *addClipMenu)
+{
+    const auto copyMenu = [this](MenuModel *source) {
+        auto *menu = new MenuModel(this);
+        menu->addActions(source->actions());
+        return menu;
+    };
+    m_timelineClipMenu = new MenuModel(this);
+    refreshClipMenu(clipMenu);
+    m_timelineCompositionMenu = copyMenu(compositionMenu);
+    m_timelineMixMenu = new MenuModel(this);
+    m_timelineMixMenu->addAction(pCore->commands().action(QLatin1String("delete_timeline_clip")));
+    m_timelineMenu = copyMenu(timelineMenu);
+    m_timelineRulerMenu = copyMenu(timelineRulerMenu);
     m_guideMenu = guideMenu;
     m_headerMenu = headerMenu;
     m_thumbsMenu = thumbsMenu;
-    m_headerMenu->addMenu(m_thumbsMenu);
     m_timelineSubtitleClipMenu = subtitleClipMenu;
-    m_editGuideAcion = editGuideAction;
+    m_editGuideAction = editGuideAction;
     m_addClipMenu = addClipMenu;
     updateEffectFavorites();
     updateTransitionFavorites();
-    connect(m_favEffects, &QMenu::triggered, this, [&](QAction *ac) { timelineController.addEffectToClip(ac->data().toString()); });
-    connect(m_favCompositions, &QMenu::triggered, this, [&](QAction *ac) { timelineController.addCompositionToClip(ac->data().toString()); });
-    connect(m_guideMenu, &QMenu::triggered, this, [&](QAction *ac) { timelineController.setPosition(ac->data().toInt()); });
-    connect(m_thumbsMenu, &QMenu::triggered, this,
-            [&](QAction *ac) { timelineController.setActiveTrackProperty(QStringLiteral("wunjo:thumbs_format"), ac->data().toString()); });
+    connect(m_favEffects, &MenuModel::triggered, this, [&](QAction *ac) { timelineController.addEffectToClip(ac->data().toString()); });
+    connect(m_favCompositions, &MenuModel::triggered, this, [&](QAction *ac) { timelineController.addCompositionToClip(ac->data().toString()); });
     // Fix qml focus issue
-    connect(m_headerMenu, &QMenu::aboutToHide, this, &TimelineWidget::slotUngrabHack, Qt::DirectConnection);
-    connect(m_timelineClipMenu, &QMenu::aboutToHide, this, &TimelineWidget::slotUngrabHack, Qt::DirectConnection);
-    connect(m_timelineClipMenu, &QMenu::triggered, this, &TimelineWidget::slotResetContextPos);
-    connect(m_timelineCompositionMenu, &QMenu::aboutToHide, this, &TimelineWidget::slotUngrabHack, Qt::DirectConnection);
-    connect(m_timelineRulerMenu, &QMenu::aboutToHide, this, &TimelineWidget::slotUngrabHack, Qt::DirectConnection);
-    connect(m_timelineMenu, &QMenu::aboutToHide, this, &TimelineWidget::slotUngrabHack, Qt::DirectConnection);
-    connect(m_timelineMenu, &QMenu::triggered, this, &TimelineWidget::slotResetContextPos);
-    connect(m_timelineMenu, &QMenu::aboutToShow, this, &TimelineWidget::updateAddClipMenuStatus);
-    connect(m_timelineMenu, &QMenu::triggered, this, &TimelineWidget::updateAddClipMenuStatus);
-    connect(m_timelineSubtitleClipMenu, &QMenu::aboutToHide, this, &TimelineWidget::slotUngrabHack, Qt::DirectConnection);
+    connect(m_headerMenu, &MenuModel::aboutToHide, this, &TimelineWidget::slotUngrabHack, Qt::DirectConnection);
+    connect(m_timelineClipMenu, &MenuModel::aboutToHide, this, &TimelineWidget::slotUngrabHack, Qt::DirectConnection);
+    connect(m_timelineClipMenu, &MenuModel::triggered, this, &TimelineWidget::slotResetContextPos);
+    connect(m_timelineCompositionMenu, &MenuModel::aboutToHide, this, &TimelineWidget::slotUngrabHack, Qt::DirectConnection);
+    connect(m_timelineRulerMenu, &MenuModel::aboutToHide, this, &TimelineWidget::slotUngrabHack, Qt::DirectConnection);
+    connect(m_timelineMenu, &MenuModel::aboutToHide, this, &TimelineWidget::slotUngrabHack, Qt::DirectConnection);
+    connect(m_timelineMenu, &MenuModel::triggered, this, &TimelineWidget::slotResetContextPos);
+    connect(m_timelineMenu, &MenuModel::aboutToShow, this, &TimelineWidget::updateAddClipMenuStatus);
+    connect(m_timelineMenu, &MenuModel::triggered, this, &TimelineWidget::updateAddClipMenuStatus);
+    connect(m_timelineSubtitleClipMenu, &MenuModel::aboutToHide, this, &TimelineWidget::slotUngrabHack, Qt::DirectConnection);
 
-    m_timelineClipMenu->addMenu(m_favEffects);
-    m_timelineClipMenu->addMenu(m_favCompositions);
     m_timelineMenu->addMenu(m_favCompositions);
     m_timelineMenu->addMenu(m_addClipMenu);
-    m_generateMenu = new QMenu(i18n("Artificial Intelligence"), this);
-    m_generateMenu->setIcon(QIcon::fromTheme(QStringLiteral("tools-wizard")));
+    m_generateMenu = new MenuModel(i18n("Artificial Intelligence"), m_favEffects);
+    m_generateMenu->menuAction()->setIcon(QIcon::fromTheme(QStringLiteral("tools-wizard")));
     m_timelineMenu->addMenu(m_generateMenu);
 }
 
-void TimelineWidget::addGeneratorEntries(QMenu *menu)
+void TimelineWidget::addGeneratorEntries(MenuModel *menu)
 {
     // A generator makes something from nothing, so it is offered wherever the
     // user right-clicks. Its result goes where the playhead is when Generate
@@ -232,30 +221,25 @@ void TimelineWidget::setModel(const std::shared_ptr<TimelineItemModel> &model, M
     connect(rootObject(), SIGNAL(markerActivated(int)), pCore->guidesList(), SLOT(markerActivated(int)));
     connect(rootObject(), SIGNAL(updateTimelineMousePos(int, int)), pCore->window(), SLOT(slotUpdateMousePosition(int, int)));
     timelineController.setRoot(rootObject());
-    setVisible(true);
+    rootObject()->setVisible(false);
     loading = false;
     timelineController.checkDuration();
 }
 
 void TimelineWidget::emitMousePos(int offset)
 {
-    pCore->window()->slotUpdateMousePosition(int((offset + mapFromGlobal(QCursor::pos()).x()) / timelineController.scaleFactor()),
+    pCore->window()->slotUpdateMousePosition(int((offset + rootObject()->mapFromGlobal(QCursor::pos()).toPoint().x()) / timelineController.scaleFactor()),
                                              timelineController.duration());
 }
 
-void TimelineWidget::mousePressEvent(QMouseEvent *event)
+void TimelineWidget::trackMouse(QMouseEvent *event)
 {
-    Q_EMIT focusProjectMonitor();
-    m_clickPos = event->globalPosition().toPoint();
-    QQuickWidget::mousePressEvent(event);
-}
-
-void TimelineWidget::mouseMoveEvent(QMouseEvent *event)
-{
-    if (isEnabled()) {
+    if (event->type() == QEvent::MouseButtonPress) {
+        Q_EMIT focusProjectMonitor();
+        m_clickPos = event->globalPosition().toPoint();
+    } else if (rootObject()->isEnabled()) {
         emitMousePos(timelineController.timelineMouseOffset());
     }
-    QQuickWidget::mouseMoveEvent(event);
 }
 
 void TimelineWidget::showClipMenu(int cid)
@@ -287,8 +271,7 @@ void TimelineWidget::showClipMenu(int cid)
     }
     const QList<QAction *> menuActions = m_timelineClipMenu->actions();
     for (QAction *action : menuActions) {
-        if (action->objectName() == QLatin1String("ai_menu") && action->menu()) {
-            QMenu *aiMenu = action->menu();
+        if (auto *aiMenu = MenuModel::submenu(action); aiMenu && action->objectName() == QLatin1String("ai_menu")) {
             const QList<QAction *> aiActions = aiMenu->actions();
             for (QAction *aiAction : aiActions) {
                 if (aiAction->objectName() == QLatin1String("ai_speech_proxy")) {
@@ -398,8 +381,8 @@ void TimelineWidget::showClipMenu(int cid)
                         const QString pluginId = plugin.id();
                         const QString target = plugin.target();
                         entries.append(PluginEffects::MenuEntry{plugin.name(), [this, pluginId, target, cid]() {
-                                            PluginManager::instance().runPlugin(pluginId, buildPluginClipInput(target, cid), this);
-                                        }});
+                                                                    PluginManager::instance().runPlugin(pluginId, buildPluginClipInput(target, cid));
+                                                                }});
                     }
                 }
                 // generators belong on any clip's menu too: right-clicking a clip
@@ -419,7 +402,7 @@ void TimelineWidget::showClipMenu(int cid)
             break;
         }
     }
-    m_timelineClipMenu->popup(m_clickPos);
+    QuickMenu::popup(m_timelineClipMenu, rootObject(), m_clickPos);
 }
 
 QJsonObject TimelineWidget::buildPluginClipInput(const QString &target, int cid)
@@ -464,12 +447,12 @@ QJsonObject TimelineWidget::buildPluginClipInput(const QString &target, int cid)
 void TimelineWidget::showMixMenu(int /*cid*/)
 {
     // Show mix menu
-    m_timelineMixMenu->popup(m_clickPos);
+    QuickMenu::popup(m_timelineMixMenu, rootObject(), m_clickPos);
 }
 
 void TimelineWidget::showCompositionMenu()
 {
-    m_timelineCompositionMenu->popup(m_clickPos);
+    QuickMenu::popup(m_timelineCompositionMenu, rootObject(), m_clickPos);
 }
 
 void TimelineWidget::showHeaderMenu()
@@ -510,7 +493,7 @@ void TimelineWidget::showHeaderMenu()
             }
         }
     }
-    m_headerMenu->popup(m_clickPos);
+    QuickMenu::popup(m_headerMenu, rootObject(), m_clickPos);
 }
 
 void TimelineWidget::showTargetMenu(int tid)
@@ -528,7 +511,7 @@ void TimelineWidget::showTargetMenu(int tid)
         }
         QVariant returnedValue;
         QMetaObject::invokeMethod(rootObject(), "getActiveTrackStreamPos", Qt::DirectConnection, Q_RETURN_ARG(QVariant, returnedValue));
-        m_clickPos = mapToGlobal(QPoint(5, y())) + QPoint(0, returnedValue.toInt());
+        m_clickPos = rootObject()->mapToGlobal(QPointF(5, 0)).toPoint() + QPoint(0, returnedValue.toInt());
     }
     QMap<int, QString> possibleTargets = timelineController.getCurrentTargets(tid, currentTargetStream);
     m_targetsMenu->clear();
@@ -552,49 +535,41 @@ void TimelineWidget::showTargetMenu(int tid)
         timelineController.assignAudioTarget(tid, targetStream);
     });
     if (m_targetsMenu->isEmpty() || possibleTargets.isEmpty()) {
-        m_headerMenu->popup(m_clickPos);
+        QuickMenu::popup(m_headerMenu, rootObject(), m_clickPos);
     } else {
-        m_targetsMenu->popup(m_clickPos);
+        QuickMenu::popup(m_targetsMenu, rootObject(), m_clickPos);
     }
+}
+
+void TimelineWidget::refreshMarkerMenu()
+{
+    m_guideMenu->clear();
+    const auto guides = pCore->currentDoc()->getGuideModel(m_uuid)->getAllMarkers();
+    const double fps = pCore->getCurrentFps();
+    const int currentPos = rootObject()->property("consumerPosition").toInt();
+    bool atMarker = false;
+    for (const auto &guide : guides) {
+        auto *action = m_guideMenu->addAction(guide.comment());
+        const int frame = guide.time().frames(fps);
+        action->setData(frame);
+        atMarker |= frame == currentPos;
+        connect(action, &QAction::triggered, this, [this, frame] { timelineController.setPosition(frame); });
+    }
+    m_editGuideAction->setEnabled(atMarker);
 }
 
 void TimelineWidget::showRulerMenu()
 {
-    m_guideMenu->clear();
-    const QList<CommentedTime> guides = pCore->currentDoc()->getGuideModel(m_uuid)->getAllMarkers();
-    m_editGuideAcion->setEnabled(false);
-    double fps = pCore->getCurrentFps();
-    int currentPos = rootObject()->property("consumerPosition").toInt();
-    for (const auto &guide : guides) {
-        auto *ac = new QAction(guide.comment(), this);
-        int frame = guide.time().frames(fps);
-        ac->setData(frame);
-        if (frame == currentPos) {
-            m_editGuideAcion->setEnabled(true);
-        }
-        m_guideMenu->addAction(ac);
-    }
-    m_timelineRulerMenu->popup(m_clickPos);
+    refreshMarkerMenu();
+    QuickMenu::popup(m_timelineRulerMenu, rootObject(), m_clickPos);
 }
 
 void TimelineWidget::showTimelineMenu()
 {
-    m_guideMenu->clear();
-    const QList<CommentedTime> guides = pCore->currentDoc()->getGuideModel(m_uuid)->getAllMarkers();
-    m_editGuideAcion->setEnabled(false);
-    double fps = pCore->getCurrentFps();
-    int currentPos = rootObject()->property("consumerPosition").toInt();
-    for (const auto &guide : guides) {
-        auto ac = new QAction(guide.comment(), this);
-        int frame = guide.time().frames(fps);
-        ac->setData(frame);
-        if (frame == currentPos) {
-            m_editGuideAcion->setEnabled(true);
-        }
-        m_guideMenu->addAction(ac);
-    }
-    m_addMenuConnection = connect(m_addClipMenu, &QMenu::aboutToShow, this, [this]() {
-        QPoint posInWidget = mapFromGlobal(m_clickPos);
+    refreshMarkerMenu();
+    QObject::disconnect(m_addMenuConnection);
+    m_addMenuConnection = connect(m_addClipMenu, &MenuModel::aboutToShow, this, [this]() {
+        QPoint posInWidget = rootObject()->mapFromGlobal(m_clickPos).toPoint();
         int addClipFrame = timelineController.getMousePos(posInWidget);
         int addClipTrack = timelineController.getMouseTrack(posInWidget);
         // Calculate maximum available space on this track
@@ -612,12 +587,12 @@ void TimelineWidget::showTimelineMenu()
         addGeneratorEntries(m_generateMenu);
         m_generateMenu->menuAction()->setVisible(!m_generateMenu->isEmpty());
     }
-    m_timelineMenu->popup(m_clickPos);
+    QuickMenu::popup(m_timelineMenu, rootObject(), m_clickPos);
 }
 
 void TimelineWidget::showSubtitleClipMenu()
 {
-    m_timelineSubtitleClipMenu->popup(m_clickPos);
+    QuickMenu::popup(m_timelineSubtitleClipMenu, rootObject(), m_clickPos);
 }
 
 void TimelineWidget::updateAddClipMenuStatus()
@@ -632,7 +607,7 @@ void TimelineWidget::updateAddClipMenuStatus()
 
 void TimelineWidget::slotChangeZoom(int value, bool zoomOnMouse)
 {
-    double pixelScale = QFontMetrics(font()).maxWidth() * 2;
+    double pixelScale = QFontMetrics(QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont)).maxWidth() * 2;
     timelineController.setScaleFactorOnMouse(pixelScale / comboScale[value], zoomOnMouse);
 }
 
@@ -702,10 +677,10 @@ void TimelineWidget::slotUngrabHack()
         rootObject()->setProperty("clickFrame", -1);
         QObject::disconnect(m_addMenuConnection);
     });
-    if (quickWindow()) {
-        if (quickWindow()->mouseGrabberItem()) {
-            quickWindow()->mouseGrabberItem()->ungrabMouse();
-            QPoint mousePos = mapFromGlobal(QCursor::pos());
+    if (rootObject()->window()) {
+        if (rootObject()->window()->mouseGrabberItem()) {
+            rootObject()->window()->mouseGrabberItem()->ungrabMouse();
+            QPoint mousePos = rootObject()->mapFromGlobal(QCursor::pos()).toPoint();
             QMetaObject::invokeMethod(rootObject(), "regainFocus", Qt::DirectConnection, Q_ARG(QVariant, mousePos));
         } else {
             QMetaObject::invokeMethod(rootObject(), "endDrag", Qt::DirectConnection);
@@ -731,7 +706,7 @@ int TimelineWidget::zoomForScale(double value) const
 
 void TimelineWidget::focusTimeline()
 {
-    setFocus();
+    focusPanel();
     if (rootObject()) {
         rootObject()->setFocus(true);
     }
@@ -760,8 +735,8 @@ void TimelineWidget::stopAudioRecord()
 
 void TimelineWidget::regainFocus()
 {
-    if (underMouse() && rootObject()) {
-        QPoint mousePos = mapFromGlobal(QCursor::pos());
+    if (rootObject() && rootObject()->contains(rootObject()->mapFromGlobal(QCursor::pos()))) {
+        QPoint mousePos = rootObject()->mapFromGlobal(QCursor::pos()).toPoint();
         QMetaObject::invokeMethod(rootObject(), "regainFocus", Qt::DirectConnection, Q_ARG(QVariant, mousePos));
     }
 }

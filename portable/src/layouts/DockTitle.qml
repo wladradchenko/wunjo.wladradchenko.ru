@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import Wunjo.Dock 1.0
+import online.wunjo.make
+import org.kde.ki18n
+
+DockTitleBase {
+    id: bar
+    SystemPalette { id: colors }
+    readonly property QtObject floatButton: detach
+    readonly property QtObject closeButton: close
+    readonly property bool overlay: !!editorShell?.isOverlay(titleBarCpp)
+    heightWhenVisible: overlay || editorShell?.titlesVisible || !Window.window || Window.window.transientParent ? 30 : 0
+    color: colors.window
+    clip: true
+    RowLayout {
+        anchors.fill: parent
+        anchors.leftMargin: 10
+        anchors.rightMargin: 3
+        spacing: 2
+        Label {
+            Layout.fillWidth: true
+            text: bar.title
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            font.weight: Font.DemiBold
+        }
+        component ControlButton: SettingsIconButton {
+            implicitWidth: 26
+            implicitHeight: 26
+            symbolSize: 14
+        }
+        ControlButton {
+            visible: bar.minimizeButtonVisible
+            symbol: "list-remove"
+            label: KI18n.i18n("Minimize")
+            onClicked: bar.minimizeButtonClicked()
+        }
+        ControlButton {
+            objectName: "autoHideTitle"
+            visible: Window.window && !Window.window.transientParent
+            symbol: "sidebar-expand-right"
+            rotation: bar.overlay ? 180 : 0
+            label: bar.overlay ? KI18n.i18n("Pin panel") : KI18n.i18n("Auto-hide panel")
+            onClicked: editorShell.toggleAutoHide(bar.titleBarCpp)
+        }
+        ControlButton {
+            id: detach
+            visible: bar.floatButtonVisible
+            symbol: "edit-copy"
+            label: KI18n.i18n("Float or dock panel")
+            onClicked: bar.floatButtonClicked()
+        }
+        ControlButton {
+            visible: bar.maximizeButtonVisible
+            symbol: bar.maximizeUsesRestoreIcon ? "edit-copy" : "view-fullscreen"
+            label: bar.maximizeUsesRestoreIcon ? KI18n.i18n("Restore") : KI18n.i18n("Maximize")
+            onClicked: bar.maximizeButtonClicked()
+        }
+        ControlButton {
+            id: close
+            enabled: bar.closeButtonEnabled
+            symbol: "window-close"
+            label: KI18n.i18n("Close")
+            onClicked: bar.closeButtonClicked()
+        }
+    }
+}

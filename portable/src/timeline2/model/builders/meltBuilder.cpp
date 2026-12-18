@@ -4,6 +4,7 @@
 */
 
 #include "meltBuilder.hpp"
+#include "dialogs/userprompt.h"
 #include "../clipmodel.hpp"
 #include "../timelineitemmodel.hpp"
 #include "../timelinemodel.hpp"
@@ -17,7 +18,6 @@
 #include "transitions/transitionsrepository.hpp"
 
 #include <KLocalizedString>
-#include <KMessageBox>
 #include <QApplication>
 #include <QDebug>
 #include <QSet>
@@ -58,7 +58,7 @@ bool loadProjectBin(Mlt::Tractor tractor, const QUuid &activeUuid)
             brokenBinProducers << i.value();
             brokenUuids << QStringLiteral("%1=%2").arg(i.key().toString(), i.value());
         }
-        KMessageBox::detailedError(qApp->activeWindow(), i18n("Found an invalid sequence clip in Bin"), brokenUuids.join(QLatin1Char('\n')));
+        Prompt::error(nullptr, i18n("Found an invalid sequence clip in Bin"), {}, brokenUuids.join(QLatin1Char('\n')));
     }
     QStringList foldersToExpand;
     // Find updated ids for expanded folders
@@ -620,13 +620,12 @@ void checkProjectWarnings()
         if (!m_notesLog.isEmpty()) {
             m_notesLog.prepend(i18n("Errors found when opening project file (%1)", QDateTime::currentDateTime().toString()));
             pCore->projectManager()->slotAddTextNote(m_notesLog.join("<br/>"));
-            KMessageBox::detailedError(
-                qApp->activeWindow(),
-                i18n("Some errors were detected in the project file.\nThe project was modified to fix the conflicts. Changes made to the "
-                     "project have been listed in the Project Notes tab,\nplease review them to ensure your project integrity."),
-                m_errorMessage.join("\n"), i18n("Problems found in your project file"));
+            Prompt::error(nullptr,
+                          i18n("Some errors were detected in the project file.\nThe project was modified to fix the conflicts. Changes made to the "
+                               "project have been listed in the Project Notes tab,\nplease review them to ensure your project integrity."),
+                          i18n("Problems found in your project file"), m_errorMessage.join("\n"));
         } else if (!m_errorMessage.isEmpty()) {
-            KMessageBox::error(qApp->activeWindow(), m_errorMessage.join("\n"), i18n("Problems found in your project file"));
+            Prompt::error(nullptr, m_errorMessage.join("\n"), i18n("Problems found in your project file"));
         }
     }
 }

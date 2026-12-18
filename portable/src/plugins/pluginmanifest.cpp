@@ -658,8 +658,7 @@ PluginGenerator PluginManifest::generator(const QString &id) const
 
 QJsonObject PluginGenerator::withDefaults(const QJsonObject &values) const
 {
-    // the card's own rule (GeneratorCard::buildForm): a field it was not given
-    // takes its default, unless there is none
+    // Fill only omitted fields. An explicit null clears an optional value.
     QJsonObject filled = values;
     for (const PluginField &field : fields) {
         if (filled.contains(field.key)) {

@@ -7,13 +7,19 @@
 
 #pragma once
 
+class QAction;
+
 #include <KFileItem>
 #include <QAbstractItemModel>
 #include <QCache>
 #include <QDir>
 #include <QPixmap>
 #include <QPointer>
-#include <QQuickWidget>
+#include "widgets/quickpanel.h"
+class QDropEvent;
+class QDragLeaveEvent;
+class QDragMoveEvent;
+class QDragEnterEvent;
 #include <QSet>
 #include <QTimer>
 
@@ -24,7 +30,7 @@ namespace KIO {
 class PreviewJob;
 }
 
-class LibraryWidget : public QQuickWidget
+class LibraryWidget : public QuickPanel
 {
     Q_OBJECT
     Q_PROPERTY(QAbstractItemModel *entries READ entries CONSTANT)
@@ -32,7 +38,7 @@ class LibraryWidget : public QQuickWidget
     Q_PROPERTY(QString imagePrefix READ imagePrefix CONSTANT)
 
 public:
-    explicit LibraryWidget(ProjectManager *manager, QWidget *parent = nullptr);
+    explicit LibraryWidget(ProjectManager *manager, QObject *parent = nullptr);
     ~LibraryWidget() override;
     void setupActions();
 
@@ -65,11 +71,11 @@ Q_SIGNALS:
     void deleteConfirmationRequested(const QString &message);
 
 protected:
-    void dragEnterEvent(QDragEnterEvent *event) override;
-    void dragMoveEvent(QDragMoveEvent *event) override;
-    void dragLeaveEvent(QDragLeaveEvent *event) override;
-    void dropEvent(QDropEvent *event) override;
-    void showEvent(QShowEvent *event) override;
+    bool handlePanelEvent(QEvent *event) override;
+    void dragEnterEvent(QDragEnterEvent *event);
+    void dragMoveEvent(QDragMoveEvent *event);
+    void dragLeaveEvent(QDragLeaveEvent *event);
+    void dropEvent(QDropEvent *event);
 
 private:
     void loadPath(bool announce);

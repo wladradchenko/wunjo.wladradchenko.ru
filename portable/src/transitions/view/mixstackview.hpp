@@ -8,41 +8,23 @@
 #include "assets/view/assetparameterview.hpp"
 #include "definitions.h"
 
-class QComboBox;
-class QToolButton;
-class TimecodeDisplay;
-class PositionWidget;
-class QHBoxLayout;
+class StackItem;
 
 class MixStackView : public AssetParameterView
 {
     Q_OBJECT
 
 public:
-    MixStackView(QWidget *parent = nullptr);
-    void setModel(const std::shared_ptr<AssetParameterModel> &model, QSize frameSize, bool addSpace = false) override;
+    MixStackView(QObject *parent = nullptr);
+    void setModel(const std::shared_ptr<AssetParameterModel> &model, QSize frameSize) override;
     void unsetModel();
     ObjectId stackOwner() const;
 
 Q_SIGNALS:
     void seekToTransPos(int pos);
 
-private Q_SLOTS:
-    void durationChanged(const QModelIndex &, const QModelIndex &, const QVector<int> &roles);
-    void updateDuration();
-    void updatePosition();
-    void slotAlignLeft();
-    void slotAlignRight();
-    void slotAlignCenter();
-
 private:
-    // QHBoxLayout *m_positionLayout;
-    PositionWidget *m_position;
-    QHBoxLayout *m_durationLayout;
-    TimecodeDisplay *m_duration;
-    QToolButton *m_alignLeft;
-    QToolButton *m_alignCenter;
-    QToolButton *m_alignRight;
-    MixAlignment alignment() const;
-    void checkAlignment();
+    void refreshMix();
+    void changeMix(const QString &action, const QVariant &value);
+    StackItem *m_controls{nullptr};
 };

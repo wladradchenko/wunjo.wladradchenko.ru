@@ -141,7 +141,6 @@ SettingsScrollView {
             to: 100000
             stepSize: 100
             decimals: 2
-            leftPadding: 7
             enabled: root.backend.editable("grab_fps")
             number: Math.round(root.values.grab_fps * 100)
             validator: DoubleValidator { bottom: 1; top: 1000; decimals: 2; notation: DoubleValidator.StandardNotation }

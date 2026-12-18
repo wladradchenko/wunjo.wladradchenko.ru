@@ -579,9 +579,9 @@ Item {
                     required property int index
                     required property var modelData
                     property var uuid: root.controller.jobsUuids[index]
-                    width: childrenRect.width + 4
+                    implicitWidth: labelRow.implicitWidth + 4
                     Layout.fillWidth: true
-                    height: jobLabel.height + progressBar.height + 4
+                    implicitHeight: labelRow.implicitHeight + progressBar.height + 4
                     color: "#80333333"
                     radius: 5
                     MouseArea {

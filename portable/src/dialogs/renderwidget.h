@@ -1,238 +1,116 @@
-/*
-    SPDX-FileCopyrightText: 2008 Jean-Baptiste Mardelle <jb@kdenlive.org>
-    SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
-*/
-
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #pragma once
 
-namespace Purpose {
-class Menu;
-}
-
 #include "abstractmodel/treeproxymodel.h"
-#include "bin/model/markerlistmodel.hpp"
-#include "definitions.h"
-#include "render/renderrequest.h"
-#include "renderpresets/renderpresetmodel.hpp"
+#include "render/renderqueue.h"
+#include "renderpresetdialog.h"
 #include "renderpresets/tree/renderpresettreemodel.hpp"
-#include "ui_renderwidget_ui.h"
 
-#include <KIO/FileJob>
-#include <KNSWidgets/Button>
-#include <QPainter>
-#include <QPushButton>
-#include <QStorageInfo>
-#include <QStyledItemDelegate>
 #include <QTimer>
+class QQuickWindow;
+class QWindow;
 
-class QDomElement;
-class QKeyEvent;
-
-// RenderViewDelegate is used to draw the progress bars.
-class RenderViewDelegate : public QStyledItemDelegate
+class RenderWidget final : public QObject
 {
     Q_OBJECT
-public:
-    explicit RenderViewDelegate(QWidget *parent, bool secondaryLineIspath = false);
-
-protected:
-    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override;
-    bool editorEvent(QEvent *event, QAbstractItemModel *model, const QStyleOptionViewItem &option, const QModelIndex &index) override;
-    bool helpEvent(QHelpEvent *event, QAbstractItemView *view, const QStyleOptionViewItem &option, const QModelIndex &index) override;
-
-private:
-    mutable QRect m_logRect;
-    mutable QRect m_playlistRect;
-    bool m_adjustSecondaryPath;
-Q_SIGNALS:
-    bool hoverLink(bool hover);
-};
-
-class RenderJobItem : public QTreeWidgetItem
-{
-public:
-    explicit RenderJobItem(QTreeWidget *parent, const QStringList &strings, int type = QTreeWidgetItem::Type);
-    void setStatus(int status);
-    int status() const;
-    void setMetadata(const QString &data);
-    const QString metadata() const;
-
-private:
-    int m_status;
-    QString m_data;
-};
-
-class RenderWidget : public QDialog
-{
-    Q_OBJECT
+    Q_PROPERTY(QVariantMap values READ values NOTIFY valuesChanged)
+    Q_PROPERTY(QAbstractItemModel *presets READ presets CONSTANT)
+    Q_PROPERTY(RenderPresetEditor *editor READ editor CONSTANT)
+    Q_PROPERTY(RenderQueue *queue READ queue CONSTANT)
+    Q_PROPERTY(QVariantList scripts READ scripts NOTIFY scriptsChanged)
+    Q_PROPERTY(QString memoryWarning READ memoryWarning NOTIFY memoryChanged)
 
 public:
-    enum RenderError { CompositeError = 0, PresetError = 1, ProxyWarning = 2, PlaybackError = 3, OptionsError = 4, PresetWarning };
-    enum RenderStatus { NotRendering = 0, Rendering = 1 };
-    enum DriveSpaceStatus { SpaceOk = 0, SpaceLow = 1, SpaceNone = 2, SpaceNotWritable = 3, SpaceUnknown = 4 };
-    // Render job roles
-    enum ItemRole {
-        ParametersRole = Qt::UserRole + 1,
-        StartTimeRole,
-        ProgressRole,
-        ExtraInfoRole = ProgressRole + 2, // vpinon: don't understand why, else spurious message displayed
-        LastTimeRole,
-        LastFrameRole,
-        OpenBrowserRole,
-        PlayAfterRole,
-        AddToBinRole,
-        LogFileRole,
-        PlaylistFileRole,
-        PlaylistDisplayRole,
-        TwoPassRole
-    };
-
-    explicit RenderWidget(bool enableProxy, QWidget *parent = nullptr, bool interactive = true);
+    explicit RenderWidget(bool enableProxy, QObject *parent);
     ~RenderWidget() override;
+    void show(QWindow *owner);
     QStringList queueScriptRender(const QString &outputFile, QString *error);
-    void saveConfig();
-    void loadConfig();
     void setGuides(std::weak_ptr<MarkerListModel> guidesModel);
-    void focusItem(const QString &profile = QString());
-    void setRenderProgress(const QString &dest, int progress = 0, int frame = 0);
-    void setRenderStatus(const QString &dest, int status, const QString &error);
     void setRenderProfile(const QMap<QString, QString> &props);
-    void saveRenderProfile();
     void updateDocumentPath();
-    int waitingJobsCount() const;
-    int runningJobsCount() const;
-    QString getFreeScriptName(const QUrl &projectName = QUrl(), const QString &prefix = QString());
-    bool startWaitingRenderJobs();
-    /** @brief Show / hide proxy settings. */
-    void updateProxyConfig(bool enable);
-
-    /** @brief Display warning message in render widget. */
-    void errorMessage(RenderError type, const QString &message);
-    /** @brief Update the render duration info when project duration changes. */
-    void projectDurationChanged(int duration);
-    /** @brief Update the render duration info when zone changes. */
-    void zoneDurationChanged();
-    /** @brief Update the render duration info. */
-    void showRenderDuration(int projectLength = -1);
-    /** @brief True if a rendering is in progress. */
-    bool isRendering() const;
-
-protected:
-    QSize sizeHint() const override;
-    void keyPressEvent(QKeyEvent *e) override;
-    void parseProfile(QDomElement profile, QTreeWidgetItem *childitem, QString groupName, QString extension = QString(),
-                      QString renderer = QStringLiteral("avformat"));
-
-public Q_SLOTS:
-    void slotAbortCurrentJob();
-    void slotPrepareExport(bool scriptExport = false);
-    void adjustViewToProfile();
-    void reloadGuides();
-    /** @brief Adjust render file name to current project name. */
+    void updateProxyConfig(bool enabled);
     void resetRenderPath(const QString &path);
-    /** @brief Update metadata tooltip with current values. */
     void updateMetadataToolTip();
-    /** @brief Update missing clip info. */
     void updateMissingClipsCount(int total, int used);
-    void updateRenderInfoMessage();
     void updateRenderOffset();
+    void adjustViewToProfile();
+    void projectDurationChanged(int duration);
+    void zoneDurationChanged();
+    void showRenderDuration(int projectLength = -1);
+    int waitingJobsCount() const { return m_queue.waitingCount(); }
+    int runningJobsCount() const { return m_queue.runningCount(); }
+    bool startWaitingRenderJobs() { return m_queue.startWaitingOnExit(); }
+    bool isRendering() const { return runningJobsCount() > 0; }
+    void setRenderProgress(const QString &dest, int progress, int frame) { m_queue.progress(dest, progress, frame); }
+    void setRenderStatus(const QString &dest, int status, const QString &error) { m_queue.finish(dest, status, error); }
+    void slotAbortCurrentJob();
 
-private Q_SLOTS:
-    /**
-     * Will be called when the user selects an output file via the file dialog.
-     * File extension will be added automatically.
-     */
-    void slotUpdateButtons();
-    /** @brief Ensure the selected file url has the correct extension for selected profile. */
-    void slotUpdateUrl();
-    void refreshView();
+    QVariantMap values() const { return m_values; }
+    QVariantList scripts() const { return m_scripts; }
+    QString memoryWarning() const { return m_memoryWarning; }
+    RenderQueue *queue() { return &m_queue; }
+    RenderPresetEditor *editor() { return &m_editor; }
+    QAbstractItemModel *presets() { return &m_filter; }
+    Q_INVOKABLE void setValue(const QString &key, const QVariant &value);
+    Q_INVOKABLE void selectPreset(const QString &name);
+    Q_INVOKABLE void filterPresets(const QString &text);
+    Q_INVOKABLE QModelIndex currentPreset() const;
+    Q_INVOKABLE void managePresets();
+    Q_INVOKABLE void deletePreset();
+    Q_INVOKABLE void editMetadata();
+    Q_INVOKABLE void transcode();
+    Q_INVOKABLE void requestExport(const QString &script, bool allowVariableFps, bool overwrite);
+    Q_INVOKABLE QString suggestedScript() const;
+    Q_INVOKABLE void loadScripts(const QString &selected = {});
+    Q_INVOKABLE void startScript(int row, bool overwrite);
+    Q_INVOKABLE void removeScript(int row);
+    Q_INVOKABLE void saveConfig();
+    Q_INVOKABLE void selectJob(int row) { m_selectedJob = row; }
 
-    void slotChangeSelection(const QModelIndex &current, const QModelIndex &previous);
-    /** @brief Updates available options when a new format has been selected. */
-    void loadProfile();
-    void refreshParams();
-    void slotSavePresetAs();
-    void slotNewPreset();
-    void slotEditPreset();
-
-    void slotRenderModeChanged();
-    void slotUpdateRescaleHeight(int);
-    void slotUpdateRescaleWidth(int);
-    void slotCheckStartGuidePosition();
-    void slotCheckEndGuidePosition();
-    void updateGuideEndOptionsForStartSelection();
-    /** @brief Enable / disable the rescale options. */
-    void setRescaleEnabled(bool enable);
-    /** @brief Show updated command parameter in tooltip. */
-    void adjustSpeed(int videoQuality);
-
-    void slotStartScript();
-    void slotDeleteScript();
-    void parseScriptFiles(const QString lastScript = QString());
-    void slotCheckScript();
-    void slotCheckJob();
-    void slotCleanUpJobs();
-
-    void slotHideLog();
-    void slotPlayRendering(QTreeWidgetItem *item, int);
-    void slotStartCurrentJob();
-    /** @brief User shared a rendered file, give feedback. */
-    void slotShareActionFinished(const QJsonObject &output, int error, const QString &message);
-    /** @brief running jobs menu. */
-    void prepareJobContextMenu(const QPoint &pos);
-    void slotCheckFreeMemory();
-    void updatePowerManagement();
-    void checkDriveSpace();
+Q_SIGNALS:
+    void valuesChanged();
+    void scriptsChanged();
+    void memoryChanged();
+    void focusPreset();
+    void showTab(int tab, int row);
+    void warning(const QString &message);
+    void confirmExport(const QString &script, const QStringList &existingFiles);
+    void confirmScript(int row);
+    void abortProcess(const QString &url);
+    void selectedRenderProfile(const QMap<QString, QString> &renderProps);
+    void shutdown();
 
 private:
-    QStringList prepareExport(bool delayedRendering, const QString &outputFile, QString *error = nullptr);
-    QStringList prepareExportRequest(bool delayedRendering, const QString &outputFile, QString *error = nullptr);
-    bool hasPendingRender(const QString &outputFile) const;
-    enum Tabs { RenderTab = 0, JobsTab, ScriptsTab };
-    enum MemCheckStatus { NoWarning = 0, LowMemory, VeryLowMemory };
+    void parseProfiles(const QString &preferred);
+    void refreshParams();
+    void setOutputFile(const QString &path);
+    void saveRenderProfile();
+    void reloadGuides();
+    QPair<int, int> bounds(int length) const;
+    void updateInfo();
+    void checkDriveSpace();
+    void checkMemory();
+    QString scriptFolder() const;
+    QStringList prepareExport(const QString &output, const QString &script, bool allowVariableFps, bool overwrite, QString *error);
+    QStringList processRequest(const QString &output, const QString &scriptPath, bool overwrite, QString *error);
 
-    Ui::RenderWidget_UI m_view;
-    QString m_projectFolder;
-    RenderViewDelegate *m_scriptsDelegate;
-    RenderViewDelegate *m_jobsDelegate;
-    bool m_blockProcessing;
-    QMap<int, QString> m_errorMessages;
-    std::weak_ptr<MarkerListModel> m_guidesModel;
-    QList<CommentedTime> m_currentMarkers;
-    std::shared_ptr<RenderPresetTreeModel> m_treeModel;
-    QString m_currentProfile;
+    QQuickWindow *m_window{nullptr};
+    RenderQueue m_queue;
+    RenderPresetEditor m_editor;
+    std::shared_ptr<RenderPresetTreeModel> m_tree;
+    TreeProxyModel m_filter;
     RenderPresetParams m_params;
-    std::unique_ptr<TreeProxyModel> m_proxyModel;
-    int m_renderDuration{0};
+    QVariantMap m_values;
+    QVariantList m_scripts;
+    std::weak_ptr<MarkerListModel> m_guidesModel;
+    QList<CommentedTime> m_markers;
+    int m_selectedJob{-1};
     int m_missingClips{0};
     int m_missingUsedClips{0};
-    int m_lowMemThreshold{1000};
-    int m_veryLowMemThreshold{500};
-    QByteArray m_lastCheckedDevice;
-    QTimer m_lowSpaceTimer;
-    KIO::filesize_t m_lastFreeSpace{0};
-    MemCheckStatus m_lowMemStatus{NoWarning};
-    RenderStatus m_renderStatus{NotRendering};
-    DriveSpaceStatus m_freeSpaceStatus{SpaceOk};
-    QTimer m_memCheckTimer;
-
-    Purpose::Menu *m_shareMenu;
-    void parseProfiles(const QString &selectedProfile = QString());
-    QUrl filenameWithExtension(QUrl url, const QString &extension);
-    /** @brief Check if a job needs to be started. */
-    void checkRenderStatus(int lastStatus = -1);
-    void startRendering(RenderJobItem *item);
-    /** @brief Create a rendering profile from MLT preset. */
-    QTreeWidgetItem *loadFromMltPreset(const QString &groupName, const QString &path, QString profileName, bool codecInName = false);
-    RenderJobItem *createRenderJob(const RenderRequest::RenderJob &job);
-    /** Returns the first starting job */
-    RenderJobItem *startingJob();
-
-Q_SIGNALS:
-    void abortProcess(const QString &url);
-    /** Send the info about rendering that will be saved in the document:
-    (profile destination, profile name and url of rendered file) */
-    void selectedRenderProfile(const QMap<QString, QString> &renderProps);
-    void renderStatusChanged();
-    void shutdown();
+    int m_duration{0};
+    QString m_driveWarning;
+    QString m_memoryWarning;
+    QTimer m_spaceTimer;
+    QTimer m_memoryTimer;
+    int m_memoryLevel{0};
 };

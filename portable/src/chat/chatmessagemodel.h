@@ -36,7 +36,7 @@ struct ChatMessage
 
 /** @class ChatMessageModel
     @brief Source of truth for the messages of the current chat session.
-    The view (ChatWidget) appends widgets on rowsInserted/dataChanged.
+    ChatPanel binds its delegates to the model roles.
  */
 class ChatMessageModel : public QAbstractListModel
 {
@@ -72,9 +72,8 @@ public:
     void answerQuestion(const QString &id, const QString &label);
     /** @brief Add the form of a generator plugin, under the card id @p id. */
     void appendGenerator(const QString &id, const QString &name, const QJsonObject &payload);
-    /** @brief Replace a generator's state. @p notify false when the change came
-     *  from its own widgets, which already show it. */
-    void updatePayload(const QString &id, const QJsonObject &payload, bool notify = true);
+    /** @brief Replace a generator state and update its delegate. */
+    void updatePayload(const QString &id, const QJsonObject &payload);
     /** @brief The state of the generator @p id, empty when there is none. */
     QJsonObject payload(const QString &id) const;
     /** @brief Every generator in the session: {"id", "name", payload…}. */
@@ -96,4 +95,6 @@ public:
 
 private:
     QVector<ChatMessage> m_messages;
+    // Rows are append-only between resets. Typing in a card needs its row on each edit.
+    QHash<QString, int> m_generatorRows;
 };

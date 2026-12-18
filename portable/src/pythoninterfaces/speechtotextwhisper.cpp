@@ -234,11 +234,6 @@ const QStringList SpeechToTextWhisper::getInstalledModels()
     return installedModels;
 }
 
-const QString SpeechToTextWhisper::installMessage() const
-{
-    return i18n("Install Whisper");
-}
-
 bool SpeechToTextWhisper::installRequirements(QString reqFile)
 {
     QString scriptPath = QStandardPaths::locate(QStandardPaths::AppDataLocation, QStringLiteral("scripts/whisper/%1").arg(reqFile));

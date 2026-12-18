@@ -10,7 +10,6 @@ SettingsSpinBox {
     required property string setting
     Layout.preferredWidth: 100
     implicitHeight: 32
-    leftPadding: 7
     enabled: backend.editable(setting)
     number: backend.values[setting]
     onNumberEdited: newValue => backend.setValue(setting, newValue)

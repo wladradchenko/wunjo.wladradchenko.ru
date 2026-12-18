@@ -9,8 +9,8 @@
 
 #include "wunjosettings.h"
 
-AbstractMonitor::AbstractMonitor(Wunjo::MonitorId id, MonitorManager *manager, QWidget *parent)
-    : QWidget(parent)
+AbstractMonitor::AbstractMonitor(Wunjo::MonitorId id, MonitorManager *manager, QObject *parent)
+    : QObject(parent)
     , m_id(id)
     , m_monitorManager(manager)
 {

@@ -3,7 +3,6 @@
 
 set(wunjo_SRCS
   ${wunjo_SRCS}
-  monitor/scopes/scopewidget.cpp
   monitor/scopes/monitoraudiolevel.cpp
   monitor/scopes/audiographspectrum.cpp
   monitor/scopes/sharedframe.cpp

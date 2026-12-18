@@ -10,6 +10,11 @@
 #include "doc/wunjodoc.h"
 
 #include "core.h"
+#include "project/dialogs/cachemanager.h"
+#include "project/dialogs/projectcache.h"
+#include <QTemporaryDir>
+#include <QEventLoop>
+#include <QTimer>
 #include "utils/thumbnailcache.hpp"
 
 #include <QStandardPaths>
@@ -86,4 +91,56 @@ TEST_CASE("getAudioKey() should dereference `ok` param", "ThumbnailCache") {
         REQUIRE(ok == true);
     }
     pCore->projectManager()->closeCurrentDocument(false, false);
+}
+
+TEST_CASE("Cache manager keeps selection and only deletes confirmed folders", "[Cache]")
+{
+    QTemporaryDir cache;
+    REQUIRE(cache.isValid());
+    const QDir root(cache.path());
+    for (const auto &name : {QStringLiteral("101"), QStringLiteral("102"), QStringLiteral("103"), QStringLiteral("proxy"),
+                             QStringLiteral("attica"), QStringLiteral("knewstuff")}) {
+        REQUIRE(root.mkdir(name));
+        QFile file(root.filePath(name + QStringLiteral("/data")));
+        REQUIRE(file.open(QIODevice::WriteOnly));
+        REQUIRE(file.resize(name == QStringLiteral("101") ? 200000 : 199999));
+    }
+
+    WunjoDoc document(std::make_shared<DocUndoStack>());
+    Mock<WunjoDoc> mock(document);
+    When(Method(mock, getCacheDir)).AlwaysDo([&](CacheType type, bool *ok, const QUuid) {
+        *ok = type == SystemCacheRoot;
+        return root;
+    });
+    ProjectCache project(&mock.get(), nullptr);
+    CacheManager manager(&mock.get(), &project);
+    QEventLoop waitForScan;
+    QObject::connect(&manager, &CacheManager::changed, &waitForScan, &QEventLoop::quit);
+    QTimer::singleShot(5000, &waitForScan, &QEventLoop::quit);
+    if (manager.scanning()) {
+        waitForScan.exec();
+    }
+    REQUIRE_FALSE(manager.scanning());
+    REQUIRE(manager.selection()->model()->rowCount() == 3);
+    manager.selectRows(0, 0, false);
+    manager.selectRows(1, 1, true);
+    REQUIRE(manager.selection()->selectedRows().size() == 2);
+    const auto bytes = manager.selectedBytes();
+    manager.sort(1, false);
+    CHECK(manager.selectedBytes() == bytes);
+    manager.selectRows(0, 2, false);
+    CHECK(manager.selectedBytes() == 599998);
+
+    const auto names = manager.prepareFolders(false).value(QStringLiteral("names")).toStringList();
+    REQUIRE(names.size() == 2);
+    CHECK_FALSE(names.contains(QStringLiteral("101")));
+    manager.cancel();
+    CHECK_FALSE(manager.removeConfirmed().isEmpty());
+    REQUIRE(root.exists(QStringLiteral("102")));
+    manager.prepareFolders(false);
+    REQUIRE(manager.removeConfirmed().isEmpty());
+    CHECK(root.exists(QStringLiteral("101")));
+    CHECK_FALSE(root.exists(QStringLiteral("102")));
+    CHECK_FALSE(root.exists(QStringLiteral("103")));
+    CHECK(root.exists(QStringLiteral("proxy/data")));
 }

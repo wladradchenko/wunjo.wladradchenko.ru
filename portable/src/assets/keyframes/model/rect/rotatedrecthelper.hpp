@@ -44,11 +44,6 @@ public:
     void refreshParams(int pos) override;
 
 private Q_SLOTS:
-    /** @brief Handle rectangle geometry updates from the monitor overlay.
-       @param rect The new rectangle geometry from the monitor overlay
-     */
-    void slotUpdateFromMonitorRect(const QRectF &rect);
-
     /** @brief Handle rotation updates from the monitor overlay.
        @param rotation The new rotation value in degrees from the monitor overlay
      */
@@ -59,9 +54,4 @@ private:
        @return QPersistentModelIndex of the rotation parameter, or invalid index if not found
      */
     QPersistentModelIndex findRotationParameter() const;
-
-    /** @brief Find the AnimatedRect parameter index in the managed parameters.
-       @return QPersistentModelIndex of the AnimatedRect parameter, or invalid index if not found
-     */
-    QPersistentModelIndex findAnimatedRectParameter() const;
 };

@@ -86,6 +86,48 @@ const QString KeyframeModelList::getAssetRow()
     return QString();
 }
 
+KeyframeModelList::Snapshot KeyframeModelList::snapshot() const
+{
+    QReadLocker locker(&m_lock);
+    Snapshot values;
+    for (const auto &entry : m_parameters) {
+        QReadLocker channelLock(&entry.second->m_lock);
+        values.insert(entry.first, entry.second->m_keyframeList);
+    }
+    return values;
+}
+
+bool KeyframeModelList::restore(const Snapshot &values)
+{
+    QWriteLocker locker(&m_lock);
+    if (size_t(values.size()) != m_parameters.size()) {
+        return false;
+    }
+    QList<KeyframeModel *> changed;
+    for (auto it = values.cbegin(); it != values.cend(); ++it) {
+        auto *channel = getKeyModel(it.key());
+        if (!it.key().isValid() || !channel) {
+            return false;
+        }
+        QReadLocker channelLock(&channel->m_lock);
+        if (channel->m_keyframeList != it.value()) {
+            changed << channel;
+        }
+    }
+    // Observers of modelReset must see matching positions in every channel.
+    for (auto *channel : std::as_const(changed)) {
+        channel->beginResetModel();
+    }
+    for (auto *channel : std::as_const(changed)) {
+        QWriteLocker channelLock(&channel->m_lock);
+        channel->m_keyframeList = values.constFind(channel->m_index).value();
+    }
+    for (auto *channel : std::as_const(changed)) {
+        channel->endResetModel();
+    }
+    return true;
+}
+
 void KeyframeModelList::addParameter(const QModelIndex &index, int in, int out)
 {
     std::shared_ptr<KeyframeModel> parameter(new KeyframeModel(m_model, index, m_undoStack, in, out));

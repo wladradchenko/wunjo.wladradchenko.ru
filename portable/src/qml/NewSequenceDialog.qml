@@ -47,10 +47,9 @@ Window {
         onActivated: root.close()
     }
 
-    component TrackField: SpinBox {
+    component TrackField: NumberInput {
         Layout.fillWidth: true
         implicitHeight: root.fieldHeight
-        leftPadding: 8
         from: 0
         to: 99
         editable: true

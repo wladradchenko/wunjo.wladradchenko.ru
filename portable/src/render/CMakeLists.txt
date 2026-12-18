@@ -7,4 +7,5 @@ list(APPEND wunjo_SRCS
 set(wunjo_SRCS
   ${wunjo_SRCS}
   render/renderrequest.cpp
+  render/renderqueue.cpp
   PARENT_SCOPE)

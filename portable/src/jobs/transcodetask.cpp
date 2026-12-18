@@ -6,6 +6,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "transcodetask.h"
 #include "bin/bin.h"
+#include "clipjobprocess.h"
 #include "bin/projectclip.h"
 #include "bin/projectfolder.h"
 #include "bin/projectitemmodel.h"
@@ -14,7 +15,6 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "wunjosettings.h"
 #include "mainwindow.h"
 
-#include <QProcess>
 #include <QTemporaryFile>
 #include <QThread>
 
@@ -163,15 +163,7 @@ void TranscodeTask::run()
         mltParameters.prepend(QStringLiteral("-loglevel"));
         mltParameters.prepend(QStringLiteral("file,pipe"));
         mltParameters.prepend(QStringLiteral("-protocol_whitelist"));
-        m_jobProcess = new QProcess();
-        // m_jobProcess->setProcessChannelMode(QProcess::MergedChannels);
-        QObject::connect(this, &TranscodeTask::jobCanceled, m_jobProcess, &QProcess::kill, Qt::DirectConnection);
-        QObject::connect(m_jobProcess, &QProcess::readyReadStandardError, this, &TranscodeTask::processLogInfo);
-        m_jobProcess->start(WunjoSettings::meltpath(), mltParameters);
-        AbstractTask::setPreferredPriority(m_jobProcess->processId());
-        m_jobProcess->waitForFinished(-1);
-        result = m_jobProcess->exitStatus() == QProcess::NormalExit;
-        m_jobProcess->deleteLater();
+        result = runClipJobProcess(*this, WunjoSettings::meltpath(), mltParameters, [this](const QString &log) { processLogInfo(log); });
     } else {
         m_isFfmpegJob = true;
         QStringList parameters;
@@ -222,14 +214,7 @@ void TranscodeTask::run()
             }
         }
         qDebug() << "/// FULL TRANSCODE PARAMS:\n" << parameters << "\n------";
-        m_jobProcess = new QProcess();
-        QObject::connect(this, &TranscodeTask::jobCanceled, m_jobProcess, &QProcess::kill, Qt::DirectConnection);
-        QObject::connect(m_jobProcess, &QProcess::readyReadStandardError, this, &TranscodeTask::processLogInfo, Qt::DirectConnection);
-        m_jobProcess->start(WunjoSettings::ffmpegpath(), parameters, QIODevice::ReadOnly);
-        AbstractTask::setPreferredPriority(m_jobProcess->processId());
-        m_jobProcess->waitForFinished(-1);
-        result = m_jobProcess->exitStatus() == QProcess::NormalExit;
-        m_jobProcess->deleteLater();
+        result = runClipJobProcess(*this, WunjoSettings::ffmpegpath(), parameters, [this](const QString &log) { processLogInfo(log); });
     }
     destUrl.append(transcoderExt);
     // remove temporary playlist if it exists
@@ -281,9 +266,8 @@ void TranscodeTask::run()
     }
 }
 
-void TranscodeTask::processLogInfo()
+void TranscodeTask::processLogInfo(const QString &buffer)
 {
-    const QString buffer = QString::fromUtf8(m_jobProcess->readAllStandardError());
     m_logDetails.append(buffer);
     if (m_isFfmpegJob) {
         // Parse FFmpeg output

@@ -78,7 +78,7 @@ Window {
         }
     }
 
-    component NumberField: SpinBox {
+    component NumberField: NumberInput {
         id: number
         required property string field
         required property int minimum
@@ -99,7 +99,6 @@ Window {
             notation: DoubleValidator.StandardNotation
             locale: number.locale.name
         }
-        Binding { target: number.contentItem; property: "leftPadding"; value: 6 }
         textFromValue: (value, locale) => Number(value / number.factor).toLocaleString(locale, 'f', number.decimals)
         valueFromText: (text, locale) => Math.round(Number.fromLocaleString(locale, text) * number.factor)
         onValueModified: root.change(field, value / factor)

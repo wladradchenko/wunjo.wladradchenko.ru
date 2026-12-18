@@ -21,7 +21,6 @@
 #include <QTemporaryFile>
 #include <QUrl>
 #include <QUuid>
-#include <QWidget>
 #include <mlt++/Mlt.h>
 
 namespace {
@@ -108,11 +107,10 @@ SubtitleStyleEdit::SubtitleStyleEdit(const SubtitleStyle &style, const QString &
     m_resolution = {dimension(QStringLiteral("PlayResX"), frameSize.width()), dimension(QStringLiteral("PlayResY"), frameSize.height())};
 }
 
-const SubtitleStyle SubtitleStyleEdit::getStyle(QWidget *parent, const SubtitleStyle &style, QString &styleName, std::shared_ptr<const SubtitleModel> model,
-                                                bool global, bool *ok, QWindow *transientParent)
+const SubtitleStyle SubtitleStyleEdit::getStyle(const SubtitleStyle &style, QString &styleName, std::shared_ptr<const SubtitleModel> model,
+                                                bool global, bool *ok, QWindow *owner)
 {
     SubtitleStyleEdit editor(style, styleName, *model, global);
-    auto *owner = transientParent ? transientParent : parent ? parent->window()->windowHandle() : nullptr;
     editor.exec(owner);
     if (ok) {
         *ok = editor.m_accepted;

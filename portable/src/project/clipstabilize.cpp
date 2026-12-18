@@ -8,75 +8,47 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "clipstabilize.h"
 #include "assets/model/assetparametermodel.hpp"
 #include "assets/view/assetparameterview.hpp"
-#include "bin/projectclip.h"
-#include "bin/projectitemmodel.h"
 #include "core.h"
+#include "dialogs/projectdialog.h"
 #include "effects/effectsrepository.hpp"
 #include "mainwindow.h"
-#include <KIO/RenameDialog>
-#include <KMessageBox>
-#include <QPushButton>
-#include <memory>
+
+#include <KLocalizedString>
+#include <KMessageWidget>
+#include <QStandardPaths>
 #include <mlt++/Mlt.h>
 
-ClipStabilize::ClipStabilize(const std::vector<QString> &binIds, QString filterName, QWidget *parent)
-    : QDialog(parent)
-    , m_filtername(std::move(filterName))
-    , m_binIds(binIds)
-    , m_vbox(nullptr)
-    , m_assetModel(nullptr)
+std::optional<ClipStabilize::Parameters> ClipStabilize::requestParameters()
 {
-    setupUi(this);
-    setWindowTitle(i18nc("@title:window", "Stabilize Clip"));
-    // QString stylesheet = EffectStackView2::getStyleSheet();
-    // setStyleSheet(stylesheet);
+    const QString filterName = QStringLiteral("vidstab");
+    const auto &repository = EffectsRepository::get();
+    auto filter = repository->exists(filterName) ? repository->getEffect(filterName) : nullptr;
+    if (!filter || !filter->is_valid()) {
+        pCore->displayBinMessage(i18n("The vidstab filter is not available."), KMessageWidget::Warning);
+        return std::nullopt;
+    }
 
-    Q_ASSERT(binIds.size() > 0);
-    auto firstBinClip = pCore->projectItemModel()->getClipByBinID(m_binIds.front().section(QLatin1Char('/'), 0, 0));
-    m_vbox = new QVBoxLayout(optionsbox);
-    if (m_filtername == QLatin1String("vidstab")) {
-        m_view = std::make_unique<AssetParameterView>(this);
-        qDebug() << "// Fetching effect: " << m_filtername;
-        std::unique_ptr<Mlt::Filter> asset = EffectsRepository::get()->getEffect(m_filtername);
-        auto prop = std::make_unique<Mlt::Properties>(asset->get_properties());
-        QDomElement xml = EffectsRepository::get()->getXml(m_filtername);
-        m_assetModel.reset(new AssetParameterModel(std::move(prop), xml, m_filtername, ObjectId()));
-        QDir dir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/effects/presets/"));
-        const QString presetFile = dir.absoluteFilePath(QStringLiteral("%1.json").arg(m_assetModel->getAssetId()));
-        const QVector<QPair<QString, QVariant>> params = m_assetModel->loadPreset(presetFile, i18n("Last setting"));
-        if (!params.isEmpty()) {
-            m_assetModel->setParameters(params);
+    auto properties = std::make_unique<Mlt::Properties>(filter->get_properties());
+    auto model = std::make_shared<AssetParameterModel>(std::move(properties), repository->getXml(filterName), filterName, ObjectId());
+    const QString presetFile = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/effects/presets/vidstab.json");
+    const auto last = model->loadPreset(presetFile, i18n("Last setting"));
+    if (!last.isEmpty()) {
+        model->setParameters(last);
+    }
+    AssetParameterView view;
+    view.setModel(model, QSize(1920, 1080));
+    bool accepted = false;
+    QObject::connect(&view, &StackItem::command, &view, [&accepted](const QString &command) {
+        if (command == QLatin1String("configure")) {
+            pCore->window()->manageClipJobs(AbstractTask::STABILIZEJOB);
+        } else if (command == QLatin1String("accept")) {
+            accepted = true;
         }
-        m_view->setModel(m_assetModel, QSize(1920, 1080));
-        m_vbox->addWidget(m_view.get());
-        // Presets
-        preset_button->setMenu(m_view->presetMenu());
+    });
+    ProjectDialog::exec(Core::sharedQmlEngine(), pCore->window()->editorWindow(), QStringLiteral("StabilizeWindow"), &view);
+    if (!accepted) {
+        return std::nullopt;
     }
-    connect(config_button, &QToolButton::clicked, this, [&]() { pCore->window()->manageClipJobs(AbstractTask::STABILIZEJOB, this); });
-
-    connect(buttonBox->button(QDialogButtonBox::Ok), &QPushButton::clicked, this, &QDialog::accept);
-    adjustSize();
-}
-
-ClipStabilize::~ClipStabilize() {}
-
-std::unordered_map<QString, QVariant> ClipStabilize::filterParams() const
-{
-    QVector<QPair<QString, QVariant>> result = m_assetModel->getAllParameters();
-    std::unordered_map<QString, QVariant> params;
-
-    for (const auto &it : std::as_const(result)) {
-        params[it.first] = it.second;
-    }
-    return params;
-}
-
-QString ClipStabilize::filterName() const
-{
-    return m_filtername;
-}
-
-QString ClipStabilize::desc() const
-{
-    return i18nc("Description", "Stabilize clip");
+    const auto fields = model->getAllParameters();
+    return Parameters(fields.cbegin(), fields.cend());
 }

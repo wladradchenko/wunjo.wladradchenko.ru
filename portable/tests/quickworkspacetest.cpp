@@ -1,0 +1,837 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+#include "test_utils.hpp"
+#include "bin/clipcreator.hpp"
+#include "audiomixer/mixermanager.hpp"
+#include "bin/mediabrowser.h"
+#include "bin/model/markerlistmodel.hpp"
+#include "bin/model/markersortmodel.h"
+#include "bin/projectbincontrols.h"
+#include "bin/projectbinpanel.h"
+#include "bin/projectbinview.h"
+#include "bin/projectclip.h"
+#include "bin/projectitemmodel.h"
+#include "bin/projectsortproxymodel.h"
+#include "chat/chatwidget.h"
+#include "core.h"
+#include "dialogs/subtitleedit.h"
+#include "dialogs/textbasededit.h"
+#include "dialogs/timeremap.h"
+#include "doc/wunjodoc.h"
+#include "layouts/workspacepanels.h"
+#include "library/librarywidget.h"
+#include "monitor/scopes/audiographspectrum.h"
+#include "onlineresources/resourceservice.hpp"
+#include "onlineresources/resourcewidget.hpp"
+#include "project/dialogs/guideslist.h"
+#include "project/dialogs/noteswidget.h"
+#include "project/projectmanager.h"
+#include "theme.h"
+#include "timeline2/model/timelineitemmodel.hpp"
+#include "timeline2/model/trackmodel.hpp"
+#include "undohistorymodel.h"
+#include "widgets/quickmenu.h"
+#include "wunjosettings.h"
+
+#include <kddockwidgets/Config.h>
+#include <kddockwidgets/LayoutSaver.h>
+#include <kddockwidgets/core/DockRegistry.h>
+#include <kddockwidgets/core/DockWidget.h>
+#include <kddockwidgets/core/MainWindow.h>
+#include <kddockwidgets/qtquick/Platform.h>
+
+#include <mlt++/MltFilter.h>
+#include <mlt++/MltTractor.h>
+
+#include <KConfigGroup>
+#include <KSharedConfig>
+#include <QDir>
+#include <QDragEnterEvent>
+#include <QItemSelectionModel>
+#include "widgets/menumodel.h"
+#include <QMimeData>
+#include <QQmlComponent>
+#include <QQmlEngine>
+#include <QQuickWindow>
+#include <QQmlContext>
+#include <QScopeGuard>
+#include <QSignalSpy>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QTemporaryFile>
+#include <QTest>
+#include <QTimer>
+#include <QUndoStack>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+QImage testFrame()
+{
+    QImage frame(640, 360, QImage::Format_RGB32);
+    for (int y = 0; y < frame.height(); ++y) {
+        auto *line = reinterpret_cast<QRgb *>(frame.scanLine(y));
+        for (int x = 0; x < frame.width(); ++x) {
+            line[x] = QColor::fromHsv(x * 360 / frame.width(), 210, 80 + y * 175 / frame.height()).rgb();
+        }
+    }
+    return frame;
+}
+
+void checkPanel(QuickPanel *panel, QQuickWindow *window)
+{
+    REQUIRE(qobject_cast<QQuickItem *>(panel->parent()));
+    REQUIRE(panel->rootObject());
+    REQUIRE(panel->ownerWindow() == window);
+    REQUIRE(panel->rootObject()->size() == panel->rootObject()->parentItem()->size());
+}
+
+void checkEscapePriority(QQuickWindow *window, QQuickItem *panel)
+{
+    QSignalSpy escape(window, SIGNAL(escapePressed()));
+    REQUIRE(escape.isValid());
+    MenuModel menu;
+    menu.addAction(u"Settings"_s);
+    QPointer<QQuickItem> slider;
+    QuickMenu presenter(&menu, [&](QQuickItem *slot) {
+        QQmlComponent component(Core::sharedQmlEngine());
+        component.setData("import QtQuick.Controls\nSlider { width: 150 }", QUrl());
+        slider = qobject_cast<QQuickItem *>(component.create());
+        REQUIRE(slider);
+        slider->setParent(slot);
+        slider->setParentItem(slot);
+    });
+    QuickMenu::popup(&menu, panel, panel->mapToGlobal({10, 10}));
+    auto *popup = panel->findChild<QObject *>(u"commandMenu"_s);
+    REQUIRE(popup);
+    REQUIRE(QTest::qWaitFor([popup] { return popup->property("opened").toBool(); }));
+    REQUIRE(slider);
+    REQUIRE(slider->window());
+    slider->forceActiveFocus();
+    REQUIRE(QTest::qWaitFor([&] { return slider && slider->hasActiveFocus(); }));
+    QTest::keyClick(slider->window(), Qt::Key_Escape);
+    REQUIRE(QTest::qWaitFor([&] { return !slider; }));
+    CHECK(escape.isEmpty());
+    REQUIRE(QTest::qWaitForWindowActive(window));
+
+    panel->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_Escape);
+    CHECK(escape.count() == 1);
+}
+
+void checkBin(ProjectBinPanel *bin, ProjectSortProxyModel &proxy)
+{
+    auto model = pCore->projectItemModel();
+    Fun undo = [] { return true; };
+    Fun redo = undo;
+    QString folder;
+    QString child;
+    QString audio;
+    REQUIRE(model->requestAddFolder(folder, u"Footage"_s, u"-1"_s, undo, redo));
+    REQUIRE(model->requestAddFolder(child, u"Interviews"_s, folder, undo, redo));
+    REQUIRE(model->requestAddFolder(audio, u"Audio"_s, u"-1"_s, undo, redo));
+    proxy.setSourceModel(model.get());
+
+    auto *tree = bin->replaceView(false);
+    tree->setIconSize({96, 54});
+    tree->setProjectModel(&proxy);
+    REQUIRE(tree->rootObject());
+    auto *entries = tree->findChild<ProjectBinViewModel *>();
+    REQUIRE(entries);
+    bin->controls()->setSearchText(u"Interviews"_s);
+    REQUIRE(entries->rowCount() == 2);
+    REQUIRE(entries->modelIndex(1).data().toString() == u"Interviews"_s);
+    const auto childIndex = entries->modelIndex(1);
+    REQUIRE(QTest::qWaitFor([&] { return !tree->visualRect(childIndex).isEmpty(); }));
+    const auto point = tree->rootObject()->mapToScene(tree->visualRect(childIndex).center());
+    QTest::mouseClick(tree->rootObject()->window(), Qt::LeftButton, Qt::NoModifier, point.toPoint());
+    REQUIRE(proxy.selectionModel()->isSelected(childIndex));
+    bin->controls()->setSearchText({});
+    REQUIRE(entries->rowCount() >= 3);
+    entries->sortBy(ProjectBinViewModel::Name);
+    REQUIRE(proxy.sortOrder() == Qt::AscendingOrder);
+    entries->sortBy(ProjectBinViewModel::Name);
+    REQUIRE(proxy.sortOrder() == Qt::DescendingOrder);
+
+    auto *header = tree->header();
+    header->restore(QByteArray::fromHex("000000ff00000000"), 160, 16);
+    REQUIRE(header->isVisible(ProjectBinViewModel::Name));
+    REQUIRE(header->width(ProjectBinViewModel::Name) == 255);
+    REQUIRE_FALSE(header->isVisible(ProjectBinViewModel::Date));
+    REQUIRE(header->width(ProjectBinViewModel::Rating) == 64);
+
+    const QByteArray saved = R"({"0":{"width":273,"visible":false},"1":{"width":143,"visible":false},"2":{"visible":true}})";
+    header->restore(saved, 96, 14);
+    REQUIRE(header->isVisible(ProjectBinViewModel::Name));
+    REQUIRE(header->width(0) == 273);
+    REQUIRE_FALSE(header->isVisible(1));
+    REQUIRE(header->isVisible(2));
+    header->setVisible(1, true);
+    REQUIRE(header->width(1) == 143);
+    entries->resizeColumn(1, 157);
+    header->setVisible(2, false);
+    const auto columns = header->save();
+    QPointer<QQuickItem> previous = tree->rootObject();
+    auto *grid = bin->replaceView(true);
+    REQUIRE_FALSE(previous);
+    grid->setIconSize({96, 54});
+    grid->setProjectModel(&proxy);
+    REQUIRE(grid->rootObject());
+    tree = bin->replaceView(false);
+    tree->setIconSize({96, 54});
+    tree->setProjectModel(&proxy);
+    tree->header()->restore(columns, 96, 14);
+    REQUIRE(tree->header()->save() == columns);
+    REQUIRE(tree->header()->width(1) == 157);
+    REQUIRE(tree->header()->isVisible(1));
+    REQUIRE_FALSE(tree->header()->isVisible(2));
+    tree->expandAll();
+    tree->header()->setSort(0, Qt::AscendingOrder);
+}
+
+void checkBrowser(MediaBrowser *browser, const QString &path)
+{
+    REQUIRE(QDir(path).mkdir(u"Clips"_s));
+    browser->navigate(path);
+    REQUIRE(browser->url() == QUrl::fromLocalFile(path));
+    const auto clips = QDir(path).filePath(u"Clips"_s);
+    browser->navigate(clips);
+    REQUIRE(browser->url() == QUrl::fromLocalFile(clips));
+    // Let the previous floating window and popup finish deactivating before sending Alt shortcuts.
+    REQUIRE(QTest::qWaitFor([browser] { return !browser->state().value(u"loading"_s).toBool(); }));
+    auto *panel = browser->rootObject();
+    panel->window()->requestActivate();
+    REQUIRE(QTest::qWaitForWindowFocused(panel->window()));
+    REQUIRE(QTest::qWaitFor([panel] { return panel->isVisible() && panel->window() && panel->window()->isActive(); }));
+    panel->forceActiveFocus();
+    REQUIRE(QTest::qWaitFor([panel] { return panel->hasActiveFocus(); }));
+    const auto navigate = [panel, browser](Qt::Key key, const QString &destination) {
+        REQUIRE(panel->hasActiveFocus());
+        QTest::keyClick(panel->window(), key, Qt::AltModifier);
+        REQUIRE(browser->url().toLocalFile() == destination);
+    };
+    navigate(Qt::Key_Left, path);
+    navigate(Qt::Key_Right, clips);
+    navigate(Qt::Key_Up, path);
+}
+
+LibraryWidget *createLibrary(QQuickItem *parent, const QString &path)
+{
+    const bool useDefault = WunjoSettings::librarytodefaultfolder();
+    const QString previous = WunjoSettings::libraryfolder();
+    WunjoSettings::setLibrarytodefaultfolder(false);
+    WunjoSettings::setLibraryfolder(path);
+    auto *library = new LibraryWidget(pCore->projectManager(), parent);
+    WunjoSettings::setLibraryfolder(previous);
+    WunjoSettings::setLibrarytodefaultfolder(useDefault);
+    return library;
+}
+
+void checkLibrary(LibraryWidget *library, const QDir &folder, const QString &source)
+{
+    REQUIRE(library->state().value(u"available"_s).toBool());
+    library->createFolder(u"Clips"_s);
+    REQUIRE(QTest::qWaitFor([&] { return library->entries()->rowCount() == 1; }));
+    library->select(0);
+    library->renameItem(u"Interviews"_s);
+    REQUIRE(QTest::qWaitFor([&] { return library->state().value(u"selectionName"_s) == u"Interviews"_s; }));
+    REQUIRE(folder.exists(u"Interviews"_s));
+    QSignalSpy added(library, &LibraryWidget::addProjectClips);
+    library->addToProject();
+    REQUIRE(added.size() == 1);
+    REQUIRE(added.first().first().value<QList<QUrl>>() == QList<QUrl>{QUrl::fromLocalFile(folder.filePath(u"Interviews"_s))});
+
+    QImage frame = testFrame();
+    REQUIRE(frame.save(source));
+    QMimeData data;
+    data.setUrls({QUrl::fromLocalFile(source)});
+    auto *item = library->rootObject();
+    REQUIRE(library->dragSource() == item);
+    const auto point = item->mapToScene(item->boundingRect().center()).toPoint();
+    const auto actions = Qt::CopyAction | Qt::MoveAction;
+    QDragEnterEvent enter(point, actions, &data, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(item->window(), &enter);
+    REQUIRE(enter.isAccepted());
+    QDragMoveEvent move(point, actions, &data, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(item->window(), &move);
+    REQUIRE(move.isAccepted());
+    REQUIRE(item->property("dropRow").toInt() == -1);
+    QDropEvent drop(point, actions, &data, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(item->window(), &drop);
+    REQUIRE(drop.isAccepted());
+    REQUIRE(drop.dropAction() == Qt::CopyAction);
+    REQUIRE(item->property("dropRow").toInt() == -2);
+    REQUIRE(QTest::qWaitFor([&] { return library->entries()->rowCount() == 2 && library->state().value(u"progress"_s).toInt() < 0; }));
+    REQUIRE(QFileInfo::exists(source));
+    REQUIRE(QImage(folder.filePath(QFileInfo(source).fileName())) == frame);
+}
+
+void checkMarkers(GuidesList *guides, QAction &lock)
+{
+    REQUIRE(guides->entries()->rowCount() == 3);
+    guides->toggleLock();
+    REQUIRE(lock.isChecked());
+    REQUIRE(guides->state().value(u"locked"_s).toBool());
+    lock.setChecked(false);
+    REQUIRE_FALSE(guides->state().value(u"locked"_s).toBool());
+    auto *item = guides->rootObject();
+    REQUIRE(QMetaObject::invokeMethod(item, "focusList"));
+    REQUIRE(guides->hasListFocus());
+    QTest::keyClick(item->window(), Qt::Key_F, Qt::ControlModifier);
+    REQUIRE(item->property("searchHasFocus").toBool());
+    guides->filterView(u"Interview"_s);
+    REQUIRE(guides->entries()->rowCount() == 1);
+    guides->selectAll();
+    REQUIRE(guides->state().value(u"selected"_s).toList().size() == 1);
+}
+
+void checkFloatingMarkerDialogs(GuidesList *guides)
+{
+    REQUIRE(guides->entries()->rowCount() == 1);
+    bool owned = false;
+    QTimer closer;
+    QObject::connect(&closer, &QTimer::timeout, [&] {
+        if (auto *dialog = QGuiApplication::modalWindow()) {
+            owned = dialog->transientParent() == guides->ownerWindow() && dialog->modality() == Qt::WindowModal;
+            dialog->close();
+        }
+    });
+    closer.start(30);
+    guides->editRow(0);
+    REQUIRE(owned);
+    owned = false;
+    const auto format = WunjoSettings::exportGuidesFormat();
+    guides->saveGuides();
+    WunjoSettings::setExportGuidesFormat(format);
+    REQUIRE(owned);
+}
+
+void checkSpeech(TextBasedEdit *speech)
+{
+    const auto model = pCore->projectItemModel();
+    const auto id = WunjoTests::createProducerWithSound(pCore->getProjectProfile(), model, 240);
+    const auto clip = model->getClipByBinID(id);
+    REQUIRE(clip);
+    clip->setName(u"Morning interview"_s);
+    clip->setProducerProperty(u"wunjo:speech"_s,
+                              u"<p><a href='#0.1:0.6'>Morning</a> <a href='#0.7:1.5'>light</a> on the lake.</p>"
+                              u"<p><a href='#2.1:2.6'>Morning</a> in the mountains.</p>"_s);
+    speech->openClip(clip);
+    auto *item = speech->rootObject();
+    REQUIRE(item->property("hasTranscript").toBool());
+    REQUIRE(speech->paragraphs().size() == 2);
+    item->forceActiveFocus();
+    QTest::keyClick(item->window(), Qt::Key_F, Qt::ControlModifier);
+    REQUIRE(item->property("searchOpen").toBool());
+    REQUIRE(speech->findText(u"morning"_s, false, true));
+    REQUIRE(item->property("selectionStart").toInt() == 0);
+    REQUIRE(speech->findText(u"Morning"_s, false, false));
+    REQUIRE(item->property("selectionStart").toInt() > 0);
+    REQUIRE(speech->findText(u"MORNING"_s, true, false));
+    REQUIRE(item->property("selectionStart").toInt() == 0);
+    REQUIRE_FALSE(speech->findText(u"sunset"_s, false, false));
+    speech->openClip(nullptr);
+    REQUIRE_FALSE(item->property("hasTranscript").toBool());
+    REQUIRE_FALSE(item->property("hasSelection").toBool());
+    speech->openClip(clip);
+    REQUIRE(speech->findText(u"light"_s, false, false));
+    auto *confirmation = item->findChild<QObject *>(u"replacePlaylist"_s);
+    REQUIRE(confirmation);
+    REQUIRE(QMetaObject::invokeMethod(confirmation, "open"));
+    REQUIRE(QTest::qWaitFor([&] { return confirmation->property("opened").toBool(); }));
+    REQUIRE(confirmation->property("contentHeight").toReal() > 0);
+    REQUIRE(QMetaObject::invokeMethod(confirmation, "reject"));
+    REQUIRE(QTest::qWaitFor([&] { return !confirmation->property("visible").toBool(); }));
+}
+
+void installTestProvider(const QString &response)
+{
+    const auto path = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + u"/resourceproviders"_s;
+    REQUIRE(QDir().mkpath(path));
+    QTemporaryFile provider(path + u"/workspace-XXXXXX.json"_s);
+    REQUIRE(provider.open());
+    const auto json = R"({
+        "name":"Studio footage", "integration":"buildin", "type":"video", "homepage":"https://example.invalid",
+        "api":{"root":"%1","search":{"perPage":2,"req":{"method":"GET"},
+            "res":{"format":"json","list":"items","resultCount":"total","id":"id","name":"title",
+                   "author":"author","previewUrl":"preview","licenseUrl":"license",
+                   "downloadUrls":{"key":"versions","url":"file","name":"label"}}}}
+    })"_L1;
+    REQUIRE(provider.write(QString(json).arg(QUrl::fromLocalFile(response).toString(QUrl::FullyEncoded)).toUtf8()) > 0);
+    provider.close();
+    REQUIRE(QFileInfo::exists(provider.fileName()));
+    ProvidersRepository::get()->refresh();
+}
+
+void checkResources(ResourceWidget *resources, const QString &response)
+{
+    const auto providers = resources->state().value(u"providers"_s).toStringList();
+    INFO(providers.join(u", "_s).toStdString());
+    const int index = providers.indexOf(u"Studio footage"_s);
+    REQUIRE(index >= 0);
+    resources->activateProvider(index);
+    resources->started();
+    resources->setQuery(u"mountains"_s);
+    resources->setZoom(5);
+    QFile file(response);
+    REQUIRE(file.open(QIODevice::WriteOnly));
+    REQUIRE(file.write(R"({"total":3,"items":[
+        {"id":"1","title":"Mountain sunrise","author":"Studio","preview":"file:///sunrise.mp4",
+         "versions":[{"file":"file:///preview.mp4","label":"Preview"},{"file":"file:///source.mp4","label":"Source"}],"license":"https://creativecommons.org/licenses/by/4.0/"},
+        {"id":"2","title":"Lake in the mountains","author":"Studio","preview":"file:///lake.mp4"}]})") > 0);
+    file.close();
+    resources->submitSearch();
+    REQUIRE(QTest::qWaitFor([&] { return !resources->state().value(u"searching"_s).toBool(); }));
+    REQUIRE(resources->results()->rowCount() == 2);
+    REQUIRE(resources->state().value(u"pageCount"_s).toInt() == 2);
+    resources->select(0);
+    REQUIRE(resources->state().value(u"canImport"_s).toBool());
+    REQUIRE(resources->state().value(u"canPreview"_s).toBool());
+    REQUIRE_FALSE(resources->state().value(u"license"_s).toString().isEmpty());
+    QSignalSpy preview(resources, &ResourceWidget::previewClip);
+    resources->previewSelected();
+    REQUIRE(preview.size() == 1);
+    REQUIRE(preview.first().first().toString() == u"file:///sunrise.mp4"_s);
+    auto *root = resources->rootObject();
+    root->window()->requestActivate();
+    REQUIRE(QTest::qWaitForWindowFocused(root->window()));
+    root->forceActiveFocus();
+    REQUIRE(QTest::qWaitFor([root] { return root->hasActiveFocus(); }));
+    QSignalSpy versions(resources, &ResourceWidget::versionRequested);
+    resources->importSelected();
+    REQUIRE(versions.size() == 1);
+    REQUIRE(versions.first().first().toStringList().size() == 2);
+    REQUIRE_FALSE(resources->state().value(u"canImport"_s).toBool());
+    auto *dialog = qmlContext(root)->objectForName(u"versionDialog"_s);
+    REQUIRE(dialog);
+    REQUIRE(QTest::qWaitFor([dialog] { return dialog->property("opened").toBool(); }));
+    REQUIRE(QTest::qWaitFor([dialog] { return dialog->property("activeFocus").toBool(); }));
+    QTest::keyClick(root->window(), Qt::Key_Escape);
+    REQUIRE(QTest::qWaitFor([&] { return resources->state().value(u"canImport"_s).toBool(); }));
+    resources->goToPage(2);
+    REQUIRE(QTest::qWaitFor([&] { return !resources->state().value(u"searching"_s).toBool(); }));
+    REQUIRE(resources->state().value(u"page"_s).toInt() == 2);
+    REQUIRE_FALSE(resources->state().value(u"canPreview"_s).toBool());
+    resources->goToPage(1);
+    REQUIRE(QTest::qWaitFor([&] { return resources->results()->rowCount() == 2; }));
+    resources->select(0);
+}
+
+void clickControl(QuickPanel *panel, const QString &name)
+{
+    auto *button = panel->rootObject()->findChild<QQuickItem *>(name);
+    REQUIRE(button);
+    REQUIRE(button->isVisible());
+    REQUIRE(QTest::qWaitForWindowFocused(button->window()));
+    const auto position = button->mapToScene(button->boundingRect().center()).toPoint();
+    QTest::mouseClick(button->window(), Qt::LeftButton, Qt::NoModifier, position);
+}
+
+void checkScreenGrab(QuickPanel *grab, QAction &record, QAction &configure)
+{
+    auto *item = grab->rootObject();
+    const int captureType = WunjoSettings::grab_capture_type();
+    const auto restore = qScopeGuard([&] { WunjoSettings::setGrab_capture_type(captureType); });
+    WunjoSettings::setGrab_capture_type(1);
+    REQUIRE_FALSE(item->property("fullScreen").toBool());
+    WunjoSettings::setGrab_capture_type(0);
+    REQUIRE(item->property("fullScreen").toBool());
+    QSignalSpy selected(item, SIGNAL(selectScreen(int)));
+    REQUIRE(item->property("screenCount").toInt() == QGuiApplication::screens().size());
+    REQUIRE(item->setProperty("screenCount", 2));
+    REQUIRE(item->setProperty("screenIndex", 1));
+    REQUIRE(selected.size() == 1);
+    REQUIRE(selected.last().first().toInt() == 1);
+    REQUIRE(item->setProperty("screenCount", 1));
+    REQUIRE(selected.size() == 2);
+    REQUIRE(selected.last().first().toInt() == 0);
+    QSignalSpy settings(&configure, &QAction::triggered);
+    QTest::qWait(50);
+    clickControl(grab, u"configure"_s);
+    REQUIRE(settings.size() == 1);
+    clickControl(grab, u"record"_s);
+    REQUIRE(record.isChecked());
+    clickControl(grab, u"record"_s);
+    REQUIRE_FALSE(record.isChecked());
+    record.setEnabled(false);
+    clickControl(grab, u"record"_s);
+    REQUIRE_FALSE(record.isChecked());
+    record.setEnabled(true);
+}
+
+void checkMixer(MixerManager *mixer, const std::shared_ptr<TimelineItemModel> &timeline)
+{
+    int voice = -1;
+    int music = -1;
+    REQUIRE(timeline->requestTrackInsertion(-1, voice, u"Voice"_s, true));
+    REQUIRE(timeline->requestTrackInsertion(-1, music, u"Music"_s, true));
+    mixer->checkAudioLevelVersion();
+    mixer->setModel(timeline);
+    auto *item = mixer->rootObject();
+    REQUIRE(item);
+    const auto registerTracks = [&] {
+        mixer->registerTrack(music, WunjoTests::getTrackById_const(timeline, music)->getTrackService(), u"A2"_s, u"Music"_s);
+        mixer->registerTrack(voice, WunjoTests::getTrackById_const(timeline, voice)->getTrackService(), u"A1"_s, u"Voice"_s);
+        REQUIRE(QTest::qWaitFor([&] { return item->property("tracks").toList().size() == 2; }));
+    };
+    registerTracks();
+    auto tracks = item->property("tracks").toList();
+    auto *first = tracks.first().value<QObject *>();
+    auto *second = tracks.last().value<QObject *>();
+    REQUIRE(first);
+    REQUIRE(second);
+    REQUIRE(first->property("tid").toInt() == voice);
+    REQUIRE(QMetaObject::invokeMethod(item, "volumeEdited", Q_ARG(int, voice), Q_ARG(double, -5.0)));
+    REQUIRE(first->property("gain").toDouble() == -5.);
+    REQUIRE(QMetaObject::invokeMethod(item, "balanceEdited", Q_ARG(int, music), Q_ARG(int, 20)));
+    REQUIRE(second->property("balance").toInt() == 20);
+    REQUIRE(QMetaObject::invokeMethod(item, "muteRequested", Q_ARG(int, music), Q_ARG(bool, true)));
+    REQUIRE(second->property("muted").toBool());
+    const auto solo = [&](int tid, bool enabled, bool additive) {
+        REQUIRE(QMetaObject::invokeMethod(item, "soloRequested", Q_ARG(int, tid), Q_ARG(bool, enabled), Q_ARG(bool, additive)));
+    };
+    solo(voice, true, false);
+    solo(music, true, true);
+    REQUIRE_FALSE(second->property("muted").toBool());
+    REQUIRE(first->property("solo").toBool());
+    solo(voice, false, false);
+    REQUIRE(first->property("muted").toBool());
+    solo(music, false, false);
+    REQUIRE_FALSE(first->property("muted").toBool());
+    REQUIRE(second->property("muted").toBool());
+    REQUIRE(QMetaObject::invokeMethod(item, "muteRequested", Q_ARG(int, music), Q_ARG(bool, false)));
+    QSignalSpy effects(mixer, &MixerManager::showEffectStack);
+    REQUIRE(QMetaObject::invokeMethod(item, "effectsRequested", Q_ARG(int, voice)));
+    REQUIRE(effects.size() == 1);
+    REQUIRE(effects.first().first().toInt() == voice);
+    QPointer<QObject> old = first;
+    mixer->cleanup();
+    mixer->setModel(timeline);
+    registerTracks();
+    REQUIRE(QTest::qWaitFor([&] { return !old; }));
+    tracks = item->property("tracks").toList();
+    REQUIRE(tracks.first().value<QObject *>()->property("gain").toDouble() == -5.);
+    REQUIRE(tracks.last().value<QObject *>()->property("balance").toInt() == 20);
+    REQUIRE(QMetaObject::invokeMethod(item, "collapseRequested", Q_ARG(bool, true)));
+    REQUIRE(item->property("collapsed").toBool());
+    REQUIRE(QMetaObject::invokeMethod(item, "collapseRequested", Q_ARG(bool, false)));
+    REQUIRE_FALSE(item->property("collapsed").toBool());
+}
+
+void checkMixerLevels(MixerManager *mixer, const std::shared_ptr<TimelineItemModel> &timeline)
+{
+    auto *item = mixer->rootObject();
+    const QVector<double> levels{-6., -12.};
+    Q_EMIT pCore->audioLevelsAvailable(levels);
+    auto *master = item->property("master").value<QObject *>();
+    REQUIRE(master);
+    REQUIRE(master->property("levels").value<QVector<double>>() == levels);
+    const auto tracks = item->property("tracks").toList();
+    for (const auto &track : tracks) {
+        auto *channel = track.value<QObject *>();
+        const auto model = WunjoTests::getTrackById_const(timeline, channel->property("tid").toInt());
+        auto *service = model->getTrackService();
+        for (int i = 0; i < service->filter_count(); ++i) {
+            std::unique_ptr<Mlt::Filter> filter(service->filter(i));
+            if (QString::fromUtf8(filter->get("mlt_service")) == u"audiolevel"_s) {
+                REQUIRE(filter->get_int("disable") == 0);
+                filter->set("_audio_level.0", filter->get_int("dbpeak") ? -8. : 0.4);
+                filter->set("_audio_level.1", filter->get_int("dbpeak") ? -16. : 0.2);
+                filter->set("_position", 42);
+                break;
+            }
+        }
+    }
+    Q_EMIT pCore->updateMixerLevels(42);
+    for (const auto &track : tracks) {
+        const auto values = track.value<QObject *>()->property("levels").value<QVector<double>>();
+        REQUIRE(values.size() == 2);
+        REQUIRE(values.first() > values.last());
+        REQUIRE(values.last() > -100.);
+    }
+}
+}
+
+TEST_CASE("Quick docks preserve project edits, column settings and panel state", "[quickworkspace]")
+{
+    const bool testMode = QStandardPaths::isTestModeEnabled();
+    QStandardPaths::setTestModeEnabled(true);
+    KConfigGroup config(KSharedConfig::openConfig(), u"OnlineResources"_s);
+    const auto saved = config.entryMap();
+    const bool collapsed = WunjoSettings::mixerCollapse();
+    const auto restoreSettings = qScopeGuard([&] {
+        for (const auto &key : {u"provider"_s, u"zoom"_s, u"libraryZoom"_s}) {
+            if (saved.contains(key)) {
+                config.writeEntry(key, saved.value(key));
+            } else {
+                config.deleteEntry(key);
+            }
+        }
+        config.sync();
+        WunjoSettings::setMixerCollapse(collapsed);
+        QStandardPaths::setTestModeEnabled(testMode);
+    });
+    WunjoTheme::instance()->init();
+    QAction record(u"Screen Grab"_s);
+    record.setCheckable(true);
+    QAction configure(u"Configure Recording"_s);
+    KDDockWidgets::initFrontend(KDDockWidgets::FrontendType::QtQuick);
+    auto *engine = Core::sharedQmlEngine();
+    QSignalSpy warnings(engine, &QQmlEngine::warnings);
+    KDDockWidgets::QtQuick::Platform::instance()->setQmlEngine(engine);
+    QUndoGroup group;
+    QUndoStack stack(&group);
+    group.setActiveStack(&stack);
+    QAction clear(u"Clear"_s);
+    ProjectSortProxyModel proxy;
+    QAction lock;
+    lock.setCheckable(true);
+    auto undoStack = std::make_shared<DocUndoStack>(nullptr);
+    WunjoDoc document(undoStack);
+    pCore->projectManager()->testSetDocument(&document);
+    const auto closeDocument = qScopeGuard([] { pCore->projectManager()->closeCurrentDocument(false, false); });
+    auto markers = std::make_shared<MarkerListModel>(QString(), undoStack);
+    auto sorted = std::make_shared<MarkerSortModel>();
+    QTemporaryDir files;
+    REQUIRE(files.isValid());
+    const QStringList ids{u"notes_widget"_s, u"waveform"_s, u"vectorscope"_s, u"undo_history"_s, u"rgb_parade"_s, u"histogram"_s,
+                          u"project_bin"_s, u"media_browser"_s, u"chat"_s, u"subtitles"_s, u"timeremap"_s, u"audiospectrum"_s,
+                          u"library"_s, u"markers"_s, u"textedit"_s,
+                          u"onlineresources"_s, u"mixer"_s, u"screengrab"_s};
+    const QStringList titles{u"Project Notes"_s, u"Waveform"_s, u"Vectorscope"_s, u"Undo History"_s, u"RGB Parade"_s, u"Histogram"_s,
+                             u"Project Bin"_s, u"Media Browser"_s, u"Chat"_s, u"Subtitles"_s, u"Time Remapping"_s, u"Audio Spectrum"_s,
+                             u"Library"_s, u"Markers"_s, u"Speech Editor"_s,
+                             u"Online Resources"_s, u"Audio Mixer"_s, u"Screen Grab"_s};
+    QVariantList panels;
+    for (int i = 0; i < ids.size(); ++i) {
+        panels.append(QVariantMap{{u"id"_s, ids[i]}, {u"title"_s, titles[i]}});
+    }
+    QQmlComponent component(engine, QUrl::fromLocalFile(QStringLiteral(WUNJO_SOURCE_DIR "/src/layouts/QuickWorkspace.qml")));
+    INFO(component.errorString().toStdString());
+    REQUIRE(component.isReady());
+    std::unique_ptr<QObject> root(component.createWithInitialProperties({{u"panels"_s, panels}, {u"width"_s, 1260}, {u"height"_s, 946}}));
+    auto *window = qobject_cast<QQuickWindow *>(root.get());
+    REQUIRE(window);
+    window->show();
+    REQUIRE(QTest::qWaitForWindowExposed(window));
+
+    auto *registry = KDDockWidgets::DockRegistry::self();
+    auto *area = registry->mainWindowByName(u"WunjoKDDock"_s);
+    REQUIRE(area);
+    QHash<QString, QQuickItem *> surfaces;
+    for (int i = 0; i < ids.size(); ++i) {
+        const QString &id = ids[i];
+        QQuickItem *slot = nullptr;
+        REQUIRE(QMetaObject::invokeMethod(window, "surfaceFor", Q_RETURN_ARG(QQuickItem *, slot), Q_ARG(QString, id)));
+        REQUIRE(slot);
+        surfaces.insert(id, slot);
+        auto *dock = registry->dockByName(id);
+        REQUIRE(dock);
+        if (i < 3) {
+            area->addDockWidget(dock, KDDockWidgets::Location_OnRight);
+        } else if (i < 6) {
+            area->addDockWidget(dock, KDDockWidgets::Location_OnBottom, registry->dockByName(ids[i - 3]));
+        }
+    }
+
+    auto *notes = new NotesWidget(surfaces.value(u"notes_widget"_s));
+    auto *undo = WorkspacePanels::undoHistory(surfaces.value(u"undo_history"_s), group, clear);
+    checkPanel(notes, window);
+    checkPanel(undo, window);
+    const QString text = u"Opening shot\nCheck the sky before the cut."_s;
+    notes->setHtml(u"<p>Opening shot</p><p>Check the sky before the cut.</p>"_s);
+    REQUIRE(notes->toPlainText() == text);
+    auto *history = undo->findChild<UndoHistoryModel *>();
+    REQUIRE(history);
+    stack.push(new QUndoCommand(u"Add clip"_s));
+    stack.push(new QUndoCommand(u"Trim clip"_s));
+    history->selectStep(1);
+    REQUIRE(stack.index() == 1);
+
+    const QImage frame = testFrame();
+    const auto checkScope = [&](const QString &id, VideoScopeGraph::Kind kind) {
+        const auto scope = WorkspacePanels::videoScope(surfaces.value(id), kind);
+        checkPanel(scope.panel, window);
+        QSignalSpy rendered(scope.graph, &VideoScopeGraph::frameRendered);
+        scope.graph->setFrame(frame);
+        REQUIRE(QTest::qWaitFor([&] { return !rendered.isEmpty(); }));
+        REQUIRE(scope.graph->window() == window);
+    };
+    checkScope(u"vectorscope"_s, VideoScopeGraph::Vector);
+    checkScope(u"waveform"_s, VideoScopeGraph::Waveform);
+    checkScope(u"rgb_parade"_s, VideoScopeGraph::Parade);
+    checkScope(u"histogram"_s, VideoScopeGraph::Histogram);
+    if (qEnvironmentVariableIsSet("WUNJO_WORKSPACE_SNAPSHOT")) {
+        REQUIRE(window->grabWindow().save(qEnvironmentVariable("WUNJO_WORKSPACE_SNAPSHOT")));
+    }
+
+    KDDockWidgets::LayoutSaver saver;
+    const auto layout = saver.serializeLayout();
+    REQUIRE_FALSE(layout.isEmpty());
+    auto *dock = registry->dockByName(u"notes_widget"_s);
+    REQUIRE(dock->setFloating(true));
+    REQUIRE(QTest::qWaitFor([&] { return notes->ownerWindow() && notes->ownerWindow() != window; }));
+    notes->addTextNote(u"Review exposure"_s);
+    const auto edited = notes->toPlainText();
+    REQUIRE(edited.contains(u"Review exposure"_s));
+    REQUIRE(edited.contains(text));
+    REQUIRE(saver.restoreLayout(layout));
+    REQUIRE(QTest::qWaitFor([&] { return notes->ownerWindow() == window; }));
+    checkPanel(notes, window);
+    REQUIRE(notes->toPlainText() == edited);
+    REQUIRE(history->currentStep() == 1);
+    history->selectStep(2);
+    REQUIRE(stack.index() == 2);
+    const auto showTabs = [&](int first, int end, int destination = 0) {
+        for (int i = first; i < end; ++i) {
+            auto *tab = registry->dockByName(ids[i]);
+            registry->dockByName(ids[destination + i - first])->addDockWidgetAsTab(tab);
+            tab->setAsCurrentTab();
+            REQUIRE(tab->isCurrentTab());
+        }
+    };
+    const int libraryIndex = ids.indexOf(u"library"_s);
+    showTabs(ids.indexOf(u"project_bin"_s), libraryIndex);
+    auto *bin = new ProjectBinPanel(surfaces.value(u"project_bin"_s));
+    checkPanel(bin, window);
+    REQUIRE(bin->dockName() == u"project_bin"_s);
+    checkBin(bin, proxy);
+    checkEscapePriority(window, bin->rootObject());
+    auto *browser = new MediaBrowser(surfaces.value(u"media_browser"_s));
+    checkPanel(browser, window);
+    checkBrowser(browser, files.path());
+    auto *chat = new ChatWidget(surfaces.value(u"chat"_s));
+    checkPanel(chat, window);
+    auto *thread = chat->rootObject()->findChild<QQuickItem *>(u"chatThread"_s);
+    REQUIRE(thread);
+    REQUIRE(thread->isVisible());
+    CHECK(thread->property("count").toInt() == 0);
+    CHECK_FALSE(chat->rootObject()->findChild<QObject *>(u"setupModel"_s));
+    REQUIRE(chat->rootObject()->setProperty("draft", u"Where does the interview start?"_s));
+    auto *subtitles = new SubtitleEdit(surfaces.value(u"subtitles"_s));
+    checkPanel(subtitles, window);
+    REQUIRE(subtitles->rootObject()->property("subtitleDocument").value<QObject *>());
+    auto *remap = new TimeRemap(surfaces.value(u"timeremap"_s));
+    checkPanel(remap, window);
+    REQUIRE(remap->currentClip().isEmpty());
+    auto *audio = new AudioGraphSpectrum(pCore->monitorManager(), surfaces.value(u"audiospectrum"_s));
+    checkPanel(audio, window);
+    REQUIRE(!audio->rootObject()->property("frequencies").toStringList().isEmpty());
+    auto *binDock = registry->dockByName(u"project_bin"_s);
+    const auto tabbed = saver.serializeLayout();
+    REQUIRE(binDock->setFloating(true));
+    REQUIRE(QTest::qWaitFor([&] { return bin->ownerWindow() && bin->ownerWindow() != window; }));
+    bin->controls()->setSearchText(u"Interviews"_s);
+    REQUIRE(saver.restoreLayout(tabbed));
+    REQUIRE(QTest::qWaitFor([&] { return bin->ownerWindow() == window; }));
+    REQUIRE(bin->controls()->searchText() == u"Interviews"_s);
+    REQUIRE(chat->rootObject()->property("draft").toString() == u"Where does the interview start?"_s);
+    bin->controls()->setSearchText({});
+    REQUIRE(QTest::qWaitFor([&] { return !browser->state().value(u"loading"_s).toBool() && browser->entries()->rowCount() > 0; }));
+    if (qEnvironmentVariableIsSet("WUNJO_BIN_SNAPSHOT")) {
+        REQUIRE(window->grabWindow().save(qEnvironmentVariable("WUNJO_BIN_SNAPSHOT")));
+    }
+    const int toolsIndex = ids.indexOf(u"onlineresources"_s);
+    showTabs(libraryIndex, toolsIndex);
+    for (int i = 0; i < libraryIndex; ++i) {
+        registry->dockByName(ids[i])->close();
+    }
+    window->resize(1320, 540);
+    const QDir folder(files.filePath(u"Library"_s));
+    auto *library = createLibrary(surfaces.value(u"library"_s), folder.path());
+    auto *guides = new GuidesList(surfaces.value(u"markers"_s), &lock);
+    auto *speech = new TextBasedEdit(surfaces.value(u"textedit"_s));
+    checkPanel(library, window);
+    checkPanel(guides, window);
+    checkPanel(speech, window);
+    checkLibrary(library, folder, files.filePath(u"Opening frame.png"_s));
+    markers->loadCategories({u"Review:0:#60b993"_s, u"Edit:1:#e3a552"_s}, false);
+    REQUIRE(markers->addMarker(GenTime(1.0), u"Opening shot"_s, 0));
+    REQUIRE(markers->addMarker(GenTime(3.0), u"Interview"_s, 1));
+    REQUIRE(markers->addMarker(GenTime(6.0), u"Closing credits"_s, 0));
+    sorted->setSourceModel(markers.get());
+    guides->setModel(markers, sorted);
+    guides->renameTimeline({}, u"Sequence 1"_s);
+    REQUIRE(guides->state().value(u"name"_s) == u"Sequence 1"_s);
+    checkMarkers(guides, lock);
+    checkSpeech(speech);
+    const auto trio = saver.serializeLayout();
+    REQUIRE(registry->dockByName(u"markers"_s)->setFloating(true));
+    REQUIRE(QTest::qWaitFor([&] { return guides->ownerWindow() && guides->ownerWindow() != window; }));
+    checkFloatingMarkerDialogs(guides);
+    REQUIRE(saver.restoreLayout(trio));
+    REQUIRE(QTest::qWaitFor([&] { return guides->ownerWindow() == window; }));
+    REQUIRE(guides->state().value(u"search"_s) == u"Interview"_s);
+    guides->filterView({});
+    REQUIRE(guides->entries()->rowCount() == 3);
+    REQUIRE(library->entries()->rowCount() == 2);
+    REQUIRE(speech->rootObject()->property("hasSelection").toBool());
+    if (qEnvironmentVariableIsSet("WUNJO_TRIO_SNAPSHOT")) {
+        QTest::qWait(200);
+        REQUIRE(window->grabWindow().save(qEnvironmentVariable("WUNJO_TRIO_SNAPSHOT")));
+    }
+    showTabs(toolsIndex, ids.size(), libraryIndex);
+    for (int i = libraryIndex; i < toolsIndex; ++i) {
+        registry->dockByName(ids[i])->close();
+    }
+    window->resize(1320, 620);
+    const auto response = files.filePath(u"resources.json"_s);
+    installTestProvider(response);
+    auto *resources = new ResourceWidget(surfaces.value(u"onlineresources"_s));
+    resources->setService(new ResourceService(resources));
+    checkPanel(resources, window);
+    checkResources(resources, response);
+    auto *grab = WorkspacePanels::screenGrab(surfaces.value(u"screengrab"_s), record, configure);
+    checkPanel(grab, window);
+    checkScreenGrab(grab, record, configure);
+    auto timeline = WunjoTests::createTimelineModel(document.uuid(), undoStack);
+    WunjoTests::finishTimelineConstruct(timeline);
+    pCore->projectManager()->testSetActiveTimeline(timeline);
+    auto *mixer = new MixerManager(surfaces.value(u"mixer"_s));
+    checkMixer(mixer, timeline);
+    checkPanel(mixer, window);
+    const auto toolsLayout = saver.serializeLayout();
+    REQUIRE(registry->dockByName(u"mixer"_s)->setFloating(true));
+    REQUIRE(QTest::qWaitFor([&] { return mixer->ownerWindow() && mixer->ownerWindow() != window; }));
+    REQUIRE(saver.restoreLayout(toolsLayout));
+    REQUIRE(QTest::qWaitFor([&] { return mixer->ownerWindow() == window; }));
+    REQUIRE(resources->state().value(u"selectedRow"_s).toInt() == 0);
+    REQUIRE(resources->state().value(u"query"_s).toString() == u"mountains"_s);
+    REQUIRE(mixer->rootObject()->property("tracks").toList().size() == 2);
+    checkMixerLevels(mixer, timeline);
+    const auto snapshot = qEnvironmentVariable("WUNJO_TOOLS_SNAPSHOT");
+    if (!snapshot.isEmpty()) {
+        QTest::qWait(250);
+        REQUIRE(window->grabWindow().save(snapshot));
+    }
+    window->resize(978, 386);
+    grab->rootObject()->setProperty("screenCount", 2);
+    const auto checkBounds = [](QuickPanel *panel, const QString &name) {
+        auto *item = panel->rootObject()->findChild<QQuickItem *>(name);
+        REQUIRE(item);
+        REQUIRE(QTest::qWaitFor([&] {
+            return item->isVisible() && item->width() > 0 &&
+                panel->rootObject()->boundingRect().contains(item->mapRectToItem(panel->rootObject(), item->boundingRect()));
+        }));
+    };
+    REQUIRE(QTest::qWaitFor([&] { return resources->rootObject()->width() < 330; }));
+    checkBounds(resources, u"searchResources"_s);
+    checkBounds(resources, u"importResource"_s);
+    checkBounds(grab, u"record"_s);
+    checkBounds(grab, u"configure"_s);
+    if (!snapshot.isEmpty()) {
+        QTest::qWait(150);
+        REQUIRE(window->grabWindow().save(QFileInfo(snapshot).dir().filePath(QFileInfo(snapshot).completeBaseName() + u"-compact.png"_s)));
+    }
+    // A queued import can resume while the document is closing. It must not
+    // append a command or try to access a bin after the close has started.
+    const int commandsBeforeClose = undoStack->count();
+    document.closing = true;
+    const auto pending = QUrl::fromLocalFile(files.filePath(u"pending.mp4"_s));
+    CHECK(ClipCreator::createClipsFromList({pending}, false, QStringLiteral("-1"), pCore->projectItemModel()).isEmpty());
+    CHECK(undoStack->count() == commandsBeforeClose);
+    document.closing = false;
+
+    root.reset();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    CHECK(warnings.isEmpty());
+}

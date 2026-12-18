@@ -5,52 +5,23 @@
 
 #pragma once
 
-#include "abstractparamwidget.hpp"
-#include "utils/qcolorutils.h"
-#include <QDomElement>
-#include <QWidget>
+#include "assets/stackitem.hpp"
+#include <QModelIndex>
+#include <memory>
 
-class ColorWheel;
-class FlowLayout;
+class AssetParameterModel;
 
-/**
- * @class LumaLiftGainParam
- * @brief Provides options to choose 3 colors.
- * @author Jean-Baptiste Mardelle
- */
-class LumaLiftGainParam : public QWidget
+class LumaLiftGainParam final : public StackItem
 {
     Q_OBJECT
 public:
-    /** @brief Sets up the widget.
-     * @param text (optional) What the color will be used for
-     * @param color (optional) initial color
-     * @param alphaEnabled (optional) Should transparent colors be enabled */
-    explicit LumaLiftGainParam(std::shared_ptr<AssetParameterModel> model, const QModelIndex &index, QWidget *parent);
-    void updateEffect(QDomElement &effect);
-    int miniHeight();
-
-private:
-    ColorWheel *m_lift;
-    ColorWheel *m_gamma;
-    ColorWheel *m_gain;
-    FlowLayout *m_flowLayout;
-    std::shared_ptr<AssetParameterModel> m_model;
-    QPersistentModelIndex m_index;
-
-protected:
-    void resizeEvent(QResizeEvent *ev) override;
+    LumaLiftGainParam(std::shared_ptr<AssetParameterModel> model, int position, QObject *parent);
+    void slotRefresh(int position);
 
 Q_SIGNALS:
-    /** @brief Emitted whenever a different color was chosen. */
-    void liftChanged(const NegQColor &sourceColor, const NegQColor &color, bool createUndo);
-    void gammaChanged(const NegQColor &sourceColor, const NegQColor &color, bool createUndo);
-    void gainChanged(const NegQColor &sourceColor, const NegQColor &color, bool createUndo);
-    void valuesChanged(const QList<QModelIndex>, const QStringList &, const QStringList &, bool createUndo);
-    void updateHeight(int height);
+    void valuesChanged(const QList<QModelIndex> &indexes, const QStringList &source, const QStringList &values, bool createUndo);
 
-public Q_SLOTS:
-    /** @brief refresh the properties to reflect changes in the model
-     */
-    void slotRefresh(int pos);
+private:
+    std::shared_ptr<AssetParameterModel> m_model;
+    QList<QList<QModelIndex>> m_channels;
 };

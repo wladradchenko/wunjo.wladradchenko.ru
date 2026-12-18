@@ -8,25 +8,7 @@
 #include <QColor>
 #include <QObject>
 
-/**
- * Central authority for the two Wunjo color themes (dark default / light) and
- * the user-selectable primary/accent color.
- *
- * - Theme is applied via KColorSchemeManager (schemes "Wunjo" / "WunjoLight"),
- *   which recolors every palette-driven (Breeze) widget.
- * - The accent + theme greys are baked into the global stylesheet
- *   (src/assets/style.qss) as literal hexes; applyTokens() rewrites them so both
- *   the QSS chrome and the chat stylesheet follow the current theme + accent.
- *   The mint literal #C8EDD2 stands for the *ink* role (see accentInk()); the
- *   fill role, where the accent is a background carrying dark glyphs, is written
- *   as the named tokens @accent-fill / @on-accent because no single hex can mean
- *   both once the light theme pulls the two apart.
- * - Exposed to QML as the context property "wunjoTheme" (see Core::sharedQmlEngine),
- *   so timeline/monitor accents update live via the `accent` NOTIFY property.
- *
- * By construction the dark theme with the default mint accent produces a
- * byte-identical stylesheet to the original, so the current look is unchanged.
- */
+// Shared color scheme and accent for the application palette and QML.
 class WunjoTheme : public QObject
 {
     Q_OBJECT
@@ -39,7 +21,7 @@ public:
     QColor accent() const { return m_accent; }
     bool isDark() const { return m_dark; }
 
-    /** Derived accent shades used by the stylesheet tokens. */
+    /** Derived accent shades used by the editor. */
     QColor accentHover() const;
     QColor accentTint() const;
 
@@ -58,15 +40,10 @@ public:
      *  chat send button), i.e. the counterpart of accentInk(). */
     QColor onAccent() const;
 
-    /** Rewrite the mint/grey literal hexes in @p css for the current theme + accent. */
-    QString applyTokens(QString css) const;
-    /** The global stylesheet (:/data/style.qss) rewritten for the current theme + accent. */
-    QString buildStyleSheet() const;
-
     /** Load the persisted theme + accent from WunjoSettings and apply. Call once at startup. */
     void init();
     void setAppearance(bool dark, const QColor &accent);
-    /** Re-activate the scheme and re-apply the stylesheet, then notify. */
+    /** Re-activate the scheme and update the palette, then notify. */
     void apply();
 
 public Q_SLOTS:

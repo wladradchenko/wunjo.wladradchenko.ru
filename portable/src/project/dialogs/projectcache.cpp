@@ -7,6 +7,7 @@
 #include <QDesktopServices>
 #include <QDirIterator>
 #include <QFutureWatcher>
+#include <QUrl>
 #include <QRegularExpression>
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -175,4 +176,18 @@ QString ProjectCache::clear(int index)
     }
     refresh();
     return success ? QString() : i18n("Some cache files could not be removed.");
+}
+
+QString ProjectCache::currentPath() const
+{
+    return path(Total);
+}
+
+QString ProjectCache::clearCurrentFolder(const QString &expectedPath)
+{
+    if (expectedPath.isEmpty() || path(Total) != expectedPath) {
+        return i18n("The cache folder changed. Refresh and try again.");
+    }
+    m_confirmedPath = expectedPath;
+    return clear(Total);
 }

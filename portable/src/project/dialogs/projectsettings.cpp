@@ -51,7 +51,7 @@ bool ProjectSettings::exec(int tab)
 {
     QQuickView view(Core::sharedQmlEngine(), nullptr);
     view.setTitle(i18n("Project Settings"));
-    view.setTransientParent(pCore->window()->windowHandle());
+    view.setTransientParent(pCore->window()->editorWindow());
     view.setModality(Qt::ApplicationModal);
     view.setMinimumSize(QSize(660, 470));
     view.setResizeMode(QQuickView::SizeRootObjectToView);

@@ -20,11 +20,12 @@ TextField {
     rightPadding: 28
     horizontalAlignment: TextInput.AlignRight
     validator: RegularExpressionValidator {
-        regularExpression: field.backend.frameDisplay ? /[0-9]{1,10}/ : /[0-9]{2}:[0-5][0-9]:[0-5][0-9][:;][0-9]{2,3}/
+        regularExpression: field.backend?.frameDisplay ? /[0-9]{1,10}/ : /[0-9]{2}:[0-5][0-9]:[0-5][0-9][:;][0-9]{2,3}/
     }
 
     function refresh() {
-        text = backend.formatFrame(frame, offset)
+        if (backend)
+            text = backend.formatFrame(frame, offset)
     }
 
     function adjust(value) {
@@ -37,7 +38,7 @@ TextField {
     }
 
     function commit() {
-        if (acceptableInput && text !== backend.formatFrame(frame, offset))
+        if (backend && acceptableInput && text !== backend.formatFrame(frame, offset))
             adjust(backend.parseFrame(text, offset))
         else
             refresh()

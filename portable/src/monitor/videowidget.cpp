@@ -13,6 +13,7 @@
 */
 
 #include "videowidget.h"
+#include "dialogs/userprompt.h"
 #include "bin/model/markersortmodel.h"
 #include "core.h"
 #include "wunjosettings.h"
@@ -39,7 +40,6 @@
 
 #include <KLocalizedQmlContext>
 #include <KLocalizedString>
-#include <KMessageBox>
 
 #include <mlt++/Mlt.h>
 
@@ -71,8 +71,8 @@
 
 using namespace Mlt;
 
-VideoWidget::VideoWidget(int id, QObject *parent)
-    : QQuickWidget(Core::sharedQmlEngine(), (QWidget *)parent)
+VideoWidget::VideoWidget(int id)
+    : QQuickView(Core::sharedQmlEngine(), nullptr)
     , sendFrameForAnalysis(false)
     , m_consumer(nullptr)
     , m_producer(nullptr)
@@ -92,11 +92,13 @@ VideoWidget::VideoWidget(int id, QObject *parent)
     , m_loopIn(0)
     , m_offset(QPoint(0, 0))
 {
+    // Stop the audio callback while the consumer and its properties still
+    // exist. Closing the editor can exit the event loop before deferred deletes.
+    connect(qApp, &QCoreApplication::aboutToQuit, this, &VideoWidget::stop);
     KLocalization::setupLocalizedContext(engine());
     qRegisterMetaType<Mlt::Frame>("Mlt::Frame");
     qRegisterMetaType<SharedFrame>("SharedFrame");
-    setAcceptDrops(true);
-    setClearColor(WunjoSettings::window_background());
+    setColor(WunjoSettings::window_background());
 
     if (m_id == Wunjo::ClipMonitor && !(WunjoSettings::displayClipMonitorInfo() & Monitor::InfoOverlay)) {
         m_rulerHeight = 0;
@@ -107,9 +109,12 @@ VideoWidget::VideoWidget(int id, QObject *parent)
     if (!initGPUAccel()) {
         m_glslManager.reset();
     }
-    quickWindow()->setPersistentGraphics(true);
-    quickWindow()->setPersistentSceneGraph(true);
-    setResizeMode(QQuickWidget::SizeRootObjectToView);
+    connect(this, &QQuickWindow::sceneGraphInitialized, this, &VideoWidget::initialize, Qt::DirectConnection);
+    connect(this, &QQuickWindow::beforeRendering, this, &VideoWidget::beforeRendering, Qt::DirectConnection);
+    connect(this, &QQuickWindow::beforeRenderPassRecording, this, &VideoWidget::renderVideo, Qt::DirectConnection);
+    setPersistentGraphics(true);
+    setPersistentSceneGraph(true);
+    setResizeMode(QQuickView::SizeRootObjectToView);
 
     m_refreshTimer.setSingleShot(true);
     m_refreshTimer.setInterval(10);
@@ -124,7 +129,7 @@ VideoWidget::VideoWidget(int id, QObject *parent)
 
     m_proxy = new MonitorProxy(this);
     engine()->addImageProvider(QStringLiteral("thumbnail"), new ThumbnailProvider);
-    int iconSize = style()->pixelMetric(QStyle::PM_SmallIconSize);
+    int iconSize = QApplication::style()->pixelMetric(QStyle::PM_SmallIconSize);
     engine()->addImageProvider(QStringLiteral("icon"), new QmlIconProvider(QSize(iconSize, iconSize), this));
     m_mouseTimer.setSingleShot(true);
     m_mouseTimer.setInterval(2000);
@@ -168,6 +173,10 @@ void VideoWidget::updateAudioForAnalysis()
 
 void VideoWidget::initialize()
 {
+    // The scene graph can be recreated while the MLT consumer is still playing.
+    if (m_frameRenderer) {
+        return;
+    }
     m_frameRenderer = new FrameRenderer();
     connect(m_frameRenderer, &FrameRenderer::frameDisplayed, this, &VideoWidget::onFrameDisplayed, Qt::QueuedConnection);
     connect(m_frameRenderer, &FrameRenderer::frameDisplayed, this, &VideoWidget::frameDisplayed, Qt::QueuedConnection);
@@ -240,7 +249,7 @@ void VideoWidget::resizeVideo(int width, int height)
     x = (width - w) / 2.0;
     y = (height - h) / 2.0;
     m_rect = QRectF(x, y, w, h);
-    const QSize parentSize = !m_fixedSize.isValid() && parentWidget() ? parentWidget()->size() : size();
+    const QSize parentSize = size();
     m_monitorOffset = QPointF((parentSize.width() - width) / 2., (parentSize.height() - m_displayRulerHeight - height) / 2.);
 
     QQuickItem *rootQml = rootObject();
@@ -260,7 +269,7 @@ void VideoWidget::resizeVideo(int width, int height)
 
 void VideoWidget::resizeEvent(QResizeEvent *event)
 {
-    QQuickWidget::resizeEvent(event);
+    QQuickView::resizeEvent(event);
     if (refreshZoom) {
         QMetaObject::invokeMethod(this, "forceRefreshZoom", Qt::QueuedConnection);
         refreshZoom = false;
@@ -283,7 +292,7 @@ void VideoWidget::forceRefreshZoom()
 void VideoWidget::clear()
 {
     stopGlsl();
-    quickWindow()->update();
+    update();
 }
 
 void VideoWidget::releaseAnalyse()
@@ -437,8 +446,18 @@ bool VideoWidget::checkFrameNumber(int pos, bool isPlaying)
     return isPlaying;
 }
 
+void VideoWidget::wheelEvent(QWheelEvent *event)
+{
+    QQuickView::wheelEvent(event);
+    if (!event->isAccepted() && event->angleDelta().y()) {
+        Q_EMIT mouseSeek(event->angleDelta().y(), event->modifiers());
+        event->accept();
+    }
+}
+
 void VideoWidget::mousePressEvent(QMouseEvent *event)
 {
+    Q_EMIT pressed();
     if (m_fullScreen) {
         if (!m_mouseTimer.isActive()) {
             setCursor(Qt::ArrowCursor);
@@ -446,7 +465,7 @@ void VideoWidget::mousePressEvent(QMouseEvent *event)
             m_mouseTimer.stop();
         }
     }
-    QQuickWidget::mousePressEvent(event);
+    QQuickView::mousePressEvent(event);
     // For some reason, on Qt6 in mouseReleaseEvent, the event is always accepted, so use this m_qmlEvent bool to track if the event is accepted in qml
     m_qmlEvent = event->isAccepted();
     m_dragStart = QPoint();
@@ -478,11 +497,11 @@ void VideoWidget::focusInEvent(QFocusEvent *event)
         if (!m_mouseTimer.isActive()) {
             setCursor(Qt::ArrowCursor);
         }
-        if (parentWidget()->isFullScreen()) {
+        if (visibility() == QWindow::FullScreen || (parent() && parent()->visibility() == QWindow::FullScreen)) {
             m_mouseTimer.start();
         }
     }
-    QQuickWidget::focusInEvent(event);
+    QQuickView::focusInEvent(event);
 }
 
 void VideoWidget::focusOutEvent(QFocusEvent *event)
@@ -493,7 +512,7 @@ void VideoWidget::focusOutEvent(QFocusEvent *event)
         }
         m_mouseTimer.stop();
     }
-    QQuickWidget::focusOutEvent(event);
+    QQuickView::focusOutEvent(event);
 }
 
 void VideoWidget::mouseReleaseEvent(QMouseEvent *event)
@@ -501,7 +520,7 @@ void VideoWidget::mouseReleaseEvent(QMouseEvent *event)
     if (m_fullScreen) {
         m_mouseTimer.start();
     }
-    QQuickWidget::mouseReleaseEvent(event);
+    QQuickView::mouseReleaseEvent(event);
     bool allowPlay = rootObject() ? rootObject()->property("viewType") == SceneType::MonitorSceneDefault : true;
     bool playMonitor = allowPlay && WunjoSettings::play_monitor_on_click() &&
                        (m_dragStart.isNull() || (event->pos() - m_dragStart).manhattanLength() < QApplication::startDragDistance()) && m_panStart.isNull();
@@ -532,10 +551,10 @@ void VideoWidget::mouseMoveEvent(QMouseEvent *event)
     if ((rootObject() != nullptr) && rootObject()->property("viewType") != SceneType::MonitorSceneDefault && !(event->modifiers() & Qt::ControlModifier) &&
         !(event->buttons() & Qt::MiddleButton)) {
         event->ignore();
-        QQuickWidget::mouseMoveEvent(event);
+        QQuickView::mouseMoveEvent(event);
         return;
     }
-    QQuickWidget::mouseMoveEvent(event);
+    QQuickView::mouseMoveEvent(event);
     if (event->buttons() & Qt::RightButton || event->buttons() & Qt::NoButton) {
         event->accept();
         return;
@@ -556,7 +575,7 @@ void VideoWidget::mouseMoveEvent(QMouseEvent *event)
 
 void VideoWidget::keyPressEvent(QKeyEvent *event)
 {
-    QQuickWidget::keyPressEvent(event);
+    QQuickView::keyPressEvent(event);
     if (!event->isAccepted()) {
         Q_EMIT passKeyEvent(event);
     }
@@ -992,7 +1011,7 @@ void VideoWidget::onFrameDisplayed(const SharedFrame &frame)
     m_sharedFrame = frame;
     m_sendFrame = sendFrameForAnalysis;
     m_mutex.unlock();
-    quickWindow()->update();
+    update();
 }
 
 void VideoWidget::purgeCache()
@@ -1006,7 +1025,7 @@ void VideoWidget::purgeCache()
 
 void VideoWidget::mouseDoubleClickEvent(QMouseEvent *event)
 {
-    QQuickWidget::mouseDoubleClickEvent(event);
+    QQuickView::mouseDoubleClickEvent(event);
     if (event->isAccepted()) {
         return;
     }
@@ -1035,7 +1054,7 @@ void VideoWidget::setOffsetX(int horizontalScrollValue, int horizontalScrollMaxi
         rootObject()->setProperty("offsetx", adjustedOffset);
     }
 
-    quickWindow()->update();
+    update();
 }
 
 void VideoWidget::setOffsetY(int verticalScrollValue, int verticalScrollMaximum, int horizontalScrollBarHeight)
@@ -1057,7 +1076,7 @@ void VideoWidget::setOffsetY(int verticalScrollValue, int verticalScrollMaximum,
         }
         rootObject()->setProperty("offsety", adjustedOffset);
     }
-    quickWindow()->update();
+    update();
 }
 
 std::shared_ptr<Mlt::Consumer> VideoWidget::consumer()
@@ -1335,8 +1354,8 @@ void VideoWidget::startConsumer()
     }
     if (!restartConsumer()) {
         // ARGH CONSUMER BROKEN!!!!
-        KMessageBox::error(
-            qApp->activeWindow(),
+        Prompt::error(
+            nullptr,
             i18n("Could not create the video preview window.\nThere is something wrong with your Wunjo install or your driver settings, please fix it."));
         m_displayEvent.reset();
         m_consumer.reset();

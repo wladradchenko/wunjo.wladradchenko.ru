@@ -21,15 +21,12 @@ class MarkerListModel;
 class NotesPlugin;
 class Project;
 class QAction;
-class QProgressDialog;
 class QUrl;
 class DocUndoStack;
 class TimelineWidget;
 class TimelineItemModel;
 
-namespace KDDockWidgets::QtWidgets {
-class DockWidget;
-}
+#include "layouts/editordock.h"
 
 namespace Mlt {
 class Producer;
@@ -149,7 +146,7 @@ public:
     /** @brief Sync the recent file list to settings file
      */
     void saveRecentFiles();
-    void buildNotesWidget(KDDockWidgets::QtWidgets::DockWidget *tabbedDock);
+    void buildNotesWidget(EditorDock *tabbedDock);
     /** @brief Used for testing only
      */
     /** @brief This method is only there for tests, do not use in real app.

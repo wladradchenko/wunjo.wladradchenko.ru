@@ -6,203 +6,106 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
 #include "layouts/layoutmanagerdialog.h"
+#include "dialogs/userprompt.h"
 #include "wunjosettings.h"
 #include "layouts/layoutcollection.h"
 #include "layouts/layoutinfo.h"
 #include <KLocalizedString>
-#include <KMessageBox>
-#include <KStandardGuiItem>
 #include <QDir>
 #include <QFile>
-#include <QFileDialog>
+#include <QGuiApplication>
 #include <QFileInfo>
-#include <QInputDialog>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QMessageBox>
-#include <QPainter>
 #include <QSaveFile>
 #include <QStandardPaths>
 
-LayoutManagerDialog::LayoutManagerDialog(QWidget *parent, LayoutCollection &layouts, const QString &currentLayoutId)
-    : QDialog(parent)
-    , m_previewCollection(layouts)
+using namespace Qt::StringLiterals;
+
+LayoutManagerDialog::LayoutManagerDialog(const LayoutCollection &layouts, const QString &currentId)
+    : m_previewCollection(layouts)
 {
-    setupUi(currentLayoutId);
+    refresh(currentId);
 }
 
-void LayoutManagerDialog::setupUi(const QString &currentLayoutId)
+void LayoutManagerDialog::refresh(const QString &id)
 {
-    setWindowTitle(i18n("Manage Layouts"));
-    auto *mainLayout = new QVBoxLayout(this);
-    mainLayout->addWidget(new QLabel(i18n("Current Layouts"), this));
-
-    m_listWidget = new QListWidget(this);
-    m_listWidget->setAlternatingRowColors(true);
-    mainLayout->addWidget(m_listWidget);
-
-    int iconSize = style()->pixelMetric(QStyle::PM_SmallIconSize);
-    qDebug() << "::: PAINTING ITEMS WITH ICON SIZE: " << iconSize;
-    QIcon horizontalIcon = QIcon::fromTheme(QStringLiteral("video-television"));
-    QIcon verticalIcon = QIcon::fromTheme(QStringLiteral("smartphone"));
-    QPixmap pix(iconSize * 2, iconSize);
-    pix.fill(Qt::transparent);
-    QPainter p(&pix);
-    horizontalIcon.paint(&p, QRect(0, 0, iconSize, iconSize));
-    p.end();
-    m_horizontalProfile = QIcon(pix);
-    p.begin(&pix);
-    verticalIcon.paint(&p, QRect(iconSize, 0, iconSize, iconSize));
-    p.end();
-    m_horizontalAndVerticalProfile = QIcon(pix);
-    pix.fill(Qt::transparent);
-    p.begin(&pix);
-    verticalIcon.paint(&p, QRect(iconSize, 0, iconSize, iconSize));
-    p.end();
-    m_verticalProfile = QIcon(pix);
-
-    m_listWidget->setIconSize(QSize(2 * iconSize, iconSize));
-
-    // Add layouts to list
-    QList<LayoutInfo> allLayouts = m_previewCollection.getAllLayouts();
-    for (const LayoutInfo &layout : std::as_const(allLayouts)) {
-        addLayoutItem(layout);
-    }
-    // Select current
-    int ix = 0;
-    for (int i = 0; i < m_listWidget->count(); ++i) {
-        if (m_listWidget->item(i)->data(Qt::UserRole).toString() == currentLayoutId) {
-            ix = i;
-            break;
-        }
-    }
-    m_listWidget->setCurrentRow(ix);
-
-    // Buttons
-    auto *buttonLayout = new QHBoxLayout;
-    m_deleteButton = new QToolButton(this);
-    m_deleteButton->setIcon(QIcon::fromTheme(QStringLiteral("edit-delete")));
-    m_deleteButton->setAutoRaise(true);
-    m_deleteButton->setToolTip(i18n("Delete the layout."));
-    buttonLayout->addWidget(m_deleteButton);
-
-    m_upButton = new QToolButton(this);
-    m_upButton->setIcon(QIcon::fromTheme(QStringLiteral("go-up")));
-    m_upButton->setAutoRaise(true);
-    buttonLayout->addWidget(m_upButton);
-
-    m_downButton = new QToolButton(this);
-    m_downButton->setIcon(QIcon::fromTheme(QStringLiteral("go-down")));
-    m_downButton->setAutoRaise(true);
-    buttonLayout->addWidget(m_downButton);
-
-    m_resetButton = new QToolButton(this);
-    m_resetButton->setIcon(QIcon::fromTheme(QStringLiteral("view-refresh")));
-    m_resetButton->setAutoRaise(true);
-    m_resetButton->setToolTip(i18n("Reset"));
-    buttonLayout->addWidget(m_resetButton);
-
-    m_importButton = new QToolButton(this);
-    m_importButton->setIcon(QIcon::fromTheme(QStringLiteral("document-import")));
-    m_importButton->setAutoRaise(true);
-    m_importButton->setToolTip(i18n("Import"));
-    buttonLayout->addWidget(m_importButton);
-
-    m_exportButton = new QToolButton(this);
-    m_exportButton->setIcon(QIcon::fromTheme(QStringLiteral("document-export")));
-    m_exportButton->setAutoRaise(true);
-    m_exportButton->setToolTip(i18n("Export selected"));
-    buttonLayout->addWidget(m_exportButton);
-
-    buttonLayout->addStretch();
-    mainLayout->addLayout(buttonLayout);
-
-    m_buttonBox = new QDialogButtonBox(QDialogButtonBox::Close, this);
-    mainLayout->addWidget(m_buttonBox);
-
-    // Connections
-    connect(m_buttonBox, &QDialogButtonBox::rejected, this, &QDialog::accept);
-    connect(m_deleteButton, &QToolButton::clicked, this, &LayoutManagerDialog::deleteCurrentItem);
-    connect(m_upButton, &QToolButton::clicked, this, &LayoutManagerDialog::moveItemUp);
-    connect(m_downButton, &QToolButton::clicked, this, &LayoutManagerDialog::moveItemDown);
-    connect(m_listWidget, &QListWidget::currentRowChanged, this, &LayoutManagerDialog::updateButtonStates);
-    connect(m_resetButton, &QToolButton::clicked, this, &LayoutManagerDialog::resetToDefaults);
-    connect(m_importButton, &QToolButton::clicked, this, &LayoutManagerDialog::importLayout);
-    connect(m_exportButton, &QToolButton::clicked, this, &LayoutManagerDialog::exportLayout);
-    updateButtonStates();
+    const auto all = m_previewCollection.getAllLayouts();
+    m_currentId = m_previewCollection.hasLayout(id) ? id : all.value(0).internalId;
+    Q_EMIT layoutsChanged();
+    Q_EMIT currentChanged();
 }
 
-void LayoutManagerDialog::deleteCurrentItem()
+QVariantList LayoutManagerDialog::layouts() const
 {
-    if (m_listWidget->currentItem()) {
-        if (QMessageBox::question(this, i18n("Delete Layout"), i18n("Are you sure you want to delete the layout %1?", m_listWidget->currentItem()->text())) !=
-            QMessageBox::Yes) {
+    QVariantList result;
+    const auto all = m_previewCollection.getAllLayouts();
+    for (const auto &layout : all) {
+        const bool wide = layout.hasHorizontalData();
+        const bool tall = layout.hasVerticalData();
+        const QString hint = !wide  ? i18nc("@info:tooltip", "This layout contains a vertical profile")
+                             : tall ? i18nc("@info:tooltip", "This layout contains horizontal and vertical profiles")
+                                    : i18nc("@info:tooltip", "This layout contains a horizontal profile");
+        result.append(QVariantMap{{u"id"_s, layout.internalId}, {u"name"_s, layout.displayName}, {u"wide"_s, wide}, {u"tall"_s, tall}, {u"hint"_s, hint}});
+    }
+    return result;
+}
+
+void LayoutManagerDialog::rename(const QString &id, const QString &name)
+{
+    m_previewCollection.renameLayout(id, name);
+    Q_EMIT layoutsChanged();
+}
+
+void LayoutManagerDialog::move(int offset)
+{
+    QStringList order;
+    const auto all = m_previewCollection.getAllLayouts();
+    for (const auto &layout : all) {
+        order.append(layout.internalId);
+    }
+    const int from = order.indexOf(m_currentId);
+    if (from >= 0 && (offset == -1 || offset == 1) && from + offset >= 0 && from + offset < order.size()) {
+        order.move(from, from + offset);
+        WunjoSettings::setLayoutsOrder(order);
+        Q_EMIT layoutsChanged();
+    }
+}
+
+void LayoutManagerDialog::remove()
+{
+    const auto info = m_previewCollection.getLayout(m_currentId);
+    if (info.isValid()) {
+        if (Prompt::choose(QGuiApplication::focusWindow(), i18n("Are you sure you want to delete the layout %1?", info.displayName), i18n("Delete Layout"),
+                           i18n("Yes"), i18n("No")) != Prompt::Primary) {
             return;
         }
-        const QString layoutId = m_listWidget->currentItem()->data(Qt::UserRole).toString();
-        LayoutInfo info = m_previewCollection.getLayout(layoutId);
-        QDir layoutsFolder(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation));
-        if (layoutsFolder.cd(QStringLiteral("layouts"))) {
-            // Process deletion
-            QFileInfo path(info.path);
-            if (layoutsFolder.exists(path.fileName())) {
-                QFile::remove(layoutsFolder.absoluteFilePath(path.fileName()));
-            }
-            QFileInfo vPath(info.verticalPath);
-            if (layoutsFolder.exists(vPath.fileName())) {
-                QFile::remove(layoutsFolder.absoluteFilePath(vPath.fileName()));
+        QDir folder(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation));
+        if (folder.cd(u"layouts"_s)) {
+            for (const auto &path : {info.path, info.verticalPath}) {
+                const QFileInfo file(path);
+                if (path.isEmpty() || file.dir().canonicalPath() != folder.canonicalPath()) {
+                    continue;
+                }
+                if (file.exists() && !QFile::remove(path)) {
+                    Prompt::error(QGuiApplication::focusWindow(), i18n("Could not delete %1.", path));
+                    return;
+                }
             }
         }
-        if (info.isDefault) {
-            // We never delete default layouts, just set empty paths
-            info.path.clear();
-            info.verticalPath.clear();
-            m_previewCollection.addLayout(info);
-        } else {
-            m_previewCollection.removeLayout(layoutId);
-        }
-        delete m_listWidget->currentItem();
+        m_previewCollection.removeLayout(info.internalId);
+        refresh({});
     }
-    updateButtonStates();
 }
 
-void LayoutManagerDialog::moveItemUp()
+void LayoutManagerDialog::reset()
 {
-    int row = m_listWidget->currentRow();
-    if (row > 0) {
-        QListWidgetItem *item = m_listWidget->takeItem(row);
-        m_listWidget->insertItem(row - 1, item);
-        m_listWidget->setCurrentRow(row - 1);
-    }
-    updateButtonStates();
-}
-
-void LayoutManagerDialog::moveItemDown()
-{
-    int row = m_listWidget->currentRow();
-    if (row < m_listWidget->count() - 1) {
-        QListWidgetItem *item = m_listWidget->takeItem(row);
-        m_listWidget->insertItem(row + 1, item);
-        m_listWidget->setCurrentRow(row + 1);
-    }
-    updateButtonStates();
-}
-
-void LayoutManagerDialog::resetToDefaults()
-{
-    if (QMessageBox::question(this, i18n("Reset Layouts"),
-                              i18n("Are you sure you want to reset all layouts to the default set? This will remove all custom layouts.")) ==
-        QMessageBox::Yes) {
+    if (Prompt::choose(QGuiApplication::focusWindow(),
+                       i18n("Are you sure you want to reset all layouts to the default set? This will remove all custom layouts."), i18n("Reset Layouts"),
+                       i18n("Yes"), i18n("No")) == Prompt::Primary) {
         m_previewCollection.resetDefaultLayouts();
-        // Reset and reload list
-        m_listWidget->clear();
-        // Add layouts to list
-        QList<LayoutInfo> allLayouts = m_previewCollection.getAllLayouts();
-        for (const LayoutInfo &layout : std::as_const(allLayouts)) {
-            addLayoutItem(layout);
-        }
-        updateButtonStates();
+        refresh({});
     }
 }
 
@@ -217,21 +120,21 @@ QString writeLayoutFile(const QString &path, const QByteArray &data)
 }
 } // namespace
 
-void LayoutManagerDialog::importLayout()
+void LayoutManagerDialog::importLayout(const QUrl &url)
 {
-    const QString fileName = QFileDialog::getOpenFileName(this, i18n("Import Layout"), QString(), i18n("Wunjo Layout (*.json)"));
+    const QString fileName = url.toLocalFile();
     if (fileName.isEmpty()) {
         return;
     }
 
     QFile srcFile(fileName);
     if (!srcFile.open(QIODevice::ReadOnly)) {
-        QMessageBox::critical(this, i18n("Import Layout"), i18n("Could not read %1.\n%2", fileName, srcFile.errorString()));
+        Prompt::error(QGuiApplication::focusWindow(), i18n("Could not read %1.\n%2", fileName, srcFile.errorString()), i18n("Import Layout"));
         return;
     }
     const QByteArray data = srcFile.readAll();
     if (srcFile.error() != QFileDevice::NoError) {
-        QMessageBox::critical(this, i18n("Import Layout"), i18n("Could not read %1.\n%2", fileName, srcFile.errorString()));
+        Prompt::error(QGuiApplication::focusWindow(), i18n("Could not read %1.\n%2", fileName, srcFile.errorString()), i18n("Import Layout"));
         return;
     }
     srcFile.close();
@@ -239,13 +142,13 @@ void LayoutManagerDialog::importLayout()
     QJsonParseError parseError;
     QJsonObject document = QJsonDocument::fromJson(data, &parseError).object();
     if (parseError.error != QJsonParseError::NoError) {
-        QMessageBox::critical(this, i18n("Import Layout"), i18n("Invalid JSON in %1.\n%2", fileName, parseError.errorString()));
+        Prompt::error(QGuiApplication::focusWindow(), i18n("Invalid JSON in %1.\n%2", fileName, parseError.errorString()), i18n("Import Layout"));
         return;
     }
     QJsonArray metadata = document.value(QStringLiteral("wunjoInfo")).toArray();
     if (metadata.isEmpty() || !metadata.first().isObject() || !document.value(QStringLiteral("serializationVersion")).isDouble()
         || !document.value(QStringLiteral("allDockWidgets")).isArray() || document.value(QStringLiteral("mainWindows")).toArray().isEmpty()) {
-        QMessageBox::critical(this, i18n("Import Layout"), i18n("%1 is not a Wunjo layout.", fileName));
+        Prompt::error(QGuiApplication::focusWindow(), i18n("%1 is not a Wunjo layout.", fileName), i18n("Import Layout"));
         return;
     }
 
@@ -258,31 +161,31 @@ void LayoutManagerDialog::importLayout()
     }
     QJsonObject description = metadata.first().toObject();
     const bool isVertical = description.value(QStringLiteral("vertical")).toBool(hasVerticalSuffix);
-    const QString layoutName = QInputDialog::getText(this, i18n("Import Layout"), i18n("Layout name:"), QLineEdit::Normal, suggestedName).trimmed();
+    const QString layoutName = Prompt::input(QGuiApplication::focusWindow(), i18n("Import Layout"), i18n("Layout name:"), suggestedName).trimmed();
     if (layoutName.isEmpty()) {
         return;
     }
     if (layoutName.contains(QLatin1Char('/')) || layoutName.contains(QLatin1Char('\\')) || layoutName == QLatin1String(".")
         || layoutName == QLatin1String("..")) {
-        QMessageBox::critical(this, i18n("Import Layout"), i18n("Invalid layout name: %1", layoutName));
+        Prompt::error(QGuiApplication::focusWindow(), i18n("Invalid layout name: %1", layoutName), i18n("Import Layout"));
         return;
     }
 
     const QDir layoutsFolder(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + QStringLiteral("/layouts"));
     if (fileInfo.dir().canonicalPath() == layoutsFolder.canonicalPath()) {
-        KMessageBox::information(this, i18n("Selected layout is already imported"));
+        Prompt::information(QGuiApplication::focusWindow(), i18n("Selected layout is already imported"));
         return;
     }
     if (!QDir().mkpath(layoutsFolder.absolutePath())) {
-        QMessageBox::critical(this, i18n("Import Layout"), i18n("Could not create the layouts folder %1.", layoutsFolder.absolutePath()));
+        Prompt::error(QGuiApplication::focusWindow(), i18n("Could not create the layouts folder %1.", layoutsFolder.absolutePath()), i18n("Import Layout"));
         return;
     }
     LayoutInfo info = m_previewCollection.hasLayout(layoutName) ? m_previewCollection.getLayout(layoutName) : LayoutInfo(layoutName, layoutName);
     const QString newFile = layoutsFolder.absoluteFilePath(layoutName + (isVertical ? QStringLiteral("_vertical.json") : QStringLiteral(".json")));
     const QFileInfo destFile(newFile);
     if (destFile.exists() || destFile.isSymLink()) {
-        if (KMessageBox::questionTwoActions(this, i18n("The layout %1 already exists. Do you want to replace it?", layoutName), {},
-                                            KStandardGuiItem::overwrite(), KStandardGuiItem::cancel()) != KMessageBox::PrimaryAction) {
+        if (Prompt::choose(QGuiApplication::focusWindow(), i18n("The layout %1 already exists. Do you want to replace it?", layoutName), {}, i18n("Overwrite"),
+                           i18n("Cancel")) != Prompt::Primary) {
             return;
         }
     }
@@ -296,7 +199,7 @@ void LayoutManagerDialog::importLayout()
     document.insert(QStringLiteral("wunjoInfo"), metadata);
     const QString error = writeLayoutFile(newFile, QJsonDocument(document).toJson());
     if (!error.isEmpty()) {
-        QMessageBox::critical(this, i18n("Import Layout"), error);
+        Prompt::error(QGuiApplication::focusWindow(), error, i18n("Import Layout"));
         return;
     }
 
@@ -306,40 +209,27 @@ void LayoutManagerDialog::importLayout()
         info.path = newFile;
     }
     m_previewCollection.addLayout(info);
-    for (int row = 0; row < m_listWidget->count(); ++row) {
-        if (m_listWidget->item(row)->data(Qt::UserRole).toString() == info.internalId) {
-            delete m_listWidget->takeItem(row);
-            addLayoutItem(info, row);
-            m_listWidget->setCurrentRow(row);
-            return;
-        }
-    }
-    addLayoutItem(info);
-    m_listWidget->setCurrentRow(m_listWidget->count() - 1);
+    refresh(info.internalId);
 }
 
-void LayoutManagerDialog::exportLayout()
+QUrl LayoutManagerDialog::suggestedExport() const
 {
-    if (!m_listWidget->currentItem()) {
-        QMessageBox::warning(this, i18n("Export Layout"), i18n("No layout selected."));
+    const auto layout = m_previewCollection.getLayout(m_currentId);
+    return QUrl::fromLocalFile(QDir::home().filePath(layout.internalId + (layout.hasHorizontalData() ? u".json"_s : u"_vertical.json"_s)));
+}
+
+void LayoutManagerDialog::exportLayout(const QUrl &url)
+{
+    if (!url.isLocalFile()) {
         return;
     }
-
-    const QString layoutId = m_listWidget->currentItem()->data(Qt::UserRole).toString();
+    const QString layoutId = m_currentId;
     const LayoutInfo layout = m_previewCollection.getLayout(layoutId);
     if (!layout.isValid()) {
-        QMessageBox::warning(this, i18n("Export Layout"), i18n("Cannot find layout file for %1.", layoutId));
+        Prompt::warning(QGuiApplication::focusWindow(), i18n("Cannot find layout file for %1.", layoutId), i18n("Export Layout"));
         return;
     }
-    QFileDialog dialog(this, i18n("Export Layout"), QString(), i18n("Wunjo Layout (*.json)"));
-    dialog.setAcceptMode(QFileDialog::AcceptSave);
-    dialog.setDefaultSuffix(QStringLiteral("json"));
-    dialog.setOption(QFileDialog::DontConfirmOverwrite);
-    dialog.selectFile(layoutId + (layout.hasHorizontalData() ? QStringLiteral(".json") : QStringLiteral("_vertical.json")));
-    if (dialog.exec() != QDialog::Accepted) {
-        return;
-    }
-    const QFileInfo target(dialog.selectedFiles().constFirst());
+    const QFileInfo target(url.toLocalFile());
     QList<QPair<QString, QString>> exports;
     if (layout.hasHorizontalData()) {
         exports.append({layout.path, target.absoluteFilePath()});
@@ -358,9 +248,8 @@ void LayoutManagerDialog::exportLayout()
             existingFiles.append(destination);
         }
     }
-    if (!existingFiles.isEmpty()
-        && KMessageBox::warningContinueCancelList(this, i18n("Do you want to overwrite these layout files?"), existingFiles, i18n("Export Layout"),
-                                                   KStandardGuiItem::overwrite()) != KMessageBox::Continue) {
+    if (!existingFiles.isEmpty() && Prompt::confirmList(QGuiApplication::focusWindow(), i18n("Do you want to overwrite these layout files?"), existingFiles,
+                                                        i18n("Export Layout"), i18n("Overwrite")) != Prompt::Primary) {
         return;
     }
 
@@ -388,78 +277,11 @@ void LayoutManagerDialog::exportLayout()
         }
     }
     if (errors.isEmpty()) {
-        QMessageBox::information(this, i18n("Export Layout"), i18n("Layout exported successfully."));
+        Prompt::information(QGuiApplication::focusWindow(), i18n("Layout exported successfully."), i18n("Export Layout"));
     } else if (saved.isEmpty()) {
-        KMessageBox::errorList(this, i18n("Could not export the layout."), errors, i18n("Export Layout"));
+        Prompt::errorList(QGuiApplication::focusWindow(), i18n("Could not export the layout."), errors, i18n("Export Layout"));
     } else {
-        KMessageBox::errorList(this, i18n("Exported %1. The other layout file could not be exported.", saved.constFirst()), errors, i18n("Export Layout"));
+        Prompt::errorList(QGuiApplication::focusWindow(), i18n("Exported %1. The other layout file could not be exported.", saved.constFirst()), errors,
+                          i18n("Export Layout"));
     }
-}
-
-void LayoutManagerDialog::addLayoutItem(const LayoutInfo &layout, int row)
-{
-    if (!layout.isValid()) {
-        // Don't show items with no path
-        return;
-    }
-    QIcon icon;
-    QString toolTip;
-    if (layout.hasHorizontalData()) {
-        if (layout.hasVerticalData()) {
-            icon = m_horizontalAndVerticalProfile;
-            toolTip = i18nc("@info:tooltip", "This layout contains horizontal and vertical profiles");
-        } else {
-            icon = m_horizontalProfile;
-            toolTip = i18nc("@info:tooltip", "This layout contains a horizontal profile");
-        }
-    } else {
-        icon = m_verticalProfile;
-        toolTip = i18nc("@info:tooltip", "This layout contains a vertical profile");
-    }
-    auto *item = new QListWidgetItem(icon, layout.displayName);
-    m_listWidget->insertItem(row < 0 ? m_listWidget->count() : row, item);
-    item->setData(Qt::UserRole, layout.internalId);
-    item->setToolTip(toolTip);
-    /*if (!layout.isKDDockWidgetsLayout()) {
-        item->setIcon(QIcon::fromTheme("dialog-warning"));
-        item->setToolTip(i18n("This layout uses an old and unsupported format, should be removed and recreated"));
-    }*/
-    item->setFlags(Qt::ItemIsEditable | Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-}
-
-void LayoutManagerDialog::updateButtonStates()
-{
-    int row = m_listWidget->currentRow();
-    m_upButton->setEnabled(row > 0);
-    m_downButton->setEnabled(row >= 0 && row < m_listWidget->count() - 1);
-    m_deleteButton->setEnabled(row >= 0);
-    m_exportButton->setEnabled(row >= 0);
-}
-
-void LayoutManagerDialog::updateOrder()
-{
-    QStringList newOrder;
-    for (int i = 0; i < m_listWidget->count(); ++i) {
-        QListWidgetItem *item = m_listWidget->item(i);
-        QString layoutId = item->data(Qt::UserRole).toString();
-        QString displayName = item->text();
-        LayoutInfo info = m_previewCollection.getLayout(layoutId);
-        if (info.isValid()) {
-            if (info.displayName != displayName) {
-                info.displayName = displayName;
-                m_previewCollection.addLayout(info);
-            }
-        }
-        newOrder.append(layoutId);
-    }
-    qDebug() << "::: UPDATING LAYOUTS ORDER TO: " << newOrder;
-    WunjoSettings::setLayoutsOrder(newOrder);
-}
-
-QString LayoutManagerDialog::getSelectedLayoutId() const
-{
-    if (m_listWidget->currentItem()) {
-        return m_listWidget->currentItem()->data(Qt::UserRole).toString();
-    }
-    return QString();
 }

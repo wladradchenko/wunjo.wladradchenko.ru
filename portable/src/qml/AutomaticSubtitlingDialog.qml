@@ -131,7 +131,7 @@ Window {
                             checked: root.backend.defaults.limitLineWidth
                             enabled: root.backend.canLimitLineWidth
                         }
-                        SpinBox {
+                        NumberInput {
                             id: lineWidth
                             Layout.fillWidth: true
                             implicitHeight: root.fieldHeight
@@ -141,7 +141,6 @@ Window {
                             to: 99
                             value: root.backend.defaults.maxLineWidth
                             editable: true
-                            leftPadding: 8
                             Accessible.name: KI18n.i18n("Characters per line")
                             background: Rectangle {
                                 radius: 4

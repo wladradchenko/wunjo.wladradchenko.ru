@@ -7,11 +7,11 @@
 #pragma once
 
 #include "definitions.h"
-#include "ui_missingclips_ui.h"
 
 #include <QDir>
 #include <QDomElement>
 #include <QUrl>
+#include <vector>
 
 class DocumentChecker : public QObject
 {
@@ -30,7 +30,7 @@ public:
         QString clipId;
         QString hash;
         QString fileSize;
-        ClipType::ProducerType clipType;
+        ClipType::ProducerType clipType = ClipType::Unknown;
     };
 
     explicit DocumentChecker(QUrl url, const QDomDocument &doc);
@@ -40,7 +40,7 @@ public:
      * Checks for missing proxies, wrong duration clips, missing fonts, missing images, missing source clips, missing effects, missing transitions
      * @returns whether error have been found
      */
-    bool hasErrorInProject();
+    bool hasErrorInProject(bool allowDialogs = true);
     static QString fixLutFile(const QString &file);
     static QString fixLumaPath(const QString &file);
     static QString searchLuma(const QDir &dir, const QString &file);
@@ -112,8 +112,6 @@ private:
     QString getProducerResource(const QDomElement &producer);
     static QString getWunjoClipId(const QDomElement &producer);
     static QStringList getAssetsFilesByMltTag(const QDomDocument &doc, const QString &tagName, const QMap<QString, QString> &searchPairs);
-
-    QStringList getInfoMessages();
 
     static bool isSlideshow(const QString &resource);
     bool isSequenceWithSpeedEffect(const QDomElement &producer);

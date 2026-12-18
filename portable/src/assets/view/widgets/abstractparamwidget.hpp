@@ -5,37 +5,25 @@
 
 #pragma once
 
+#include "assets/stackitem.hpp"
 #include <QDebug>
 #include <QPersistentModelIndex>
-#include <QWidget>
 #include <memory>
 
 class AssetParameterModel;
-class QFormLayout;
-class QLabel;
-class KeyframeContainer;
 
 /** @class AbstractParamWidget
     @brief Base class of all the widgets representing a parameter of an asset (effect or transition)
  */
-class AbstractParamWidget : public QWidget
+class AbstractParamWidget : public StackItem
 {
     Q_OBJECT
 public:
     AbstractParamWidget() = delete;
-    AbstractParamWidget(std::shared_ptr<AssetParameterModel> model, const QModelIndex &index, QWidget *parent);
+    AbstractParamWidget(std::shared_ptr<AssetParameterModel> model, const QModelIndex &index, QObject *parent);
     ~AbstractParamWidget() override = default;
 
-    /** @brief Factory method to construct a parameter widget.
-        @param model Parameter model this parameter belongs to
-        @param index Index of the parameter in the given model
-        @param parent parent widget
-    */
-    static std::pair<AbstractParamWidget *, KeyframeContainer *> construct(const std::shared_ptr<AssetParameterModel> &model, const QModelIndex &index,
-                                                                           QSize frameSize, QWidget *parent, QFormLayout *layout);
-    /** @brief Create the widget's label
-     */
-    virtual QLabel *createLabel();
+    static AbstractParamWidget *construct(const std::shared_ptr<AssetParameterModel> &model, const QModelIndex &index, QSize frameSize, QObject *parent);
 
 Q_SIGNALS:
     /** @brief Signal sent when the parameters hold by the widgets are modified
@@ -51,12 +39,11 @@ Q_SIGNALS:
     void disableCurrentFilter(bool);
 
     void seekToPos(int);
-    void updateHeight();
     void activateEffect();
 
 public:
     /** @brief Add a tab for an additional av_curve parameter.
-     *  Only implemented by CurveParamWidget<KisCurveWidget>; no-op otherwise.
+     *  Only implemented by CurveParamWidget<KisCurveItem>; no-op otherwise.
      */
     virtual void addAvCurveTab(const QModelIndex & /*index*/) {}
 

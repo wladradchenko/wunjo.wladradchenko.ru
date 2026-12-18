@@ -23,7 +23,7 @@
 #include "profiles/profilemodel.hpp"
 #include "snapmodel.hpp"
 #include "timeline2/view/previewmanager.h"
-#include "timeline2/view/dialogs/autotrackcreationdialog.h"
+#include "timeline2/view/dialogs/timelinedialog.h"
 #include "timelinefunctions.hpp"
 
 #include "monitor/monitormanager.h"
@@ -1996,9 +1996,14 @@ int TimelineModel::promptAudioTrackCreation(int missingTracks, int streamCount, 
         }
     }
 
-    int tracksToCreate = AutoTrackCreationDialog::getTracksToCreate(qApp->activeWindow(), missingTracks, tracksToInsertBeforeMirror, streamCount);
-    if (tracksToCreate < 0) {
-        return -1;
+    int tracksToCreate = 0;
+    if (missingTracks > 0) {
+        const auto edit = TimelineDialog::run(QStringLiteral("MissingTracksWindow"),
+                                              {{"missing", missingTracks}, {"mirror", tracksToInsertBeforeMirror}, {"streams", streamCount}});
+        if (!edit) {
+            return -1;
+        }
+        tracksToCreate = edit->value("count").toInt();
     }
 
     if (!isTrack(trackId)) {
@@ -7954,7 +7959,6 @@ void TimelineModel::requestResizeMix(int cid, int duration, MixAlignment align, 
         MixInfo mixData = getTrackById_const(tid)->getMixInfo(cid).first;
         int clipToResize = mixData.firstClipId;
         if (clipToResize > -1) {
-            Fun undo = []() { return true; };
             Fun redo = []() { return true; };
             // The mix cut position should never change through a resize operation
             int cutPos = m_allClips.at(clipToResize)->getPosition() + m_allClips.at(clipToResize)->getPlaytime() - m_allClips.at(cid)->getMixCutPosition();
@@ -7979,14 +7983,21 @@ void TimelineModel::requestResizeMix(int cid, int duration, MixAlignment align, 
             } else {
                 rightMax = qMin(rightMax, availableRight);
             }
-            Fun adjust_mix_undo = [this, tid, cid, clipToResize, prevCut = m_allClips.at(cid)->getMixCutPosition(),
-                                   prevDuration = m_allClips.at(cid)->getMixDuration()]() {
-                getTrackById_const(tid)->setMixDuration(cid, prevDuration, prevCut);
-                QModelIndex ix = makeClipIndexFromID(cid);
-                Q_EMIT dataChanged(ix, ix, {TimelineModel::MixRole, TimelineModel::MixCutRole});
-                QModelIndex ix2 = makeClipIndexFromID(clipToResize);
-                Q_EMIT dataChanged(ix2, ix2, {TimelineModel::MixEndDurationRole});
+            // The MLT transition starts at the second clip's position. Restore both clips
+            // before setting the transition boundaries, on undo as well as on redo.
+            const auto setMix = [this, tid, cid, clipToResize](int length, int cut) {
+                QWriteLocker locker(&m_lock);
+                getTrackById_const(tid)->setMixDuration(cid, length, cut);
+                const auto right = makeClipIndexFromID(cid);
+                Q_EMIT dataChanged(right, right, {TimelineModel::MixRole, TimelineModel::MixCutRole});
+                const auto left = makeClipIndexFromID(clipToResize);
+                Q_EMIT dataChanged(left, left, {TimelineModel::MixEndDurationRole});
                 return true;
+            };
+            Fun undo = [setMix, previous = getMixDuration(cid), cut = getMixCutPos(cid)]() { return setMix(previous, cut); };
+            const auto finish = [&redo, setMix](int length, int cut) {
+                setMix(length, cut);
+                redo = [resizeClips = redo, setMix, length, cut]() { return resizeClips() && setMix(length, cut); };
             };
             if (align == MixAlignment::AlignLeft) {
                 // Adjust left clip
@@ -8022,16 +8033,7 @@ void TimelineModel::requestResizeMix(int cid, int duration, MixAlignment align, 
                     Q_EMIT selectedMixChanged(cid, getTrackById_const(tid)->mixModel(cid), true);
                     return;
                 }
-                Fun adjust_mix = [this, tid, cid, clipToResize, updatedDuration]() {
-                    getTrackById_const(tid)->setMixDuration(cid, updatedDuration, updatedDuration);
-                    QModelIndex ix = makeClipIndexFromID(cid);
-                    Q_EMIT dataChanged(ix, ix, {TimelineModel::MixRole, TimelineModel::MixCutRole});
-                    QModelIndex ix2 = makeClipIndexFromID(clipToResize);
-                    Q_EMIT dataChanged(ix2, ix2, {TimelineModel::MixEndDurationRole});
-                    return true;
-                };
-                adjust_mix();
-                UPDATE_UNDO_REDO(adjust_mix, adjust_mix_undo, undo, redo);
+                finish(updatedDuration, updatedDuration);
             } else if (align == MixAlignment::AlignRight) {
                 int updatedDurationRight = m_allClips.at(cid)->getPosition() + m_allClips.at(cid)->getPlaytime() - cutPos + duration;
                 if (rightMax > -1) {
@@ -8058,16 +8060,7 @@ void TimelineModel::requestResizeMix(int cid, int duration, MixAlignment align, 
                     Q_EMIT selectedMixChanged(cid, getTrackById_const(tid)->mixModel(cid), true);
                     return;
                 }
-                Fun adjust_mix = [this, tid, cid, clipToResize, updatedDuration]() {
-                    getTrackById_const(tid)->setMixDuration(cid, updatedDuration, 0);
-                    QModelIndex ix = makeClipIndexFromID(cid);
-                    Q_EMIT dataChanged(ix, ix, {TimelineModel::MixRole, TimelineModel::MixCutRole});
-                    QModelIndex ix2 = makeClipIndexFromID(clipToResize);
-                    Q_EMIT dataChanged(ix2, ix2, {TimelineModel::MixEndDurationRole});
-                    return true;
-                };
-                adjust_mix();
-                UPDATE_UNDO_REDO(adjust_mix, adjust_mix_undo, undo, redo);
+                finish(updatedDuration, 0);
             } else if (align == MixAlignment::AlignCenter) {
                 int updatedDurationRight = m_allClips.at(cid)->getPosition() + m_allClips.at(cid)->getPlaytime() - cutPos + duration / 2;
                 if (rightMax > -1) {
@@ -8107,16 +8100,7 @@ void TimelineModel::requestResizeMix(int cid, int duration, MixAlignment align, 
                     Q_EMIT selectedMixChanged(cid, getTrackById_const(tid)->mixModel(cid), true);
                     return;
                 }
-                Fun adjust_mix = [this, tid, cid, clipToResize, updatedDuration, mixCutPos]() {
-                    getTrackById_const(tid)->setMixDuration(cid, updatedDuration, mixCutPos);
-                    QModelIndex ix = makeClipIndexFromID(cid);
-                    Q_EMIT dataChanged(ix, ix, {TimelineModel::MixRole, TimelineModel::MixCutRole});
-                    QModelIndex ix2 = makeClipIndexFromID(clipToResize);
-                    Q_EMIT dataChanged(ix2, ix2, {TimelineModel::MixEndDurationRole});
-                    return true;
-                };
-                adjust_mix();
-                UPDATE_UNDO_REDO(adjust_mix, adjust_mix_undo, undo, redo);
+                finish(updatedDuration, mixCutPos);
             } else {
                 // No alignment specified
                 int updatedDurationRight;
@@ -8190,16 +8174,7 @@ void TimelineModel::requestResizeMix(int cid, int duration, MixAlignment align, 
                     Q_EMIT selectedMixChanged(cid, getTrackById_const(tid)->mixModel(cid), true);
                     return;
                 }
-                Fun adjust_mix = [this, tid, cid, clipToResize, updatedDuration, mixCutPos]() {
-                    getTrackById_const(tid)->setMixDuration(cid, updatedDuration, mixCutPos);
-                    QModelIndex ix = makeClipIndexFromID(cid);
-                    Q_EMIT dataChanged(ix, ix, {TimelineModel::MixRole, TimelineModel::MixCutRole});
-                    QModelIndex ix2 = makeClipIndexFromID(clipToResize);
-                    Q_EMIT dataChanged(ix2, ix2, {TimelineModel::MixEndDurationRole});
-                    return true;
-                };
-                adjust_mix();
-                UPDATE_UNDO_REDO(adjust_mix, adjust_mix_undo, undo, redo);
+                finish(updatedDuration, mixCutPos);
             }
             pCore->pushUndo(undo, redo, i18n("Resize mix"));
         }

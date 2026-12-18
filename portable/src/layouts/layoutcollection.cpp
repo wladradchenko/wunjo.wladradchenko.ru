@@ -8,6 +8,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "layouts/layoutcollection.h"
 #include "wunjosettings.h"
 #include <KConfigGroup>
+#include <KSharedConfig>
 #include <KLocalizedString>
 #include <QDir>
 #include <QDirIterator>
@@ -27,6 +28,22 @@ void LayoutCollection::initTranslations()
     QStringList translations = {i18nc("Short layout name for logging interface", "Logging"), i18nc("Short layout name for editing interface", "Editing"),
                                 i18nc("Short layout name for audio interface", "Audio"), i18nc("Short layout name for effects interface", "Effects"),
                                 i18nc("Short layout name for color grading interface", "Color")};
+}
+
+static KConfigGroup layoutNames()
+{
+    return KConfigGroup(KSharedConfig::openConfig(), QStringLiteral("Layout Names"));
+}
+
+void LayoutCollection::renameLayout(const QString &id, const QString &name)
+{
+    auto layout = m_layouts.find(id);
+    const QString label = name.trimmed();
+    if (layout == m_layouts.end() || label.isEmpty() || label == layout->displayName) {
+        return;
+    }
+    layout->displayName = label;
+    layoutNames().writeEntry(id, label);
 }
 
 void LayoutCollection::addLayout(const LayoutInfo &layout)
@@ -53,6 +70,7 @@ bool LayoutCollection::removeLayout(const QString &id)
         return false;
     }
 
+    layoutNames().deleteEntry(id);
     m_layouts.remove(id);
     QStringList order = WunjoSettings::layoutsOrder();
     order.removeAll(id);
@@ -88,7 +106,7 @@ QList<LayoutInfo> LayoutCollection::getAllLayouts() const
 
 void LayoutCollection::resetDefaultLayouts()
 {
-    LayoutCollection collection;
+    layoutNames().deleteGroup();
 
     // Remove any custom layout overwriting defaults
     QDir customLayoutsFolder(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation));
@@ -174,7 +192,8 @@ void LayoutCollection::loadLayouts()
                     continue;
                 }
             } else {
-                layout = LayoutInfo(layoutId, isDefault ? i18n(displayName.toUtf8().constData()) : displayName);
+                const auto label = isDefault ? i18n(displayName.toUtf8().constData()) : displayName;
+                layout = LayoutInfo(layoutId, layoutNames().readEntry(layoutId, label));
             }
             layout.isDefault = isDefault;
             if (isVertical) {

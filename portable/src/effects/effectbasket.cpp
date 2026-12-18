@@ -7,59 +7,33 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "effectbasket.h"
 #include "effects/effectsrepository.hpp"
 #include "wunjosettings.h"
-#include <KLocalizedString>
 
-#include <QMimeData>
+#include <algorithm>
 
-EffectBasket::EffectBasket(QWidget *parent)
-    : QListWidget(parent)
+EffectBasket::EffectBasket(QObject *parent)
+    : StackItem(parent)
 {
-    setFrameStyle(QFrame::NoFrame);
-    setSelectionMode(QAbstractItemView::SingleSelection);
-    setDragEnabled(true);
+    load(QStringLiteral("FavoriteEffects"));
+    connect(this, &StackItem::command, this, [this](const QString &command, const QVariant &id) {
+        if (command == QStringLiteral("activate")) {
+            Q_EMIT activateAsset({{QStringLiteral("wunjo/effect"), id}});
+        }
+    });
     slotReloadBasket();
-    connect(this, &QListWidget::itemActivated, this, &EffectBasket::slotAddEffect);
 }
 
 void EffectBasket::slotReloadBasket()
 {
-    clear();
-    const QStringList effNames = WunjoSettings::favorite_effects();
-    for (const QString &effectId : effNames) {
-        if (EffectsRepository::get()->exists(effectId)) {
-            QListWidgetItem *it = new QListWidgetItem(EffectsRepository::get()->getName(effectId));
-            it->setData(Qt::UserRole, effectId);
-            addItem(it);
+    const auto &repository = EffectsRepository::get();
+    const auto favorites = WunjoSettings::favorite_effects();
+    QVariantList entries;
+    for (const auto &id : favorites) {
+        if (repository->exists(id)) {
+            entries.append(QVariantMap{{"id", id}, {"name", repository->getName(id)}});
         }
     }
-    sortItems();
-}
-
-QMimeData *EffectBasket::mimeData(const QList<QListWidgetItem *> &list) const
-{
-    if (list.isEmpty()) {
-        return new QMimeData;
-    }
-    QDomDocument doc;
-    QListWidgetItem *item = list.at(0);
-    QString effectId = item->data(Qt::UserRole).toString();
-    auto *mime = new QMimeData;
-    mime->setData(QStringLiteral("wunjo/effect"), effectId.toUtf8());
-    return mime;
-}
-
-void EffectBasket::showEvent(QShowEvent *event)
-{
-    QListWidget::showEvent(event);
-    if (!currentItem()) {
-        setCurrentRow(0);
-    }
-}
-
-void EffectBasket::slotAddEffect(QListWidgetItem *item)
-{
-    QString assetId = item->data(Qt::UserRole).toString();
-    QVariantMap mimeData;
-    mimeData.insert(QStringLiteral("wunjo/effect"), assetId);
-    Q_EMIT activateAsset(mimeData);
+    std::sort(entries.begin(), entries.end(), [](const QVariant &a, const QVariant &b) {
+        return QString::localeAwareCompare(a.toMap().value("name").toString(), b.toMap().value("name").toString()) < 0;
+    });
+    setField("entries", entries);
 }

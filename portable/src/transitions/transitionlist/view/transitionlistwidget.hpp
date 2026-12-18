@@ -6,59 +6,32 @@
 #pragma once
 
 #include "assets/assetlist/view/assetlistwidget.hpp"
-#include "wunjosettings.h"
-
 #include <QProcess>
 
-class TransitionIconDelegate;
-
-/** @class TransitionListWidget
-    @brief This class is a widget that display the list of available effects
- */
 class TransitionListWidget : public AssetListWidget
 {
     Q_OBJECT
+    Q_PROPERTY(bool canGenerate READ canGenerate CONSTANT)
+    Q_PROPERTY(bool generating READ generating NOTIFY generatingChanged)
 
 public:
-    TransitionListWidget(QAction *includeList, QAction *tenBit, QWidget *parent = Q_NULLPTR);
+    TransitionListWidget(QAction *includeList, QAction *tenBit, QObject *parent = nullptr);
     ~TransitionListWidget() override;
-    bool isEffect() const override { return false; }
     void setFilterType(const QString &type) override;
-    bool isAudio(const QString &assetId) const override;
-    /** @brief Return mime type used for drag and drop. It will be wunjo/composition
-     or wunjo/transition*/
-    QString getMimeType(const QString &assetId) const override;
     void refreshLumas();
-    void reloadCustomEffectIx(const QModelIndex &path) override;
-    void reloadTemplates() override;
-    void editCustomAsset(const QModelIndex &index) override;
-    void exportCustomEffect(const QModelIndex &index) override;
-    void switchTenBitFilter() override;
+    Q_INVOKABLE void setGridMode(bool enabled);
+    Q_INVOKABLE void generatePreviews();
+    Q_INVOKABLE QUrl previewUrl(const QString &id, int type) const;
 
-public Q_SLOTS:
-    void reloadCustomEffect(const QString &path) override;
-
-    /**
-     * @brief Generate preview GIFs for transitions
-     */
-    void generatePreviews();
-    void switchSplitter(bool enable) override;
-
-private Q_SLOTS:
-    void showLumas();
-    void updateTransitionInfo(const QModelIndex &current, const QModelIndex &previous);
-    void iconViewEntered(const QModelIndex &ix);
-    void iconViewExited();
-    void previewDone(int exitCode, QProcess::ExitStatus exitStatus);
-    /**
-     * @brief Start preview generation if it does not exist yet
-     */
-    void checkPreviews(bool force = false);
+Q_SIGNALS:
+    void generatingChanged();
+    void previewsReady();
 
 private:
-    TransitionIconDelegate *m_iconDelegate;
-    QMetaObject::Connection m_hoverAnimationConnection;
-    QString m_hoveredTransition;
+    bool isAudio(const QString &assetId) const override;
+    bool canGenerate() const { return !m_python.isEmpty(); }
+    bool generating() const { return bool(m_previewProcess); }
+    void previewDone(int exitCode, QProcess::ExitStatus exitStatus);
+    QString m_python;
     std::unique_ptr<QProcess> m_previewProcess;
-    QAction *m_generatePreviewAction{nullptr};
 };

@@ -6,9 +6,8 @@
 #include "uiutils.h"
 #include "wunjosettings.h"
 
-#include <QFileDialog>
-#include <QFileInfo>
 #include <QFontDatabase>
+#include <QFontInfo>
 #include <QIcon>
 #include <QPixmap>
 
@@ -55,6 +54,11 @@ qreal UiUtils::getBaseSizeMedium()
     return fi.pixelSize();
 }
 
+QString UiUtils::proxyParameterName(const QString &argument)
+{
+    return argument.section(QLatin1Char(' '), 0, 0).section(QLatin1Char('='), 0, 0);
+}
+
 QStringList UiUtils::checkUnknownProxyParams(QString proxyData)
 {
     // Next check if all our params are in the safe list
@@ -62,19 +66,12 @@ QStringList UiUtils::checkUnknownProxyParams(QString proxyData)
         proxyData.prepend(QLatin1Char(' '));
     }
     const QStringList params = proxyData.split(QLatin1String(" -"), Qt::SkipEmptyParts);
-    QStringList detectedParams;
-    for (auto &p : params) {
-        QString paramName = p.section(QLatin1Char(' '), 0, 0);
-        if (paramName.contains(QLatin1Char('='))) {
-            paramName = p.section(QLatin1Char('='), 0, 0);
-        }
-        detectedParams << paramName;
-    }
-    detectedParams.removeDuplicates();
+    const auto safe = WunjoSettings::safeFFmpegParams();
     QStringList unknownParams;
-    for (auto &d : detectedParams) {
-        if (!WunjoSettings::safeFFmpegParams().contains(d)) {
-            unknownParams << d;
+    for (const auto &argument : params) {
+        const auto name = proxyParameterName(argument);
+        if (!safe.contains(name) && !unknownParams.contains(name)) {
+            unknownParams.append(name);
         }
     }
     return unknownParams;
@@ -95,13 +92,4 @@ QIcon UiUtils::rotatedIcon(const QString &iconName, const QSize iconSize, qreal 
     trans.rotate(rotation);
     pix = pix.transformed(trans);
     return QIcon(pix);
-}
-
-QString UiUtils::getSaveFileName(QWidget *parent, const QString &caption, const QString &dir, const QString &filter, const QString &extension)
-{
-    QString selectedFile = QFileDialog::getSaveFileName(parent, caption, dir, filter);
-    if (!selectedFile.isEmpty() && QFileInfo(selectedFile).suffix().isEmpty()) {
-        selectedFile.append(extension);
-    }
-    return selectedFile;
 }

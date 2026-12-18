@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import QtQuick.Dialogs as Dialogs
+import org.kde.ki18n
+import online.wunjo.make as Wunjo
+
+Rectangle {
+    id: root
+    required property var host
+    required property string label
+    required property bool builtIn
+    required property bool movable
+    required property bool collapsible
+    required property bool collapsed
+    required property bool disabled
+    required property bool hiddenKeys
+    required property var zone
+    required property var parameters
+    property bool canMoveUp
+    property bool canMoveDown
+    property int instances
+    property bool active
+    property int zoneStart
+    property int zoneEnd
+    property bool choosingRegion
+    property url regionFolder
+    property var regionFilters: []
+    implicitHeight: 28 + (zoneFields.visible ? zoneFields.implicitHeight + 4 : 0)
+    color: active || hover.hovered ? Qt.tint(palette.window, Qt.alpha(palette.highlight, active ? 0.4 : 0.1)) : palette.alternateBase
+    HoverHandler { id: hover }
+
+    component Tool: Wunjo.SettingsIconButton {
+        implicitHeight: 26
+        implicitWidth: root.width < 340 ? 21 : 25
+        padding: 2
+    }
+
+    RowLayout {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: 28
+        anchors.leftMargin: 2
+        anchors.rightMargin: 2
+        spacing: 0
+        Tool {
+            enabled: root.collapsible
+            symbol: !enabled ? "show-all-effects" : root.collapsed ? "go-next" : "go-down"
+            label: root.collapsed ? KI18n.i18n("Expand Effect") : KI18n.i18n("Collapse Effect")
+            onClicked: root.host.command("collapse", true)
+            MouseArea {
+                anchors.fill: parent
+                onPressed: mouse => {
+                    if (mouse.modifiers & Qt.ShiftModifier)
+                        root.host.command("all", true)
+                    else
+                        mouse.accepted = false
+                }
+            }
+        }
+        Label {
+            visible: root.instances > 1
+            text: root.instances
+            rightPadding: 5
+            ToolTip.visible: counter.hovered
+            ToolTip.text: KI18n.i18n("%1 instances of this effect in the group", root.instances)
+            HoverHandler { id: counter }
+        }
+        Label {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            Layout.fillHeight: true
+            font.bold: true
+            text: root.label
+            opacity: root.disabled ? 0.52 : 1
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            verticalAlignment: Text.AlignVCenter
+            ToolTip.visible: pointer.containsMouse && truncated && !pointer.pressed
+            ToolTip.text: text
+            MouseArea {
+                id: pointer
+                property point start
+                property bool dragging: false
+                anchors.fill: parent
+                hoverEnabled: true
+                onPressed: mouse => {
+                    root.forceActiveFocus(Qt.MouseFocusReason)
+                    start = Qt.point(mouse.x, mouse.y)
+                    dragging = false
+                    if (!root.active)
+                        root.host.command("active", true)
+                }
+                onPositionChanged: mouse => {
+                    if (pressed && root.movable && !dragging && Math.abs(start.x - mouse.x) + Math.abs(start.y - mouse.y) >= drag.threshold) {
+                        dragging = true
+                        root.host.command("drag", !!(mouse.modifiers & Qt.AltModifier))
+                    }
+                }
+                onDoubleClicked: if (root.collapsible) root.host.command("collapse", true)
+            }
+        }
+        Tool {
+            visible: !root.collapsed
+            symbol: root.hiddenKeys ? "keyframe-disable" : "keyframe"
+            label: root.hiddenKeys ? KI18n.i18n("Show Keyframes") : KI18n.i18n("Hide Keyframes")
+            onClicked: root.host.command("keys", true)
+        }
+        Tool {
+            visible: !root.collapsed && !root.builtIn
+            symbol: "zoom-fit-width"
+            label: root.zone.text
+            checked: root.zone.checked
+            onClicked: root.zone.trigger()
+        }
+        Tool {
+            symbol: root.disabled ? "hint" : "visibility"
+            label: root.disabled ? KI18n.i18n("Enable Effect") : KI18n.i18n("Disable Effect")
+            onClicked: root.host.command("toggle", true)
+        }
+        Wunjo.EffectPresetButton {
+            backend: root.parameters
+            enabled: !root.builtIn || !root.disabled
+            implicitHeight: 26
+            implicitWidth: root.width < 340 ? 21 : 25
+            padding: 2
+        }
+        Tool {
+            symbol: "help-about"
+            label: KI18n.i18n("Open effect documentation in browser")
+            onClicked: root.host.command("info", true)
+        }
+        Tool {
+            visible: root.movable
+            enabled: root.canMoveUp
+            symbol: "selection-raise"
+            label: KI18n.i18n("Move effect up")
+            onClicked: root.host.command("up", true)
+        }
+        Tool {
+            visible: root.movable
+            enabled: root.canMoveDown
+            symbol: "selection-lower"
+            label: KI18n.i18n("Move effect down")
+            onClicked: root.host.command("down", true)
+        }
+        Tool {
+            symbol: root.builtIn ? "edit-reset" : "edit-delete"
+            label: root.builtIn ? KI18n.i18n("Reset Effect") : KI18n.i18n("Delete effect")
+            onClicked: root.host.command("delete", true)
+        }
+    }
+
+    GridLayout {
+        id: zoneFields
+        visible: !root.collapsed && !!root.zone?.checked
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.margins: 5
+        y: 30
+        columns: width < 350 ? 1 : 2
+        rowSpacing: 2
+        Repeater {
+            model: 2
+            RowLayout {
+                id: row
+                required property int index
+                readonly property string command: index === 0 ? "zoneIn" : "zoneOut"
+                Layout.fillWidth: true
+                spacing: 2
+                Label { text: row.index === 0 ? KI18n.i18n("In:") : KI18n.i18n("Out:") }
+                Tool {
+                    symbol: row.index === 0 ? "zone-in" : "zone-out"
+                    label: row.index === 0 ? KI18n.i18n("Set zone in") : KI18n.i18n("Set zone out")
+                    onClicked: root.host.command(row.command, -1)
+                }
+                Wunjo.MarkerTimecodeField {
+                    backend: root.host
+                    frame: row.index === 0 ? root.zoneStart : root.zoneEnd
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 105
+                    Layout.preferredHeight: 27
+                    onFrameEdited: value => root.host.command(row.command, value)
+                }
+            }
+        }
+    }
+
+    Dialogs.FileDialog {
+        visible: root.choosingRegion
+        currentFolder: root.regionFolder
+        nameFilters: root.regionFilters
+        onAccepted: {
+            root.choosingRegion = false
+            root.host.command("region", selectedFile)
+        }
+        onRejected: root.choosingRegion = false
+    }
+}

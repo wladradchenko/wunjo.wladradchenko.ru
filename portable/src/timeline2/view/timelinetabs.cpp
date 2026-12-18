@@ -3,7 +3,9 @@
     SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
+#include "layouts/editorcommands.h"
 #include "assets/model/assetparametermodel.hpp"
+#include "dialogs/userprompt.h"
 #include "audiomixer/mixermanager.hpp"
 #include "bin/projectclip.h"
 #include "bin/projectitemmodel.h"
@@ -19,51 +21,111 @@
 #include "timelinetabs.hpp"
 #include "timelinewidget.h"
 
-#include <KMessageBox>
-#include <KXMLGUIFactory>
-#include <QInputDialog>
-#include <QMenu>
-#include <QPainter>
 
-TimelineContainer::TimelineContainer(QWidget *parent)
-    : QWidget(parent)
-{
-}
+#include "widgets/menumodel.h"
+#include "widgets/kdemenus.h"
+#include <QQuickItem>
+#include <QQuickItemGrabResult>
+#include <QMouseEvent>
+#include <QFontDatabase>
 
-QSize TimelineContainer::sizeHint() const
-{
-    return QSize(800, pCore->window()->height() / 2);
-}
-
-TimelineTabs::TimelineTabs(QWidget *parent)
-    : QTabWidget(parent)
+TimelineTabs::TimelineTabs(QObject *parent)
+    : QuickPanel(Core::sharedQmlEngine(), parent)
     , m_activeTimeline(nullptr)
 {
-    setTabBarAutoHide(true);
-    setTabsClosable(false);
-    setDocumentMode(true);
-    setMovable(true);
-    QToolButton *pb = new QToolButton(this);
-    pb->setIcon(QIcon::fromTheme(QStringLiteral("list-add")));
-    pb->setAutoRaise(true);
-    pb->setToolTip(i18n("Add Timeline Sequence"));
-    pb->setWhatsThis(
-        i18n("Add Timeline Sequence. This will create a new timeline for editing. Each timeline corresponds to a Sequence Clip in the Project Bin"));
-    connect(pb, &QToolButton::clicked, [this]() { pCore->triggerAction(QStringLiteral("add_playlist_clip")); });
-    setCornerWidget(pb);
+    setInitialProperties({{QStringLiteral("backend"), QVariant::fromValue(this)}});
+    loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("TimelineWorkspace"));
+    m_viewport = rootObject()->findChild<QQuickItem *>(QStringLiteral("sequenceViewport"));
     connect(this, &TimelineTabs::currentChanged, this, &TimelineTabs::connectCurrent);
-    connect(this, &TimelineTabs::tabCloseRequested, this, &TimelineTabs::closeTimelineByIndex);
-    connect(tabBar(), &QTabBar::tabBarDoubleClicked, this, &TimelineTabs::onTabBarDoubleClicked);
     connect(pCore.get(), &Core::saveTimelinePreview, this, &TimelineTabs::saveTimelinePreview);
 }
 
 TimelineTabs::~TimelineTabs()
 {
-    // clear source
-    for (int i = 0; i < count(); i++) {
-        TimelineWidget *timeline = static_cast<TimelineWidget *>(widget(i));
-        timeline->setSource(QUrl());
-    };
+    for (const auto &page : std::as_const(m_pages)) {
+        delete page.timeline;
+    }
+    unload();
+}
+
+QVariantList TimelineTabs::sequences() const
+{
+    QVariantList rows;
+    rows.reserve(count());
+    for (const auto &page : m_pages) {
+        rows.append(QVariantMap{{QStringLiteral("name"), KLocalizedString::removeAcceleratorMarker(page.name)}, {QStringLiteral("modified"), page.modified}});
+    }
+    return rows;
+}
+
+TimelineWidget *TimelineTabs::timelineAt(int index) const
+{
+    return index >= 0 && index < count() ? m_pages.at(index).timeline : nullptr;
+}
+
+QString TimelineTabs::tabText(int index) const
+{
+    return index >= 0 && index < count() ? m_pages.at(index).name : QString();
+}
+
+void TimelineTabs::setCurrentIndex(int index)
+{
+    auto *next = timelineAt(index);
+    if (!next || m_current == index) {
+        return;
+    }
+    if (auto *previous = timelineAt(m_current)) {
+        previous->rootObject()->setVisible(false);
+    }
+    m_current = index;
+    next->rootObject()->setVisible(true);
+    Q_EMIT selectionChanged();
+    Q_EMIT currentChanged(index);
+}
+
+void TimelineTabs::moveSequence(int from, int to)
+{
+    if (from == to || !timelineAt(from) || !timelineAt(to)) {
+        return;
+    }
+    auto *active = timelineAt(m_current);
+    m_pages.move(from, to);
+    m_current = getTimelineIndex(active->getUuid());
+    Q_EMIT sequencesChanged();
+    Q_EMIT selectionChanged();
+}
+
+void TimelineTabs::removeTab(int index)
+{
+    const bool selected = index == m_current;
+    m_pages.removeAt(index);
+    if (selected) {
+        m_current = -1;
+    } else if (index < m_current) {
+        --m_current;
+    }
+    Q_EMIT sequencesChanged();
+    if (selected && count() > 0) {
+        setCurrentIndex(qMin(index, count() - 1));
+    } else {
+        Q_EMIT selectionChanged();
+    }
+}
+
+void TimelineTabs::addSequence()
+{
+    pCore->triggerAction(QStringLiteral("add_playlist_clip"));
+}
+
+bool TimelineTabs::handlePanelEvent(QEvent *event)
+{
+    if (m_activeTimeline && (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseMove)) {
+        auto *mouse = static_cast<QMouseEvent *>(event);
+        if (m_viewport->contains(m_viewport->mapFromScene(mouse->position()))) {
+            m_activeTimeline->trackMouse(mouse);
+        }
+    }
+    return false;
 }
 
 void TimelineTabs::updateWindowTitle()
@@ -84,7 +146,7 @@ void TimelineTabs::updateWindowTitle()
 bool TimelineTabs::raiseTimeline(const QUuid &uuid)
 {
     for (int i = 0; i < count(); i++) {
-        TimelineWidget *timeline = static_cast<TimelineWidget *>(widget(i));
+        TimelineWidget *timeline = timelineAt(i);
         if (timeline->getUuid() == uuid) {
             if (i != currentIndex()) {
                 setCurrentIndex(i);
@@ -98,7 +160,7 @@ bool TimelineTabs::raiseTimeline(const QUuid &uuid)
 int TimelineTabs::getTimelineIndex(const QUuid &uuid)
 {
     for (int i = 0; i < count(); i++) {
-        TimelineWidget *timeline = static_cast<TimelineWidget *>(widget(i));
+        TimelineWidget *timeline = timelineAt(i);
         if (timeline->getUuid() == uuid) {
             return i;
         }
@@ -109,9 +171,10 @@ int TimelineTabs::getTimelineIndex(const QUuid &uuid)
 void TimelineTabs::setModified(const QUuid &uuid, bool modified)
 {
     for (int i = 0; i < count(); i++) {
-        TimelineWidget *timeline = static_cast<TimelineWidget *>(widget(i));
+        TimelineWidget *timeline = timelineAt(i);
         if (timeline->getUuid() == uuid) {
-            setTabIcon(i, modified ? QIcon::fromTheme(QStringLiteral("document-save")) : QIcon());
+            m_pages[i].modified = modified;
+            Q_EMIT sequencesChanged();
             break;
         }
     }
@@ -125,18 +188,18 @@ TimelineWidget *TimelineTabs::addTimeline(const QUuid uuid, int ix, const QStrin
         m_activeTimeline->model()->updateVisibleSequenceName(QString());
     }
     disconnect(this, &TimelineTabs::currentChanged, this, &TimelineTabs::connectCurrent);
-    TimelineWidget *newTimeline = new TimelineWidget(uuid, this);
+    TimelineWidget *newTimeline = new TimelineWidget(uuid, m_viewport);
     newTimeline->setTimelineMenu(m_timelineClipMenu, m_timelineCompositionMenu, m_timelineMenu, m_guideMenu, m_timelineRulerMenu, m_editGuideAction,
                                  m_headerMenu, m_thumbsMenu, m_timelineSubtitleClipMenu, m_timelineAddClipMenu);
     newTimeline->setModel(timelineModel, proxy);
-    int newIndex = 0;
-    if (ix == -1 || ix >= count()) {
-        newIndex = addTab(newTimeline, tabName);
-    } else {
-        newIndex = insertTab(ix, newTimeline, tabName);
+    newTimeline->setParent(this);
+    const int newIndex = ix < 0 || ix >= count() ? count() : ix;
+    if (m_current >= newIndex) {
+        ++m_current;
     }
+    m_pages.insert(newIndex, Page{newTimeline, tabName});
+    Q_EMIT sequencesChanged();
     setCurrentIndex(newIndex);
-    setTabsClosable(count() > 1);
     lk.unlock();
     doConnectCurrent(newIndex, openInMonitor);
     connect(this, &TimelineTabs::currentChanged, this, &TimelineTabs::connectCurrent);
@@ -169,12 +232,11 @@ void TimelineTabs::doConnectCurrent(int ix, bool openInMonitor)
                 int previousIndex = getTimelineIndex(previousTab);
                 const QString seqName = KLocalizedString::removeAcceleratorMarker(tabText(previousIndex));
                 // A sequence was made shorter, this will resize its instance in other sequences. Warn user
-                if (KMessageBox::questionTwoActions(this,
-                                                    i18n("The timeline sequence <b>%1</b> was shortened.<br/>Resize all instances in other timelines ?<br>Not "
-                                                         "resizing will temporarily keep the current duration in all other sequences.",
-                                                         seqName),
-                                                    {}, KGuiItem(i18nc("@action:button", "Resize")),
-                                                    KGuiItem(i18nc("@action:button", "Don't Resize"))) == KMessageBox::PrimaryAction) {
+                if (Prompt::choose(ownerWindow(),
+                                   i18n("The timeline sequence <b>%1</b> was shortened.<br/>Resize all instances in other timelines ?<br>Not "
+                                        "resizing will temporarily keep the current duration in all other sequences.",
+                                        seqName),
+                                   {}, i18nc("@action:button", "Resize"), i18nc("@action:button", "Don't Resize")) == Prompt::Primary) {
                     durations.second = 0;
                 }
             }
@@ -190,7 +252,7 @@ void TimelineTabs::doConnectCurrent(int ix, bool openInMonitor)
         qDebug() << "==== ABORTING NO TIMELINE AVAILABLE";
         return;
     }
-    m_activeTimeline = static_cast<TimelineWidget *>(widget(ix));
+    m_activeTimeline = timelineAt(ix);
     if (m_activeTimeline->model() == nullptr || m_activeTimeline->model()->m_closing) {
         // Closing app
         qDebug() << "++++++++++++\n\nCLOSING APP\n\n+++++++++++++";
@@ -215,8 +277,9 @@ void TimelineTabs::renameTab(const QUuid &uuid, const QString &name)
 {
     qDebug() << "==== READY TO RENAME!!!!!!!!!";
     for (int i = 0; i < count(); i++) {
-        if (static_cast<TimelineWidget *>(widget(i))->getUuid() == uuid) {
-            tabBar()->setTabText(i, name);
+        if (timelineAt(i)->getUuid() == uuid) {
+            m_pages[i].name = name;
+            Q_EMIT sequencesChanged();
             pCore->projectManager()->setTimelineProperty(uuid, QStringLiteral("wunjo:clipname"), name);
             updateWindowTitle();
             break;
@@ -226,7 +289,10 @@ void TimelineTabs::renameTab(const QUuid &uuid, const QString &name)
 
 void TimelineTabs::closeTimelineByIndex(int ix)
 {
-    TimelineWidget *timeline = static_cast<TimelineWidget *>(widget(ix));
+    TimelineWidget *timeline = timelineAt(ix);
+    if (!timeline || count() <= 1) {
+        return;
+    }
     if (timeline == m_activeTimeline) {
         Q_EMIT timeline->model()->requestClearAssetView(-1);
         pCore->clearTimeRemap();
@@ -240,9 +306,13 @@ void TimelineTabs::closeTimelineByIndex(int ix)
     const QUuid uuid = timeline->getUuid();
     const QString id = pCore->projectItemModel()->getSequenceId(uuid);
     Fun undo = [uuid, id, model]() { return pCore->projectManager()->openTimeline(id, -1, uuid, -1, false, model); };
-    Fun redo = [this, ix, uuid]() {
+    Fun redo = [this, uuid]() {
+        const int ix = getTimelineIndex(uuid);
+        if (ix < 0) {
+            return false;
+        }
         pCore->projectManager()->closeTimeline(uuid, false, false);
-        TimelineWidget *timeline = static_cast<TimelineWidget *>(widget(ix));
+        TimelineWidget *timeline = timelineAt(ix);
         removeTab(ix);
         timeline->blockSignals(true);
         if (timeline == m_activeTimeline) {
@@ -273,7 +343,7 @@ void TimelineTabs::closeTimelineTab(const QUuid uuid, bool checkActiveClosed)
     disconnect(this, &TimelineTabs::currentChanged, this, &TimelineTabs::connectCurrent);
     bool closing = pCore->currentDoc()->closing;
     for (int i = 0; i < currentCount; i++) {
-        TimelineWidget *timeline = static_cast<TimelineWidget *>(widget(i));
+        TimelineWidget *timeline = timelineAt(i);
         if (uuid == timeline->getUuid()) {
             removeTab(i);
             timeline->blockSignals(true);
@@ -286,7 +356,6 @@ void TimelineTabs::closeTimelineTab(const QUuid uuid, bool checkActiveClosed)
             }
             delete timeline;
             // pCore->projectManager()->closeTimeline(uuid);
-            setTabsClosable(count() > 1);
             if (currentCount == 2) {
                 updateWindowTitle();
             }
@@ -328,15 +397,13 @@ void TimelineTabs::connectTimeline(TimelineWidget *timeline)
             &TimelineController::addEffectToCurrentClip);
     QQmlEngine::setObjectOwnership(pCore->monitorManager()->projectMonitor()->getControllerProxy(), QQmlEngine::CppOwnership);
     Q_EMIT timeline->controller()->selectionChanged();
-    timeline->setEnabled(true);
-    timeline->setMouseTracking(true);
+    timeline->rootObject()->setEnabled(true);
     timeline->focusTimeline();
 }
 
 void TimelineTabs::disconnectTimeline(TimelineWidget *timeline)
 {
-    timeline->setEnabled(false);
-    timeline->setMouseTracking(false);
+    timeline->rootObject()->setEnabled(false);
     disconnect(timeline, &TimelineWidget::focusProjectMonitor, pCore->monitorManager(), &MonitorManager::focusProjectMonitor);
     disconnect(this, &TimelineTabs::changeZoom, timeline, &TimelineWidget::slotChangeZoom);
     disconnect(this, &TimelineTabs::fitZoom, timeline, &TimelineWidget::slotFitZoom);
@@ -354,18 +421,20 @@ void TimelineTabs::disconnectTimeline(TimelineWidget *timeline)
 
 void TimelineTabs::buildClipMenu()
 {
-    // Timeline clip menu
     if (m_timelineClipMenu) {
-        // Timeline clip menu already built
-        return;
+        m_timelineClipMenu->clear();
+        if (m_timelineAddClipMenu) {
+            m_timelineAddClipMenu->addMenu(pCore->window()->commandMenu(QStringLiteral("generators")));
+        }
+    } else {
+        m_timelineClipMenu = new MenuModel(this);
     }
-    m_timelineClipMenu = new QMenu(this);
-    KActionCollection *coll = pCore->window()->actionCollection();
+    KActionCollection *coll = pCore->commands().actionCollection();
     // [Wunjo] AI tools sit at the top of the clip menu, spelled out in full
     // so they catch the eye; every AI plugin gathers here. Video tools are
     // hidden on audio clips and vice versa (see TimelineWidget::showClipMenu).
-    QMenu *aiMenu = new QMenu(i18n("Artificial Intelligence"), this);
-    aiMenu->setIcon(QIcon::fromTheme(QStringLiteral("tools-wizard")));
+    MenuModel *aiMenu = new MenuModel(i18n("Artificial Intelligence"), m_timelineClipMenu);
+    aiMenu->menuAction()->setIcon(QIcon::fromTheme(QStringLiteral("tools-wizard")));
     aiMenu->menuAction()->setObjectName(QStringLiteral("ai_menu"));
     if (QAction *maskAction = coll->action(QStringLiteral("ai_object_mask"))) {
         aiMenu->addAction(maskAction);
@@ -376,7 +445,7 @@ void TimelineTabs::buildClipMenu()
     if (QAction *speechAction = coll->action(QStringLiteral("audio_recognition"))) {
         // proxy action: its visibility is tuned per clip, which must not
         // affect the global action used in the Sequence > Subtitles menu
-        QAction *speechProxy = new QAction(speechAction->icon(), speechAction->text(), this);
+        QAction *speechProxy = new QAction(speechAction->icon(), speechAction->text(), aiMenu);
         speechProxy->setObjectName(QStringLiteral("ai_speech_proxy"));
         connect(speechProxy, &QAction::triggered, speechAction, &QAction::trigger);
         aiMenu->addAction(speechProxy);
@@ -398,11 +467,11 @@ void TimelineTabs::buildClipMenu()
     m_timelineClipMenu->addAction(coll->action(QStringLiteral("send_sequence")));
     m_timelineClipMenu->addAction(coll->action(QStringLiteral("copy_to_sequence")));
 
-    QMenu *markerMenu = static_cast<QMenu *>(pCore->window()->factory()->container(QStringLiteral("markers"), pCore->window()));
+    MenuModel *markerMenu = pCore->window()->commandMenu(QStringLiteral("markers"));
     if (markerMenu) {
         m_timelineClipMenu->addMenu(markerMenu);
     }
-    QMenu *alignMenu = new QMenu(i18n("Align to Reference"), this);
+    MenuModel *alignMenu = new MenuModel(i18n("Align to Reference"), m_timelineClipMenu);
     if (alignMenu) {
         m_timelineClipMenu->addMenu(alignMenu);
     }
@@ -414,12 +483,17 @@ void TimelineTabs::buildClipMenu()
     m_timelineClipMenu->addAction(coll->action(QStringLiteral("edit_item_remap")));
     m_timelineClipMenu->addAction(coll->action(QStringLiteral("clip_in_project_tree")));
     m_timelineClipMenu->addAction(coll->action(QStringLiteral("cut_timeline_clip")));
+    for (const auto &page : std::as_const(m_pages)) {
+        page.timeline->refreshClipMenu(m_timelineClipMenu);
+    }
 }
 
-void TimelineTabs::setTimelineMenu(QMenu *compositionMenu, QMenu *timelineMenu, QMenu *guideMenu, QMenu *timelineRulerMenu, QAction *editGuideAction,
-                                   QMenu *headerMenu, QMenu *thumbsMenu, QMenu *subtitleClipMenu, QMenu *addClipMenu)
+void TimelineTabs::setTimelineMenu(MenuModel *compositionMenu, MenuModel *timelineMenu, MenuModel *guideMenu, MenuModel *timelineRulerMenu, QAction *editGuideAction,
+                                   MenuModel *headerMenu, MenuModel *thumbsMenu, MenuModel *subtitleClipMenu, MenuModel *addClipMenu)
 {
-    buildClipMenu();
+    if (!m_timelineClipMenu) {
+        buildClipMenu();
+    }
     m_timelineCompositionMenu = compositionMenu;
     m_timelineMenu = timelineMenu;
     m_timelineRulerMenu = timelineRulerMenu;
@@ -436,7 +510,7 @@ const QStringList TimelineTabs::openedSequences()
 {
     QStringList result;
     for (int i = 0; i < count(); i++) {
-        result << static_cast<TimelineWidget *>(widget(i))->getUuid().toString();
+        result << timelineAt(i)->getUuid().toString();
     }
     return result;
 }
@@ -444,7 +518,7 @@ const QStringList TimelineTabs::openedSequences()
 TimelineWidget *TimelineTabs::getTimeline(const QUuid uuid) const
 {
     for (int i = 0; i < count(); i++) {
-        TimelineWidget *tl = static_cast<TimelineWidget *>(widget(i));
+        TimelineWidget *tl = timelineAt(i);
         if (tl->getUuid() == uuid) {
             return tl;
         }
@@ -478,10 +552,9 @@ void TimelineTabs::onTabBarDoubleClicked(int index)
         return;
     }
     const QString currentTabName = KLocalizedString::removeAcceleratorMarker(tabText(index));
-    bool ok = false;
-    const QString newName = QInputDialog::getText(this, i18n("Rename Sequence"), i18n("Rename Sequence"), QLineEdit::Normal, currentTabName, &ok);
-    if (ok && !newName.isEmpty()) {
-        TimelineWidget *timeline = static_cast<TimelineWidget *>(widget(index));
+    const QString newName = Prompt::input(ownerWindow(), i18n("Rename Sequence"), i18n("Rename Sequence"), currentTabName);
+    if (!newName.isEmpty()) {
+        TimelineWidget *timeline = timelineAt(index);
         if (timeline) {
             const QString id = pCore->projectItemModel()->getSequenceId(timeline->getUuid());
             std::shared_ptr<ProjectClip> clip = pCore->projectItemModel()->getClipByBinID(id);
@@ -494,12 +567,10 @@ void TimelineTabs::onTabBarDoubleClicked(int index)
 
 void TimelineTabs::saveTimelinePreview(const QString &path)
 {
-    int imageWidth = 600;
-    int imageHeight = size().height() * imageWidth / size().width();
-    QPixmap bitmap(size());
-    QPainter painter(&bitmap);
-    render(&painter);
-    painter.end();
-    QPixmap scaled = bitmap.scaled(imageWidth, imageHeight);
-    scaled.save(path);
+    const auto preview = rootObject()->grabToImage();
+    if (preview) {
+        connect(preview.data(), &QQuickItemGrabResult::ready, this, [preview, path]() {
+            preview->image().scaledToWidth(600, Qt::SmoothTransformation).save(path);
+        }, Qt::SingleShotConnection);
+    }
 }

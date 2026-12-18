@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import org.kde.ki18n
+
+import org.kde.kirigami as Kirigami
+
+Item {
+    id: root
+    required property var panel
+    property bool following: true
+
+    function followLatest() {
+        following = true
+        Qt.callLater(list.positionViewAtEnd)
+    }
+
+    function focusCard(cardId: string) {
+        followLatest()
+        Qt.callLater(() => {
+            list.forceLayout()
+            const row = list.itemAtIndex(list.count - 1)
+            if (row?.toolId === cardId && row.item)
+                row.item.focusPrompt()
+        })
+    }
+
+    ListView {
+        id: list
+        objectName: "chatThread"
+        anchors.fill: parent
+        anchors.rightMargin: bar.visible ? 14 : 0
+        spacing: 10
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        model: root.panel.messages
+        onCountChanged: root.followLatest()
+        onContentHeightChanged: if (root.following && !moving) Qt.callLater(positionViewAtEnd)
+        onHeightChanged: if (root.following) Qt.callLater(positionViewAtEnd)
+        onMovementStarted: root.following = false
+        onMovementEnded: root.following = atYEnd
+        ScrollBar.vertical: ScrollBar {
+            id: bar
+            parent: root
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: 10
+            onPressedChanged: root.following = !pressed && list.atYEnd
+        }
+        footer: Label {
+            visible: root.panel.thinking
+            height: visible ? Math.ceil(contentHeight) + topPadding + bottomPadding : 0
+            width: list.width
+            padding: 8
+            wrapMode: Text.Wrap
+            text: KI18n.i18n("Assistant is thinking…")
+            opacity: 0.8
+        }
+        delegate: Loader {
+            id: row
+            required property int kind
+            required property string text
+            required property int author
+            required property string toolId
+            required property string toolName
+            required property int toolProgress
+            required property int toolStatus
+            required property var payload
+            width: list.width
+            sourceComponent: [bubble, tool, generator, question][kind] || bubble
+
+            Component {
+                id: bubble
+                Item {
+                    id: bubbleBody
+                    readonly property bool user: row.author === 0
+                    readonly property bool error: row.author === 2
+                    implicitHeight: message.implicitHeight + (user || error ? 20 : 8)
+                    Rectangle {
+                        id: bubbleBackground
+                        visible: bubbleBody.user || bubbleBody.error
+                        width: bubbleBody.user ? Math.min(parent.width * 0.9, message.contentWidth + 26) : parent.width
+                        height: parent.height
+                        anchors.right: parent.right
+                        radius: 13
+                        bottomRightRadius: bubbleBody.user ? 3 : radius
+                        color: Qt.alpha(bubbleBody.error ? Kirigami.Theme.negativeTextColor : root.panel.palette.link, 0.16)
+                    }
+                    TextEdit {
+                        id: message
+                        width: bubbleBody.user ? Math.max(0, parent.width * 0.9 - 26) : Math.max(0, parent.width - (bubbleBody.error ? 26 : 8))
+                        x: bubbleBody.user ? bubbleBackground.x + 13 : bubbleBody.error ? 13 : 4
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: row.text
+                        color: root.panel.palette.windowText
+                        selectedTextColor: root.panel.palette.highlightedText
+                        selectionColor: root.panel.palette.highlight
+                        readOnly: true
+                        textFormat: TextEdit.PlainText
+                        selectByMouse: true
+                        wrapMode: TextEdit.Wrap
+                    }
+                }
+            }
+            Component {
+                id: tool
+                ChatCard {
+                    contentItem: ColumnLayout {
+                        spacing: 6
+                        RowLayout {
+                            Kirigami.Icon {
+                                Layout.preferredWidth: 16
+                                Layout.preferredHeight: 16
+                                source: ["task-process-1", "dialog-ok-apply", "dialog-error"][row.toolStatus]
+                                isMask: true
+                                color: row.toolStatus === 2 ? Kirigami.Theme.negativeTextColor : root.panel.palette.windowText
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                text: row.toolName
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                                font.weight: Font.DemiBold
+                            }
+                            Label {
+                                visible: row.toolStatus === 0 && row.toolProgress >= 0
+                                text: row.toolProgress + "%"
+                            }
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            color: root.panel.secondary
+                            text: row.text || KI18n.i18n("Running…")
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                        }
+                        ProgressBar {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            visible: row.toolStatus === 0
+                            indeterminate: row.toolProgress < 0
+                            value: Math.max(0, row.toolProgress) / 100
+                            padding: 0
+                            implicitHeight: 4
+                            background: Rectangle { radius: 2; color: Qt.alpha(root.panel.palette.windowText, 0.16) }
+                            contentItem: Item {
+                                Rectangle {
+                                    radius: 2
+                                    height: parent.height
+                                    width: parent.width * (row.toolProgress < 0 ? 0.3 : Math.min(100, row.toolProgress) / 100)
+                                    id: fill
+                                    SequentialAnimation on x {
+                                        running: row.toolStatus === 0 && row.toolProgress < 0
+                                        loops: Animation.Infinite
+                                        NumberAnimation { from: 0; to: Math.max(0, row.width - 20) * 0.7; duration: 800 }
+                                        NumberAnimation { to: 0; duration: 800 }
+                                        onStopped: fill.x = 0
+                                    }
+                                    color: root.panel.palette.link
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Component {
+                id: question
+                ChatCard {
+                    id: prompt
+                    readonly property bool answered: row.payload.answer !== undefined
+                    contentItem: ColumnLayout {
+                        spacing: 6
+                        Label {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            text: row.text
+                            textFormat: Text.PlainText
+                            font.weight: Font.DemiBold
+                            wrapMode: Text.Wrap
+                        }
+                        Flow {
+                            id: options
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            spacing: 4
+                            Repeater {
+                                model: row.payload.options
+                                delegate: SettingsActionButton {
+                                    id: option
+                                    required property var modelData
+                                    objectName: "answer-" + modelData.id
+                                    text: modelData.label
+                                    enabled: !prompt.answered
+                                    width: Math.min(options.width, Math.max(82, caption.implicitWidth + 20))
+                                    height: Math.max(34, caption.contentHeight + 14)
+                                    background: Rectangle {
+                                        radius: 7
+                                        color: Qt.alpha(root.panel.palette.windowText, option.hovered ? 0.16 : 0.085)
+                                        border.color: option.visualFocus || option.hovered ? root.panel.palette.link : root.panel.divider
+                                    }
+                                    contentItem: Label {
+                                        id: caption
+                                        text: option.text
+                                        textFormat: Text.PlainText
+                                        horizontalAlignment: Text.AlignHCenter
+                                        verticalAlignment: Text.AlignVCenter
+                                        wrapMode: Text.Wrap
+                                        color: root.panel.palette.windowText
+                                        opacity: option.enabled ? 1 : 0.65
+                                    }
+                                    onClicked: root.panel.controller.answerQuestion(row.toolId, modelData.id, text)
+                                }
+                            }
+                        }
+                        Label {
+                            visible: prompt.answered
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            text: row.payload.answer || KI18n.i18n("No answer")
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                        }
+                    }
+                }
+            }
+            Component {
+                id: generator
+                ChatGenerator {
+                    panel: root.panel
+                    cardId: row.toolId
+                    title: row.toolName
+                    payload: row.payload
+                }
+            }
+        }
+    }
+}

@@ -16,7 +16,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "wunjosettings.h"
 #include "mltcontroller/clipcontroller.h"
 #include "monitor/monitor.h"
-#include "project/dialogs/slideshowclip.h"
+#include "project/dialogs/imagesequence.h"
 #include "project/transcodeseek.h"
 #include "utils/thumbnailcache.hpp"
 
@@ -174,7 +174,7 @@ void ClipLoadTask::processSlideShow(std::shared_ptr<Mlt::Producer> producer)
         auto *filter = new Mlt::Filter(pCore->getProjectProfile(), "affine");
         if ((filter != nullptr) && filter->is_valid()) {
             int cycle = ttl;
-            QString geometry = SlideshowClip::animationToGeometry(anim, cycle);
+            QString geometry = ImageSequence::animationToGeometry(anim, cycle);
             if (!geometry.isEmpty()) {
                 filter->set("transition.rect", geometry.toUtf8().data());
                 filter->set("transition.cycle", cycle);

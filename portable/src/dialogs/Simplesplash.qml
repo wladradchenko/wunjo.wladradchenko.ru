@@ -41,7 +41,6 @@ Window {
 
     function activate()
     {
-        // Hack to ensure the qml Window stays on top of our QWidget MainWindow while loading
         splash.requestActivate()
         if (splash.crashRecovery) {
             normalStartButton.forceActiveFocus();
@@ -258,8 +257,8 @@ Window {
                 anchors.right: notesButton.left
                 textFormat: Text.RichText
                 text: KI18n.i18n("Wunjo was upgraded. If you like it, consider <a href=\"%1\">getting involved</a> or help <a href=\"%2\">funding</a>.",
-                           "https://wunjo.online/get-involved/?mtm_campaign=wunjo_inapp&mtm_kwd=splash_upgraded_contribute&mtm_content=" + splash.version,
-                           "https://wunjo.online/fund/?mtm_campaign=wunjo_inapp&mtm_kwd=splash_upgraded_donate&mtm_content=" + splash.version)
+                           "https://github.com/wladradchenko/wunjo.wladradchenko.ru/discussions",
+                           "https://www.patreon.com/wladradchenko")
                 wrapMode: Text.Wrap
                 HoverHandler {
                     enabled: upgradedLabel.hoveredLink

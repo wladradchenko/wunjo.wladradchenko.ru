@@ -7,6 +7,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
 #include "clippropertiescontroller.h"
+#include <QEvent>
 #include "bin/bin.h"
 #include "bin/projectclip.h"
 #include "clipcontroller.h"
@@ -144,17 +145,14 @@ QMap<QString, QString> extractFileInfo(const QString &url)
 }
 } // namespace
 
-ClipPropertiesController::ClipPropertiesController(const QString &clipName, ClipController *controller, QWidget *parent)
-    : QQuickWidget(Core::sharedQmlEngine(), parent)
+ClipPropertiesController::ClipPropertiesController(const QString &clipName, ClipController *controller, QObject *parent)
+    : QuickPanel(Core::sharedQmlEngine(), parent)
     , m_controller(controller)
     , m_id(controller->binId())
     , m_clipName(clipName)
     , m_type(controller->clipType())
     , m_proxyEnabled(pCore->currentDoc()->useProxy())
 {
-    setResizeMode(SizeRootObjectToView);
-    setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
-    setFocusPolicy(Qt::StrongFocus);
     connect(this, &ClipPropertiesController::enableProxy, this, [this](bool enabled) {
         m_proxyEnabled = enabled;
         Q_EMIT clipChanged();
@@ -740,7 +738,7 @@ void ClipPropertiesController::dragAnalysis(int row)
     }
     auto *mime = new QMimeData;
     mime->setData(QStringLiteral("wunjo/geometry"), entry.value(QStringLiteral("value")).toString().toUtf8());
-    auto *drag = new QDrag(this);
+    auto *drag = new QDrag(dragSource());
     drag->setMimeData(mime);
     drag->exec(Qt::CopyAction);
 }

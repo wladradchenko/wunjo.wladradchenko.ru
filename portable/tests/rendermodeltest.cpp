@@ -6,6 +6,9 @@
 // test specific headers
 #include "doc/wunjodoc.h"
 #include "render/renderrequest.h"
+#include "dialogs/renderpresetdialog.h"
+#include "render/renderqueue.h"
+#include <QProcess>
 #include "renderpresets/renderpresetmodel.hpp"
 #include "renderpresets/renderpresetrepository.hpp"
 
@@ -289,5 +292,82 @@ TEST_CASE("Tests of the render functions to use guides for sections", "[RenderRe
                                                                         QStringLiteral("ante\\=first two=second value three=third four=4"), QString(),
                                                                         QString(), QString(), QString(), QString(), QString(), QString(), false));
         CHECK(model2->isValid() == false);
+    }
+}
+
+TEST_CASE("Render preset editor builds encoder parameters without saving the draft", "[RenderPresets]")
+{
+    RenderPresetEditor editor;
+    QVariantMap draft{{"format", "mp4"}, {"video", "libx264"}, {"videoRate", int(RenderPresetParams::Quality)},
+                      {"audio", "aac"}, {"audioRate", int(RenderPresetParams::Average)}, {"withSize", true},
+                      {"width", 640}, {"height", 360}, {"extra", "movflags=+faststart width=32"}};
+    const auto result = editor.preview(draft);
+    RenderPresetParams params;
+    params.insertFromString(result.value("parameters").toString(), true);
+    CHECK(params.value("width") == "640");
+    CHECK(params.value("height") == "360");
+    CHECK(params.value("crf") == "%quality");
+    CHECK(params.value("ab") == "%audiobitrate+'k'");
+    CHECK(params.value("movflags") == "+faststart");
+    CHECK(result.value("warning").toString().contains("width"));
+    draft["withSize"] = false;
+    draft["videoRate"] = int(RenderPresetParams::Constant);
+    draft["buffer"] = 512;
+    draft["audio"] = "pcm_s16le";
+    draft["extra"] = "metadata=two words";
+    params.clear();
+    params.insertFromString(editor.preview(draft).value("parameters").toString(), true);
+    CHECK_FALSE(params.contains("width"));
+    CHECK_FALSE(params.contains("height"));
+    CHECK_FALSE(params.contains("crf"));
+    CHECK_FALSE(params.contains("ab"));
+    CHECK(params.value("metadata") == "two words");
+    CHECK(params.value("vbufsize") == "4194304");
+    draft["manual"] = true;
+    draft["parameters"] = "f=matroska vcodec=ffv1";
+    CHECK(editor.preview(draft).value("parameters") == draft.value("parameters"));
+    CHECK_FALSE(editor.save(draft, false).value("error").toString().isEmpty());
+}
+
+TEST_CASE("An invalid render batch never starts a partial export", "[RenderQueue]")
+{
+    RenderQueue queue(nullptr);
+    const RenderRequest::RenderJob first{"first.mlt", QProcess::nullDevice(), "a.mp4", {}};
+    const RenderRequest::RenderJob other{"other.mlt", "b.mp4", "b.mp4", {}};
+    QString error;
+    CHECK(queue.enqueue({other, other}, {}, error).isEmpty());
+    CHECK_FALSE(error.isEmpty());
+    CHECK(queue.rowCount() == 0);
+    error.clear();
+    CHECK(queue.enqueue({other, first}, {}, error).isEmpty());
+    CHECK_FALSE(error.isEmpty());
+    CHECK(queue.rowCount() == 0);
+    error.clear();
+    CHECK(queue.enqueue({first, other}, {}, error).isEmpty());
+    CHECK_FALSE(error.isEmpty());
+    CHECK(queue.rowCount() == 0);
+}
+
+TEST_CASE("Render preset B frames and fixed intervals follow the GOP size", "[RenderPresets]")
+{
+    RenderPresetEditor editor;
+    const auto parameters = [&](int gop, int bFrames) {
+        const QVariantMap draft{{"format", "mp4"}, {"video", "libx264"}, {"videoRate", int(RenderPresetParams::Quality)},
+                                {"gop", gop}, {"fixed", true}, {"bFrames", bFrames}};
+        RenderPresetParams params;
+        params.insertFromString(editor.preview(draft).value("parameters").toString(), true);
+        return params;
+    };
+    const auto longGroup = parameters(15, 12);
+    CHECK(longGroup.value("g") == "15");
+    CHECK(longGroup.value("bf") == "12");
+    CHECK(longGroup.value("sc_threshold") == "0");
+    CHECK(parameters(5, 12).value("bf") == "4");
+    CHECK_FALSE(parameters(15, -1).contains("bf"));
+    for (const int gop : {0, 1}) {
+        const auto params = parameters(gop, 12);
+        CHECK_FALSE(params.contains("bf"));
+        CHECK_FALSE(params.contains("sc_threshold"));
+        CHECK_FALSE(params.contains("strict_gop"));
     }
 }

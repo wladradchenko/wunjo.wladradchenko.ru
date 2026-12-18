@@ -11,8 +11,6 @@
 /** @brief This class represents an effect hierarchy to be displayed as a tree
  */
 class TreeItem;
-class QMenu;
-class KActionCategory;
 
 class AssetTreeModel : public AbstractTreeModel
 {
@@ -31,10 +29,9 @@ public:
     bool isFavorite(const QModelIndex &index, bool isEffect) const;
     QHash<int, QByteArray> roleNames() const override;
     QVariant data(const QModelIndex &index, int role) const override;
-    virtual void reloadAssetMenu(QMenu *effectsMenu, KActionCategory *effectActions) = 0;
     virtual void setFavorite(const QModelIndex &index, bool favorite, bool isEffect) = 0;
     virtual void deleteEffect(const QModelIndex &index) = 0;
-    virtual void editCustomAsset(const QString &newName, const QString &newDescription, const QModelIndex &index) = 0;
+    virtual QString editCustomAsset(const QString &newName, const QString &newDescription, const QModelIndex &index) = 0;
     Qt::ItemFlags flags(const QModelIndex &index) const override;
 
 public Q_SLOTS:

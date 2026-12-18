@@ -8,12 +8,12 @@
 #pragma once
 
 #include <QObject>
-#include <QProgressDialog>
 
 #include <opentimelineio/clip.h>
 #include <opentimelineio/timeline.h>
 #include <opentimelineio/track.h>
 
+class TaskProgress;
 class CommentedTime;
 class TimelineItemModel;
 class TrackModel;
@@ -68,5 +68,5 @@ private:
     double projectFps() const;
 
     int m_exportingProgress = 0;
-    QProgressDialog *m_exportingDialog = nullptr;
+    TaskProgress *m_exportingDialog = nullptr;
 };

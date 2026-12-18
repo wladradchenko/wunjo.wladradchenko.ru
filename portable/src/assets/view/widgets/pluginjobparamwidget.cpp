@@ -7,6 +7,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "assets/model/assetparametermodel.hpp"
 #include "core.h"
+#include "assets/stackitem.hpp"
 #include "doc/wunjodoc.h"
 #include "mainwindow.h"
 #include "plugins/plugineffects.h"
@@ -18,18 +19,13 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QLabel>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QProgressBar>
-#include <QPushButton>
-#include <QResizeEvent>
 #include <QUuid>
-#include <QVBoxLayout>
 
-PluginJobParamWidget::PluginJobParamWidget(std::shared_ptr<AssetParameterModel> model, QModelIndex index, QWidget *parent)
-    : AbstractParamWidget(std::move(model), index, parent)
+PluginJobParamWidget::PluginJobParamWidget(std::shared_ptr<AssetParameterModel> model, QModelIndex index, QObject *parent)
+    : QuickParamWidget(std::move(model), index, parent)
 {
     m_runLabel = m_model->data(m_index, Qt::DisplayRole).toString();
     m_rerunLabel = m_model->data(m_index, AssetParameterModel::AlternateNameRole).toString();
@@ -60,30 +56,12 @@ PluginJobParamWidget::PluginJobParamWidget(std::shared_ptr<AssetParameterModel> 
         m_effectItemId = effect->getId();
     }
 
-    auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(0);
-    m_button = new QPushButton(m_runLabel, this);
-    layout->addWidget(m_button);
-    // same thin bar the Analyse button of Motion Tracker draws under itself
-    m_progress = new QProgressBar(this);
-    m_progress->setMaximumHeight(m_button->height() / 5);
-    m_progress->setTextVisible(false);
-    m_progress->setStyleSheet(QStringLiteral("QProgressBar::chunk {background-color: %1;}").arg(m_progress->palette().highlight().color().name()));
-    m_progress->setVisible(false);
-    layout->addWidget(m_progress);
-    if (!m_action.isEmpty()) {
-        m_answer = new QLabel(this);
-        m_answer->setWordWrap(true);
-        // "top up at https://…" is meant to be followed
-        m_answer->setTextFormat(Qt::RichText);
-        m_answer->setOpenExternalLinks(true);
-        m_answer->setVisible(false);
-        layout->addWidget(m_answer);
-    }
-    setMinimumHeight(m_button->sizeHint().height());
-
-    connect(m_button, &QPushButton::clicked, this, [this]() { m_action.isEmpty() ? runJob() : ask(); });
+    loadEditor(QStringLiteral("job"), {});
+    connect(this, &StackItem::command, this, [this](const QString &action) {
+        if (action == "run") {
+            m_action.isEmpty() ? runJob() : ask();
+        }
+    });
     if (!m_action.isEmpty() || !m_gate.isEmpty()) {
         // an answer holds for the effect as it was asked about: any change to
         // it, here or in the other button, is a reason to look again
@@ -108,26 +86,6 @@ PluginJobParamWidget::PluginJobParamWidget(std::shared_ptr<AssetParameterModel> 
     updateState();
 }
 
-void PluginJobParamWidget::fitHeight()
-{
-    // The panel gives every parameter the height it asked for when it was
-    // built; a sentence that appears later has to ask for more, or it is cut.
-    int height = m_button->sizeHint().height();
-    if (m_answer && m_answer->isVisible()) {
-        height += layout()->spacing() + m_answer->heightForWidth(qMax(120, width()));
-    }
-    if (height != minimumHeight()) {
-        setMinimumHeight(height);
-        Q_EMIT updateHeight();
-    }
-}
-
-void PluginJobParamWidget::resizeEvent(QResizeEvent *event)
-{
-    AbstractParamWidget::resizeEvent(event);
-    fitHeight();
-}
-
 QByteArray PluginJobParamWidget::asked() const
 {
     return PluginEffects::askedJob(m_model, m_pluginId);
@@ -150,12 +108,9 @@ void PluginJobParamWidget::updateState()
     if (!m_action.isEmpty()) {
         const PluginManager::EffectAnswer answer = PluginManager::instance().effectAnswer(m_owner, m_effectItemId, m_action);
         const bool current = !answer.asked.isEmpty() && answer.asked == asked();
-        m_button->setText(m_runLabel);
-        m_button->setEnabled(!answer.pending && !m_pluginId.isEmpty());
-        m_answer->setText(PluginEffects::linkify(answer.message));
-        m_answer->setVisible(current && !answer.pending && !answer.message.isEmpty());
-        m_progress->setVisible(false);
-        fitHeight();
+        setField("value", m_runLabel);
+        setField("available", !answer.pending && !m_pluginId.isEmpty());
+        setField("answer", current && !answer.pending ? PluginEffects::linkify(answer.message) : QString());
         return;
     }
     const int progress = PluginManager::instance().effectJobProgress(m_owner, m_effectItemId);
@@ -164,20 +119,19 @@ void PluginJobParamWidget::updateState()
     const bool hasResult = !m_resultParam.isEmpty() && !m_model->getParamFromName(m_resultParam).toString().isEmpty();
     if (queued) {
         // its plugin is busy with another clip; this one goes next
-        m_button->setText(i18n("Queued…"));
+        setField("value", i18n("Queued…"));
     } else if (running) {
-        m_button->setText(i18n("Rendering… %1%", progress));
+        setField("value", i18n("Rendering… %1%", progress));
     } else {
-        m_button->setText(hasResult ? m_rerunLabel : m_runLabel);
+        setField("value", hasResult ? m_rerunLabel : m_runLabel);
     }
     bool gateOpen = true;
     if (!m_gate.isEmpty() && !running && !queued) {
         const PluginManager::EffectAnswer answer = PluginManager::instance().effectAnswer(m_owner, m_effectItemId, m_gate);
         gateOpen = answer.ok && !answer.pending && answer.asked == asked();
     }
-    m_button->setEnabled(!running && !queued && gateOpen && !m_pluginId.isEmpty());
-    m_progress->setVisible(running);
-    m_progress->setValue(qMax(0, progress));
+    setField("available", !running && !queued && gateOpen && !m_pluginId.isEmpty());
+    setField("progress", running ? progress : -1);
     setToolTip(running || queued ? QString() : (!gateOpen ? i18n("Check the price first") : (hasResult ? QString() : m_pendingHint)));
 }
 
@@ -205,17 +159,6 @@ void PluginJobParamWidget::runJob()
     // the signal, so leaving this clip or moving the playhead changes nothing.
     PluginManager::instance().runEffectJob(m_pluginId, m_owner, m_effectItemId, m_resultParam, input);
     updateState();
-}
-
-QLabel *PluginJobParamWidget::createLabel()
-{
-    // the row is the button alone, as with the Analyse button of Motion Tracker
-    return new QLabel();
-}
-
-void PluginJobParamWidget::slotShowComment(bool show)
-{
-    Q_UNUSED(show)
 }
 
 void PluginJobParamWidget::slotRefresh()

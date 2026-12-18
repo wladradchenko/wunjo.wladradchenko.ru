@@ -5,6 +5,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
 #include "documentvalidator.h"
+#include "dialogs/userprompt.h"
 
 #include "bin/binplaylist.hpp"
 #include "config-wunjo.h"
@@ -17,7 +18,6 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "wunjo_debug.h"
 #include <KLocalizedString>
-#include <KMessageBox>
 
 #include <QApplication>
 #include <QJsonArray>
@@ -80,10 +80,9 @@ QPair<bool, QString> DocumentValidator::validate(const double currentVersion, co
 
         if (localeMatch.second == LocaleHandling::MatchType::NoMatch) {
             // Requested locale not available, ask for install
-            KMessageBox::error(QApplication::activeWindow(),
-                               i18n("The document was created in \"%1\" locale, which is not installed on your system. Please install that language pack. "
-                                    "Until then, Wunjo might not be able to correctly open the document.",
-                                    mltLocale));
+            Prompt::error(nullptr, i18n("The document was created in \"%1\" locale, which is not installed on your system. Please install that language pack. "
+                                        "Until then, Wunjo might not be able to correctly open the document.",
+                                        mltLocale));
         }
 
         documentLocale.setNumberOptions(QLocale::OmitGroupSeparator);
@@ -121,8 +120,7 @@ QPair<bool, QString> DocumentValidator::validate(const double currentVersion, co
     }
     if (qFuzzyIsNull(version)) {
         // version missing, try with latest
-        KMessageBox::error(QApplication::activeWindow(), i18n("Version of the project file cannot be read.\nAttempting to open nonetheless."),
-                           i18n("Incorrect project file"));
+        Prompt::error(nullptr, i18n("Version of the project file cannot be read.\nAttempting to open nonetheless."), i18n("Incorrect project file"));
         version = currentVersion;
     }
     int mltMajorVersion = 0;
@@ -216,11 +214,11 @@ bool DocumentValidator::upgrade(double version, int patchVersion, const double c
     if (version > currentVersion) {
         qCCritical(WUNJO_LOG) << "Unable to open document with version " << version << "because it is newer than what this Wunjo release supports ("
                                  << currentVersion << ")";
-        KMessageBox::error(QApplication::activeWindow(),
-                           i18n("This project is unsupported because its document version (%1) is new than what this Wunjo release supports (version %2 and "
-                                "older).\nPlease consider upgrading your Wunjo version.",
-                                version, currentVersion),
-                           i18n("Unable to open project"));
+        Prompt::error(nullptr,
+                      i18n("This project is unsupported because its document version (%1) is new than what this Wunjo release supports (version %2 and "
+                           "older).\nPlease consider upgrading your Wunjo version.",
+                           version, currentVersion),
+                      i18n("Unable to open project"));
         return false;
     }
 
@@ -228,8 +226,7 @@ bool DocumentValidator::upgrade(double version, int patchVersion, const double c
     if (qFuzzyCompare(version, 0.5) || qFuzzyCompare(version, 0.7)) {
         // 0.7 is unsupported
         qCCritical(WUNJO_LOG) << "Unable to open document with version " << version << "(0.5 and 0.7 are unsupported)";
-        KMessageBox::error(QApplication::activeWindow(), i18n("This project type is unsupported (version %1) and cannot be loaded.", version),
-                           i18n("Unable to open project"));
+        Prompt::error(nullptr, i18n("This project type is unsupported (version %1) and cannot be loaded.", version), i18n("Unable to open project"));
         return false;
     }
 
@@ -726,29 +723,29 @@ bool DocumentValidator::upgrade(double version, int patchVersion, const double c
     if (version <= 0.83) {
         // Replace point size with pixel size in text titles
         if (m_doc.toString().contains(QStringLiteral("font-size"))) {
-            KMessageBox::ButtonCode convert = KMessageBox::Continue;
+            Prompt::Choice convert = Prompt::Cancel;
             QDomNodeList kproducerNodes = m_doc.elementsByTagName(QStringLiteral("wunjo_producer"));
-            for (int i = 0; i < kproducerNodes.count() && convert != KMessageBox::SecondaryAction; ++i) {
+            for (int i = 0; i < kproducerNodes.count() && convert != Prompt::Secondary; ++i) {
                 QDomElement kproducer = kproducerNodes.at(i).toElement();
                 if (kproducer.attribute(QStringLiteral("type")).toInt() == int(ClipType::Text)) {
                     QDomDocument data;
                     data.setContent(kproducer.attribute(QStringLiteral("xmldata")));
                     QDomNodeList items = data.firstChild().childNodes();
-                    for (int j = 0; j < items.count() && convert != KMessageBox::SecondaryAction; ++j) {
+                    for (int j = 0; j < items.count() && convert != Prompt::Secondary; ++j) {
                         if (items.at(j).attributes().namedItem(QStringLiteral("type")).nodeValue() == QLatin1String("QGraphicsTextItem")) {
                             QDomNamedNodeMap textProperties = items.at(j).namedItem(QStringLiteral("content")).attributes();
                             if (textProperties.namedItem(QStringLiteral("font-pixel-size")).isNull() &&
                                 !textProperties.namedItem(QStringLiteral("font-size")).isNull()) {
                                 // Ask the user if he wants to convert
-                                if (convert != KMessageBox::PrimaryAction && convert != KMessageBox::SecondaryAction) {
-                                    convert = KMessageBox::ButtonCode(KMessageBox::warningTwoActions(
-                                        QApplication::activeWindow(),
+                                if (convert != Prompt::Primary && convert != Prompt::Secondary) {
+                                    convert = Prompt::choose(
+                                        nullptr,
                                         i18n("Some of your text clips were saved with size in points, which means different sizes on different displays. Do "
                                              "you want to convert them to pixel size, making them portable? It is recommended you do this on the computer they "
                                              "were first created on, or you could have to adjust their size."),
-                                        i18n("Update Text Clips"), KGuiItem(i18n("Convert")), KStandardGuiItem::cancel()));
+                                        i18n("Update Text Clips"), i18n("Convert"), i18n("Cancel"));
                                 }
-                                if (convert == KMessageBox::PrimaryAction) {
+                                if (convert == Prompt::Primary) {
                                     QFont font;
                                     font.setPointSize(textProperties.namedItem(QStringLiteral("font-size")).nodeValue().toInt());
                                     QDomElement content = items.at(j).namedItem(QStringLiteral("content")).toElement();
@@ -1316,7 +1313,7 @@ bool DocumentValidator::upgrade(double version, int patchVersion, const double c
             }
         }
         if (playlist.isNull()) {
-            KMessageBox::error(QApplication::activeWindow(), i18n("Cannot recover this project file"));
+            Prompt::error(nullptr, i18n("Cannot recover this project file"));
             return false;
         }
         // Migrate document notes
@@ -1879,7 +1876,7 @@ bool DocumentValidator::upgrade(double version, int patchVersion, const double c
             }
         }
         if (!changedEffects.isEmpty()) {
-            KMessageBox::informationList(nullptr, "changedEffects", changedEffects);
+            Prompt::informationList(nullptr, "changedEffects", changedEffects);
             pCore->window()->slotReloadEffects(changedEffects);
         }
     }
@@ -2242,10 +2239,8 @@ void DocumentValidator::convertSubtitles()
 
                     newSubFile.setFileName(path.replace(path.lastIndexOf(".srt"), 4, ".ass"));
                     if (newSubFile.exists()) {
-                        if (KMessageBox::questionTwoActions(
-                                QApplication::activeWindow(),
-                                i18n("The subtitle file:<br/>%1<br/>already exists. Do you want to overwrite it?", newSubFile.fileName()), {},
-                                KGuiItem(i18n("Overwrite")), KStandardGuiItem::cancel()) == KMessageBox::SecondaryAction) {
+                        if (Prompt::choose(nullptr, i18n("The subtitle file:<br/>%1<br/>already exists. Do you want to overwrite it?", newSubFile.fileName()),
+                                           {}, i18n("Overwrite"), i18n("Cancel")) == Prompt::Secondary) {
                             continue;
                         }
                     }
@@ -2546,10 +2541,10 @@ bool DocumentValidator::checkMovit()
         // Project does not use Movit GLSL effects, we can load it
         return true;
     }
-    if (KMessageBox::questionTwoActions(QApplication::activeWindow(),
-                                        i18n("The project file uses some GPU effects. GPU acceleration is not currently enabled.\nDo you want to convert the "
-                                             "project to a non-GPU version?\nThis might result in data loss."),
-                                        i18n("GPU Effects"), KGuiItem(i18n("Convert")), KStandardGuiItem::cancel()) != KMessageBox::PrimaryAction) {
+    if (Prompt::choose(nullptr,
+                       i18n("The project file uses some GPU effects. GPU acceleration is not currently enabled.\nDo you want to convert the "
+                            "project to a non-GPU version?\nThis might result in data loss."),
+                       i18n("GPU Effects"), i18n("Convert"), i18n("Cancel")) != Prompt::Primary) {
         return false;
     }
     // Try to convert Movit filters to their non GPU equivalent
@@ -2642,10 +2637,9 @@ bool DocumentValidator::checkMovit()
     convertedFilters.removeDuplicates();
     discardedFilters.removeDuplicates();
     if (discardedFilters.isEmpty()) {
-        KMessageBox::informationList(QApplication::activeWindow(), i18n("The following filters/transitions were converted to non GPU versions:"),
-                                     convertedFilters);
+        Prompt::informationList(nullptr, i18n("The following filters/transitions were converted to non GPU versions:"), convertedFilters);
     } else {
-        KMessageBox::informationList(QApplication::activeWindow(), i18n("The following filters/transitions were deleted from the project:"), discardedFilters);
+        Prompt::informationList(nullptr, i18n("The following filters/transitions were deleted from the project:"), discardedFilters);
     }
     m_modified = true;
     QString scene = m_doc.toString();

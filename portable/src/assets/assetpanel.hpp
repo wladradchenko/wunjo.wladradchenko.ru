@@ -5,19 +5,12 @@
 
 #pragma once
 
-#include <QTimer>
-#include <QVBoxLayout>
-#include <QWidget>
+#include "stackitem.hpp"
 #include <memory>
 
 #include "definitions.h"
 
-class KSqueezedTextLabel;
 class KDualAction;
-class KMessageWidget;
-class QToolButton;
-class QComboBox;
-class QScrollArea;
 
 class AssetParameterModel;
 class AssetParameterView;
@@ -27,18 +20,17 @@ class TransitionStackView;
 class MaskManager;
 class MixStackView;
 class PluginSetPanel;
-class QLabel;
 
 /** @class AssetPanel
     @brief This class is the widget that provides interaction with the asset currently selected.
     That is, it either displays an effectStack or the parameters of a transition
  */
-class AssetPanel : public QWidget
+class AssetPanel : public StackItem
 {
     Q_OBJECT
 
 public:
-    AssetPanel(QWidget *parent);
+    AssetPanel(QObject *parent);
 
     /** @brief Shows the parameters of the given transition model */
     void showTransition(int tid, const std::shared_ptr<AssetParameterModel> &transition_model);
@@ -69,7 +61,6 @@ public Q_SLOTS:
     void deleteCurrentEffect();
     /** @brief Collapse/expand current effect */
     void collapseCurrentEffect();
-    void slotCheckWheelEventFilter();
     void slotAddRemoveKeyframe();
     void slotNextKeyframe();
     void slotPreviousKeyframe();
@@ -77,9 +68,7 @@ public Q_SLOTS:
     void updateAssetPosition(int itemId, const QUuid uuid);
 
 protected:
-    QVBoxLayout *m_lay;
-    KSqueezedTextLabel *m_assetTitle;
-    QWidget *m_container;
+    StackItem *m_toolbar;
     TransitionStackView *m_transitionWidget{nullptr};
     MixStackView *m_mixWidget{nullptr};
     EffectStackView *m_effectStackWidget{nullptr};
@@ -89,18 +78,12 @@ protected:
 
 private:
     QAction *m_compositionHelpLink;
-    QMenu *m_applyEffectGroups;
+    QAction *m_applyEffectGroups;
     QAction *m_saveEffectStack;
     QAction *m_showMaskPanel;
-    QComboBox *m_switchCompoButton;
-    QAction *m_titleAction;
-    QAction *m_switchAction;
     KDualAction *m_splitButton;
     KDualAction *m_enableStackButton;
     KDualAction *m_timelineButton;
-    QScrollArea *m_sc;
-    KMessageWidget *m_infoMessage;
-    QTimer m_dragScrollTimer;
 
 private Q_SLOTS:
     void processSplitEffect(bool enable);
@@ -108,10 +91,6 @@ private Q_SLOTS:
     void showKeyframes(bool enable);
     /** Enable / disable effect stack */
     void enableStack(bool enable);
-    /** Scroll effects view */
-    void scrollTo(QRect rect);
-    /** Check if view needs to be scrolled on drag move */
-    void checkDragScroll();
     /** Show/hide mask panel */
     void slotShowMaskPanel();
 

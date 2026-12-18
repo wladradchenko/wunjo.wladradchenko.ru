@@ -9,10 +9,7 @@
 #include "../renderpresetrepository.hpp"
 #include "abstractmodel/treeitem.hpp"
 
-#include <KColorScheme>
 #include <KLocalizedString>
-#include <QApplication>
-#include <QIcon>
 #include <vector>
 
 RenderPresetTreeModel::RenderPresetTreeModel(QObject *parent)
@@ -61,66 +58,48 @@ std::shared_ptr<RenderPresetTreeModel> RenderPresetTreeModel::construct(QObject 
     return self;
 }
 
+QHash<int, QByteArray> RenderPresetTreeModel::roleNames() const
+{
+    return {{Qt::DisplayRole, "display"}, {Qt::ToolTipRole, "note"}, {Qt::UserRole, "symbol"}};
+}
+
 QVariant RenderPresetTreeModel::data(const QModelIndex &index, int role) const
 {
     if (!index.isValid()) {
-        qDebug() << "Index is not valid" << index;
-        return QVariant();
+        return {};
     }
-
-    if (RenderPresetRepository::get()->presetExists(getPreset(index))) {
-        std::unique_ptr<RenderPresetModel> &preset = RenderPresetRepository::get()->getPreset(getPreset(index));
-
-        KColorScheme scheme(qApp->palette().currentColorGroup(), KColorScheme::Window);
-        if (role == Qt::ForegroundRole) {
-            if (!preset->error().isEmpty()) {
-                return scheme.foreground(KColorScheme::InactiveText).color();
-            }
-        }
-
-        if (role == Qt::BackgroundRole) {
-            if (!preset->error().isEmpty()) {
-                return scheme.background(KColorScheme::NegativeBackground).color();
-            }
-        }
-
-        if (role == Qt::ToolTipRole) {
-            if (!preset->note().isEmpty()) {
-                return preset->note();
-            }
-        }
-
-        if (role == Qt::DecorationRole) {
-            if (!preset->error().isEmpty()) {
-                return QIcon::fromTheme(QStringLiteral("dialog-close"));
-            }
-
-            if (!preset->warning().isEmpty()) {
-                return QIcon::fromTheme(QStringLiteral("dialog-warning"));
-            }
-
-            switch (preset->installType()) {
-            case RenderPresetModel::Custom:
-                return QIcon::fromTheme(QStringLiteral("favorite"));
-            case RenderPresetModel::Download:
-                return QIcon::fromTheme(QStringLiteral("internet-services"));
-            default:
-                return QVariant();
-            }
-        }
+    if (role == Qt::DisplayRole) {
+        return getItemById(int(index.internalId()))->dataColumn(index.column());
     }
-
-    auto item = getItemById(int(index.internalId()));
-    if (role == Qt::DecorationRole) {
-        if (item->depth() == 1) {
-            return QIcon::fromTheme(QStringLiteral("folder"));
-        }
+    if (role != Qt::UserRole && role != Qt::ToolTipRole) {
+        return {};
     }
-
-    if (role != Qt::DisplayRole) {
-        return QVariant();
+    const QString name = getPreset(index);
+    if (name.isEmpty()) {
+        return role == Qt::UserRole ? QStringLiteral("folder") : QString();
     }
-    return item->dataColumn(index.column());
+    const auto &repo = RenderPresetRepository::get();
+    if (!repo->presetExists(name)) {
+        return QString();
+    }
+    const auto &preset = repo->getPreset(name);
+    if (role == Qt::ToolTipRole) {
+        return preset->note();
+    }
+    if (!preset->error().isEmpty()) {
+        return QStringLiteral("dialog-close");
+    }
+    if (!preset->warning().isEmpty()) {
+        return QStringLiteral("dialog-warning");
+    }
+    switch (preset->installType()) {
+    case RenderPresetModel::Custom:
+        return QStringLiteral("favorite");
+    case RenderPresetModel::Download:
+        return QStringLiteral("internet-services");
+    default:
+        return QString();
+    }
 }
 
 QString RenderPresetTreeModel::getPreset(const QModelIndex &index) const

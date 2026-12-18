@@ -4,8 +4,13 @@
 SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
+#include "layouts/editorcommands.h"
+#include "widgets/quickmenu.h"
+#include "dialogs/taskprogress.h"
 #include "mainwindow.h"
+#include "dialogs/userprompt.h"
 #include "assets/assetpanel.hpp"
+#include "widgets/stackquickview.hpp"
 #include "audiomixer/mixermanager.hpp"
 #include "bin/clipcreator.hpp"
 #include "bin/generators/generators.h"
@@ -22,7 +27,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "dialogs/markerdialog.h"
 #include "theme.h"
 #include "dialogs/clipcreationdialog.h"
-#include "dialogs/clipjobmanager.h"
+#include "project/dialogs/clipjobsettings.h"
 #include "dialogs/renderwidget.h"
 #include "dialogs/settings/wunjosettingsdialog.h"
 #include "dialogs/subtitleedit.h"
@@ -30,16 +35,19 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "doc/docundostack.hpp"
 #include "doc/wunjodoc.h"
 #include "effects/effectbasket.h"
+#include "assets/assetlist/model/assettreemodel.hpp"
 #include "effects/effectlist/view/effectlistwidget.hpp"
+#include "effects/effectsrepository.hpp"
 #include "effects/effectstack/model/effectstackmodel.hpp"
 #include "jobs/customjobtask.h"
 #include "jobs/scenesplittask.h"
 #include "jobs/speedtask.h"
 #include "jobs/stabilizetask.h"
 #include "jobs/transcodetask.h"
-#include "kddocksetup.h"
+#include "layouts/editorshell.h"
+#include <QQuickWindow>
 #include "wunjosettings.h"
-#include "keysequencehandler.h"
+#include <QShortcut>
 #include "layouts/layoutmanagement.h"
 #include "library/librarywidget.h"
 #include "render/renderserver.h"
@@ -49,6 +57,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "dialogs/textbasededit.h"
 #include "dialogs/timeremap.h"
+#include "monitor/editortoolbar.h"
 #include "filefilter.h"
 #include "lib/localeHandling.h"
 #include "mltcontroller/clipcontroller.h"
@@ -62,80 +71,77 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "onlineresources/resourcewidget.hpp"
 #include "profiles/profilemodel.hpp"
 #include "profiles/profilerepository.hpp"
-#include "project/cliptranscode.h"
-#include "project/dialogs/archivewidget.h"
+#include "project/dialogs/transcodesession.h"
+#include "project/dialogs/archivecontroller.h"
+#include "project/dialogs/projectdialog.h"
 #include "project/dialogs/guideslist.h"
 #include "project/dialogs/projectsettings.h"
-#include "project/dialogs/temporarydata.h"
+#include "project/dialogs/cachemanager.h"
+#include "project/dialogs/projectcache.h"
 #include "project/projectmanager.h"
 #include "scopes/scopemanager.h"
 #include "timeline2/view/timelinecontroller.h"
 #include "timeline2/view/timelinetabs.hpp"
 #include "timeline2/view/timelinewidget.h"
-#include "titler/titlewidget.h"
 #include "transitions/transitionlist/view/transitionlistwidget.hpp"
 #include "transitions/transitionsrepository.hpp"
-#include "undohistorymodel.h"
-#include "widgets/progressbutton.h"
+#include "layouts/workspacepanels.h"
+#include "statusmessages.h"
+#include "widgets/rendertask.h"
 #include <config-wunjo.h>
 
 #ifdef USE_JOGSHUTTLE
 #include "jogshuttle/jogmanager.h"
 #endif
 
+#include <kddockwidgets/Config.h>
 #include <kddockwidgets/core/FloatingWindow.h>
 #include <kddockwidgets/core/MainWindow.h>
 
 #include <KAboutData>
 #include <KActionCollection>
-#include <KActionMenu>
 #include <KColorScheme>
-#include <KColorSchemeMenu>
 #include <KCoreAddons>
 #include <KDualAction>
-#include <KEditToolBar>
+#include "layouts/commandlayout.h"
+#include "layouts/commandfile.h"
+#include "layouts/commandsettings.h"
+#include "layouts/editordialogs.h"
+#include <QSessionManager>
 #include <KIconEffect>
 #include <KIconLoader>
 #include <KIconTheme>
 #include <KLocalizedString>
-#include <KMessageBox>
-#include <KNSWidgets/Dialog>
-#include <KNotifyConfigWidget>
+#include <KNotification>
 #include <KRecentDirs>
-#include <KShortcutsDialog>
+
 #include <KStandardAction>
-#include <KStyleManager>
-#include <KToggleFullScreenAction>
-#include <KToolBar>
-#include <KXMLGUIFactory>
 
 #include <KConfigGroup>
+#include <QApplication>
+#include <QStyle>
 #include <QAction>
 #include <QClipboard>
 #include <QCollator>
 #include <QDesktopServices>
-#include <QDialogButtonBox>
-#include <QFileDialog>
+#include "project/dialogs/filepicker.h"
+#include <QFontDatabase>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QActionGroup>
-#include <QColorDialog>
-#include <QMenu>
+#include "widgets/menumodel.h"
 #include <QPixmap>
 #include <QPixmapCache>
-#include <QMenuBar>
-#include <QPushButton>
-#include <QQuickWidget>
+#include <QEventLoop>
+#include <QQuickView>
+#include "widgets/quickpanel.h"
 #include <QScreen>
 #include <QStandardPaths>
-#include <QStatusBar>
-#include <QStyleFactory>
 #include <QTimer>
 #include <QUndoGroup>
-#include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
 
 static const char version[] = WUNJO_VERSION;
@@ -148,24 +154,40 @@ QMap<QString, QStringList> MainWindow::m_lumaFiles;
 KIO::filesize_t m_totalCacheSize = 0;
 int m_totalCacheJobs = 0;
 
-MainWindow::MainWindow(QWidget *parent)
-    : KXmlGuiWindow(parent)
+static void reloadEffectMenu(const AssetTreeModel &tree, MenuModel *effectsMenu, KActionCategory *effectActions)
+{
+    effectsMenu->clear();
+    for (int row = 0; row < tree.rowCount(); ++row) {
+        const auto category = tree.index(row, 0);
+        const int count = tree.rowCount(category);
+        if (count == 0) {
+            continue;
+        }
+        auto *menu = effectsMenu->addMenu(category.data(AssetTreeModel::NameRole).toString());
+        for (int i = 0; i < count; ++i) {
+            const auto effect = tree.index(i, 0, category);
+            const auto id = effect.data(AssetTreeModel::IdRole).toString();
+            auto *action = menu->addAction(i18n(effect.data(AssetTreeModel::NameRole).toString().toUtf8().constData()));
+            action->setData(id);
+            effectActions->addAction(QStringLiteral("effect_") + id, action);
+        }
+    }
+}
+
+KActionCollection *MainWindow::actionCollection() const
+{
+    return m_commands.actionCollection();
+}
+
+MainWindow::MainWindow(EditorCommands &commands)
+    : QObject(nullptr)
+    , m_commands(commands)
     , m_activeTool(ToolType::SelectTool)
     , m_mousePosition(0)
     , m_effectBasket(nullptr)
 {
-    // Init all action categories that are used by other parts of the software
-    // before we call MainWindow::init and therefore can't be initialized there
-    KActionCategory *category = new KActionCategory(i18n("Monitor"), actionCollection());
-    wunjoCategoryMap.insert(QStringLiteral("monitor"), category);
-    category = new KActionCategory(i18n("Add Clip"), actionCollection());
-    wunjoCategoryMap.insert(QStringLiteral("addclip"), category);
-    category = new KActionCategory(i18n("Add Marker by Category Number"), actionCollection());
-    wunjoCategoryMap.insert(QStringLiteral("guidecategorynumber"), category);
-    category = new KActionCategory(i18n("Navigation and Playback"), actionCollection());
-    wunjoCategoryMap.insert(QStringLiteral("navandplayback"), category);
-    category = new KActionCategory(i18n("Bin Tags"), actionCollection());
-    wunjoCategoryMap.insert(QStringLiteral("bintags"), category);
+    auto *find = new QAction(i18nd("kxmlgui6", "Find Action…"), this);
+    m_commands.add(QStringLiteral("open_kcommand_bar"), find, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_I));
     auto flags = KDDockWidgets::Config::self().flags();
     flags |= KDDockWidgets::Config::Flag_HideTitleBarWhenTabsVisible;
     flags |= KDDockWidgets::Config::Flag_AllowReorderTabs;
@@ -179,23 +201,63 @@ MainWindow::MainWindow(QWidget *parent)
     // requires holding Ctrl; the title bar float button still works
     KDDockWidgets::Config::self().setDragAboutToStartFunc(
         [](KDDockWidgets::Core::Draggable *) { return bool(QGuiApplication::keyboardModifiers() & Qt::ControlModifier); });
-    KDDockWidgets::Config::self().setViewFactory(new CustomWidgetFactory());
+    EditorShell::configureDocks();
     KDDockWidgets::Config::self().setLayoutSpacing(0); // SeparatorThickness(3);
     if (WunjoSettings::tabposition() == 1) {
         KDDockWidgets::Config::self().setTabsAtBottom(true);
     }
-    mainDockWindow = new KDDockWidgets::QtWidgets::MainWindow(QStringLiteral("WunjoKDDock"));
-    mainDockWindow->setCenterWidgetMargins(QMargins(1, 1, 1, 1));
+    m_shell = new EditorShell(this);
+    connect(editorWindow(), &QWindow::windowStateChanged, this, [](Qt::WindowState state) {
+        if (state == Qt::WindowMinimized && pCore->monitorManager()) {
+            pCore->monitorManager()->pauseActiveMonitor();
+        }
+    });
+#if QT_CONFIG(sessionmanager)
+    connect(qApp, &QGuiApplication::saveStateRequest, this, [this](QSessionManager &session) {
+        m_shell->saveGeometry();
+        if (auto *doc = pCore->currentDoc(); doc && doc->url().isLocalFile()) {
+            session.setRestartCommand({QCoreApplication::applicationFilePath(), doc->url().toLocalFile()});
+        }
+    });
+#endif
+    mainDockWindow = m_shell->area();
+}
+
+QWindow *MainWindow::editorWindow() const
+{
+    return m_shell->window();
+}
+
+MenuModel *MainWindow::commandMenu(const QString &name) const
+{
+    return m_layout ? m_layout->menu(name) : nullptr;
+}
+
+void MainWindow::setWindowTitle(const QString &title)
+{
+    auto caption = title;
+    const auto *document = pCore->currentDoc();
+    caption.replace(QStringLiteral("[*]"), document && document->isModified() ? QStringLiteral("*") : QString());
+    editorWindow()->setTitle(caption);
+}
+
+void MainWindow::plugActionList(const QString &name, const QList<QAction *> &actions)
+{
+    m_layout->setList(name, actions);
+}
+
+void MainWindow::unplugActionList(const QString &name)
+{
+    m_layout->setList(name, {});
+}
+
+void MainWindow::showEditor()
+{
+    editorWindow()->show();
 }
 
 void MainWindow::init()
 {
-    QString desktopStyle = QApplication::style()->objectName();
-    // Load themes
-    // [Wunjo] color-scheme menu removed: auto themeManager = KColorSchemeManager::instance();
-    // KActionMenu *colorSelectionMenu = KColorSchemeMenu::createMenu(themeManager, this);
-    // actionCollection()->addAction(QStringLiteral("themes_menu"), colorSelectionMenu);
-
     // Handle communication with the renderer app
     new RenderServer(this);
 
@@ -216,7 +278,7 @@ void MainWindow::init()
     // If using a custom profile, make sure the file exists or fallback to default
     QString currentProfilePath = pCore->getCurrentProfile()->path();
     if (currentProfilePath.startsWith(QLatin1Char('/')) && !QFile::exists(currentProfilePath)) {
-        KMessageBox::error(this, i18n("Cannot find your default profile, switching to ATSC 1080p 25"));
+        Prompt::error(editorWindow(), i18n("Cannot find your default profile, switching to ATSC 1080p 25"));
         pCore->setCurrentProfile(QStringLiteral("atsc_1080p_25"));
         WunjoSettings::setDefault_profile(QStringLiteral("atsc_1080p_25"));
     }
@@ -226,29 +288,10 @@ void MainWindow::init()
     WunjoSettings::setGpu_accel(false);
 
     // m_gpuAllowed = EffectsRepository::get()->hasInternalEffect(QStringLiteral("glsl.manager"));
-    setCentralWidget(mainDockWindow);
     mainDockWindow->show();
 
-    m_shortcutRemoveFocus = new QShortcut(QKeySequence(QStringLiteral("Esc")), this);
-    connect(m_shortcutRemoveFocus, &QShortcut::activated, this, &MainWindow::slotRemoveFocus);
+    connect(m_shell->window(), SIGNAL(escapePressed()), this, SLOT(slotRemoveFocus()));
 
-    /// Add Widgets
-    m_timelineToolBar = toolBar(QStringLiteral("timelineToolBar"));
-    m_timelineToolBarContainer = new TimelineContainer(this);
-    auto *ctnLay = new QVBoxLayout;
-    ctnLay->setSpacing(0);
-    ctnLay->setContentsMargins(0, 0, 0, 0);
-    m_timelineToolBarContainer->setLayout(ctnLay);
-    ctnLay->addWidget(m_timelineToolBar);
-    KSharedConfigPtr config = KSharedConfig::openConfig();
-    KConfigGroup mainConfig(config, QStringLiteral("MainWindow"));
-    KConfigGroup tbGroup(&mainConfig, QStringLiteral("Toolbar timelineToolBar"));
-    m_timelineToolBar->applySettings(tbGroup);
-    QFrame *fr = new QFrame(this);
-    fr->setFrameShape(QFrame::HLine);
-    fr->setMaximumHeight(1);
-    fr->setLineWidth(1);
-    ctnLay->addWidget(fr);
     setupActions();
     auto *layoutManager = new LayoutManagement(this);
     connect(pCore.get(), &Core::loadLayoutById, layoutManager, &LayoutManagement::slotLoadLayoutById, Qt::DirectConnection);
@@ -275,29 +318,30 @@ void MainWindow::init()
         std::pair<int, int> inOut = getCurrentTimeline()->controller()->selectionInOut();
         m_projectMonitor->slotLoopClip(inOut);
     });
-    installEventFilter(this);
+    editorWindow()->installEventFilter(this);
     pCore->monitorManager()->initMonitors(m_clipMonitor, m_projectMonitor);
 
-    m_timelineTabs = new TimelineTabs();
-    ctnLay->addWidget(m_timelineTabs);
+    m_timelineTabs = new TimelineTabs(EditorWorkspace::panelParent(this));
+    auto *toolbarSlot = m_timelineTabs->rootObject()->findChild<QQuickItem *>(QStringLiteral("timelineToolbar"));
+    auto *timelineTools = new EditorToolBar(toolbarSlot);
+    connect(m_timelineTabs->rootObject(), SIGNAL(toolbarMenuRequested(QPointF)), this, SLOT(showTimelineToolbarMenu(QPointF)));
 
-    // Timeline dock
-    const QSize firstWindowSize = mainDockWindow->size();
-    m_timelineDock = addDock(i18n("Timeline"), QStringLiteral("timeline"), m_timelineToolBarContainer, KDDockWidgets::Location_OnBottom, nullptr);
+    const QSize firstWindowSize(mainDockWindow->width(), mainDockWindow->height());
+    m_timelineDock = addDock(i18n("Timeline"), QStringLiteral("timeline"), EditorWorkspace::surface(m_timelineTabs), KDDockWidgets::Location_OnBottom, nullptr);
 
     // Project bin
-    m_projectBinDock = addDock(i18n("Project Bin"), QStringLiteral("project_bin"), pCore->bin(), KDDockWidgets::Location_OnTop, m_timelineDock);
+    m_projectBinDock = addDock(i18n("Project Bin"), QStringLiteral("project_bin"), EditorWorkspace::surface(pCore->bin()), KDDockWidgets::Location_OnTop, m_timelineDock);
 
-    auto dockLib = addDock(i18n("Library"), QStringLiteral("library"), pCore->library(), KDDockWidgets::Location_OnRight);
+    auto dockLib = addDock(i18n("Library"), QStringLiteral("library"), EditorWorkspace::surface(pCore->library()), KDDockWidgets::Location_OnRight);
     dockLib->close();
 
-    auto dockSubs = addDock(i18n("Subtitles"), QStringLiteral("subtitles"), pCore->subtitleWidget(), KDDockWidgets::Location_OnRight);
+    auto dockSubs = addDock(i18n("Subtitles"), QStringLiteral("subtitles"), EditorWorkspace::surface(pCore->subtitleWidget()), KDDockWidgets::Location_OnRight);
     dockSubs->close();
 
-    auto dockText = addDock(i18n("Speech Editor"), QStringLiteral("textedit"), pCore->textEditWidget(), KDDockWidgets::Location_OnRight);
+    auto dockText = addDock(i18n("Speech Editor"), QStringLiteral("textedit"), EditorWorkspace::surface(pCore->textEditWidget()), KDDockWidgets::Location_OnRight);
     dockText->close();
 
-    auto dockRemap = addDock(i18n("Time Remapping"), QStringLiteral("timeremap"), pCore->timeRemapWidget(), KDDockWidgets::Location_OnRight);
+    auto dockRemap = addDock(i18n("Time Remapping"), QStringLiteral("timeremap"), EditorWorkspace::surface(pCore->timeRemapWidget()), KDDockWidgets::Location_OnRight);
     dockRemap->close();
 
     connect(pCore.get(), &Core::remapClip, this, [&, dockRemap](int id) {
@@ -308,31 +352,12 @@ void MainWindow::init()
         pCore->timeRemapWidget()->selectedClip(id, pCore->currentTimelineId());
     });
 
-    auto dockGuides = addDock(i18n("Markers"), QStringLiteral("markers"), pCore->guidesList(), KDDockWidgets::Location_OnRight);
+    auto dockGuides = addDock(i18n("Markers"), QStringLiteral("markers"), EditorWorkspace::surface(pCore->guidesList()), KDDockWidgets::Location_OnRight);
     dockGuides->close();
 
-    // Screen grab widget
-    QWidget *grabWidget = new QWidget(this);
-    auto *grabLayout = new QVBoxLayout;
-    grabWidget->setLayout(grabLayout);
-    auto *recToolbar = new QToolBar(grabWidget);
-    grabLayout->addWidget(recToolbar);
-    grabLayout->addStretch(10);
-    // Check number of monitors for FFmpeg screen capture
-    int screens = QApplication::screens().count();
-    if (screens > 1) {
-        auto *screenCombo = new QComboBox(recToolbar);
-        for (int ix = 0; ix < screens; ix++) {
-            screenCombo->addItem(i18n("Monitor %1", ix));
-        }
-        connect(screenCombo, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), m_clipMonitor, &Monitor::slotSetScreen);
-        recToolbar->addWidget(screenCombo);
-        // Update screen grab monitor choice in case we changed from fullscreen
-        screenCombo->setEnabled(WunjoSettings::grab_capture_type() == 0);
-    }
     // Audio record action
     QAction *recAudio = new QAction(QIcon::fromTheme(QStringLiteral("media-record")), i18n("Record"), this);
-    addAction(QStringLiteral("audio_record"), recAudio, Qt::Key_R);
+    m_commands.add(QStringLiteral("audio_record"), recAudio, Qt::Key_R);
     connect(recAudio, &QAction::triggered, [&]() {
         if (pCore->isMediaMonitoring() || pCore->isMediaCapturing()) {
             getCurrentTimeline()->controller()->switchRecording();
@@ -343,33 +368,34 @@ void MainWindow::init()
 
     // Screengrab record action
     QAction *recAction = m_clipMonitor->recAction();
-    addAction(QStringLiteral("screengrab_record"), recAction);
-    recToolbar->addAction(recAction);
+    m_commands.add(QStringLiteral("screengrab_record"), recAction);
     QAction *recConfig = new QAction(QIcon::fromTheme(QStringLiteral("configure")), i18n("Configure Recording"), this);
-    recToolbar->addAction(recConfig);
+    auto *grabWidget = WorkspacePanels::screenGrab(EditorWorkspace::panelParent(this), *recAction, *recConfig);
+    connect(grabWidget->rootObject(), SIGNAL(selectScreen(int)), m_clipMonitor, SLOT(slotSetScreen(int)));
     connect(recConfig, &QAction::triggered, [&]() { Q_EMIT pCore->showConfigDialog(Wunjo::PageCapture, 0); });
-    auto screenGrabDock = addDock(i18n("Screen Grab"), QStringLiteral("screengrab"), grabWidget);
+    auto screenGrabDock = addDock(i18n("Screen Grab"), QStringLiteral("screengrab"), EditorWorkspace::surface(grabWidget));
     screenGrabDock->close();
 
     // Sequence actions
     QAction *nextSequence = new QAction(QIcon::fromTheme(QStringLiteral("go-next")), i18n("Switch to next Sequence"), this);
-    addAction(QStringLiteral("sequence_next"), nextSequence, QKeySequence::NextChild);
+    m_commands.add(QStringLiteral("sequence_next"), nextSequence, QKeySequence::NextChild);
     connect(nextSequence, &QAction::triggered, m_timelineTabs, &TimelineTabs::slotNextSequence);
 
     QAction *prevSequence = new QAction(QIcon::fromTheme(QStringLiteral("go-previous")), i18n("Switch to previous Sequence"), this);
-    addAction(QStringLiteral("sequence_previous"), prevSequence, QKeySequence::PreviousChild);
+    m_commands.add(QStringLiteral("sequence_previous"), prevSequence, QKeySequence::PreviousChild);
     connect(prevSequence, &QAction::triggered, m_timelineTabs, &TimelineTabs::slotPreviousSequence);
 
     // Audio spectrum scope
-    m_audioSpectrum = new AudioGraphSpectrum(pCore->monitorManager());
-    auto spectrumDock = addDock(i18n("Audio Spectrum"), QStringLiteral("audiospectrum"), m_audioSpectrum);
-    connect(spectrumDock, &KDDockWidgets::QtWidgets::DockWidget::isOpenChanged, this, [&](bool visible) { m_audioSpectrum->dockVisible(visible); });
+    m_audioSpectrum = new AudioGraphSpectrum(pCore->monitorManager(), EditorWorkspace::panelParent(this));
+    auto spectrumDock = addDock(i18n("Audio Spectrum"), QStringLiteral("audiospectrum"), EditorWorkspace::surface(m_audioSpectrum));
+    connect(spectrumDock, &EditorDock::isOpenChanged, this, [&](bool visible) { m_audioSpectrum->dockVisible(visible); });
     spectrumDock->close();
 
     // Add monitors here to keep them at the right of the window
-    m_clipMonitorDock = addDock(i18n("Clip Monitor"), QStringLiteral("clipmonitor"), m_clipMonitor, KDDockWidgets::Location_OnRight, m_projectBinDock);
-    m_projectMonitorDock =
-        addDock(i18n("Project Monitor"), QStringLiteral("projectmonitor"), m_projectMonitor, KDDockWidgets::Location_OnRight, m_clipMonitorDock);
+    auto *clipSurface = EditorWorkspace::surface(m_clipMonitor->workspace());
+    auto *projectSurface = EditorWorkspace::surface(m_projectMonitor->workspace());
+    m_clipMonitorDock = addDock(i18n("Clip Monitor"), QStringLiteral("clipmonitor"), clipSurface, KDDockWidgets::Location_OnRight, m_projectBinDock);
+    m_projectMonitorDock = addDock(i18n("Project Monitor"), QStringLiteral("projectmonitor"), projectSurface, KDDockWidgets::Location_OnRight, m_clipMonitorDock);
 
     m_clipMonitorDock->addDockWidgetAsTab(dockLib);
     pCore->bin()->buildPropertiesDock(m_clipMonitorDock);
@@ -381,15 +407,15 @@ void MainWindow::init()
     m_projectMonitorDock->setAsCurrentTab();
 
     // Media browser widget
-    auto clipDockWidget = addDock(i18n("Media Browser"), QStringLiteral("media_browser"), pCore->mediaBrowser());
+    auto clipDockWidget = addDock(i18n("Media Browser"), QStringLiteral("media_browser"), EditorWorkspace::surface(pCore->mediaBrowser()));
     clipDockWidget->close();
 
     // Online resources widget
     m_resourceService = new ResourceService(this);
     connect(m_resourceService, &ResourceService::addLicenseInfo, this, &MainWindow::slotAddTextNote);
-    m_onlineResources = new ResourceWidget(this);
+    m_onlineResources = new ResourceWidget(EditorWorkspace::panelParent(this));
     m_onlineResources->setService(m_resourceService);
-    m_onlineResourcesDock = addDock(i18n("Online Resources"), QStringLiteral("onlineresources"), m_onlineResources);
+    m_onlineResourcesDock = addDock(i18n("Online Resources"), QStringLiteral("onlineresources"), EditorWorkspace::surface(m_onlineResources));
     m_onlineResourcesDock->close();
     connect(m_onlineResources, &ResourceWidget::previewClip, this, [&](const QString &path, const QString &title) {
         m_clipMonitor->slotPreviewResource(path, title);
@@ -401,8 +427,8 @@ void MainWindow::init()
     connect(m_onlineResources, &ResourceWidget::addLicenseInfo, this, &MainWindow::slotAddTextNote);
 
     const QSize stackSize(firstWindowSize.width() * 0.3, 0);
-    m_effectStackDock =
-        addDock(i18n("Effect/Composition Stack"), QStringLiteral("effect_stack"), m_assetPanel, KDDockWidgets::Location_OnRight, m_timelineDock, stackSize);
+    m_effectStackDock = addDock(i18n("Effect/Composition Stack"), QStringLiteral("effect_stack"), EditorWorkspace::surface(new StackQuickView(m_assetPanel, EditorWorkspace::panelParent(this))),
+                                KDDockWidgets::Location_OnRight, m_timelineDock, stackSize);
     connect(pCore.get(), &Core::requestShowBinEffectStack, m_assetPanel, &AssetPanel::showEffectStack, Qt::QueuedConnection);
     connect(m_assetPanel, &AssetPanel::doSplitEffect, m_projectMonitor, &Monitor::slotSwitchCompare);
     connect(m_assetPanel, &AssetPanel::doSplitBinEffect, m_clipMonitor, &Monitor::slotSwitchCompare);
@@ -500,17 +526,19 @@ void MainWindow::init()
     connect(m_assetPanel, &AssetPanel::reloadEffect, m_effectList2, &EffectListWidget::reloadCustomEffect);
     // Installing or removing a plugin adds or drops the effects it brings
     connect(&PluginManager::instance(), &PluginManager::pluginEffectsChanged, this, &MainWindow::slotUpdatePluginEffects);
-    m_effectListDock = addDock(i18n("Effects"), QStringLiteral("effect_list"), m_effectList2, KDDockWidgets::Location_None, m_projectBinDock);
+    m_effectListDock = addDock(i18n("Effects"), QStringLiteral("effect_list"), EditorWorkspace::surface(new StackQuickView(m_effectList2, EditorWorkspace::panelParent(this))),
+                               KDDockWidgets::Location_None, m_projectBinDock);
 
     m_compositionList = new TransitionListWidget(includeList, tenBit, this);
-    m_compositionListDock = addDock(i18n("Compositions"), QStringLiteral("transition_list"), m_compositionList, KDDockWidgets::Location_None, m_projectBinDock);
+    m_compositionListDock = addDock(i18n("Compositions"), QStringLiteral("transition_list"), EditorWorkspace::surface(new StackQuickView(m_compositionList, EditorWorkspace::panelParent(this))),
+                                    KDDockWidgets::Location_None, m_projectBinDock);
 
     // Clear history action
     QAction *cleanHistory = new QAction(QIcon::fromTheme(QStringLiteral("edit-clear-history")), i18n("Clear Undo History"), this);
-    addAction(QStringLiteral("clear_undo_history"), cleanHistory);
+    m_commands.add(QStringLiteral("clear_undo_history"), cleanHistory);
     connect(cleanHistory, &QAction::triggered, this, [this]() {
-        if (KMessageBox::warningContinueCancel(this, i18n("This will clear all undo history, you will not be able to undo any previous action.")) !=
-            KMessageBox::Continue) {
+        if (Prompt::confirm(editorWindow(), i18n("This will clear all undo history, you will not be able to undo any previous action.")) !=
+            Prompt::Primary) {
             return;
         }
         QList<QUndoStack *> stacks = m_commandStack->stacks();
@@ -519,22 +547,14 @@ void MainWindow::init()
         }
     });
 
-    auto *undoView = new QQuickWidget(Core::sharedQmlEngine(), this);
-    undoView->setResizeMode(QQuickWidget::SizeRootObjectToView);
-    undoView->setFocusPolicy(Qt::StrongFocus);
-    auto *history = new UndoHistoryModel(*m_commandStack, *cleanHistory, i18n("Clean"), undoView);
-    undoView->setInitialProperties({
-        {QStringLiteral("history"), QVariant::fromValue(history)},
-        {QStringLiteral("savedLabel"), i18nc("@label Saved state in the undo history", "Saved")},
-    });
-    undoView->loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("UndoHistory"));
-    m_undoViewDock = addDock(i18n("Undo History"), QStringLiteral("undo_history"), undoView, KDDockWidgets::Location_None, m_projectBinDock);
+    auto *undoView = WorkspacePanels::undoHistory(EditorWorkspace::panelParent(this), *m_commandStack, *cleanHistory);
+    m_undoViewDock = addDock(i18n("Undo History"), QStringLiteral("undo_history"), EditorWorkspace::surface(undoView), KDDockWidgets::Location_None, m_projectBinDock);
 
     // Assistant chat (UI skeleton; the Claude/MCP backend plugs in later)
-    m_chatWidget = new ChatWidget(this);
-    m_spendGuard = new SpendGuard(this);
+    m_chatWidget = new ChatWidget(EditorWorkspace::panelParent(this));
+    m_spendGuard = new SpendGuard(editorWindow());
     m_chatWidget->setSpendGuard(m_spendGuard);
-    m_chatDock = addDock(i18n("Chat"), QStringLiteral("chat"), m_chatWidget, KDDockWidgets::Location_None, m_projectBinDock);
+    m_chatDock = addDock(i18n("Chat"), QStringLiteral("chat"), EditorWorkspace::surface(m_chatWidget), KDDockWidgets::Location_None, m_projectBinDock);
 
     connect(m_commandStack, &QUndoGroup::cleanChanged, [this, cleanHistory](bool isClean) {
         m_saveAction->setDisabled(isClean);
@@ -545,7 +565,7 @@ void MainWindow::init()
     auto switchAction = new QAction(i18n("Show Title Bars"), this);
     switchAction->setCheckable(true);
     switchAction->setChecked(WunjoSettings::showtitlebars());
-    addAction(QStringLiteral("show_titlebars"), switchAction);
+    m_commands.add(QStringLiteral("show_titlebars"), switchAction);
     connect(switchAction, &QAction::triggered, this, [](bool checked) {
         WunjoSettings::setShowtitlebars(checked);
         Q_EMIT pCore->hideBars(!checked);
@@ -555,12 +575,11 @@ void MainWindow::init()
     // [Wunjo] Theme menu — replaces the framework application-style (Breeze/Fusion)
     // chooser. Two brand themes (dark default / light) + a primary accent color,
     // all driving WunjoTheme. Occupies the "styles_menu" slot in the Settings menu.
-    auto *themeMenu = new KActionMenu(QIcon::fromTheme(QStringLiteral("color-picker")), i18n("Theme"), this);
-    QMenu *tm = themeMenu->menu();
-
+    auto *themeMenu = new MenuModel(i18n("Theme"), this);
+    themeMenu->menuAction()->setIcon(QIcon::fromTheme(QStringLiteral("color-picker")));
     auto *themeGroup = new QActionGroup(this);
-    QAction *darkAction = tm->addAction(i18n("Dark (default)"));
-    QAction *lightAction = tm->addAction(i18n("Light"));
+    QAction *darkAction = themeMenu->addAction(i18n("Dark (default)"));
+    QAction *lightAction = themeMenu->addAction(i18n("Light"));
     for (QAction *a : {darkAction, lightAction}) {
         a->setCheckable(true);
         a->setActionGroup(themeGroup);
@@ -574,8 +593,8 @@ void MainWindow::init()
         lightAction->setChecked(!dark);
     });
 
-    tm->addSeparator();
-    QMenu *colorMenu = tm->addMenu(i18n("Primary Color"));
+    themeMenu->addSeparator();
+    MenuModel *colorMenu = themeMenu->addMenu(i18n("Primary Color"));
     struct ThemeSwatch
     {
         const char *name;
@@ -590,33 +609,35 @@ void MainWindow::init()
         QPixmap pix(16, 16);
         pix.fill(s.color);
         QAction *act = colorMenu->addAction(QIcon(pix), QString::fromLatin1(s.name));
+        act->setProperty("swatch", s.color);
         const QColor c = s.color;
         connect(act, &QAction::triggered, this, [c]() { WunjoTheme::instance()->setAccent(c); });
     }
     colorMenu->addSeparator();
     QAction *customColor = colorMenu->addAction(i18n("Custom…"));
     connect(customColor, &QAction::triggered, this, [this]() {
-        const QColor c = QColorDialog::getColor(WunjoTheme::instance()->accent(), this, i18n("Primary Color"));
+        const QColor c = FilePicker::color(i18n("Primary Color"), WunjoTheme::instance()->accent());
         if (c.isValid()) {
             WunjoTheme::instance()->setAccent(c);
         }
     });
 
-    addAction(QStringLiteral("styles_menu"), themeMenu);
+    m_commands.add(QStringLiteral("styles_menu"), themeMenu->menuAction());
+    actionCollection()->setShortcutsConfigurable(themeMenu->menuAction(), false);
 
-    m_mixerDock = addDock(i18n("Audio Mixer"), QStringLiteral("mixer"), pCore->mixer(), KDDockWidgets::Location_None, m_effectStackDock);
-    m_mixerDock->setWhatsThis(xi18nc("@info:whatsthis", "Toggles the audio mixer panel/widget."));
+    m_mixerDock = addDock(i18n("Audio Mixer"), QStringLiteral("mixer"), EditorWorkspace::surface(pCore->mixer()), KDDockWidgets::Location_None, m_effectStackDock);
+    actionCollection()->action(QStringLiteral("mixer"))->setWhatsThis(xi18nc("@info:whatsthis", "Toggles the audio mixer panel/widget."));
     QAction *showMixer = new QAction(QIcon::fromTheme(QStringLiteral("view-media-equalizer")), i18n("Audio Mixer"), this);
     showMixer->setCheckable(true);
-    addAction(QStringLiteral("audiomixer_button"), showMixer);
-    connect(m_mixerDock, &KDDockWidgets::QtWidgets::DockWidget::isOpenChanged, this, [&, showMixer](bool visible) {
+    m_commands.add(QStringLiteral("audiomixer_button"), showMixer);
+    connect(m_mixerDock, &EditorDock::isOpenChanged, this, [&, showMixer](bool visible) {
         pCore->mixer()->connectMixer(visible);
         pCore->audioMixerVisible = visible;
         m_projectMonitor->displayAudioMonitor(m_projectMonitor->isActive());
         showMixer->setChecked(visible);
     });
     connect(showMixer, &QAction::triggered, this, [&]() {
-        if (m_mixerDock->isVisible() && !m_mixerDock->visibleRegion().isEmpty()) {
+        if (pCore->mixer()->isVisible()) {
             m_mixerDock->close();
         } else {
             m_mixerDock->open();
@@ -629,98 +650,61 @@ void MainWindow::init()
     m_mixerDock->close();
     m_projectBinDock->setAsCurrentTab();
 
-    bool firstRun = readOptions();
+    readOptions();
     if (WunjoSettings::lastCacheCheck().isNull()) {
         // Define a date for first check
         WunjoSettings::setLastCacheCheck(QDateTime::currentDateTime());
     }
 
     // Build effects menu
-    m_effectsMenu = new QMenu(i18n("Add Effect"), this);
+    m_effectsMenu = new MenuModel(i18n("Add Effect"), this);
     m_effectActions = new KActionCategory(i18n("Effects"), actionCollection());
-    m_effectList2->reloadEffectMenu(m_effectsMenu, m_effectActions);
+    reloadEffectMenu(m_effectList2->effectTree(), m_effectsMenu, m_effectActions);
 
-    m_transitionsMenu = new QMenu(i18n("Add Transition"), this);
-    m_transitionActions = new KActionCategory(i18n("Transitions"), actionCollection());
 
     m_scopesManager = new ScopeManager(this);
 
-    m_extraFactory = new KXMLGUIClient(this);
-    buildDynamicActions();
+    m_extraActions = new KActionCollection(static_cast<QObject *>(this));
 
     // Create Effect Basket (dropdown list of favorites)
     m_effectBasket = new EffectBasket(this);
     connect(m_effectBasket, &EffectBasket::activateAsset, pCore->projectManager(), &ProjectManager::activateAsset);
     connect(m_effectList2, &EffectListWidget::reloadFavorites, m_effectBasket, &EffectBasket::slotReloadBasket);
-    auto *widgetlist = new QWidgetAction(this);
-    widgetlist->setDefaultWidget(m_effectBasket);
-    // widgetlist->setText(i18n("Favorite Effects"));
-    widgetlist->setToolTip(i18n("Favorite Effects"));
-    widgetlist->setWhatsThis(xi18nc("@info:whatsthis", "Click to show a list of favorite effects. Double-click on an effect to add it to the selected clip."));
-    widgetlist->setIcon(QIcon::fromTheme(QStringLiteral("favorite")));
-    auto *menu = new QMenu(this);
-    menu->addAction(widgetlist);
+    auto *favorites = new QAction(QIcon::fromTheme(QStringLiteral("favorite")), i18n("Favorite Effects"), this);
+    favorites->setWhatsThis(xi18nc("@info:whatsthis", "Click to show a list of favorite effects. Double-click on an effect to add it to the selected clip."));
+    m_commands.add(QStringLiteral("favorite_effects"), favorites);
+    connect(favorites, &QAction::triggered, this, [this]() {
+        QuickMenu::showFavorites(m_timelineTabs->rootObject(), m_effectBasket, QCursor::pos());
+    });
 
-    auto *basketButton = new QToolButton(this);
-    basketButton->setMenu(menu);
-    basketButton->setToolButtonStyle(toolBar()->toolButtonStyle());
-    basketButton->setDefaultAction(widgetlist);
-    basketButton->setPopupMode(QToolButton::InstantPopup);
-    // basketButton->setText(i18n("Favorite Effects"));
-    basketButton->setToolTip(i18n("Favorite Effects"));
-    basketButton->setWhatsThis(
-        xi18nc("@info:whatsthis", "Click to show a list of favorite effects. Double-click on an effect to add it to the selected clip."));
+    auto registerTask = [this](const QString &id, const QString &title, const QString &icon, int maximum) {
+        auto *action = new QAction(this);
+        action->setText(title);
+        action->setIcon(QIcon::fromTheme(icon));
+        auto *task = new RenderTask(action, maximum);
+        m_commands.add(id, action);
+        return task;
+    };
+    auto *timelineRender = registerTask(QStringLiteral("project_render_button"),
+                                        i18nc("@intoolbar the name of the action to place an export/render button in a toolbar", "Render Button"),
+                                        QStringLiteral("wunjo-render"), 100);
+    auto *timelinePreview = registerTask(QStringLiteral("timeline_preview_button"), i18n("Timeline Preview"), QStringLiteral("preview-render-on"), 1000);
+    connect(this, &MainWindow::setRenderProgress, timelineRender, &RenderTask::setProgress);
+    connect(this, &MainWindow::setPreviewProgress, timelinePreview, &RenderTask::setProgress);
 
-    basketButton->setIcon(QIcon::fromTheme(QStringLiteral("favorite")));
-
-    auto *toolButtonAction = new QWidgetAction(this);
-    toolButtonAction->setText(i18n("Favorite Effects"));
-    toolButtonAction->setIcon(QIcon::fromTheme(QStringLiteral("favorite")));
-    toolButtonAction->setDefaultWidget(basketButton);
-    addAction(QStringLiteral("favorite_effects"), toolButtonAction);
-    connect(toolButtonAction, &QAction::triggered, basketButton, &QToolButton::showMenu);
-    connect(m_effectBasket, &EffectBasket::activateAsset, menu, &QMenu::close);
-
-    // Render button
-    ProgressButton *timelineRender = new ProgressButton(i18n("Render…"), 100, this);
-    auto *tlrMenu = new QMenu(this);
-    timelineRender->setMenu(tlrMenu);
-    connect(this, &MainWindow::setRenderProgress, timelineRender, &ProgressButton::setProgress);
-    auto *renderButtonAction = new QWidgetAction(this);
-    renderButtonAction->setText(i18nc("@intoolbar the name of the action to place an export/render button in a toolbar", "Render Button"));
-    renderButtonAction->setIcon(QIcon::fromTheme(QStringLiteral("wunjo-render")));
-    renderButtonAction->setDefaultWidget(timelineRender);
-    addAction(QStringLiteral("project_render_button"), renderButtonAction);
-
-    // Timeline preview button
-    ProgressButton *timelinePreview = new ProgressButton(i18n("Rendering preview"), 1000, this);
-    auto *tlMenu = new QMenu(this);
-    timelinePreview->setMenu(tlMenu);
-    connect(this, &MainWindow::setPreviewProgress, timelinePreview, &ProgressButton::setProgress);
-    auto *previewButtonAction = new QWidgetAction(this);
-    previewButtonAction->setText(i18n("Timeline Preview"));
-    previewButtonAction->setIcon(QIcon::fromTheme(QStringLiteral("preview-render-on")));
-    previewButtonAction->setDefaultWidget(timelinePreview);
-    addAction(QStringLiteral("timeline_preview_button"), previewButtonAction);
-
-    // Since not all widgets are added yet, don't use the Save flag now.
-    // The file is named explicitly: left to itself KXmlGui builds the name from
-    // the component — "wunjoui.rc" — and ours is simply ui.rc, inside the
-    // application's own kxmlgui5/wunjo folder where nothing else can collide.
-    setupGUI(KXmlGuiWindow::ToolBar | KXmlGuiWindow::StatusBar | KXmlGuiWindow::Create, QStringLiteral("ui.rc"));
-
-    // Wunjo: flush toolbars to the window edges. Unlocked toolbars reserve
-    // space for a drag handle even when the style draws none, which pushed
-    // the render button away from the left border.
-    KToolBar::setToolBarsLocked(true);
-    const QList<KToolBar *> allToolBars = toolBars();
-    for (KToolBar *bar : allToolBars) {
-        bar->setMovable(false);
-        if (bar->layout()) {
-            bar->layout()->setContentsMargins(0, 0, 0, 0);
-        }
-    }
-
+    auto *status = KStandardAction::showStatusbar(this, [this](bool visible) {
+        m_shell->setStatusVisible(visible);
+        KSharedConfig::openConfig()->group("MainWindow").writeEntry("StatusBar", visible ? "Enabled" : "Disabled");
+    }, actionCollection());
+    status->setChecked(KSharedConfig::openConfig()->group("MainWindow").readEntry("StatusBar", QString()) != QLatin1String("Disabled"));
+    m_shell->setStatusVisible(status->isChecked());
+    KStandardAction::configureToolbars(this, &MainWindow::slotEditToolbars, actionCollection());
+    KStandardAction::helpContents(this, &MainWindow::appHelpActivated, actionCollection());
+    KStandardAction::whatsThis(this, [this] { EditorDialogs::contextHelp(editorWindow()); }, actionCollection());
+    KStandardAction::reportBug(this, [] { QDesktopServices::openUrl(QUrl(KAboutData::applicationData().bugAddress())); }, actionCollection());
+    KStandardAction::aboutApp(this, [this] { EditorDialogs::about(editorWindow(), false); }, actionCollection());
+    KStandardAction::aboutKDE(this, [this] { EditorDialogs::about(editorWindow(), true); }, actionCollection());
+    m_layout = new CommandLayout(m_commands, this);
     // Remove secondary cut shortcut conflicting with extract action
     QAction *officialCut = actionCollection()->action(KStandardAction::name(KStandardAction::Cut));
     QList<QKeySequence> cutShortcuts = officialCut->shortcuts();
@@ -731,7 +715,7 @@ void MainWindow::init()
         }
     }
 
-    // The About entry in the help menu is built by KHelpMenu, which gives it the
+    // The default About entry uses the
     // window icon — the launcher tile, mint on near-black, next to a column of
     // monochrome menu icons. Give it the mark the About dialog shows, in the ink
     // of the current theme.
@@ -756,36 +740,25 @@ void MainWindow::init()
 
     LocaleHandling::resetLocale();
 
-    m_timelineToolBar->setToolButtonStyle(Qt::ToolButtonFollowStyle);
-    m_timelineToolBar->setProperty("otherToolbar", true);
-    timelinePreview->setToolButtonStyle(m_timelineToolBar->toolButtonStyle());
-    connect(m_timelineToolBar, &QToolBar::toolButtonStyleChanged, timelinePreview, &ProgressButton::setToolButtonStyle);
-
-    timelineRender->setToolButtonStyle(toolBar()->toolButtonStyle());
-    /*ScriptingPart* sp = new ScriptingPart(this, QStringList());
-    guiFactory()->addClient(sp);*/
-
-    loadDockActions();
+    buildDynamicActions();
     loadClipActions();
     loadContainerActions();
 
-    KEditToolBar::setGlobalDefaultToolBar(QStringLiteral("timelineToolBar"));
-
     // Timeline composition menu
-    auto *compositionMenu = new QMenu(this);
+    auto *compositionMenu = new MenuModel(this);
     compositionMenu->addAction(actionCollection()->action(QStringLiteral("edit_item_duration")));
     compositionMenu->addAction(actionCollection()->action(QStringLiteral("edit_copy")));
     compositionMenu->addAction(actionCollection()->action(QStringLiteral("delete_timeline_clip")));
 
     // Timeline main menu
-    auto *timelineMenu = new QMenu(this);
+    auto *timelineMenu = new MenuModel(this);
     timelineMenu->addAction(actionCollection()->action(QStringLiteral("edit_paste")));
     timelineMenu->addAction(actionCollection()->action(QStringLiteral("insert_space")));
     timelineMenu->addAction(actionCollection()->action(QStringLiteral("delete_space")));
     timelineMenu->addAction(actionCollection()->action(QStringLiteral("delete_space_all_tracks")));
     timelineMenu->addAction(actionCollection()->action(QStringLiteral("add_sequence_marker")));
     timelineMenu->addAction(actionCollection()->action(QStringLiteral("edit_sequence_marker")));
-    QMenu *identifyGapsTimelineMenu = new QMenu(i18n("Identify Gaps"), this);
+    MenuModel *identifyGapsTimelineMenu = new MenuModel(i18n("Identify Gaps"), this);
     QAction *gapsAllTracksTimeline = new QAction(i18n("All Tracks"), this);
     connect(gapsAllTracksTimeline, &QAction::triggered, this, &MainWindow::slotAddMarkersAtGaps);
     identifyGapsTimelineMenu->addAction(gapsAllTracksTimeline);
@@ -793,11 +766,11 @@ void MainWindow::init()
     connect(gapsActiveTrackTimeline, &QAction::triggered, this, &MainWindow::slotAddMarkersAtGapsOnTrack);
     identifyGapsTimelineMenu->addAction(gapsActiveTrackTimeline);
     timelineMenu->addMenu(identifyGapsTimelineMenu);
-    QMenu *guideMenu = new QMenu(i18n("Go to Marker…"), this);
+    MenuModel *guideMenu = new MenuModel(i18n("Go to Marker…"), this);
     timelineMenu->addMenu(guideMenu);
 
     // Timeline ruler menu
-    auto *timelineRulerMenu = new QMenu(this);
+    auto *timelineRulerMenu = new MenuModel(this);
     timelineRulerMenu->addAction(actionCollection()->action(QStringLiteral("add_sequence_marker")));
     timelineRulerMenu->addAction(actionCollection()->action(QStringLiteral("edit_sequence_marker")));
     timelineRulerMenu->addAction(actionCollection()->action(QStringLiteral("lock_guides")));
@@ -819,19 +792,19 @@ void MainWindow::init()
     timelineRulerMenu->addAction(actionCollection()->action(QStringLiteral("add_subtitle")));
 
     // Timeline subtitle menu
-    auto *timelineSubtitleMenu = new QMenu(this);
+    auto *timelineSubtitleMenu = new MenuModel(this);
     timelineSubtitleMenu->addAction(actionCollection()->action(QStringLiteral("edit_copy")));
     timelineSubtitleMenu->addAction(actionCollection()->action(QStringLiteral("delete_subtitle_clip")));
 
     // Timeline headers menu
-    auto *timelineHeadersMenu = new QMenu(this);
+    auto *timelineHeadersMenu = new MenuModel(this);
     timelineHeadersMenu->addAction(actionCollection()->action(QStringLiteral("insert_track")));
     timelineHeadersMenu->addAction(actionCollection()->action(QStringLiteral("delete_track")));
     timelineHeadersMenu->addAction(actionCollection()->action(QStringLiteral("move_track_up")));
     timelineHeadersMenu->addAction(actionCollection()->action(QStringLiteral("move_track_down")));
     timelineHeadersMenu->addAction(actionCollection()->action(QStringLiteral("fit_all_tracks")));
     timelineHeadersMenu->addAction(actionCollection()->action(QStringLiteral("show_track_record")));
-    connect(timelineHeadersMenu, &QMenu::aboutToShow, this, [this]() {
+    connect(timelineHeadersMenu, &MenuModel::aboutToShow, this, [this]() {
         auto moveUp = actionCollection()->action(QStringLiteral("move_track_up"));
         auto moveDown = actionCollection()->action(QStringLiteral("move_track_down"));
         auto timeline = getCurrentTimeline();
@@ -867,7 +840,7 @@ void MainWindow::init()
     timelineHeadersMenu->addAction(normalize_channels);
 
     // Identify Gaps submenu
-    QMenu *identifyGapsMenu = new QMenu(i18n("Identify Gaps"), this);
+    MenuModel *identifyGapsMenu = new MenuModel(i18n("Identify Gaps"), this);
     QAction *gapsAllTracks = new QAction(i18n("All Tracks"), this);
     connect(gapsAllTracks, &QAction::triggered, this, &MainWindow::slotAddMarkersAtGaps);
     identifyGapsMenu->addAction(gapsAllTracks);
@@ -876,7 +849,7 @@ void MainWindow::init()
     identifyGapsMenu->addAction(gapsSelectedTrack);
     timelineHeadersMenu->addMenu(identifyGapsMenu);
 
-    QMenu *thumbsMenu = new QMenu(i18n("Thumbnails"), this);
+    MenuModel *thumbsMenu = new MenuModel(i18n("Thumbnails"), this);
     auto *thumbGroup = new QActionGroup(this);
     QAction *inFrame = new QAction(i18n("In Frame"), thumbGroup);
     inFrame->setData(QStringLiteral("2"));
@@ -900,56 +873,36 @@ void MainWindow::init()
 
     connect(pCore->monitorManager(), &MonitorManager::updateOverlayInfos, this, &MainWindow::slotUpdateMonitorOverlays);
 
-    // Setup and fill effects and transitions menus.
-    connect(m_effectsMenu, &QMenu::triggered, this, &MainWindow::slotAddEffect);
-    connect(m_transitionsMenu, &QMenu::triggered, this, &MainWindow::slotAddTransition);
-
-    m_timelineContextMenu = new QMenu(this);
-
-    m_timelineContextMenu->addAction(actionCollection()->action(QStringLiteral("insert_space")));
-    m_timelineContextMenu->addAction(actionCollection()->action(QStringLiteral("delete_space")));
-    m_timelineContextMenu->addAction(actionCollection()->action(QStringLiteral("delete_space_all_tracks")));
-    m_timelineContextMenu->addAction(actionCollection()->action(KStandardAction::name(KStandardAction::Paste)));
+    connect(m_effectsMenu, &MenuModel::triggered, this, &MainWindow::slotAddEffect);
+    connect(thumbsMenu, &MenuModel::triggered, this, [this](QAction *action) {
+        getCurrentTimeline()->controller()->setActiveTrackProperty(QStringLiteral("wunjo:thumbs_format"), action->data().toString());
+    });
     slotConnectMonitors();
-
-    m_timelineToolBar->setToolButtonStyle(Qt::ToolButtonIconOnly);
-    // TODO: let user select timeline toolbar toolbutton style
-    // connect(toolBar(), &QToolBar::iconSizeChanged, m_timelineToolBar, &QToolBar::setToolButtonStyle);
-    m_timelineToolBar->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(m_timelineToolBar, &QWidget::customContextMenuRequested, this, &MainWindow::showTimelineToolbarMenu);
 
     QAction *prevRender = actionCollection()->action(QStringLiteral("prerender_timeline_zone"));
     QAction *stopPrevRender = actionCollection()->action(QStringLiteral("stop_prerender_timeline"));
-    tlMenu->addAction(stopPrevRender);
-    tlMenu->addAction(actionCollection()->action(QStringLiteral("set_render_timeline_zone")));
-    tlMenu->addAction(actionCollection()->action(QStringLiteral("unset_render_timeline_zone")));
-    tlMenu->addAction(actionCollection()->action(QStringLiteral("clear_render_timeline_zone")));
 
     // Automatic timeline preview action
     QAction *proxyRender = new QAction(i18n("Preview Using Proxy Clips"), this);
     proxyRender->setCheckable(true);
     proxyRender->setChecked(WunjoSettings::proxypreview());
     connect(proxyRender, &QAction::triggered, this, [&](bool checked) { WunjoSettings::setProxypreview(checked); });
-    tlMenu->addAction(proxyRender);
 
     // Automatic timeline preview action
     QAction *autoRender = new QAction(QIcon::fromTheme(QStringLiteral("view-refresh")), i18n("Automatic Preview"), this);
     autoRender->setCheckable(true);
     autoRender->setChecked(WunjoSettings::autopreview());
     connect(autoRender, &QAction::triggered, this, &MainWindow::slotToggleAutoPreview);
-    tlMenu->addAction(autoRender);
-    tlMenu->addSeparator();
-    tlMenu->addAction(actionCollection()->action(QStringLiteral("disable_preview")));
-    tlMenu->addAction(actionCollection()->action(QStringLiteral("manage_cache")));
-    timelinePreview->defineDefaultAction(prevRender, stopPrevRender);
-    timelinePreview->setAutoRaise(true);
+    timelinePreview->configure(prevRender, stopPrevRender,
+                               {stopPrevRender, actionCollection()->action(QStringLiteral("set_render_timeline_zone")),
+                                actionCollection()->action(QStringLiteral("unset_render_timeline_zone")),
+                                actionCollection()->action(QStringLiteral("clear_render_timeline_zone")), proxyRender, autoRender, nullptr,
+                                actionCollection()->action(QStringLiteral("disable_preview")), actionCollection()->action(QStringLiteral("manage_cache"))});
 
     QAction *showRender = actionCollection()->action(QStringLiteral("project_render"));
-    tlrMenu->addAction(showRender);
-    tlrMenu->addAction(actionCollection()->action(QStringLiteral("stop_project_render")));
-    timelineRender->defineDefaultAction(showRender, showRender);
-    timelineRender->setAutoRaise(true);
-
+    timelineRender->configure(showRender, showRender, {showRender, actionCollection()->action(QStringLiteral("stop_project_render"))});
+    m_layout->bindTimeline(timelineTools);
+    m_layout->bindMain(m_shell->mainToolbar());
     // Populate encoding profiles
     KConfig conf(QStringLiteral("encodingprofiles.rc"), KConfig::CascadeConfig, QStandardPaths::AppDataLocation);
     if (WunjoSettings::grab_parameters().isEmpty() || WunjoSettings::grab_extension().isEmpty()) {
@@ -981,7 +934,7 @@ void MainWindow::init()
     new JogManager(this);
 #endif
     m_timelineTabs->setTimelineMenu(compositionMenu, timelineMenu, guideMenu, timelineRulerMenu, actionCollection()->action(QStringLiteral("edit_clip_marker")),
-                                    timelineHeadersMenu, thumbsMenu, timelineSubtitleMenu, m_binWidgets.first()->addClipMenu());
+                                    timelineHeadersMenu, thumbsMenu, timelineSubtitleMenu, m_binWidgets.first()->addClipMenu(m_timelineTabs));
     m_scopesManager->slotCheckActiveScopes();
     connect(qApp, &QGuiApplication::applicationStateChanged, this, [&](Qt::ApplicationState state) {
         if (state == Qt::ApplicationActive && getCurrentTimeline()) {
@@ -989,53 +942,21 @@ void MainWindow::init()
         }
     });
     connect(this, &MainWindow::removeBinDock, this, &MainWindow::slotRemoveBinDock);
-    // m_messageLabel->setMessage(QStringLiteral("This is a beta version. Always backup your data"), MltError);
 
     QAction *const showMenuBarAction = actionCollection()->action(KStandardAction::name(KStandardAction::ShowMenubar));
-    // FIXME: workaround for BUG 171080
-    showMenuBarAction->setChecked(!menuBar()->isHidden());
-
-    m_hamburgerMenu = KStandardAction::hamburgerMenu(nullptr, nullptr, actionCollection());
-    // after the QMenuBar has been initialised
-    m_hamburgerMenu->setMenuBar(menuBar());
-    m_hamburgerMenu->setShowMenuBarAction(showMenuBarAction);
-
-    // Detect shortcut conflicts bewtween mainwindow and media browser
+    showMenuBarAction->setChecked(KSharedConfig::openConfig()->group("MainWindow").readEntry("MenuBar", QString()) != QLatin1String("Disabled"));
+    KStandardAction::hamburgerMenu(this, [this]() { m_shell->openMenu(); }, actionCollection());
+    CommandFile::apply(m_commands);
     pCore->mediaBrowser()->detectShortcutConflicts();
-
-    connect(toolBar(), &KToolBar::visibilityChanged, this, [&](bool visible) {
-        if (visible && !toolBar()->actions().contains(m_hamburgerMenu)) {
-            // hack to be able to insert the hamburger menu at the first position
-            QAction *const firstChild = toolBar()->actionAt(toolBar()->height() / 2, toolBar()->height() / 2);
-            QAction *const separator = toolBar()->insertSeparator(firstChild);
-            toolBar()->insertAction(separator, m_hamburgerMenu);
-            m_hamburgerMenu->hideActionsOf(toolBar());
-        }
-    });
-
-    m_loadingDialog = new QProgressDialog(this);
-    m_loadingDialog->setWindowFlags((m_loadingDialog->windowFlags() | Qt::CustomizeWindowHint) & ~Qt::WindowCloseButtonHint & ~Qt::WindowSystemMenuHint);
-    m_loadingDialog->setMinimumDuration(0);
-    m_loadingDialog->setMaximum(0);
-    m_loadingDialog->setWindowTitle(i18nc("@title:window", "Loading Project"));
-    m_loadingDialog->setCancelButton(nullptr);
-    m_loadingDialog->setAutoClose(false);
-    m_loadingDialog->setAutoReset(false);
-    m_loadingDialog->setModal(true);
-    m_loadingDialog->close();
+    m_shell->bindActions(layoutManager, m_layout->headings(),
+                         {m_buttonMouseZoomOnPlayhead, m_buttonTimelineTags, m_buttonVideoThumbs, m_buttonAudioThumbs, m_buttonShowMarkers,
+                          m_buttonHideClipOverlays, m_buttonSnap, m_buttonFitZoom, m_zoomOut, m_zoomIn});
+    m_shell->setMenuVisible(showMenuBarAction->isChecked());
+    m_loadingDialog = new TaskProgress(this, editorWindow(), i18nc("@title:window", "Loading Project"));
     if (!WunjoSettings::showtitlebars()) {
         Q_EMIT pCore->hideBars(true);
     }
 
-    // fix for Bug 376053: intercept "Configure Toolbars" to prevent shortcut reset
-    QAction *tbAction = actionCollection()->action(KStandardAction::name(KStandardAction::ConfigureToolbars));
-    if (tbAction) {
-        // disconnect EVERYTHING currently connected to it
-        disconnect(tbAction, nullptr, nullptr, nullptr);
-
-        // connect to a custom slot
-        connect(tbAction, &QAction::triggered, this, &MainWindow::slotEditToolbars);
-    }
 }
 
 void MainWindow::finishUiSetup()
@@ -1045,25 +966,11 @@ void MainWindow::finishUiSetup()
     // it after this point loads a plugin's list
     QTimer::singleShot(0, m_onlineResources, &ResourceWidget::started);
     Q_EMIT pCore->closeSplash();
-    setAutoSaveSettings();
     QObject::disconnect(pCore.get(), &Core::GUISetupDone, this, nullptr);
     // This should connect only after splash is done
-    connect(pCore.get(), &Core::loadingMessageNewStage, this, [&](const QString &message, int max = -1) {
-        if (max > -1) {
-            m_loadingDialog->reset();
-            m_loadingDialog->setMaximum(max);
-        }
-        if (!message.isEmpty()) {
-            m_loadingDialog->setLabelText(message);
-        }
-        m_loadingDialog->show();
-    });
-    connect(pCore.get(), &Core::loadingMessageIncrease, this, [&]() { m_loadingDialog->setValue(m_loadingDialog->value() + 1); });
-    connect(pCore.get(), &Core::loadingMessageHide, this, [&]() {
-        m_loadingDialog->reset();
-        m_loadingDialog->setMaximum(0);
-        m_loadingDialog->close();
-    });
+    connect(pCore.get(), &Core::loadingMessageNewStage, m_loadingDialog, &TaskProgress::start);
+    connect(pCore.get(), &Core::loadingMessageIncrease, m_loadingDialog, &TaskProgress::advance);
+    connect(pCore.get(), &Core::loadingMessageHide, m_loadingDialog, &TaskProgress::finish);
 }
 
 void MainWindow::loadBins(QStringList binInfo)
@@ -1076,7 +983,7 @@ void MainWindow::loadBins(QStringList binInfo)
             ix = 1;
             bin = m_binWidgets.at(ix);
         }
-        auto toDelete = bin->parentWidget();
+        auto toDelete = EditorWorkspace::dock(bin);
         m_binWidgets.takeAt(ix);
         delete toDelete;
     }
@@ -1101,9 +1008,6 @@ void MainWindow::loadBins(QStringList binInfo)
 
 void MainWindow::loadContainerActions()
 {
-    // Build all actions using the static_cast<QMenu *>(factory()->container method
-    // That need to be rebuild when updating the ui.rc file
-
     // Redirect help entry to our own function
     // First delete the default help action
     QAction *officialHelp = actionCollection()->action(KStandardAction::name(KStandardAction::HelpContents));
@@ -1115,7 +1019,7 @@ void MainWindow::loadContainerActions()
     officialHelp = actionCollection()->action(KStandardAction::name(KStandardAction::HelpContents));
     officialHelp->setShortcuts(helpShortcuts);
     // Replug it in the Help menu
-    QMenu *helpMenu = static_cast<QMenu *>(factory()->container(QStringLiteral("help"), this));
+    MenuModel *helpMenu = commandMenu(QStringLiteral("help"));
     if (helpMenu) {
         QAction *whatsThis = actionCollection()->action(KStandardAction::name(KStandardAction::WhatsThis));
         helpMenu->insertAction(whatsThis, officialHelp);
@@ -1125,7 +1029,7 @@ void MainWindow::loadContainerActions()
             if (a->objectName() == QLatin1String("help_donate")
                 || QString(a->text()).remove(QLatin1Char('&')).contains(QStringLiteral("Donate"), Qt::CaseInsensitive)) {
                 a->setText(i18n("Community"));
-                a->disconnect();
+                disconnect(a, &QAction::triggered, nullptr, nullptr);
                 connect(a, &QAction::triggered, this, []() {
                     QDesktopServices::openUrl(QUrl(QStringLiteral("https://www.patreon.com/wladradchenko")));
                 });
@@ -1138,31 +1042,28 @@ void MainWindow::loadContainerActions()
     m_timelineTabs->buildClipMenu();
 
     // Ensure the "Monitor Config" menu doesn't replace the settings dialog on Mac because of text heuristics
-    auto *monitorConfig = qobject_cast<QMenu *>(factory()->container(QStringLiteral("monitor_config"), this));
+    auto *monitorConfig = commandMenu(QStringLiteral("monitor_config"));
     if (monitorConfig) {
         monitorConfig->menuAction()->setMenuRole(QAction::NoRole);
     }
 
     // Connect monitor overlay info menu.
-    QMenu *monitorOverlay = static_cast<QMenu *>(factory()->container(QStringLiteral("monitor_config_overlay"), this));
+    MenuModel *monitorOverlay = commandMenu(QStringLiteral("monitor_config_overlay"));
     if (monitorOverlay) {
-        connect(monitorOverlay, &QMenu::triggered, this, &MainWindow::slotSwitchMonitorOverlay);
+        connect(monitorOverlay, &MenuModel::triggered, this, &MainWindow::slotSwitchMonitorOverlay);
 
-        m_projectMonitor->setupMenu(static_cast<QMenu *>(factory()->container(QStringLiteral("monitor_go"), this)), monitorOverlay, m_playZone,
+        m_projectMonitor->setupMenu(commandMenu(QStringLiteral("monitor_go")), monitorOverlay, m_playZone,
                                     m_playZoneFromCursor, m_loopZone, nullptr, m_loopClip);
-        m_clipMonitor->setupMenu(static_cast<QMenu *>(factory()->container(QStringLiteral("monitor_go"), this)), monitorOverlay, m_playZone,
-                                 m_playZoneFromCursor, m_loopZone, static_cast<QMenu *>(factory()->container(QStringLiteral("marker_menu"), this)), nullptr);
+        m_clipMonitor->setupMenu(commandMenu(QStringLiteral("monitor_go")), monitorOverlay, m_playZone,
+                                 m_playZoneFromCursor, m_loopZone, commandMenu(QStringLiteral("marker_menu")), nullptr);
     }
 
-    QMenu *clipInTimeline = static_cast<QMenu *>(factory()->container(QStringLiteral("clip_in_timeline"), this));
-    clipInTimeline->setIcon(QIcon::fromTheme(QStringLiteral("go-jump")));
+    MenuModel *clipInTimeline = commandMenu(QStringLiteral("clip_in_timeline"));
+    clipInTimeline->menuAction()->setIcon(QIcon::fromTheme(QStringLiteral("go-jump")));
 
-    QMenu *m = static_cast<QMenu *>(factory()->container(QStringLiteral("video_effects_menu"), this));
-    connect(m, &QMenu::triggered, this, &MainWindow::slotAddEffect);
-
-    QMenu *addMenu = static_cast<QMenu *>(factory()->container(QStringLiteral("generators"), this));
+    MenuModel *addMenu = commandMenu(QStringLiteral("generators"));
     Generators::getGenerators(WunjoSettings::producerslist(), addMenu);
-    connect(addMenu, &QMenu::triggered, this, &MainWindow::buildGenerator);
+    connect(addMenu, &MenuModel::triggered, this, &MainWindow::buildGenerator);
 }
 
 QString MainWindow::scriptingSocketName() const
@@ -1175,7 +1076,7 @@ MainWindow::~MainWindow()
     pCore->prepareShutdown();
     delete m_timelineTabs;
     if (m_audioSpectrum) {
-        delete m_audioSpectrum;
+        delete EditorWorkspace::surface(m_audioSpectrum);
     }
     if (m_projectMonitor) {
         m_projectMonitor->stop();
@@ -1186,7 +1087,6 @@ MainWindow::~MainWindow()
     // Core::mediaUnavailable.reset();
     delete m_projectMonitor;
     delete m_clipMonitor;
-    delete m_shortcutRemoveFocus;
     delete m_effectList2;
     delete m_compositionList;
     delete m_loadingDialog;
@@ -1202,18 +1102,18 @@ bool MainWindow::queryClose()
         int waitingJobs = m_renderWidget->waitingJobsCount();
         int runningJobs = m_renderWidget->runningJobsCount();
         if (runningJobs > 0) {
-            switch (KMessageBox::warningTwoActionsCancel(this,
-                                                         i18np("You have 1 rendering job running.\nWhat do you want to do with this job?",
-                                                               "You have %1 rendering jobs running.\nWhat do you want to do with these jobs?", runningJobs),
-                                                         QString(), KGuiItem(i18n("Continue rendering in the background")), KGuiItem(i18n("Abort rendering")),
-                                                         KStandardGuiItem::cancel(), QStringLiteral("warnOnRenderExit"))) {
-            case KMessageBox::PrimaryAction:
+            switch (Prompt::chooseOrCancel(editorWindow(),
+                                           i18np("You have 1 rendering job running.\nWhat do you want to do with this job?",
+                                                 "You have %1 rendering jobs running.\nWhat do you want to do with these jobs?", runningJobs),
+                                           QString(), i18n("Continue rendering in the background"), i18n("Abort rendering"), i18n("Cancel"),
+                                           QStringLiteral("warnOnRenderExit"))) {
+            case Prompt::Primary:
                 // create script with waiting jobs and start it
                 if (waitingJobs > 0 && !m_renderWidget->startWaitingRenderJobs()) {
                     return false;
                 }
                 break;
-            case KMessageBox::SecondaryAction:
+            case Prompt::Secondary:
                 // Abort the jobs
                 Q_EMIT abortAllRenderJobs();
                 break;
@@ -1221,18 +1121,17 @@ bool MainWindow::queryClose()
                 return false;
             }
         } else if (waitingJobs > 0) {
-            switch (KMessageBox::warningTwoActionsCancel(this,
-                                                         i18np("You have 1 rendering job waiting in the queue.\nWhat do you want to do with this job?",
-                                                               "You have %1 rendering jobs waiting in the queue.\nWhat do you want to do with these jobs?",
-                                                               waitingJobs),
-                                                         QString(), KGuiItem(i18n("Start them now")), KGuiItem(i18n("Delete them")))) {
-            case KMessageBox::PrimaryAction:
+            switch (Prompt::chooseOrCancel(editorWindow(),
+                                           i18np("You have 1 rendering job waiting in the queue.\nWhat do you want to do with this job?",
+                                                 "You have %1 rendering jobs waiting in the queue.\nWhat do you want to do with these jobs?", waitingJobs),
+                                           QString(), i18n("Start them now"), i18n("Delete them"))) {
+            case Prompt::Primary:
                 // create script with waiting jobs and start it
                 if (!m_renderWidget->startWaitingRenderJobs()) {
                     return false;
                 }
                 break;
-            case KMessageBox::SecondaryAction:
+            case Prompt::Secondary:
                 // Don't do anything, jobs will be deleted
                 break;
             default:
@@ -1240,56 +1139,24 @@ bool MainWindow::queryClose()
             }
         }
     }
-    // WARNING: According to KMainWindow::queryClose documentation we are not supposed to close the document here?
     KDDockWidgets::LayoutSaver dockLayout(KDDockWidgets::RestoreOption_AbsoluteFloatingDockWindows);
     WunjoSettings::setKdockLayout(QString(dockLayout.serializeLayout()));
-    // setAutoSaveSettings(QStringLiteral("MainWindow"), false);
     if (!pCore->projectManager()->closeCurrentDocument(true, true)) {
         return false;
     }
     saveOptions();
     m_windowClosing = true;
+    m_shell->saveGeometry();
     return true;
 }
 
 void MainWindow::buildGenerator(QAction *action)
 {
-    Generators gen(action->data().toString(), this);
-    if (gen.exec() == QDialog::Accepted) {
-        pCore->activeBin()->slotAddClipToProject(gen.getSavedClip());
+    Generators generator(action->data().toString());
+    const auto url = generator.run(editorWindow());
+    if (url.isValid() && !url.isEmpty()) {
+        pCore->activeBin()->slotAddClipToProject(url);
     }
-}
-
-void MainWindow::saveProperties(KConfigGroup &config)
-{
-    // save properties here
-    KXmlGuiWindow::saveProperties(config);
-    // TODO: fix session management
-    if (qApp->isSavingSession() && pCore->projectManager()) {
-        if (pCore->currentDoc() && !pCore->currentDoc()->url().isEmpty()) {
-            config.writeEntry("wunjo_lastUrl", pCore->currentDoc()->url().toLocalFile());
-        }
-    }
-}
-
-void MainWindow::saveNewToolbarConfig()
-{
-    // Sync current changes
-    KXmlGuiWindow::saveNewToolbarConfig();
-    // All dynamically inserted actions are removed by the save toolbar
-    // So re-add them manually....
-    loadDockActions();
-    loadClipActions();
-    loadContainerActions();
-    for (auto &bin : m_binWidgets) {
-        bin->setupGeneratorMenu();
-    }
-
-    // hack to be able to insert the hamburger menu at the first position
-    QAction *const firstChild = toolBar()->actionAt(toolBar()->height() / 2, toolBar()->height() / 2);
-    QAction *const separator = toolBar()->insertSeparator(firstChild);
-    toolBar()->insertAction(separator, m_hamburgerMenu);
-    m_hamburgerMenu->hideActionsOf(toolBar());
 }
 
 void MainWindow::slotReloadEffects(const QStringList &paths)
@@ -1297,7 +1164,7 @@ void MainWindow::slotReloadEffects(const QStringList &paths)
     for (const QString &p : paths) {
         EffectsRepository::get()->reloadCustom(p);
     }
-    m_effectList2->reloadEffectMenu(m_effectsMenu, m_effectActions);
+    reloadEffectMenu(m_effectList2->effectTree(), m_effectsMenu, m_effectActions);
 }
 
 void MainWindow::slotUpdatePluginEffects(const QStringList &addedFiles, const QStringList &removedIds)
@@ -1308,17 +1175,25 @@ void MainWindow::slotUpdatePluginEffects(const QStringList &addedFiles, const QS
     for (const QString &path : addedFiles) {
         m_effectList2->reloadCustomEffect(path);
     }
-    m_effectList2->reloadEffectMenu(m_effectsMenu, m_effectActions);
+    reloadEffectMenu(m_effectList2->effectTree(), m_effectsMenu, m_effectActions);
 }
 
 void MainWindow::configureNotifications()
 {
-    KNotifyConfigWidget::configure(this);
+    EditorDialogs::notifications(editorWindow());
 }
 
 void MainWindow::slotFullScreen()
 {
-    KToggleFullScreenAction::setFullScreen(this, actionCollection()->action(QStringLiteral("fullscreen"))->isChecked());
+    auto *window = editorWindow();
+    if (actionCollection()->action(QStringLiteral("fullscreen"))->isChecked()) {
+        window->setProperty("previousVisibility", int(window->visibility()));
+        window->showFullScreen();
+    } else if (window->property("previousVisibility").toInt() == QWindow::Maximized) {
+        window->showMaximized();
+    } else {
+        window->showNormal();
+    }
 }
 
 void MainWindow::slotConnectMonitors()
@@ -1342,41 +1217,6 @@ void MainWindow::createSplitOverlay(std::shared_ptr<Mlt::Filter> filter)
 void MainWindow::removeSplitOverlay()
 {
     getCurrentTimeline()->controller()->removeSplitOverlay();
-}
-
-void MainWindow::addAction(const QString &name, QAction *action, const QKeySequence &shortcut, KActionCategory *category)
-{
-    m_actionNames.append(name);
-    if (category) {
-        category->addAction(name, action);
-    } else {
-        actionCollection()->addAction(name, action);
-    }
-    actionCollection()->setDefaultShortcut(action, shortcut);
-}
-
-void MainWindow::addAction(const QString &name, QAction *action, const QKeySequence &shortcut, const QString &category)
-{
-    addAction(name, action, shortcut, wunjoCategoryMap.value(category, nullptr));
-}
-
-QAction *MainWindow::addAction(const QString &name, const QString &text, const QObject *receiver, const char *member, const QIcon &icon,
-                               const QKeySequence &shortcut, KActionCategory *category)
-{
-    auto *action = new QAction(text, this);
-    if (!icon.isNull()) {
-        action->setIcon(icon);
-    }
-    addAction(name, action, shortcut, category);
-    connect(action, SIGNAL(triggered(bool)), receiver, member);
-
-    return action;
-}
-
-QAction *MainWindow::addAction(const QString &name, const QString &text, const QObject *receiver, const char *member, const QIcon &icon,
-                               const QKeySequence &shortcut, const QString &category)
-{
-    return addAction(name, text, receiver, member, icon, shortcut, wunjoCategoryMap.value(category, nullptr));
 }
 
 void MainWindow::setupActions()
@@ -1411,7 +1251,7 @@ void MainWindow::setupActions()
     sceneMode->addAction(m_insertEditTool);
     sceneMode->setCurrentItem(0);
     connect(sceneMode, &KSelectAction::actionTriggered, this, &MainWindow::slotChangeEdit);
-    addAction(QStringLiteral("timeline_mode"), sceneMode);
+    m_commands.add(QStringLiteral("timeline_mode"), sceneMode);
     actionCollection()->setShortcutsConfigurable(sceneMode, false);
 
     m_useTimelineZone = new KDualAction(i18n("Do not Use Timeline Zone for Insert"), i18n("Use Timeline Zone for Insert"), this);
@@ -1420,28 +1260,28 @@ void MainWindow::setupActions()
     m_useTimelineZone->setInactiveIcon(QIcon::fromTheme(QStringLiteral("timeline-use-zone-off")));
     m_useTimelineZone->setAutoToggle(true);
     connect(m_useTimelineZone, &KDualAction::activeChangedByUser, this, &MainWindow::slotSwitchTimelineZone);
-    addAction(QStringLiteral("use_timeline_zone_in_edit"), m_useTimelineZone);
+    m_commands.add(QStringLiteral("use_timeline_zone_in_edit"), m_useTimelineZone);
 
     m_compositeAction = new QAction(i18n("Enable Track Compositing"), this);
     m_compositeAction->setCheckable(true);
     connect(m_compositeAction, &QAction::triggered, this, &MainWindow::slotUpdateCompositing);
-    addAction(QStringLiteral("timeline_compositing"), m_compositeAction);
+    m_commands.add(QStringLiteral("timeline_compositing"), m_compositeAction);
     actionCollection()->setShortcutsConfigurable(m_compositeAction, false);
 
     QAction *splitView = new QAction(QIcon::fromTheme(QStringLiteral("view-split-top-bottom")), i18n("Split Audio Tracks"), this);
-    addAction(QStringLiteral("timeline_view_split"), splitView);
+    m_commands.add(QStringLiteral("timeline_view_split"), splitView);
     splitView->setData(QVariant::fromValue(1));
     splitView->setCheckable(true);
     splitView->setChecked(WunjoSettings::audiotracksbelow() == 1);
 
     QAction *splitView2 = new QAction(QIcon::fromTheme(QStringLiteral("view-split-top-bottom")), i18n("Split Audio Tracks (reverse)"), this);
-    addAction(QStringLiteral("timeline_view_split_reverse"), splitView2);
+    m_commands.add(QStringLiteral("timeline_view_split_reverse"), splitView2);
     splitView2->setData(QVariant::fromValue(2));
     splitView2->setCheckable(true);
     splitView2->setChecked(WunjoSettings::audiotracksbelow() == 2);
 
     QAction *mixedView = new QAction(QIcon::fromTheme(QStringLiteral("document-new")), i18n("Mixed Audio tracks"), this);
-    addAction(QStringLiteral("timeline_mixed_view"), mixedView);
+    m_commands.add(QStringLiteral("timeline_mixed_view"), mixedView);
     mixedView->setData(QVariant::fromValue(0));
     mixedView->setCheckable(true);
     mixedView->setChecked(WunjoSettings::audiotracksbelow() == 0);
@@ -1461,10 +1301,10 @@ void MainWindow::setupActions()
     connect(m_audioZoomOut, &QAction::triggered, this, &MainWindow::slotAudioZoomOut);
     connect(m_audioZoomReset, &QAction::triggered, this, &MainWindow::slotAudioZoomReset);
     connect(m_audioZoomCycle, &QAction::triggered, this, &MainWindow::slotAudioZoomCycle);
-    addAction(QStringLiteral("zoom_audio_in"), m_audioZoomIn);
-    addAction(QStringLiteral("zoom_audio_out"), m_audioZoomOut);
-    addAction(QStringLiteral("zoom_audio_reset"), m_audioZoomReset);
-    addAction(QStringLiteral("zoom_audio_thumbs"),
+    m_commands.add(QStringLiteral("zoom_audio_in"), m_audioZoomIn);
+    m_commands.add(QStringLiteral("zoom_audio_out"), m_audioZoomOut);
+    m_commands.add(QStringLiteral("zoom_audio_reset"), m_audioZoomReset);
+    m_commands.add(QStringLiteral("zoom_audio_thumbs"),
               m_audioZoomCycle); // kept action name zoom_audio_thumbs for backwards compatibility before in/out/reset were introduced
 
     m_timeFormatButton = new KSelectAction(QStringLiteral("00:00:00:00 / 00:00:00:00"), this);
@@ -1477,16 +1317,14 @@ void MainWindow::setupActions()
         m_timeFormatButton->setCurrentItem(0);
     }
     connect(m_timeFormatButton, &KSelectAction::indexTriggered, this, &MainWindow::slotUpdateTimecodeFormat);
-    m_timeFormatButton->setToolBarMode(KSelectAction::MenuMode);
-    m_timeFormatButton->setToolButtonPopupMode(QToolButton::InstantPopup);
-    addAction(QStringLiteral("timeline_timecode"), m_timeFormatButton);
+    m_commands.add(QStringLiteral("timeline_timecode"), m_timeFormatButton);
     actionCollection()->setShortcutsConfigurable(m_timeFormatButton, false);
 
     m_buttonSubtitleEditTool = new QAction(QIcon::fromTheme(QStringLiteral("add-subtitle")), i18n("Edit Subtitle Tool"), this);
     m_buttonSubtitleEditTool->setWhatsThis(xi18nc("@info:whatsthis", "Toggles the subtitle track in the timeline."));
     m_buttonSubtitleEditTool->setCheckable(true);
     m_buttonSubtitleEditTool->setChecked(false);
-    addAction(QStringLiteral("subtitle_tool"), m_buttonSubtitleEditTool);
+    m_commands.add(QStringLiteral("subtitle_tool"), m_buttonSubtitleEditTool);
     connect(m_buttonSubtitleEditTool, &QAction::triggered, this, &MainWindow::slotShowSubtitles);
 
     // create tools buttons
@@ -1548,17 +1386,17 @@ void MainWindow::setupActions()
     toolGroup->setExclusive(true);
 
     QAction *collapseItem = new QAction(QIcon::fromTheme(QStringLiteral("collapse-all")), i18n("Collapse/Expand Item"), this);
-    addAction(QStringLiteral("collapse_expand"), collapseItem, Qt::Key_Less);
+    m_commands.add(QStringLiteral("collapse_expand"), collapseItem, Qt::Key_Less);
     connect(collapseItem, &QAction::triggered, this, &MainWindow::slotCollapse);
 
     QAction *collapseAllItems = new QAction(QIcon::fromTheme(QStringLiteral("collapse-all")), i18n("Collapse/Expand All Items"), this);
-    addAction(QStringLiteral("collapse_expand_all"), collapseAllItems, QKeySequence(Qt::SHIFT | Qt::Key_Less));
+    m_commands.add(QStringLiteral("collapse_expand_all"), collapseAllItems, QKeySequence(Qt::SHIFT | Qt::Key_Less));
     connect(collapseAllItems, &QAction::triggered, this, &MainWindow::slotCollapseAll);
 
     QAction *sameTrack = new QAction(QIcon::fromTheme(QStringLiteral("composite-track-preview")), i18n("Mix Clips"), this);
     sameTrack->setWhatsThis(
         xi18nc("@info:whatsthis", "Creates a same-track transition between the selected clip and the adjacent one closest to the playhead."));
-    addAction(QStringLiteral("mix_clip"), sameTrack, Qt::Key_U);
+    m_commands.add(QStringLiteral("mix_clip"), sameTrack, Qt::Key_U);
     connect(sameTrack, &QAction::triggered, this, [this]() { getCurrentTimeline()->controller()->mixClip(); });
 
     // toolbar->setToolButtonStyle(Qt::ToolButtonIconOnly);
@@ -1581,94 +1419,6 @@ void MainWindow::setupActions()
     m_buttonAudioThumbs->setChecked(WunjoSettings::audiothumbnails());
     connect(m_buttonAudioThumbs, &QAction::triggered, this, &MainWindow::slotSwitchAudioThumbs);
 
-    // Create split button for audio thumbnails with zoom controls
-    auto *audioThumbsButton = new QToolButton(this);
-    audioThumbsButton->setDefaultAction(m_buttonAudioThumbs);
-    audioThumbsButton->setPopupMode(QToolButton::MenuButtonPopup);
-    audioThumbsButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
-
-    // Set initial icon colorization based on current zoom level
-    updateAudioWaveformActionIcon();
-
-    // Create menu for zoom controls
-    m_audioThumbsMenu = new QMenu(this);
-    QWidget *statusAudioZoomWidget = new QWidget();
-    QVBoxLayout *statusAudioZoomLayout = new QVBoxLayout(statusAudioZoomWidget);
-    statusAudioZoomLayout->setContentsMargins(2, 2, 2, 2);
-    statusAudioZoomLayout->setSpacing(2);
-
-    // Current zoom level (top)
-    m_statusZoomLevelButton = new QPushButton(i18n("%1×", WunjoSettings::waveformScaler()));
-    QFont statusBoldFont = m_statusZoomLevelButton->font();
-    statusBoldFont.setBold(true);
-    m_statusZoomLevelButton->setFont(statusBoldFont);
-    applyZoomLevelButtonStyling();
-    statusAudioZoomLayout->addWidget(m_statusZoomLevelButton);
-
-    // Separator between label and buttons
-    QFrame *statusZoomSeparator = new QFrame();
-    statusZoomSeparator->setFrameShape(QFrame::HLine);
-    statusZoomSeparator->setFixedHeight(1);
-    statusZoomSeparator->setLineWidth(1);
-    statusAudioZoomLayout->addWidget(statusZoomSeparator);
-
-    // Zoom in button
-    QToolButton *statusZoomInButton = new QToolButton();
-    statusZoomInButton->setIcon(QIcon::fromTheme(QStringLiteral("zoom-in")));
-    statusZoomInButton->setToolTip(i18n("Zoom In Audio Waveforms"));
-    statusZoomInButton->setAutoRaise(true);
-    connect(statusZoomInButton, &QToolButton::clicked, this, &MainWindow::slotAudioZoomIn);
-    statusAudioZoomLayout->addWidget(statusZoomInButton);
-
-    // Zoom out button (bottom)
-    QToolButton *statusZoomOutButton = new QToolButton();
-    statusZoomOutButton->setIcon(QIcon::fromTheme(QStringLiteral("zoom-out")));
-    statusZoomOutButton->setToolTip(i18n("Zoom Out Audio Waveforms"));
-    statusZoomOutButton->setAutoRaise(true);
-    connect(statusZoomOutButton, &QToolButton::clicked, this, &MainWindow::slotAudioZoomOut);
-    statusAudioZoomLayout->addWidget(statusZoomOutButton);
-
-    // Set initial button states
-    statusZoomInButton->setEnabled(WunjoSettings::waveformScaler() < 8);
-    statusZoomOutButton->setEnabled(WunjoSettings::waveformScaler() > 1);
-    // Helper function to update button state based on zoom level (click to reset zoom)
-    auto updateZoomButtonState = [this]() {
-        if (WunjoSettings::waveformScaler() > 1) {
-            m_statusZoomLevelButton->setToolTip(i18n("Click to reset Audio Waveform Zoom"));
-            m_statusZoomLevelButton->setEnabled(true);
-            // Ensure the connection exists
-            disconnect(m_statusZoomLevelButton, &QPushButton::clicked, this, &MainWindow::slotAudioZoomReset);
-            connect(m_statusZoomLevelButton, &QPushButton::clicked, this, &MainWindow::slotAudioZoomReset);
-        } else {
-            m_statusZoomLevelButton->setToolTip(i18n("Current Audio Waveform Zoom Level"));
-            m_statusZoomLevelButton->setEnabled(false);
-            disconnect(m_statusZoomLevelButton, &QPushButton::clicked, this, &MainWindow::slotAudioZoomReset);
-        }
-    };
-    updateZoomButtonState();
-
-    auto *statusAudioZoomAction = new QWidgetAction(this);
-    statusAudioZoomAction->setDefaultWidget(statusAudioZoomWidget);
-    m_audioThumbsMenu->addAction(statusAudioZoomAction);
-
-    // Connect to update zoom level display when it changes
-    connect(WunjoSettings::self(), &WunjoSettings::waveformScalerChanged, this, [this, statusZoomInButton, statusZoomOutButton, updateZoomButtonState]() {
-        m_statusZoomLevelButton->setText(i18n("%1×", WunjoSettings::waveformScaler()));
-        // Update button states based on zoom level
-        statusZoomInButton->setEnabled(WunjoSettings::waveformScaler() < 8);
-        statusZoomOutButton->setEnabled(WunjoSettings::waveformScaler() > 1);
-        // Enable or disable the reset zoom button
-        updateZoomButtonState();
-        updateAudioWaveformActionIcon();
-    });
-
-    audioThumbsButton->setMenu(m_audioThumbsMenu);
-
-    // Create widget action for the split button
-    auto *audioThumbsButtonAction = new QWidgetAction(this);
-    audioThumbsButtonAction->setDefaultWidget(audioThumbsButton);
-    audioThumbsButtonAction->setText(i18n("Audio Thumbnails"));
-    audioThumbsButtonAction->setIcon(QIcon::fromTheme(waveformIconName));
 
     m_buttonShowMarkers = new QAction(QIcon::fromTheme(QStringLiteral("wunjo-show-markers")), i18n("Show Markers Comments"), this);
 
@@ -1707,89 +1457,42 @@ void MainWindow::setupActions()
 
     m_buttonFitZoom->setCheckable(false);
 
-    m_zoomSlider = new QSlider(Qt::Horizontal, this);
-    m_zoomSlider->setRange(0, 20);
-    m_zoomSlider->setPageStep(1);
-    m_zoomSlider->setInvertedAppearance(true);
-    m_zoomSlider->setInvertedControls(true);
-
-    m_zoomSlider->setMaximumWidth(150);
-    m_zoomSlider->setMinimumWidth(100);
-
     m_zoomIn = KStandardAction::zoomIn(this, SLOT(slotZoomIn()), actionCollection());
     m_zoomOut = KStandardAction::zoomOut(this, SLOT(slotZoomOut()), actionCollection());
-
-    connect(m_zoomSlider, &QSlider::valueChanged, this, [&](int value) { slotSetZoom(value); });
-    connect(m_zoomSlider, &QAbstractSlider::sliderMoved, this, &MainWindow::slotShowZoomSliderToolTip);
     connect(m_buttonFitZoom, &QAction::triggered, this, &MainWindow::slotFitZoom);
 
-    KToolBar *toolbar = new KToolBar(QStringLiteral("statusToolBar"), this, Qt::BottomToolBarArea);
-    toolbar->setMovable(false);
-    toolbar->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    auto *strip = m_shell->statusPanel();
+    m_statusMessages = new StatusMessages(strip);
+    connect(this, &MainWindow::displayMessage, m_statusMessages, &StatusMessages::setMessage);
+    connect(this, &MainWindow::displaySelectionMessage, m_statusMessages, &StatusMessages::setSelectionMessage);
+    connect(this, &MainWindow::displayProgressMessage, m_statusMessages, &StatusMessages::setProgressMessage);
+    connect(m_statusMessages, &StatusMessages::stopRequested, pCore.get(), &Core::stopProgressTask);
+    connect(m_statusMessages, &StatusMessages::monitorRequested, this, [this](bool clip) { raiseMonitor(clip, true); });
+    connect(m_statusMessages, &StatusMessages::errorReported, this, [](const QString &text) {
+        KNotification::event(QStringLiteral("ErrorMessage"), text);
+    });
+    strip->setInitialProperties({{QStringLiteral("messages"), QVariant::fromValue(m_statusMessages)}});
+    strip->loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("StatusStrip"));
 
-    if (WunjoSettings::gpu_accel()) {
-        QLabel *warnLabel = new QLabel(i18n("Experimental GPU processing enabled - not for production"), this);
-        warnLabel->setFont(QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont));
-        warnLabel->setAlignment(Qt::AlignHCenter);
-        warnLabel->setStyleSheet(QStringLiteral("QLabel { background-color :red; color:black;padding-left:2px;padding-right:2px}"));
-        toolbar->addWidget(warnLabel);
-    }
-
-    m_trimLabel = new QLabel(QString(), this);
-    m_trimLabel->setFont(QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont));
-    m_trimLabel->setAlignment(Qt::AlignHCenter);
-    m_trimLabel->setMinimumWidth(m_trimLabel->fontMetrics().boundingRect(i18n("Multicam")).width() + 8);
-    m_trimLabel->setToolTip(i18n("Active tool and editing mode"));
-
-    toolbar->addWidget(m_trimLabel);
-    toolbar->addSeparator();
-    toolbar->addAction(m_buttonMouseZoomOnPlayhead);
-    toolbar->addAction(m_buttonTimelineTags);
-    toolbar->addAction(m_buttonVideoThumbs);
-    toolbar->addAction(audioThumbsButtonAction);
-    toolbar->addAction(m_buttonShowMarkers);
-    toolbar->addAction(m_buttonHideClipOverlays);
-    toolbar->addAction(m_buttonSnap);
-    toolbar->addSeparator();
-    toolbar->addAction(m_buttonFitZoom);
-    toolbar->addAction(m_zoomOut);
-    toolbar->addWidget(m_zoomSlider);
-    toolbar->addAction(m_zoomIn);
-
-    int small = style()->pixelMetric(QStyle::PM_SmallIconSize);
-    statusBar()->setMaximumHeight(2 * small);
-    m_messageLabel = new StatusBarMessageLabel(this);
-    m_messageLabel->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::MinimumExpanding);
-    connect(this, &MainWindow::displayMessage, m_messageLabel, &StatusBarMessageLabel::setMessage);
-    connect(this, &MainWindow::displaySelectionMessage, m_messageLabel, &StatusBarMessageLabel::setSelectionMessage);
-    connect(this, &MainWindow::displayProgressMessage, m_messageLabel, &StatusBarMessageLabel::setProgressMessage);
-    statusBar()->addWidget(m_messageLabel, 10);
-    statusBar()->addPermanentWidget(toolbar);
-    toolbar->setIconSize(QSize(small, small));
-    toolbar->layout()->setContentsMargins(0, 0, 0, 0);
-    statusBar()->setContentsMargins(0, 0, 0, 0);
-
-    addAction(QStringLiteral("normal_mode"), m_normalEditTool);
-    addAction(QStringLiteral("overwrite_mode"), m_overwriteEditTool);
-    addAction(QStringLiteral("insert_mode"), m_insertEditTool);
+    m_commands.add(QStringLiteral("normal_mode"), m_normalEditTool);
+    m_commands.add(QStringLiteral("overwrite_mode"), m_overwriteEditTool);
+    m_commands.add(QStringLiteral("insert_mode"), m_insertEditTool);
 
     KActionCategory *toolsActionCategory = new KActionCategory(i18n("Tools"), actionCollection());
-    addAction(QStringLiteral("select_tool"), m_buttonSelectTool, Qt::Key_S, toolsActionCategory);
-    addAction(QStringLiteral("razor_tool"), m_buttonRazorTool, Qt::Key_X, toolsActionCategory);
-    addAction(QStringLiteral("spacer_tool"), m_buttonSpacerTool, Qt::Key_M, toolsActionCategory);
-    addAction(QStringLiteral("ripple_tool"), m_buttonRippleTool, {}, toolsActionCategory);
-    // addAction(QStringLiteral("roll_tool"), m_buttonRollTool, QKeySequence(), toolsActionCategory);
-    addAction(QStringLiteral("slip_tool"), m_buttonSlipTool, {}, toolsActionCategory);
-    addAction(QStringLiteral("multicam_tool"), m_buttonMulticamTool, {}, toolsActionCategory);
-    // addAction(QStringLiteral("slide_tool"), m_buttonSlideTool);
+    m_commands.add(QStringLiteral("select_tool"), m_buttonSelectTool, Qt::Key_S, toolsActionCategory);
+    m_commands.add(QStringLiteral("razor_tool"), m_buttonRazorTool, Qt::Key_X, toolsActionCategory);
+    m_commands.add(QStringLiteral("spacer_tool"), m_buttonSpacerTool, Qt::Key_M, toolsActionCategory);
+    m_commands.add(QStringLiteral("ripple_tool"), m_buttonRippleTool, {}, toolsActionCategory);
+    m_commands.add(QStringLiteral("slip_tool"), m_buttonSlipTool, {}, toolsActionCategory);
+    m_commands.add(QStringLiteral("multicam_tool"), m_buttonMulticamTool, {}, toolsActionCategory);
 
-    addAction(QStringLiteral("automatic_transition"), m_buttonTimelineTags);
-    addAction(QStringLiteral("show_video_thumbs"), m_buttonVideoThumbs);
-    addAction(QStringLiteral("show_audio_thumbs"), m_buttonAudioThumbs);
-    addAction(QStringLiteral("show_markers"), m_buttonShowMarkers);
-    addAction(QStringLiteral("snap"), m_buttonSnap);
-    addAction(QStringLiteral("hide_overlay"), m_buttonHideClipOverlays);
-    addAction(QStringLiteral("zoom_fit"), m_buttonFitZoom);
+    m_commands.add(QStringLiteral("automatic_transition"), m_buttonTimelineTags);
+    m_commands.add(QStringLiteral("show_video_thumbs"), m_buttonVideoThumbs);
+    m_commands.add(QStringLiteral("show_audio_thumbs"), m_buttonAudioThumbs);
+    m_commands.add(QStringLiteral("show_markers"), m_buttonShowMarkers);
+    m_commands.add(QStringLiteral("snap"), m_buttonSnap);
+    m_commands.add(QStringLiteral("hide_overlay"), m_buttonHideClipOverlays);
+    m_commands.add(QStringLiteral("zoom_fit"), m_buttonFitZoom);
 
 #if defined(Q_OS_WIN)
     int glBackend = WunjoSettings::opengl_backend();
@@ -1812,13 +1515,13 @@ void MainWindow::setupActions()
     openGLSoftware->setData(Qt::AA_UseSoftwareOpenGL);
     openGLSoftware->setCheckable(true);
     openGLSoftware->setChecked(glBackend == Qt::AA_UseSoftwareOpenGL);
-    addAction(QStringLiteral("opengl_auto"), openGLAuto);
-    addAction(QStringLiteral("opengl_desktop"), openGLDesktop);
-    addAction(QStringLiteral("opengl_es"), openGLES);
-    addAction(QStringLiteral("opengl_software"), openGLSoftware);
+    m_commands.add(QStringLiteral("opengl_auto"), openGLAuto);
+    m_commands.add(QStringLiteral("opengl_desktop"), openGLDesktop);
+    m_commands.add(QStringLiteral("opengl_es"), openGLES);
+    m_commands.add(QStringLiteral("opengl_software"), openGLSoftware);
 #endif
 
-    addAction(QStringLiteral("run_wizard"), i18n("Run Config Wizard…"), this, SLOT(slotRunWizard()), QIcon::fromTheme(QStringLiteral("tools-wizard")));
+    m_commands.add(QStringLiteral("run_wizard"), i18n("Run Config Wizard…"), this, SLOT(slotRunWizard()), QIcon::fromTheme(QStringLiteral("tools-wizard")));
 
     // Settings > Language. main() applies the choice ([Language] ui) before the
     // first i18n() call, so it takes a restart. Only catalogs translated in
@@ -1826,8 +1529,8 @@ void MainWindow::setupActions()
     // still cover only what came from Kdenlive. Names are in their own
     // language, so someone who cannot read the current one finds theirs.
     {
-        auto *languageMenu = new KActionMenu(QIcon::fromTheme(QStringLiteral("internet-services")), i18n("Language"), this);
-        languageMenu->setPopupMode(QToolButton::InstantPopup);
+        auto *languageMenu = new MenuModel(i18n("Language"), this);
+        languageMenu->menuAction()->setIcon(QIcon::fromTheme(QStringLiteral("internet-services")));
         auto *languageGroup = new QActionGroup(languageMenu);
         const QString current = KSharedConfig::openConfig()->group(QStringLiteral("Language")).readEntry("ui", QString());
         const QList<QPair<QString, QString>> languages = {
@@ -1846,7 +1549,7 @@ void MainWindow::setupActions()
             {QStringLiteral("简体中文"), QStringLiteral("zh_CN")},
         };
         for (const auto &language : languages) {
-            QAction *a = languageMenu->menu()->addAction(language.first);
+            QAction *a = languageMenu->addAction(language.first);
             a->setCheckable(true);
             a->setChecked(language.second == current);
             languageGroup->addAction(a);
@@ -1858,9 +1561,8 @@ void MainWindow::setupActions()
                 }
                 group.writeEntry("ui", code);
                 group.sync();
-                if (KMessageBox::questionTwoActions(this, i18n("The new language is used after Wunjo Make restarts."), i18n("Language"),
-                                                    KGuiItem(i18n("Restart Now"), QStringLiteral("view-refresh")),
-                                                    KGuiItem(i18n("Later"))) == KMessageBox::PrimaryAction) {
+                if (Prompt::choose(editorWindow(), i18n("The new language is used after Wunjo Make restarts."), i18n("Language"), i18n("Restart Now"),
+                                   i18n("Later")) == Prompt::Primary) {
                     slotRestart(false);
                 }
             });
@@ -1868,79 +1570,80 @@ void MainWindow::setupActions()
         if (languageGroup->checkedAction() == nullptr && !languageGroup->actions().isEmpty()) {
             languageGroup->actions().constFirst()->setChecked(true);
         }
-        addAction(QStringLiteral("app_language"), languageMenu);
+        m_commands.add(QStringLiteral("app_language"), languageMenu->menuAction());
+        actionCollection()->setShortcutsConfigurable(languageMenu->menuAction(), false);
     }
 
-    addAction(QStringLiteral("project_settings"), i18n("Project Settings…"), this, SLOT(slotEditProjectSettings()),
+    m_commands.add(QStringLiteral("project_settings"), i18n("Project Settings…"), this, SLOT(slotEditProjectSettings()),
               QIcon::fromTheme(QStringLiteral("configure")));
 
-    addAction(QStringLiteral("project_render"), i18n("Render…"), this, SLOT(slotRenderProject()), QIcon::fromTheme(QStringLiteral("wunjo-render")),
+    m_commands.add(QStringLiteral("project_render"), i18n("Render…"), this, SLOT(slotRenderProject()), QIcon::fromTheme(QStringLiteral("wunjo-render")),
               Qt::CTRL | Qt::Key_Return);
 
-    addAction(QStringLiteral("stop_project_render"), i18n("Stop Render"), this, SLOT(slotStopRenderProject()),
+    m_commands.add(QStringLiteral("stop_project_render"), i18n("Stop Render"), this, SLOT(slotStopRenderProject()),
               QIcon::fromTheme(QStringLiteral("wunjo-render")));
 
-    addAction(QStringLiteral("project_clean"), i18n("Remove Unused Media"), this, SLOT(slotCleanProject()), QIcon::fromTheme(QStringLiteral("edit-clear-all")));
+    m_commands.add(QStringLiteral("project_clean"), i18n("Remove Unused Media"), this, SLOT(slotCleanProject()), QIcon::fromTheme(QStringLiteral("edit-clear-all")));
 
     QAction *resetAction = new QAction(QIcon::fromTheme(QStringLiteral("view-refresh")), i18n("Reset Configuration…"), this);
-    addAction(QStringLiteral("reset_config"), resetAction);
+    m_commands.add(QStringLiteral("reset_config"), resetAction);
     connect(resetAction, &QAction::triggered, this, [&]() { slotRestart(true); });
 
     m_playZoneFromCursor =
-        addAction(QStringLiteral("monitor_play_zone_cursor"), i18n("Play Zone From Cursor"), pCore->monitorManager(), SLOT(slotPlayZoneFromCursor()),
+        m_commands.add(QStringLiteral("monitor_play_zone_cursor"), i18n("Play Zone From Cursor"), pCore->monitorManager(), SLOT(slotPlayZoneFromCursor()),
                   QIcon::fromTheme(QStringLiteral("media-playback-start")), QKeySequence(), QStringLiteral("navandplayback"));
 
-    m_playZone = addAction(QStringLiteral("monitor_play_zone"), i18n("Play Zone"), pCore->monitorManager(), SLOT(slotPlayZone()),
+    m_playZone = m_commands.add(QStringLiteral("monitor_play_zone"), i18n("Play Zone"), pCore->monitorManager(), SLOT(slotPlayZone()),
                            QIcon::fromTheme(QStringLiteral("media-playback-start")), Qt::CTRL | Qt::Key_Space, QStringLiteral("navandplayback"));
-    m_loopZone = addAction(QStringLiteral("monitor_loop_zone"), i18n("Loop Zone"), pCore->monitorManager(), SLOT(slotLoopZone()),
+    m_loopZone = m_commands.add(QStringLiteral("monitor_loop_zone"), i18n("Loop Zone"), pCore->monitorManager(), SLOT(slotLoopZone()),
                            QIcon::fromTheme(QStringLiteral("media-playback-start")), Qt::CTRL | Qt::SHIFT | Qt::Key_Space, QStringLiteral("navandplayback"));
     m_loopClip = new QAction(QIcon::fromTheme(QStringLiteral("media-playback-start")), i18n("Loop Selected Clip"), this);
-    addAction(QStringLiteral("monitor_loop_clip"), m_loopClip);
+    m_commands.add(QStringLiteral("monitor_loop_clip"), m_loopClip);
     m_loopClip->setEnabled(false);
 
-    addAction(QStringLiteral("transcode_clip"), i18n("Transcode Clips…"), this, SLOT(slotTranscodeClip()), QIcon::fromTheme(QStringLiteral("edit-copy")));
+    m_commands.add(QStringLiteral("transcode_clip"), i18n("Transcode Clips…"), this, SLOT(slotTranscodeClip()), QIcon::fromTheme(QStringLiteral("edit-copy")));
     QAction *exportAction = new QAction(QIcon::fromTheme(QStringLiteral("document-export")), i18n("OpenTimelineIO E&xport…"), this);
     m_otioExport = new OtioExport(this);
     connect(exportAction, &QAction::triggered, m_otioExport, &OtioExport::slotExport);
-    addAction(QStringLiteral("export_project"), exportAction);
+    m_commands.add(QStringLiteral("export_project"), exportAction);
     QAction *importAction = new QAction(QIcon::fromTheme(QStringLiteral("document-import")), i18n("OpenTimelineIO &Import…"), this);
     m_otioImport = new OtioImport(this);
     connect(importAction, &QAction::triggered, m_otioImport, &OtioImport::slotImport);
-    addAction(QStringLiteral("import_project"), importAction);
+    m_commands.add(QStringLiteral("import_project"), importAction);
 
-    addAction(QStringLiteral("archive_project"), i18n("Archive Project…"), this, SLOT(slotArchiveProject()),
+    m_commands.add(QStringLiteral("archive_project"), i18n("Archive Project…"), this, SLOT(slotArchiveProject()),
               QIcon::fromTheme(QStringLiteral("document-save-all")));
-    addAction(QStringLiteral("switch_monitor"), i18n("Switch Monitor"), this, SLOT(slotSwitchMonitors()), QIcon(), Qt::Key_T);
-    addAction(QStringLiteral("focus_timecode"), i18n("Focus Timecode"), this, SLOT(slotFocusTimecode()), QIcon(), Qt::Key_Equal);
-    addAction(QStringLiteral("expand_timeline_clip"), i18n("Expand Clip"), this, SLOT(slotExpandClip()), QIcon::fromTheme(QStringLiteral("document-open")));
+    m_commands.add(QStringLiteral("switch_monitor"), i18n("Switch Monitor"), this, SLOT(slotSwitchMonitors()), QIcon(), Qt::Key_T);
+    m_commands.add(QStringLiteral("focus_timecode"), i18n("Focus Timecode"), this, SLOT(slotFocusTimecode()), QIcon(), Qt::Key_Equal);
+    m_commands.add(QStringLiteral("expand_timeline_clip"), i18n("Expand Clip"), this, SLOT(slotExpandClip()), QIcon::fromTheme(QStringLiteral("document-open")));
 
     QAction *overlayInfo = new QAction(QIcon::fromTheme(QStringLiteral("help-hint")), i18n("Monitor Info Overlay"), this);
-    addAction(QStringLiteral("monitor_overlay"), overlayInfo, {}, QStringLiteral("monitor"));
+    m_commands.add(QStringLiteral("monitor_overlay"), overlayInfo, {}, QStringLiteral("monitor"));
     overlayInfo->setCheckable(true);
     overlayInfo->setData(Monitor::InfoOverlay);
 
     QAction *overlayTCInfo = new QAction(QIcon::fromTheme(QStringLiteral("help-hint")), i18n("Monitor Overlay Timecode"), this);
-    addAction(QStringLiteral("monitor_overlay_tc"), overlayTCInfo, {}, QStringLiteral("monitor"));
+    m_commands.add(QStringLiteral("monitor_overlay_tc"), overlayTCInfo, {}, QStringLiteral("monitor"));
     overlayTCInfo->setCheckable(true);
     overlayTCInfo->setData(Monitor::TimecodeOverlay);
 
     QAction *overlayFpsInfo = new QAction(QIcon::fromTheme(QStringLiteral("help-hint")), i18n("Monitor Overlay Playback Fps"), this);
-    addAction(QStringLiteral("monitor_overlay_fps"), overlayFpsInfo, {}, QStringLiteral("monitor"));
+    m_commands.add(QStringLiteral("monitor_overlay_fps"), overlayFpsInfo, {}, QStringLiteral("monitor"));
     overlayFpsInfo->setCheckable(true);
     overlayFpsInfo->setData(Monitor::PlaybackFpsOverlay);
 
     QAction *overlayMarkerInfo = new QAction(QIcon::fromTheme(QStringLiteral("help-hint")), i18n("Monitor Overlay Markers"), this);
-    addAction(QStringLiteral("monitor_overlay_markers"), overlayMarkerInfo, {}, QStringLiteral("monitor"));
+    m_commands.add(QStringLiteral("monitor_overlay_markers"), overlayMarkerInfo, {}, QStringLiteral("monitor"));
     overlayMarkerInfo->setCheckable(true);
     overlayMarkerInfo->setData(Monitor::MarkersOverlay);
 
     QAction *overlayAudioInfo = new QAction(QIcon::fromTheme(QStringLiteral("help-hint")), i18n("Monitor Overlay Audio Waveform"), this);
-    addAction(QStringLiteral("monitor_overlay_audiothumb"), overlayAudioInfo, {}, QStringLiteral("monitor"));
+    m_commands.add(QStringLiteral("monitor_overlay_audiothumb"), overlayAudioInfo, {}, QStringLiteral("monitor"));
     overlayAudioInfo->setCheckable(true);
     overlayAudioInfo->setData(Monitor::AudioWaveformOverlay);
 
     QAction *overlayClipJobs = new QAction(QIcon::fromTheme(QStringLiteral("help-hint")), i18n("Monitor Overlay Clip Jobs"), this);
-    addAction(QStringLiteral("monitor_overlay_clipjobs"), overlayClipJobs, {}, QStringLiteral("monitor"));
+    m_commands.add(QStringLiteral("monitor_overlay_clipjobs"), overlayClipJobs, {}, QStringLiteral("monitor"));
     overlayClipJobs->setCheckable(true);
     overlayClipJobs->setData(Monitor::ClipJobsOverlay);
 
@@ -1958,27 +1661,27 @@ void MainWindow::setupActions()
     m_scaleGroup->setExclusive(true);
     m_scaleGroup->setEnabled(!WunjoSettings::external_display());
     QAction *scale_no = new QAction(i18n("Full Resolution (1:1)"), m_scaleGroup);
-    addAction(QStringLiteral("scale_no_preview"), scale_no, QKeySequence(), resolutionActionCategory);
+    m_commands.add(QStringLiteral("scale_no_preview"), scale_no, QKeySequence(), resolutionActionCategory);
     scale_no->setCheckable(true);
     scale_no->setData(0);
     QAction *scale_1 = new QAction(i18n("1080p"), m_scaleGroup);
-    addAction(QStringLiteral("scale_1_preview"), scale_1, QKeySequence(), resolutionActionCategory);
+    m_commands.add(QStringLiteral("scale_1_preview"), scale_1, QKeySequence(), resolutionActionCategory);
     scale_1->setCheckable(true);
     scale_1->setData(1);
     QAction *scale_2 = new QAction(i18n("720p"), m_scaleGroup);
-    addAction(QStringLiteral("scale_2_preview"), scale_2, QKeySequence(), resolutionActionCategory);
+    m_commands.add(QStringLiteral("scale_2_preview"), scale_2, QKeySequence(), resolutionActionCategory);
     scale_2->setCheckable(true);
     scale_2->setData(2);
     QAction *scale_4 = new QAction(i18n("540p"), m_scaleGroup);
-    addAction(QStringLiteral("scale_4_preview"), scale_4, QKeySequence(), resolutionActionCategory);
+    m_commands.add(QStringLiteral("scale_4_preview"), scale_4, QKeySequence(), resolutionActionCategory);
     scale_4->setCheckable(true);
     scale_4->setData(4);
     QAction *scale_8 = new QAction(i18n("360p"), m_scaleGroup);
-    addAction(QStringLiteral("scale_8_preview"), scale_8, QKeySequence(), resolutionActionCategory);
+    m_commands.add(QStringLiteral("scale_8_preview"), scale_8, QKeySequence(), resolutionActionCategory);
     scale_8->setCheckable(true);
     scale_8->setData(8);
     QAction *scale_16 = new QAction(i18n("270p"), m_scaleGroup);
-    addAction(QStringLiteral("scale_16_preview"), scale_16, QKeySequence(), resolutionActionCategory);
+    m_commands.add(QStringLiteral("scale_16_preview"), scale_16, QKeySequence(), resolutionActionCategory);
     scale_16->setCheckable(true);
     scale_16->setData(16);
     connect(pCore->monitorManager(), &MonitorManager::scalingChanged, this, [scale_1, scale_2, scale_4, scale_8, scale_16, scale_no]() {
@@ -2014,264 +1717,264 @@ void MainWindow::setupActions()
     QAction *dropFrames = new QAction(QIcon(), i18n("Real Time (drop frames)"), this);
     dropFrames->setCheckable(true);
     dropFrames->setChecked(WunjoSettings::monitor_dropframes());
-    addAction(QStringLiteral("mlt_realtime"), dropFrames);
+    m_commands.add(QStringLiteral("mlt_realtime"), dropFrames);
     connect(dropFrames, &QAction::toggled, this, &MainWindow::slotSwitchDropFrames);
 
-    QAction *insertBinZone = addAction(QStringLiteral("insert_project_tree"), i18n("Insert Zone in Project Bin"), this, SLOT(slotInsertZoneToTree()),
+    QAction *insertBinZone = m_commands.add(QStringLiteral("insert_project_tree"), i18n("Insert Zone in Project Bin"), this, SLOT(slotInsertZoneToTree()),
                                        QIcon::fromTheme(QStringLiteral("wunjo-add-clip")), Qt::CTRL | Qt::Key_I);
     insertBinZone->setWhatsThis(xi18nc("@info:whatsthis", "Creates a new clip in the project bin from the defined zone."));
 
     // TODO: Make these 2 shortcuts context aware to avoid conflict with media browser
-    addAction(QStringLiteral("monitor_seek_snap_backward"), i18n("Go to Previous Snap Point"), this, SLOT(slotSnapRewind()),
+    m_commands.add(QStringLiteral("monitor_seek_snap_backward"), i18n("Go to Previous Snap Point"), this, SLOT(slotSnapRewind()),
               QIcon::fromTheme(QStringLiteral("media-seek-backward")), Qt::ALT | Qt::Key_Left, QStringLiteral("navandplayback"));
-    addAction(QStringLiteral("monitor_seek_snap_forward"), i18n("Go to Next Snap Point"), this, SLOT(slotSnapForward()),
+    m_commands.add(QStringLiteral("monitor_seek_snap_forward"), i18n("Go to Next Snap Point"), this, SLOT(slotSnapForward()),
               QIcon::fromTheme(QStringLiteral("media-seek-forward")), Qt::ALT | Qt::Key_Right, QStringLiteral("navandplayback"));
 
-    addAction(QStringLiteral("seek_clip_start"), i18n("Go to Clip Start"), this, SLOT(slotClipStart()), QIcon::fromTheme(QStringLiteral("media-seek-backward")),
+    m_commands.add(QStringLiteral("seek_clip_start"), i18n("Go to Clip Start"), this, SLOT(slotClipStart()), QIcon::fromTheme(QStringLiteral("media-seek-backward")),
               Qt::Key_Home, QStringLiteral("navandplayback"));
-    addAction(QStringLiteral("seek_clip_end"), i18n("Go to Clip End"), this, SLOT(slotClipEnd()), QIcon::fromTheme(QStringLiteral("media-seek-forward")),
+    m_commands.add(QStringLiteral("seek_clip_end"), i18n("Go to Clip End"), this, SLOT(slotClipEnd()), QIcon::fromTheme(QStringLiteral("media-seek-forward")),
               Qt::Key_End, QStringLiteral("navandplayback"));
-    addAction(QStringLiteral("monitor_seek_guide_backward"), i18n("Go to Previous Marker"), this, SLOT(slotGuideRewind()),
+    m_commands.add(QStringLiteral("monitor_seek_guide_backward"), i18n("Go to Previous Marker"), this, SLOT(slotGuideRewind()),
               QIcon::fromTheme(QStringLiteral("media-seek-backward")), Qt::CTRL | Qt::Key_Left, QStringLiteral("navandplayback"));
-    addAction(QStringLiteral("monitor_seek_guide_forward"), i18n("Go to Next Marker"), this, SLOT(slotGuideForward()),
+    m_commands.add(QStringLiteral("monitor_seek_guide_forward"), i18n("Go to Next Marker"), this, SLOT(slotGuideForward()),
               QIcon::fromTheme(QStringLiteral("media-seek-forward")), Qt::CTRL | Qt::Key_Right, QStringLiteral("navandplayback"));
-    addAction(QStringLiteral("align_playhead"), i18n("Align Playhead to Mouse Position"), this, SLOT(slotAlignPlayheadToMousePos()), QIcon(), Qt::Key_P,
+    m_commands.add(QStringLiteral("align_playhead"), i18n("Align Playhead to Mouse Position"), this, SLOT(slotAlignPlayheadToMousePos()), QIcon(), Qt::Key_P,
               QStringLiteral("navandplayback"));
 
-    addAction(QStringLiteral("grab_item"), i18n("Grab Current Item"), this, SLOT(slotGrabItem()), QIcon::fromTheme(QStringLiteral("transform-move")),
+    m_commands.add(QStringLiteral("grab_item"), i18n("Grab Current Item"), this, SLOT(slotGrabItem()), QIcon::fromTheme(QStringLiteral("transform-move")),
               Qt::SHIFT | Qt::Key_G);
 
-    QAction *overwriteZone = addAction(QStringLiteral("overwrite_to_in_point"), i18n("Overwrite Clip Zone in Timeline"), this, SLOT(slotInsertClipOverwrite()),
+    QAction *overwriteZone = m_commands.add(QStringLiteral("overwrite_to_in_point"), i18n("Overwrite Clip Zone in Timeline"), this, SLOT(slotInsertClipOverwrite()),
                                        QIcon::fromTheme(QStringLiteral("timeline-overwrite")), Qt::Key_B);
     overwriteZone->setWhatsThis(xi18nc("@info:whatsthis", "When clicked the zone of the clip currently selected in the project bin is inserted at the playhead "
                                                           "position in the active timeline. Clips at the insert position are cut and overwritten."));
-    QAction *insertZone = addAction(QStringLiteral("insert_to_in_point"), i18n("Insert Clip Zone in Timeline"), this, SLOT(slotInsertClipInsert()),
+    QAction *insertZone = m_commands.add(QStringLiteral("insert_to_in_point"), i18n("Insert Clip Zone in Timeline"), this, SLOT(slotInsertClipInsert()),
                                     QIcon::fromTheme(QStringLiteral("timeline-insert")), Qt::Key_V);
     insertZone->setWhatsThis(xi18nc("@info:whatsthis", "When clicked the zone of the clip currently selected in the project bin is inserted at the playhead "
                                                        "position in the active timeline. Clips at the insert position are cut and shifted to the right."));
-    QAction *extractZone = addAction(QStringLiteral("remove_extract"), i18n("Extract Timeline Zone"), this, SLOT(slotExtractZone()),
+    QAction *extractZone = m_commands.add(QStringLiteral("remove_extract"), i18n("Extract Timeline Zone"), this, SLOT(slotExtractZone()),
                                      QIcon::fromTheme(QStringLiteral("timeline-extract")), Qt::SHIFT | Qt::Key_X);
     extractZone->setWhatsThis(xi18nc("@info:whatsthis", "Click to delete the timeline zone from the timeline. All clips to the right are shifted left."));
-    QAction *liftZone = addAction(QStringLiteral("remove_lift"), i18n("Lift Timeline Zone"), this, SLOT(slotLiftZone()),
+    QAction *liftZone = m_commands.add(QStringLiteral("remove_lift"), i18n("Lift Timeline Zone"), this, SLOT(slotLiftZone()),
                                   QIcon::fromTheme(QStringLiteral("timeline-lift")), Qt::Key_Z);
     liftZone->setWhatsThis(xi18nc("@info:whatsthis", "Click to delete the timeline zone from the timeline. All clips to the right stay in position."));
-    QAction *addPreviewZone = addAction(QStringLiteral("set_render_timeline_zone"), i18n("Add Preview Zone"), this, SLOT(slotDefinePreviewRender()),
+    QAction *addPreviewZone = m_commands.add(QStringLiteral("set_render_timeline_zone"), i18n("Add Preview Zone"), this, SLOT(slotDefinePreviewRender()),
                                         QIcon::fromTheme(QStringLiteral("preview-add-zone")));
     addPreviewZone->setWhatsThis(xi18nc("@info:whatsthis", "Add the currently defined timeline/selection zone as a preview render zone"));
-    QAction *removePreviewZone = addAction(QStringLiteral("unset_render_timeline_zone"), i18n("Remove Preview Zone"), this, SLOT(slotRemovePreviewRender()),
+    QAction *removePreviewZone = m_commands.add(QStringLiteral("unset_render_timeline_zone"), i18n("Remove Preview Zone"), this, SLOT(slotRemovePreviewRender()),
                                            QIcon::fromTheme(QStringLiteral("preview-remove-zone")));
     removePreviewZone->setWhatsThis(xi18nc(
         "@info:whatsthis",
         "Removes the currently defined timeline/selection zone from the preview render zone. Note that this can leave gaps in the preview render zones."));
-    QAction *removeAllPreviewZone = addAction(QStringLiteral("clear_render_timeline_zone"), i18n("Remove All Preview Zones"), this,
+    QAction *removeAllPreviewZone = m_commands.add(QStringLiteral("clear_render_timeline_zone"), i18n("Remove All Preview Zones"), this,
                                               SLOT(slotClearPreviewRender()), QIcon::fromTheme(QStringLiteral("preview-remove-all")));
     removeAllPreviewZone->setWhatsThis(xi18nc("@info:whatsthis", "Remove all preview render zones."));
-    QAction *startPreviewRender = addAction(QStringLiteral("prerender_timeline_zone"), i18n("Start Preview Render"), this, SLOT(slotPreviewRender()),
+    QAction *startPreviewRender = m_commands.add(QStringLiteral("prerender_timeline_zone"), i18n("Start Preview Render"), this, SLOT(slotPreviewRender()),
                                             QIcon::fromTheme(QStringLiteral("preview-render-on")), QKeySequence(Qt::SHIFT | Qt::Key_Return));
     startPreviewRender->setWhatsThis(xi18nc("@info:whatsthis",
                                             "Click to start the rendering of all preview zones (recommended for areas with complex and many effects).<nl/>"
                                             "Click on the down-arrow icon to get a list of options (for example: add preview render zone, remove all zones)."));
-    addAction(QStringLiteral("stop_prerender_timeline"), i18n("Stop Preview Render"), this, SLOT(slotStopPreviewRender()),
+    m_commands.add(QStringLiteral("stop_prerender_timeline"), i18n("Stop Preview Render"), this, SLOT(slotStopPreviewRender()),
               QIcon::fromTheme(QStringLiteral("preview-render-off")));
 
-    addAction(QStringLiteral("select_timeline_zone"), i18n("Adjust Timeline Zone to Selection"), this, SLOT(slotSelectTimelineZone()),
+    m_commands.add(QStringLiteral("select_timeline_zone"), i18n("Adjust Timeline Zone to Selection"), this, SLOT(slotSelectTimelineZone()),
               QIcon::fromTheme(QStringLiteral("edit-select")), Qt::SHIFT | Qt::Key_Z);
-    addAction(QStringLiteral("select_timeline_clip"), i18n("Select Clip"), this, SLOT(slotSelectTimelineClip()),
+    m_commands.add(QStringLiteral("select_timeline_clip"), i18n("Select Clip"), this, SLOT(slotSelectTimelineClip()),
               QIcon::fromTheme(QStringLiteral("edit-select")), Qt::Key_Plus);
-    addAction(QStringLiteral("deselect_timeline_clip"), i18n("Deselect Clip"), this, SLOT(slotDeselectTimelineClip()),
+    m_commands.add(QStringLiteral("deselect_timeline_clip"), i18n("Deselect Clip"), this, SLOT(slotDeselectTimelineClip()),
               QIcon::fromTheme(QStringLiteral("edit-select")), Qt::Key_Minus);
-    addAction(QStringLiteral("select_add_timeline_clip"), i18n("Add Clip to Selection"), this, SLOT(slotSelectAddTimelineClip()),
+    m_commands.add(QStringLiteral("select_add_timeline_clip"), i18n("Add Clip to Selection"), this, SLOT(slotSelectAddTimelineClip()),
               QIcon::fromTheme(QStringLiteral("edit-select")), Qt::ALT | Qt::Key_Plus);
-    addAction(QStringLiteral("select_timeline_transition"), i18n("Select Transition"), this, SLOT(slotSelectTimelineTransition()),
+    m_commands.add(QStringLiteral("select_timeline_transition"), i18n("Select Transition"), this, SLOT(slotSelectTimelineTransition()),
               QIcon::fromTheme(QStringLiteral("edit-select")), Qt::SHIFT | Qt::Key_Plus);
-    addAction(QStringLiteral("deselect_timeline_transition"), i18n("Deselect Transition"), this, SLOT(slotDeselectTimelineTransition()),
+    m_commands.add(QStringLiteral("deselect_timeline_transition"), i18n("Deselect Transition"), this, SLOT(slotDeselectTimelineTransition()),
               QIcon::fromTheme(QStringLiteral("edit-select")), Qt::SHIFT | Qt::Key_Minus);
-    addAction(QStringLiteral("select_add_timeline_transition"), i18n("Add Transition to Selection"), this, SLOT(slotSelectAddTimelineTransition()),
+    m_commands.add(QStringLiteral("select_add_timeline_transition"), i18n("Add Transition to Selection"), this, SLOT(slotSelectAddTimelineTransition()),
               QIcon::fromTheme(QStringLiteral("edit-select")), Qt::ALT | Qt::SHIFT | Qt::Key_Plus);
 
-    addAction(QStringLiteral("delete_all_clip_markers"), i18n("Delete All Markers"), this, SLOT(slotDeleteAllClipMarkers()),
+    m_commands.add(QStringLiteral("delete_all_clip_markers"), i18n("Delete All Markers"), this, SLOT(slotDeleteAllClipMarkers()),
               QIcon::fromTheme(QStringLiteral("edit-delete")));
-    addAction(QStringLiteral("add_marker_guide_quickly"), i18n("Add Marker Quickly"), this, SLOT(slotAddMarkerGuideQuickly()),
+    m_commands.add(QStringLiteral("add_marker_guide_quickly"), i18n("Add Marker Quickly"), this, SLOT(slotAddMarkerGuideQuickly()),
               QIcon::fromTheme(QStringLiteral("bookmark-new")), QKeySequence(Qt::KeypadModifier | Qt::Key_Asterisk));
 
     QAction *addMarkerWithCategory1 =
-        addAction(QStringLiteral("add_marker_guide_1"), i18n("Add Marker Category 1"), this, SLOT(slotAddMarkerWithCategory()),
+        m_commands.add(QStringLiteral("add_marker_guide_1"), i18n("Add Marker Category 1"), this, SLOT(slotAddMarkerWithCategory()),
                   QIcon::fromTheme(QStringLiteral("bookmark-new")), QKeySequence(Qt::KeypadModifier | Qt::Key_1), QStringLiteral("guidecategorynumber"));
     addMarkerWithCategory1->setData(1);
     QAction *addMarkerWithCategory2 =
-        addAction(QStringLiteral("add_marker_guide_2"), i18n("Add Marker Category 2"), this, SLOT(slotAddMarkerWithCategory()),
+        m_commands.add(QStringLiteral("add_marker_guide_2"), i18n("Add Marker Category 2"), this, SLOT(slotAddMarkerWithCategory()),
                   QIcon::fromTheme(QStringLiteral("bookmark-new")), QKeySequence(Qt::KeypadModifier | Qt::Key_2), QStringLiteral("guidecategorynumber"));
     addMarkerWithCategory2->setData(2);
     QAction *addMarkerWithCategory3 =
-        addAction(QStringLiteral("add_marker_guide_3"), i18n("Add Marker Category 3"), this, SLOT(slotAddMarkerWithCategory()),
+        m_commands.add(QStringLiteral("add_marker_guide_3"), i18n("Add Marker Category 3"), this, SLOT(slotAddMarkerWithCategory()),
                   QIcon::fromTheme(QStringLiteral("bookmark-new")), QKeySequence(Qt::KeypadModifier | Qt::Key_3), QStringLiteral("guidecategorynumber"));
     addMarkerWithCategory3->setData(3);
     QAction *addMarkerWithCategory4 =
-        addAction(QStringLiteral("add_marker_guide_4"), i18n("Add Marker Category 4"), this, SLOT(slotAddMarkerWithCategory()),
+        m_commands.add(QStringLiteral("add_marker_guide_4"), i18n("Add Marker Category 4"), this, SLOT(slotAddMarkerWithCategory()),
                   QIcon::fromTheme(QStringLiteral("bookmark-new")), QKeySequence(Qt::KeypadModifier | Qt::Key_4), QStringLiteral("guidecategorynumber"));
     addMarkerWithCategory4->setData(4);
     QAction *addMarkerWithCategory5 =
-        addAction(QStringLiteral("add_marker_guide_5"), i18n("Add Marker Category 5"), this, SLOT(slotAddMarkerWithCategory()),
+        m_commands.add(QStringLiteral("add_marker_guide_5"), i18n("Add Marker Category 5"), this, SLOT(slotAddMarkerWithCategory()),
                   QIcon::fromTheme(QStringLiteral("bookmark-new")), QKeySequence(Qt::KeypadModifier | Qt::Key_5), QStringLiteral("guidecategorynumber"));
     addMarkerWithCategory5->setData(5);
     QAction *addMarkerWithCategory6 =
-        addAction(QStringLiteral("add_marker_guide_6"), i18n("Add Marker Category 6"), this, SLOT(slotAddMarkerWithCategory()),
+        m_commands.add(QStringLiteral("add_marker_guide_6"), i18n("Add Marker Category 6"), this, SLOT(slotAddMarkerWithCategory()),
                   QIcon::fromTheme(QStringLiteral("bookmark-new")), QKeySequence(Qt::KeypadModifier | Qt::Key_6), QStringLiteral("guidecategorynumber"));
     addMarkerWithCategory6->setData(6);
     QAction *addMarkerWithCategory7 =
-        addAction(QStringLiteral("add_marker_guide_7"), i18n("Add Marker Category 7"), this, SLOT(slotAddMarkerWithCategory()),
+        m_commands.add(QStringLiteral("add_marker_guide_7"), i18n("Add Marker Category 7"), this, SLOT(slotAddMarkerWithCategory()),
                   QIcon::fromTheme(QStringLiteral("bookmark-new")), QKeySequence(Qt::KeypadModifier | Qt::Key_7), QStringLiteral("guidecategorynumber"));
     addMarkerWithCategory7->setData(7);
     QAction *addMarkerWithCategory8 =
-        addAction(QStringLiteral("add_marker_guide_8"), i18n("Add Marker Category 8"), this, SLOT(slotAddMarkerWithCategory()),
+        m_commands.add(QStringLiteral("add_marker_guide_8"), i18n("Add Marker Category 8"), this, SLOT(slotAddMarkerWithCategory()),
                   QIcon::fromTheme(QStringLiteral("bookmark-new")), QKeySequence(Qt::KeypadModifier | Qt::Key_8), QStringLiteral("guidecategorynumber"));
     addMarkerWithCategory8->setData(8);
     QAction *addMarkerWithCategory9 =
-        addAction(QStringLiteral("add_marker_guide_9"), i18n("Add Marker Category 9"), this, SLOT(slotAddMarkerWithCategory()),
+        m_commands.add(QStringLiteral("add_marker_guide_9"), i18n("Add Marker Category 9"), this, SLOT(slotAddMarkerWithCategory()),
                   QIcon::fromTheme(QStringLiteral("bookmark-new")), QKeySequence(Qt::KeypadModifier | Qt::Key_9), QStringLiteral("guidecategorynumber"));
     addMarkerWithCategory9->setData(9);
     QAction *addMarkerWithCategory10 =
-        addAction(QStringLiteral("add_marker_guide_10"), i18n("Add Marker Category 10"), this, SLOT(slotAddMarkerWithCategory()),
+        m_commands.add(QStringLiteral("add_marker_guide_10"), i18n("Add Marker Category 10"), this, SLOT(slotAddMarkerWithCategory()),
                   QIcon::fromTheme(QStringLiteral("bookmark-new")), QKeySequence(Qt::KeypadModifier | Qt::Key_0), QStringLiteral("guidecategorynumber"));
     addMarkerWithCategory10->setData(10);
 
     // Clip actions. We set some category info on the action data to enable/disable it contextually in timelinecontroller
-    KActionCategory *clipActionCategory = new KActionCategory(i18n("Current Selection"), actionCollection());
+    KActionCategory *clipActionCategory = m_commands.category(QStringLiteral("timelineselection"), i18n("Current Selection"));
 
-    QAction *addMarker = addAction(QStringLiteral("add_clip_marker"), i18n("Add Marker"), this, SLOT(slotAddClipMarker()),
+    QAction *addMarker = m_commands.add(QStringLiteral("add_clip_marker"), i18n("Add Marker"), this, SLOT(slotAddClipMarker()),
                                    QIcon::fromTheme(QStringLiteral("bookmark-new")), QKeySequence(), clipActionCategory);
     addMarker->setData('P');
 
-    QAction *delMarker = addAction(QStringLiteral("delete_clip_marker"), i18n("Delete Marker"), this, SLOT(slotDeleteClipMarker()),
+    QAction *delMarker = m_commands.add(QStringLiteral("delete_clip_marker"), i18n("Delete Marker"), this, SLOT(slotDeleteClipMarker()),
                                    QIcon::fromTheme(QStringLiteral("bookmark-remove")), QKeySequence(), clipActionCategory);
     delMarker->setData('P');
 
-    QAction *editClipMarker = addAction(QStringLiteral("edit_clip_marker"), i18n("Edit Marker…"), this, SLOT(slotEditClipMarker()),
+    QAction *editClipMarker = m_commands.add(QStringLiteral("edit_clip_marker"), i18n("Edit Marker…"), this, SLOT(slotEditClipMarker()),
                                         QIcon::fromTheme(QStringLiteral("bookmark-edit")), QKeySequence(), clipActionCategory);
     editClipMarker->setObjectName(QStringLiteral("edit_marker"));
     editClipMarker->setData('P');
 
-    QAction *splitAudio = addAction(QStringLiteral("clip_split"), i18n("Restore Audio"), this, SLOT(slotSplitAV()),
+    QAction *splitAudio = m_commands.add(QStringLiteral("clip_split"), i18n("Restore Audio"), this, SLOT(slotSplitAV()),
                                     QIcon::fromTheme(QStringLiteral("document-new")), QKeySequence(), clipActionCategory);
     // "S" will be handled specifically to change the action name depending on current selection
     splitAudio->setData('S');
     splitAudio->setEnabled(false);
 
-    QAction *extractClip = addAction(QStringLiteral("extract_clip"), i18n("Extract Clip"), this, SLOT(slotExtractClip()),
+    QAction *extractClip = m_commands.add(QStringLiteral("extract_clip"), i18n("Extract Clip"), this, SLOT(slotExtractClip()),
                                      QIcon::fromTheme(QStringLiteral("timeline-extract")), QKeySequence(Qt::SHIFT | Qt::Key_Delete), clipActionCategory);
     extractClip->setData('C');
     extractClip->setEnabled(false);
 
     QAction *extractToBin =
-        addAction(QStringLiteral("save_to_bin"), i18n("Save Clip Part to Bin"), this, SLOT(slotSaveZoneToBin()), QIcon(), QKeySequence(), clipActionCategory);
+        m_commands.add(QStringLiteral("save_to_bin"), i18n("Save Clip Part to Bin"), this, SLOT(slotSaveZoneToBin()), QIcon(), QKeySequence(), clipActionCategory);
     extractToBin->setData('C');
     extractToBin->setEnabled(false);
 
     QAction *switchEnable =
-        addAction(QStringLiteral("clip_switch"), i18n("Disable Clip"), this, SLOT(slotSwitchClip()), QIcon(), QKeySequence(), clipActionCategory);
+        m_commands.add(QStringLiteral("clip_switch"), i18n("Disable Clip"), this, SLOT(slotSwitchClip()), QIcon(), QKeySequence(), clipActionCategory);
     // "W" will be handled specifically to change the action name depending on current selection
     switchEnable->setData('W');
     switchEnable->setEnabled(false);
 
     // Audio reference
-    QAction *setAudioAlignReference = addAction(QStringLiteral("set_audio_align_ref"), i18n("Set Audio Reference"), this, SLOT(slotSetAudioAlignReference()),
+    QAction *setAudioAlignReference = m_commands.add(QStringLiteral("set_audio_align_ref"), i18n("Set Audio Reference"), this, SLOT(slotSetAudioAlignReference()),
                                                 QIcon(), QKeySequence(), clipActionCategory);
     // "A" as data means this action should only be available for clips with audio
     setAudioAlignReference->setData('A');
     setAudioAlignReference->setEnabled(false);
 
     QAction *alignAudio =
-        addAction(QStringLiteral("align_audio"), i18n("Align Audio to Reference"), this, SLOT(slotAlignAudio()), QIcon(), QKeySequence(), clipActionCategory);
+        m_commands.add(QStringLiteral("align_audio"), i18n("Align Audio to Reference"), this, SLOT(slotAlignAudio()), QIcon(), QKeySequence(), clipActionCategory);
     // "A" as data means this action should only be available for clips with audio
     // alignAudio->setData('A');
     alignAudio->setEnabled(false);
 
     // Timecode reference
-    QAction *setTimecodeReference = addAction(QStringLiteral("set_timecode_ref"), i18n("Set Timecode Reference"), this, SLOT(slotSetTimecodeReference()),
+    QAction *setTimecodeReference = m_commands.add(QStringLiteral("set_timecode_ref"), i18n("Set Timecode Reference"), this, SLOT(slotSetTimecodeReference()),
                                               QIcon(), QKeySequence(), clipActionCategory);
     setTimecodeReference->setEnabled(false);
-    QAction *alignTimecode = addAction(QStringLiteral("align_timecode"), i18n("Align Timecode to Reference"), this, SLOT(slotAlignTimecode()), QIcon(),
+    QAction *alignTimecode = m_commands.add(QStringLiteral("align_timecode"), i18n("Align Timecode to Reference"), this, SLOT(slotAlignTimecode()), QIcon(),
                                        QKeySequence(), clipActionCategory);
     alignTimecode->setEnabled(false);
 
-    QAction *act = addAction(QStringLiteral("edit_item_duration"), i18n("Edit Duration"), this, SLOT(slotEditItemDuration()),
+    QAction *act = m_commands.add(QStringLiteral("edit_item_duration"), i18n("Edit Duration"), this, SLOT(slotEditItemDuration()),
                              QIcon::fromTheme(QStringLiteral("measure")), QKeySequence(), clipActionCategory);
     act->setEnabled(false);
 
-    act = addAction(QStringLiteral("edit_item_speed"), i18n("Change Speed"), this, SLOT(slotEditItemSpeed()), QIcon::fromTheme(QStringLiteral("speedometer")),
+    act = m_commands.add(QStringLiteral("edit_item_speed"), i18n("Change Speed"), this, SLOT(slotEditItemSpeed()), QIcon::fromTheme(QStringLiteral("speedometer")),
                     QKeySequence(), clipActionCategory);
     // "Q" as data means this action should only be available if the item is not endless and has no time remap
     act->setData('Q');
     act->setEnabled(false);
 
-    act = addAction(QStringLiteral("edit_item_remap"), i18n("Time Remap"), this, SLOT(slotRemapItemTime()), QIcon::fromTheme(QStringLiteral("speedometer")),
+    act = m_commands.add(QStringLiteral("edit_item_remap"), i18n("Time Remap"), this, SLOT(slotRemapItemTime()), QIcon::fromTheme(QStringLiteral("speedometer")),
                     QKeySequence(), clipActionCategory);
     // "R" as data means this action should only be available if the item is not endless and has no speed effect
     act->setData('R');
     act->setCheckable(true);
     act->setEnabled(false);
 
-    act = addAction(QStringLiteral("clip_in_project_tree"), i18n("Clip in Project Bin"), this, SLOT(slotClipInProjectTree()),
+    act = m_commands.add(QStringLiteral("clip_in_project_tree"), i18n("Clip in Project Bin"), this, SLOT(slotClipInProjectTree()),
                     QIcon::fromTheme(QStringLiteral("find-location")), QKeySequence(), clipActionCategory);
     act->setEnabled(false);
     // "C" as data means this action should only be available for clips - not for compositions
     act->setData('C');
-    addAction(QStringLiteral("search_bin"), i18n("Search Bin Clip…"), this, SLOT(slotSearchBin()), QIcon::fromTheme(QStringLiteral("edit-find")));
+    m_commands.add(QStringLiteral("search_bin"), i18n("Search Bin Clip…"), this, SLOT(slotSearchBin()), QIcon::fromTheme(QStringLiteral("edit-find")));
 
-    addAction(QStringLiteral("cut_timeline_clip"), i18n("Cut Clip"), this, SLOT(slotCutTimelineClip()), QIcon::fromTheme(QStringLiteral("edit-cut")),
+    m_commands.add(QStringLiteral("cut_timeline_clip"), i18n("Cut Clip"), this, SLOT(slotCutTimelineClip()), QIcon::fromTheme(QStringLiteral("edit-cut")),
               Qt::SHIFT | Qt::Key_R);
 
-    addAction(QStringLiteral("replace_timeline_clip"), i18n("Replace with Bin Selection"), this, SLOT(slotReplaceTimelineClip()),
+    m_commands.add(QStringLiteral("replace_timeline_clip"), i18n("Replace with Bin Selection"), this, SLOT(slotReplaceTimelineClip()),
               QIcon::fromTheme(QStringLiteral("edit-find-replace")), QKeySequence());
     act->setData('C');
 
-    addAction(QStringLiteral("cut_timeline_all_clips"), i18n("Cut All Clips"), this, SLOT(slotCutTimelineAllClips()),
+    m_commands.add(QStringLiteral("cut_timeline_all_clips"), i18n("Cut All Clips"), this, SLOT(slotCutTimelineAllClips()),
               QIcon::fromTheme(QStringLiteral("edit-cut")), Qt::CTRL | Qt::SHIFT | Qt::Key_R);
 
-    addAction(QStringLiteral("delete_timeline_clip"), i18n("Delete Selected Item"), this, SLOT(slotDeleteItem()),
+    m_commands.add(QStringLiteral("delete_timeline_clip"), i18n("Delete Selected Item"), this, SLOT(slotDeleteItem()),
               QIcon::fromTheme(QStringLiteral("edit-delete")), Qt::Key_Delete);
 
     QAction *resizeStart = new QAction(QIcon(), i18n("Resize Item Start"), this);
-    addAction(QStringLiteral("resize_timeline_clip_start"), resizeStart, QKeySequence(Qt::Key_ParenLeft));
+    m_commands.add(QStringLiteral("resize_timeline_clip_start"), resizeStart, QKeySequence(Qt::Key_ParenLeft));
     connect(resizeStart, &QAction::triggered, this, &MainWindow::slotResizeItemStart);
 
     QAction *resizeEnd = new QAction(QIcon(), i18n("Resize Item End"), this);
-    addAction(QStringLiteral("resize_timeline_clip_end"), resizeEnd, QKeySequence(Qt::Key_ParenRight));
+    m_commands.add(QStringLiteral("resize_timeline_clip_end"), resizeEnd, QKeySequence(Qt::Key_ParenRight));
     connect(resizeEnd, &QAction::triggered, this, &MainWindow::slotResizeItemEnd);
 
-    QAction *pasteEffects = addAction(QStringLiteral("paste_effects"), i18n("Paste Effects"), this, SLOT(slotPasteEffects()),
+    QAction *pasteEffects = m_commands.add(QStringLiteral("paste_effects"), i18n("Paste Effects"), this, SLOT(slotPasteEffects()),
                                       QIcon::fromTheme(QStringLiteral("edit-paste")), QKeySequence(), clipActionCategory);
     pasteEffects->setEnabled(false);
     // "C" as data means this action should only be available for clips - not for compositions
     pasteEffects->setData('C');
 
     QAction *delEffects = new QAction(QIcon::fromTheme(QStringLiteral("edit-delete")), i18n("Remove Effects"), this);
-    addAction(QStringLiteral("delete_effects"), delEffects, QKeySequence(), clipActionCategory);
+    m_commands.add(QStringLiteral("delete_effects"), delEffects, QKeySequence(), clipActionCategory);
     delEffects->setEnabled(false);
     // "C" as data means this action should only be available for clips - not for compositions
     delEffects->setData('C');
     connect(delEffects, &QAction::triggered, this, [this]() { getCurrentTimeline()->controller()->deleteEffects(); });
 
-    QAction *groupClip = addAction(QStringLiteral("group_clip"), i18n("Group Clips"), this, SLOT(slotGroupClips()),
+    QAction *groupClip = m_commands.add(QStringLiteral("group_clip"), i18n("Group Clips"), this, SLOT(slotGroupClips()),
                                    QIcon::fromTheme(QStringLiteral("object-group")), Qt::CTRL | Qt::Key_G, clipActionCategory);
     // "G" as data means this action should only be available for multiple items selection
     groupClip->setData('G');
     groupClip->setEnabled(false);
 
-    QAction *ungroupClip = addAction(QStringLiteral("ungroup_clip"), i18n("Ungroup Clips"), this, SLOT(slotUnGroupClips()),
+    QAction *ungroupClip = m_commands.add(QStringLiteral("ungroup_clip"), i18n("Ungroup Clips"), this, SLOT(slotUnGroupClips()),
                                      QIcon::fromTheme(QStringLiteral("object-ungroup")), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_G), clipActionCategory);
     // "U" as data means this action should only be available if selection is a group
     ungroupClip->setData('U');
     ungroupClip->setEnabled(false);
 
-    QAction *sentToSequence = addAction(QStringLiteral("send_sequence"), i18n("Create Sequence from Selection"), this, SLOT(slotCreateSequenceFromSelection()),
+    QAction *sentToSequence = m_commands.add(QStringLiteral("send_sequence"), i18n("Create Sequence from Selection"), this, SLOT(slotCreateSequenceFromSelection()),
                                         QIcon::fromTheme(QStringLiteral("bookmark-new")), QKeySequence(), clipActionCategory);
     sentToSequence->setWhatsThis(
         xi18nc("@info:whatsthis", "Adds the clip(s) currently selected in the timeline to a new sequence clip that can be opened in another timeline tab."));
     sentToSequence->setData('G');
     sentToSequence->setEnabled(false);
 
-    QAction *copyToSequence = addAction(QStringLiteral("copy_to_sequence"), i18n("Copy Selection to New Sequence"), this, SLOT(slotCopyAndCreateSequenceFromSelection()),
+    QAction *copyToSequence = m_commands.add(QStringLiteral("copy_to_sequence"), i18n("Copy Selection to New Sequence"), this, SLOT(slotCopyAndCreateSequenceFromSelection()),
                                         QIcon::fromTheme(QStringLiteral("bookmark-new")), QKeySequence(), clipActionCategory);
     copyToSequence->setWhatsThis(
         xi18nc("@info:whatsthis", "Copy the clip(s) currently selected in the timeline to a new sequence clip that can be opened in another timeline tab."));
@@ -2289,22 +1992,21 @@ void MainWindow::setupActions()
     // Keyframe actions
     m_assetPanel = new AssetPanel(this);
     KActionCategory *kfActions = new KActionCategory(i18n("Effect Keyframes"), actionCollection());
-    addAction(QStringLiteral("keyframe_add"), i18n("Add/Remove Keyframe"), m_assetPanel, SLOT(slotAddRemoveKeyframe()),
+    m_commands.add(QStringLiteral("keyframe_add"), i18n("Add/Remove Keyframe"), m_assetPanel, SLOT(slotAddRemoveKeyframe()),
               QIcon::fromTheme(QStringLiteral("keyframe-add")), QKeySequence(), kfActions);
-    addAction(QStringLiteral("keyframe_next"), i18n("Go to next keyframe"), m_assetPanel, SLOT(slotNextKeyframe()),
+    m_commands.add(QStringLiteral("keyframe_next"), i18n("Go to next keyframe"), m_assetPanel, SLOT(slotNextKeyframe()),
               QIcon::fromTheme(QStringLiteral("keyframe-next")), QKeySequence(), kfActions);
-    addAction(QStringLiteral("keyframe_previous"), i18n("Go to previous keyframe"), m_assetPanel, SLOT(slotPreviousKeyframe()),
+    m_commands.add(QStringLiteral("keyframe_previous"), i18n("Go to previous keyframe"), m_assetPanel, SLOT(slotPreviousKeyframe()),
               QIcon::fromTheme(QStringLiteral("keyframe-previous")), QKeySequence(), kfActions);
 
-    wunjoCategoryMap.insert(QStringLiteral("timelineselection"), clipActionCategory);
 
-    addAction(QStringLiteral("insert_space"), i18n("Insert Space…"), this, SLOT(slotInsertSpace()));
-    addAction(QStringLiteral("delete_space"), i18n("Remove Space"), this, SLOT(slotRemoveSpace()));
-    addAction(QStringLiteral("delete_all_spaces"), i18n("Remove All Spaces After Cursor"), this, SLOT(slotRemoveAllSpacesInTrack()));
-    addAction(QStringLiteral("delete_all_clips"), i18n("Remove All Clips After Cursor"), this, SLOT(slotRemoveAllClipsInTrack()));
-    addAction(QStringLiteral("delete_space_all_tracks"), i18n("Remove Space in All Tracks"), this, SLOT(slotRemoveSpaceInAllTracks()));
+    m_commands.add(QStringLiteral("insert_space"), i18n("Insert Space…"), this, SLOT(slotInsertSpace()));
+    m_commands.add(QStringLiteral("delete_space"), i18n("Remove Space"), this, SLOT(slotRemoveSpace()));
+    m_commands.add(QStringLiteral("delete_all_spaces"), i18n("Remove All Spaces After Cursor"), this, SLOT(slotRemoveAllSpacesInTrack()));
+    m_commands.add(QStringLiteral("delete_all_clips"), i18n("Remove All Clips After Cursor"), this, SLOT(slotRemoveAllClipsInTrack()));
+    m_commands.add(QStringLiteral("delete_space_all_tracks"), i18n("Remove Space in All Tracks"), this, SLOT(slotRemoveSpaceInAllTracks()));
 
-    KActionCategory *timelineActions = new KActionCategory(i18n("Tracks"), actionCollection());
+    KActionCategory *timelineActions = m_commands.category(QStringLiteral("timeline"), i18n("Tracks"));
     QAction *insertTrack = new QAction(QIcon(), i18nc("@action", "Insert Track…"), this);
     connect(insertTrack, &QAction::triggered, this, &MainWindow::slotInsertTrack);
     timelineActions->addAction(QStringLiteral("insert_track"), insertTrack);
@@ -2360,57 +2062,56 @@ void MainWindow::setupActions()
     unselectAll->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     timelineActions->addAction(QStringLiteral("unselect_all_tracks"), unselectAll);
 
-    wunjoCategoryMap.insert(QStringLiteral("timeline"), timelineActions);
 
     // Cached data management
-    addAction(QStringLiteral("manage_cache"), i18n("Manage Cached Data…"), this, SLOT(slotManageCache()),
+    m_commands.add(QStringLiteral("manage_cache"), i18n("Manage Cached Data…"), this, SLOT(slotManageCache()),
               QIcon::fromTheme(QStringLiteral("network-server-database")));
 
     QAction *disablePreview = new QAction(i18n("Disable Timeline Preview"), this);
     disablePreview->setCheckable(true);
-    addAction(QStringLiteral("disable_preview"), disablePreview);
+    m_commands.add(QStringLiteral("disable_preview"), disablePreview);
 
-    addAction(QStringLiteral("add_sequence_marker"), i18n("Add/Remove Timeline Marker"), this, SLOT(slotAddGuide()),
+    m_commands.add(QStringLiteral("add_sequence_marker"), i18n("Add/Remove Timeline Marker"), this, SLOT(slotAddGuide()),
               QIcon::fromTheme(QStringLiteral("bookmarks")), Qt::Key_G);
-    addAction(QStringLiteral("delete_sequence_marker"), i18n("Delete Timeline Marker"), this, SLOT(slotDeleteGuide()),
+    m_commands.add(QStringLiteral("delete_sequence_marker"), i18n("Delete Timeline Marker"), this, SLOT(slotDeleteGuide()),
               QIcon::fromTheme(QStringLiteral("bookmark-remove")));
-    addAction(QStringLiteral("delete_all_sequence_markers"), i18n("Delete All Timeline Markers"), this, SLOT(slotDeleteAllSequenceMarkers()),
+    m_commands.add(QStringLiteral("delete_all_sequence_markers"), i18n("Delete All Timeline Markers"), this, SLOT(slotDeleteAllSequenceMarkers()),
               QIcon::fromTheme(QStringLiteral("edit-delete")));
-    addAction(QStringLiteral("add_markers_at_gaps"), i18n("Identify Gaps"), this, SLOT(slotAddMarkersAtGaps()),
+    m_commands.add(QStringLiteral("add_markers_at_gaps"), i18n("Identify Gaps"), this, SLOT(slotAddMarkersAtGaps()),
               QIcon::fromTheme(QStringLiteral("bookmark-new")));
-    addAction(QStringLiteral("edit_sequence_marker"), i18n("Edit Timeline Marker…"), this, SLOT(slotEditGuide()),
+    m_commands.add(QStringLiteral("edit_sequence_marker"), i18n("Edit Timeline Marker…"), this, SLOT(slotEditGuide()),
               QIcon::fromTheme(QStringLiteral("bookmark-edit")));
 
-    addAction(QStringLiteral("export_guides"), i18n("Export Markers…"), this, SLOT(slotExportGuides()), QIcon::fromTheme(QStringLiteral("document-export")));
-    addAction(QStringLiteral("search_guide"), i18n("Search Marker…"), this, SLOT(slotSearchGuide()), QIcon::fromTheme(QStringLiteral("edit-find")));
+    m_commands.add(QStringLiteral("export_guides"), i18n("Export Markers…"), this, SLOT(slotExportGuides()), QIcon::fromTheme(QStringLiteral("document-export")));
+    m_commands.add(QStringLiteral("search_guide"), i18n("Search Marker…"), this, SLOT(slotSearchGuide()), QIcon::fromTheme(QStringLiteral("edit-find")));
 
     QAction *lockGuides =
-        addAction(QStringLiteral("lock_guides"), i18n("Lock Timeline Markers"), this, SLOT(slotLockGuides(bool)), QIcon::fromTheme(QStringLiteral("lock")));
+        m_commands.add(QStringLiteral("lock_guides"), i18n("Lock Timeline Markers"), this, SLOT(slotLockGuides(bool)), QIcon::fromTheme(QStringLiteral("lock")));
     lockGuides->setCheckable(true);
     lockGuides->setChecked(WunjoSettings::lockedGuides());
     lockGuides->setToolTip(i18n("Lock Timeline Markers"));
     lockGuides->setWhatsThis(xi18nc(
         "@info:whatsthis", "Lock Timeline Markers. When locked, the markers won't move when using the spacer tool or inserting/removing blank in tracks."));
 
-    addAction(QStringLiteral("add_subtitle"), i18n("Add Subtitle"), this, SLOT(slotAddSubtitle()), QIcon::fromTheme(QStringLiteral("list-add")),
+    m_commands.add(QStringLiteral("add_subtitle"), i18n("Add Subtitle"), this, SLOT(slotAddSubtitle()), QIcon::fromTheme(QStringLiteral("list-add")),
               Qt::SHIFT | Qt::Key_S);
-    addAction(QStringLiteral("disable_subtitle"), i18n("Disable Subtitle"), this, SLOT(slotDisableSubtitle()), QIcon::fromTheme(QStringLiteral("view-hidden")));
-    addAction(QStringLiteral("lock_subtitle"), i18n("Lock Subtitle"), this, SLOT(slotLockSubtitle()), QIcon::fromTheme(QStringLiteral("lock")));
+    m_commands.add(QStringLiteral("disable_subtitle"), i18n("Disable Subtitle"), this, SLOT(slotDisableSubtitle()), QIcon::fromTheme(QStringLiteral("view-hidden")));
+    m_commands.add(QStringLiteral("lock_subtitle"), i18n("Lock Subtitle"), this, SLOT(slotLockSubtitle()), QIcon::fromTheme(QStringLiteral("lock")));
 
-    addAction(QStringLiteral("manage_subtitle"), i18n("Manage Subtitles"), this, SLOT(slotManageSubtitle()),
+    m_commands.add(QStringLiteral("manage_subtitle"), i18n("Manage Subtitles"), this, SLOT(slotManageSubtitle()),
               QIcon::fromTheme(QStringLiteral("settings-configure")));
-    addAction(QStringLiteral("import_subtitle"), i18n("Import Subtitle File…"), this, SLOT(slotImportSubtitle()),
+    m_commands.add(QStringLiteral("import_subtitle"), i18n("Import Subtitle File…"), this, SLOT(slotImportSubtitle()),
               QIcon::fromTheme(QStringLiteral("document-import")));
-    addAction(QStringLiteral("export_subtitle"), i18n("Export Subtitle File…"), this, SLOT(slotExportSubtitle()),
+    m_commands.add(QStringLiteral("export_subtitle"), i18n("Export Subtitle File…"), this, SLOT(slotExportSubtitle()),
               QIcon::fromTheme(QStringLiteral("document-export")));
-    addAction(QStringLiteral("delete_subtitle_clip"), i18n("Delete Subtitle"), this, SLOT(slotDeleteItem()), QIcon::fromTheme(QStringLiteral("edit-delete")));
-    addAction(QStringLiteral("audio_recognition"), i18n("Speech Recognition…"), this, SLOT(slotSpeechRecognition()),
+    m_commands.add(QStringLiteral("delete_subtitle_clip"), i18n("Delete Subtitle"), this, SLOT(slotDeleteItem()), QIcon::fromTheme(QStringLiteral("edit-delete")));
+    m_commands.add(QStringLiteral("audio_recognition"), i18n("Speech Recognition…"), this, SLOT(slotSpeechRecognition()),
               QIcon::fromTheme(QStringLiteral("autocorrection")));
 
     // AI tools entry point: opens the object mask (SAM) panel for the
     // selected clip. Grouped with the other AI actions in the clip menu.
     QAction *aiObjectMask = new QAction(QIcon::fromTheme(QStringLiteral("path-mask-edit")), i18n("Object Mask (select && track objects)"), this);
-    addAction(QStringLiteral("ai_object_mask"), aiObjectMask);
+    m_commands.add(QStringLiteral("ai_object_mask"), aiObjectMask);
     connect(aiObjectMask, &QAction::triggered, this, [this]() {
         if (m_effectStackDock) {
             m_effectStackDock->open();
@@ -2426,7 +2127,7 @@ void MainWindow::setupActions()
     // TimelineWidget::showClipMenu).
     QAction *aiDetectFaces = new QAction(QIcon::fromTheme(QStringLiteral("wunjo-detect-faces")), i18n("Detect Faces"), this);
     aiDetectFaces->setCheckable(true);
-    addAction(QStringLiteral("ai_detect_faces"), aiDetectFaces);
+    m_commands.add(QStringLiteral("ai_detect_faces"), aiDetectFaces);
     connect(aiDetectFaces, &QAction::toggled, this, [this, aiDetectFaces](bool enabled) {
         // From the timeline the action carries the clip's range as well: that
         // part is analysed first, the rest of the file after it.
@@ -2461,15 +2162,14 @@ void MainWindow::setupActions()
     showMenuBarAction->setWhatsThis(xi18nc("@info:whatsthis", "This switches between having a <emphasis>Menubar</emphasis> "
                                                               "and having a <interface>Hamburger Menu</interface> button in the main Toolbar."));
 
-    KStandardAction::quit(this, &MainWindow::close, actionCollection());
+    KStandardAction::quit(editorWindow(), &QWindow::close, actionCollection());
     KStandardAction::keyBindings(this, &MainWindow::slotEditKeys, actionCollection());
     KStandardAction::preferences(this, &MainWindow::slotPreferences, actionCollection());
     QAction *configNotifAction = KStandardAction::configureNotifications(this, &MainWindow::configureNotifications, actionCollection());
     // Keep the Settings-menu icons monochrome/outline like the rest of the brand
     // theme (Breeze fallbacks for these are multi-color).
     configNotifAction->setIcon(QIcon::fromTheme(QStringLiteral("settings-configure")));
-    KStandardAction::fullScreen(this, &MainWindow::slotFullScreen, this, actionCollection());
-
+    KStandardAction::fullScreen(this, &MainWindow::slotFullScreen, nullptr, actionCollection());
     // cppcheck-suppress legacyUninitvar
     QAction *undo = KStandardAction::undo(m_commandStack, SLOT(undo()), actionCollection());
     undo->setEnabled(false);
@@ -2489,17 +2189,17 @@ void MainWindow::setupActions()
         undo->setEnabled(undoEnabled);
     });
 
-    addAction(QStringLiteral("copy_debuginfo"), i18n("Copy Debug Information"), this, SLOT(slotCopyDebugInfo()), QIcon::fromTheme(QStringLiteral("edit-copy")));
+    m_commands.add(QStringLiteral("copy_debuginfo"), i18n("Copy Debug Information"), this, SLOT(slotCopyDebugInfo()), QIcon::fromTheme(QStringLiteral("edit-copy")));
 
-    QAction *disableEffects = addAction(QStringLiteral("disable_timeline_effects"), i18n("Disable Timeline Effects"), pCore->projectManager(),
+    QAction *disableEffects = m_commands.add(QStringLiteral("disable_timeline_effects"), i18n("Disable Timeline Effects"), pCore->projectManager(),
                                         SLOT(slotDisableTimelineEffects(bool)), QIcon::fromTheme(QStringLiteral("tools-wizard")));
     disableEffects->setData("disable_timeline_effects");
     disableEffects->setCheckable(true);
     disableEffects->setChecked(false);
 
     // Timeline hamburger menu
-    auto tlsettings = new QMenu(this);
-    tlsettings->setIcon(QIcon::fromTheme(QStringLiteral("application-menu")));
+    auto tlsettings = new MenuModel(this);
+    tlsettings->menuAction()->setIcon(QIcon::fromTheme(QStringLiteral("application-menu")));
     tlsettings->addAction(m_compositeAction);
     tlsettings->addAction(disableEffects);
     tlsettings->addSeparator();
@@ -2507,35 +2207,28 @@ void MainWindow::setupActions()
     tlsettings->addAction(splitView);
     tlsettings->addAction(splitView2);
 
-    auto *timelineSett = new QToolButton(this);
-    timelineSett->setPopupMode(QToolButton::InstantPopup);
-    timelineSett->setMenu(tlsettings);
-    timelineSett->setIcon(QIcon::fromTheme(QStringLiteral("application-menu")));
-    auto *tlButtonAction = new QWidgetAction(this);
-    tlButtonAction->setDefaultWidget(timelineSett);
-    tlButtonAction->setText(i18n("Track menu"));
-    addAction(QStringLiteral("timeline_settings"), tlButtonAction);
-    // end of new place for the TL hmbg menu
+    tlsettings->menuAction()->setText(i18n("Track menu"));
+    m_commands.add(QStringLiteral("timeline_settings"), tlsettings->menuAction());
 
-    addAction(QStringLiteral("switch_track_disabled"), i18n("Toggle Track Disabled"), pCore->projectManager(), SLOT(slotSwitchTrackDisabled()), QIcon(),
+    m_commands.add(QStringLiteral("switch_track_disabled"), i18n("Toggle Track Disabled"), pCore->projectManager(), SLOT(slotSwitchTrackDisabled()), QIcon(),
               Qt::SHIFT | Qt::Key_H, timelineActions);
-    addAction(QStringLiteral("switch_all_track_disabled"), i18n("Toggle All Tracks Disabled"), pCore->projectManager(), SLOT(slotSwitchAllTrackDisabled()),
+    m_commands.add(QStringLiteral("switch_all_track_disabled"), i18n("Toggle All Tracks Disabled"), pCore->projectManager(), SLOT(slotSwitchAllTrackDisabled()),
               QIcon(), Qt::CTRL | Qt::SHIFT | Qt::Key_H, timelineActions);
-    addAction(QStringLiteral("switch_track_lock"), i18n("Toggle Track Lock"), pCore->projectManager(), SLOT(slotSwitchTrackLock()), QIcon(),
+    m_commands.add(QStringLiteral("switch_track_lock"), i18n("Toggle Track Lock"), pCore->projectManager(), SLOT(slotSwitchTrackLock()), QIcon(),
               Qt::SHIFT | Qt::Key_L, timelineActions);
-    addAction(QStringLiteral("switch_all_track_lock"), i18n("Toggle All Tracks Lock"), pCore->projectManager(), SLOT(slotSwitchAllTrackLock()), QIcon(),
+    m_commands.add(QStringLiteral("switch_all_track_lock"), i18n("Toggle All Tracks Lock"), pCore->projectManager(), SLOT(slotSwitchAllTrackLock()), QIcon(),
               Qt::CTRL | Qt::SHIFT | Qt::Key_L, timelineActions);
-    addAction(QStringLiteral("switch_track_target"), i18n("Toggle Track Target"), pCore->projectManager(), SLOT(slotSwitchTrackTarget()), QIcon(),
+    m_commands.add(QStringLiteral("switch_track_target"), i18n("Toggle Track Target"), pCore->projectManager(), SLOT(slotSwitchTrackTarget()), QIcon(),
               Qt::SHIFT | Qt::Key_T, timelineActions);
-    addAction(QStringLiteral("switch_active_target"), i18n("Toggle Track Active"), pCore->projectManager(), SLOT(slotSwitchTrackActive()), QIcon(), Qt::Key_A,
+    m_commands.add(QStringLiteral("switch_active_target"), i18n("Toggle Track Active"), pCore->projectManager(), SLOT(slotSwitchTrackActive()), QIcon(), Qt::Key_A,
               timelineActions);
-    addAction(QStringLiteral("switch_all_targets"), i18n("Toggle All Tracks Active"), pCore->projectManager(), SLOT(slotSwitchAllTrackActive()), QIcon(),
+    m_commands.add(QStringLiteral("switch_all_targets"), i18n("Toggle All Tracks Active"), pCore->projectManager(), SLOT(slotSwitchAllTrackActive()), QIcon(),
               Qt::SHIFT | Qt::Key_A, timelineActions);
-    addAction(QStringLiteral("activate_all_targets"), i18n("Switch All Tracks Active"), pCore->projectManager(), SLOT(slotMakeAllTrackActive()), QIcon(),
+    m_commands.add(QStringLiteral("activate_all_targets"), i18n("Switch All Tracks Active"), pCore->projectManager(), SLOT(slotMakeAllTrackActive()), QIcon(),
               Qt::SHIFT | Qt::ALT | Qt::Key_A, timelineActions);
-    addAction(QStringLiteral("restore_all_sources"), i18n("Restore Current Clip Target Tracks"), pCore->projectManager(), SLOT(slotRestoreTargetTracks()), {},
+    m_commands.add(QStringLiteral("restore_all_sources"), i18n("Restore Current Clip Target Tracks"), pCore->projectManager(), SLOT(slotRestoreTargetTracks()), {},
               {}, timelineActions);
-    addAction(QStringLiteral("add_project_note"), i18n("Add Project Note"), pCore->projectManager(), SLOT(slotAddProjectNote()),
+    m_commands.add(QStringLiteral("add_project_note"), i18n("Add Project Note"), pCore->projectManager(), SLOT(slotAddProjectNote()),
               QIcon::fromTheme(QStringLiteral("list-add")), {}, timelineActions);
 
     // Build activate track shortcut sequences
@@ -2544,15 +2237,15 @@ void MainWindow::setupActions()
         QAction *ac = new QAction(QIcon(), i18n("Select Audio Track %1", i), this);
         ac->setData(i - 1);
         connect(ac, &QAction::triggered, this, &MainWindow::slotActivateAudioTrackSequence);
-        addAction(QStringLiteral("activate_audio_%1").arg(i), ac, QKeySequence(Qt::ALT | keysequence[i - 1]), timelineActions);
+        m_commands.add(QStringLiteral("activate_audio_%1").arg(i), ac, QKeySequence(Qt::ALT | keysequence[i - 1]), timelineActions);
         QAction *ac2 = new QAction(QIcon(), i18n("Select Video Track %1", i), this);
         ac2->setData(i - 1);
         connect(ac2, &QAction::triggered, this, &MainWindow::slotActivateVideoTrackSequence);
-        addAction(QStringLiteral("activate_video_%1").arg(i), ac2, QKeySequence(keysequence[i - 1]), timelineActions);
+        m_commands.add(QStringLiteral("activate_video_%1").arg(i), ac2, QKeySequence(keysequence[i - 1]), timelineActions);
         QAction *ac3 = new QAction(QIcon(), i18n("Select Target %1", i), this);
         ac3->setData(i - 1);
         connect(ac3, &QAction::triggered, this, &MainWindow::slotActivateTarget);
-        addAction(QStringLiteral("activate_target_%1").arg(i), ac3, QKeySequence(Qt::CTRL | keysequence[i - 1]), timelineActions);
+        m_commands.add(QStringLiteral("activate_target_%1").arg(i), ac3, QKeySequence(Qt::CTRL | keysequence[i - 1]), timelineActions);
     }
 
     // Setup effects and transitions actions.
@@ -2566,13 +2259,13 @@ void MainWindow::setupActions()
     }
 
     // monitor actions
-    addAction(QStringLiteral("extract_frame"), i18n("Extract Frame…"), pCore->monitorManager(), SLOT(slotExtractCurrentFrame()),
+    m_commands.add(QStringLiteral("extract_frame"), i18n("Extract Frame…"), pCore->monitorManager(), SLOT(slotExtractCurrentFrame()),
               QIcon::fromTheme(QStringLiteral("insert-image")));
 
-    addAction(QStringLiteral("extract_frame_to_project"), i18n("Extract Frame to Project…"), pCore->monitorManager(), SLOT(slotExtractCurrentFrameToProject()),
+    m_commands.add(QStringLiteral("extract_frame_to_project"), i18n("Extract Frame to Project…"), pCore->monitorManager(), SLOT(slotExtractCurrentFrameToProject()),
               QIcon::fromTheme(QStringLiteral("insert-image")));
 
-    addAction(QStringLiteral("extract_frame_to_clipboard"), i18n("Extract Frame to Clipboard"), pCore->monitorManager(),
+    m_commands.add(QStringLiteral("extract_frame_to_clipboard"), i18n("Extract Frame to Clipboard"), pCore->monitorManager(),
               SLOT(slotExtractCurrentFrameToClipboard()), QIcon::fromTheme(QStringLiteral("insert-image")));
 }
 
@@ -2609,22 +2302,11 @@ bool MainWindow::readOptions()
         KRecentDirs::add(QStringLiteral(":WunjoClipFolder"), QStandardPaths::writableLocation(QStandardPaths::MoviesLocation));
         KRecentDirs::add(QStringLiteral(":WunjoProjectsFolder"), QStandardPaths::writableLocation(QStandardPaths::MoviesLocation));
 
-        // this is our first run, show Wizard
-        QPointer<Wizard> w = new Wizard(true);
-        if (w->exec() == QDialog::Accepted && w->isOk()) {
-            w->adjustSettings();
-            delete w;
-        } else {
-            delete w;
+        if (!Wizard(true).run(editorWindow())) {
             ::exit(1);
         }
     } else if (!WunjoSettings::ffmpegpath().isEmpty() && !QFile::exists(WunjoSettings::ffmpegpath())) {
-        // Invalid entry for FFmpeg, check system
-        QPointer<Wizard> w = new Wizard(true);
-        if (w->exec() == QDialog::Accepted && w->isOk()) {
-            w->adjustSettings();
-        }
-        delete w;
+        Wizard(true).run(editorWindow());
     }
     if (firstRun) {
         if (TransitionsRepository::get()->exists(QStringLiteral("qtblend")) && TransitionsRepository::get()->getVersion(QStringLiteral("qtblend")) > 200) {
@@ -2640,11 +2322,7 @@ bool MainWindow::readOptions()
 
 void MainWindow::slotRunWizard()
 {
-    QPointer<Wizard> w = new Wizard(false, this);
-    if (w->exec() == QDialog::Accepted && w->isOk()) {
-        w->adjustSettings();
-    }
-    delete w;
+    Wizard(false).run(editorWindow());
 }
 
 void MainWindow::slotRefreshProfiles()
@@ -2703,9 +2381,8 @@ void MainWindow::slotEditProjectSettings(int ix)
             project->setDocumentProperty(QStringLiteral("externalproxyparams"), w->externalProxyParams());
         }
         if (proxiesChanged && pCore->projectItemModel()->hasProxies() &&
-            KMessageBox::questionTwoActions(this, i18n("You have changed the proxy parameters. Do you want to recreate all proxy clips for this project?"), {},
-                                            KGuiItem(i18nc("@action:button", "Recreate")),
-                                            KGuiItem(i18nc("@action:button", "Continue without"))) == KMessageBox::PrimaryAction) {
+            Prompt::choose(editorWindow(), i18n("You have changed the proxy parameters. Do you want to recreate all proxy clips for this project?"),
+                           {}, i18nc("@action:button", "Recreate"), i18nc("@action:button", "Continue without")) == Prompt::Primary) {
             pCore->bin()->rebuildProxies();
         }
 
@@ -2757,33 +2434,34 @@ void MainWindow::slotEditProjectSettings(int ix)
             newProjectFolder = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
         }
         if (newProjectFolder != project->projectTempFolder()) {
-            KMessageBox::ButtonCode answer;
+            Prompt::Choice answer = Prompt::Cancel;
             // Project folder changed:
             if (project->isModified()) {
-                answer = KMessageBox::warningContinueCancel(
-                    this, i18n("The current project has not been saved.<br/>This will first save the project, then move "
-                               "all temporary files from <br/><b>%1</b> to <b>%2</b>,<br>and the project file will be reloaded",
-                               project->projectTempFolder(), newProjectFolder));
-                if (answer == KMessageBox::Continue) {
+                answer = Prompt::confirm(editorWindow(),
+                                         i18n("The current project has not been saved.<br/>This will first save the project, then move "
+                                              "all temporary files from <br/><b>%1</b> to <b>%2</b>,<br>and the project file will be reloaded",
+                                              project->projectTempFolder(), newProjectFolder));
+                if (answer == Prompt::Primary) {
                     pCore->projectManager()->saveFile();
                 }
             } else {
-                answer = KMessageBox::warningContinueCancel(
-                    this, i18n("This will move all temporary files from<br/><b>%1</b> to <b>%2</b>,<br/>the project file will then be reloaded",
-                               project->projectTempFolder(), newProjectFolder));
+                answer = Prompt::confirm(editorWindow(),
+                                         i18n("This will move all temporary files from<br/><b>%1</b> to <b>%2</b>,<br/>the project file will then be reloaded",
+                                              project->projectTempFolder(), newProjectFolder));
             }
-            if (answer == KMessageBox::Continue) {
+            if (answer == Prompt::Primary) {
                 // Proceed with move
                 QString documentId = QDir::cleanPath(project->getDocumentProperty(QStringLiteral("documentid")));
                 bool ok;
                 documentId.toLongLong(&ok, 10);
                 if (!ok || documentId.isEmpty()) {
-                    KMessageBox::error(this, i18n("Cannot perform operation, invalid document id: %1", documentId));
+                    Prompt::error(editorWindow(), i18n("Cannot perform operation, invalid document id: %1", documentId));
                 } else {
                     QDir newDir(newProjectFolder);
                     QDir oldDir(project->projectTempFolder());
                     if (newDir.exists(documentId)) {
-                        KMessageBox::error(this, i18n("Cannot perform operation, target directory already exists: %1", newDir.absoluteFilePath(documentId)));
+                        Prompt::error(editorWindow(),
+                                      i18n("Cannot perform operation, target directory already exists: %1", newDir.absoluteFilePath(documentId)));
                     } else {
                         // Proceed with the move
                         pCore->projectManager()->moveProjectData(oldDir.absoluteFilePath(documentId), newDir.absolutePath());
@@ -2846,7 +2524,7 @@ void MainWindow::ensureRenderWidget(bool interactive)
     WunjoDoc *project = pCore->currentDoc();
 
     if (!m_renderWidget && project) {
-        m_renderWidget = new RenderWidget(project->useProxy(), this, interactive);
+        m_renderWidget = new RenderWidget(project->useProxy(), this);
         connect(m_renderWidget, &RenderWidget::shutdown, this, &MainWindow::slotShutdown);
         connect(m_renderWidget, &RenderWidget::selectedRenderProfile, this, &MainWindow::slotSetDocumentRenderProfile);
         connect(m_renderWidget, &RenderWidget::abortProcess, this, &MainWindow::abortRenderJob);
@@ -2857,21 +2535,15 @@ void MainWindow::ensureRenderWidget(bool interactive)
         m_renderWidget->updateDocumentPath();
         m_renderWidget->setRenderProfile(project->getRenderProperties());
     }
+    if (interactive && m_renderWidget) {
+        m_renderWidget->show(editorWindow());
+    }
 }
 
 void MainWindow::slotRenderProject()
 {
     ensureRenderWidget(true);
     slotCheckRenderStatus();
-    if (m_renderWidget) {
-        m_renderWidget->showNormal();
-        m_renderWidget->activateWindow();
-        m_renderWidget->raise();
-    }
-
-    // What are the following lines supposed to do?
-    // m_renderWidget->enableAudio(false);
-    // m_renderWidget->export_audio;
 }
 
 void MainWindow::slotCheckRenderStatus()
@@ -2939,8 +2611,7 @@ void MainWindow::exitApp()
 
 void MainWindow::slotCleanProject()
 {
-    if (KMessageBox::warningContinueCancel(this, i18n("This will remove all unused clips from your project."), i18n("Clean up project")) ==
-        KMessageBox::Cancel) {
+    if (Prompt::confirm(editorWindow(), i18n("This will remove all unused clips from your project."), i18n("Clean up project")) == Prompt::Cancel) {
         return;
     }
     pCore->projectItemModel()->requestCleanupUnused();
@@ -2987,7 +2658,7 @@ void MainWindow::slotUpdateZoneDuration()
 void MainWindow::slotUpdateDocumentState(bool modified)
 {
     m_timelineTabs->updateWindowTitle();
-    setWindowModified(modified);
+
     m_saveAction->setEnabled(modified);
 }
 
@@ -3028,7 +2699,7 @@ void MainWindow::connectDocument()
 
     m_commandStack->setActiveStack(project->commandStack().get());
     m_timelineTabs->updateWindowTitle();
-    setWindowModified(project->isModified());
+
     m_saveAction->setEnabled(project->isModified());
     m_normalEditTool->setChecked(true);
     connect(m_projectMonitor, &Monitor::durationChanged, this, &MainWindow::slotUpdateProjectDuration);
@@ -3058,8 +2729,8 @@ void MainWindow::connectDocument()
     }
 
     m_buttonSelectTool->setChecked(true);
-    connect(m_projectMonitorDock, &KDDockWidgets::QtWidgets::DockWidget::isOpenChanged, m_projectMonitor, &Monitor::slotRefreshMonitor, Qt::UniqueConnection);
-    connect(m_clipMonitorDock, &KDDockWidgets::QtWidgets::DockWidget::isOpenChanged, m_clipMonitor, &Monitor::slotRefreshMonitor, Qt::UniqueConnection);
+    connect(m_projectMonitorDock, &EditorDock::isOpenChanged, m_projectMonitor, &Monitor::slotRefreshMonitor, Qt::UniqueConnection);
+    connect(m_clipMonitorDock, &EditorDock::isOpenChanged, m_clipMonitor, &Monitor::slotRefreshMonitor, Qt::UniqueConnection);
     // Initialize audio mixer
     getCurrentTimeline()->model()->rebuildMixer();
     getCurrentTimeline()->focusTimeline();
@@ -3067,61 +2738,8 @@ void MainWindow::connectDocument()
 
 void MainWindow::slotEditKeys()
 {
-    KShortcutsDialog *dialog = new KShortcutsDialog(KShortcutsEditor::AllActions, KShortcutsEditor::LetterShortcutsAllowed, this);
-
-    KNSWidgets::Action *downloadKeybordSchemes =
-        new KNSWidgets::Action(i18n("Download New Keyboard Schemes…"), QStringLiteral(":data/wunjo_keyboardschemes.knsrc"), this);
-    connect(downloadKeybordSchemes, &KNSWidgets::Action::dialogFinished, this, [&, dialog](const QList<KNSCore::Entry> &changedEntries) {
-        if (changedEntries.count() > 0) {
-            for (auto &entry : changedEntries) {
-                const QStringList files = entry.installedFiles();
-                for (auto &file : files) {
-                    KConfig conf(file);
-                    KConfigGroup group(&conf, "Shortcuts");
-                    if (group.exists()) {
-                        QMap<QString, QString> values = group.entryMap();
-                        // This is an ui.rc file, convert to xml
-                        QDomDocument doc;
-                        auto node = doc.createElement(QStringLiteral("gui"));
-                        node.setAttribute(QStringLiteral("name"), QStringLiteral("wunjo"));
-                        node.setAttribute(QStringLiteral("version"), QStringLiteral("1"));
-                        doc.appendChild(node);
-                        auto list = doc.createElement(QStringLiteral("ActionProperties"));
-                        node.appendChild(list);
-                        for (auto i = values.cbegin(), end = values.cend(); i != end; ++i) {
-                            if (i.value() == QLatin1String("none")) {
-                                continue;
-                            }
-                            auto e = doc.createElement(QStringLiteral("Action"));
-                            e.setAttribute(QStringLiteral("name"), i.key());
-                            e.setAttribute(QStringLiteral("shortcut"), i.value());
-                            list.appendChild(e);
-                        }
-                        QFile f(file);
-                        if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) {
-                            qDebug() << "/// COULD NOT open shortcut file : " << file;
-                            continue;
-                        }
-                        QTextStream stream(&f);
-                        stream << doc.toString();
-                        f.close();
-                    }
-                }
-            }
-            dialog->refreshSchemes();
-        }
-    });
-
-    dialog->addActionToSchemesMoreButton(downloadKeybordSchemes);
-    dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->addCollection(actionCollection(), i18nc("general keyboard shortcuts", "General"));
-
-    // Update the shortcut conflicts list bewtween mainwindow and media browser
-    connect(dialog, &KShortcutsDialog::saved, this, [this] {
-        pCore->mediaBrowser()->detectShortcutConflicts();
-        factory()->refreshActionProperties();
-    });
-    dialog->configure(true);
+    auto *settings = new CommandSettings(m_layout);
+    settings->open(editorWindow(), true);
 }
 
 void MainWindow::slotPreferences()
@@ -3139,14 +2757,7 @@ void MainWindow::slotShowPreferencePage(Wunjo::ConfigPage page, int option)
         return;
     }
 
-    // Get the mappable actions in localized form
-    QMap<QString, QString> actions;
-    KActionCollection *collection = actionCollection();
-    for (const QString &action_name : std::as_const(m_actionNames)) {
-        const QString action_text = KLocalizedString::removeAcceleratorMarker(collection->action(action_name)->text());
-        actions[action_text] = action_name;
-    }
-
+    const auto actions = m_commands.mappableActions();
     auto *dialog = new WunjoSettingsDialog(actions, m_gpuAllowed, this);
     connect(dialog, &WunjoSettingsDialog::settingsChanged, this, &MainWindow::updateConfiguration);
     connect(dialog, &WunjoSettingsDialog::settingsChanged, this, &MainWindow::configurationChanged);
@@ -3185,9 +2796,8 @@ void MainWindow::slotCheckTabPosition()
 void MainWindow::slotRestart(bool clean)
 {
     if (clean) {
-        if (KMessageBox::warningContinueCancel(this,
-                                               i18n("This will delete Wunjo's configuration file and restart the application. Do you want to proceed?"),
-                                               i18nc("@title:window", "Reset Configuration")) != KMessageBox::Continue) {
+        if (Prompt::confirm(editorWindow(), i18n("This will delete Wunjo's configuration file and restart the application. Do you want to proceed?"),
+                            i18nc("@title:window", "Reset Configuration")) != Prompt::Primary) {
             return;
         }
     }
@@ -3197,20 +2807,10 @@ void MainWindow::slotRestart(bool clean)
 void MainWindow::cleanRestart(bool clean, bool forceQuit)
 {
     m_exitCode = clean ? EXIT_CLEAN_RESTART : EXIT_RESTART;
-    QApplication::closeAllWindows();
+    editorWindow()->close();
     if (forceQuit) {
         // qApp->quit();
         qApp->exit(m_exitCode);
-    }
-}
-
-void MainWindow::closeEvent(QCloseEvent *event)
-{
-    qDebug() << ":::: CLOSE EVENT REQUESTED....";
-    KXmlGuiWindow::closeEvent(event);
-    if (event->isAccepted()) {
-        QApplication::exit(m_exitCode);
-        return;
     }
 }
 
@@ -3275,35 +2875,21 @@ void MainWindow::slotMouseZoomOnPlayhead()
 
 void MainWindow::slotDeleteItem()
 {
-    if (QApplication::focusWidget() != nullptr) {
-        for (auto &bin : m_binWidgets) {
-            if (bin->isAncestorOf(QApplication::focusWidget())) {
-                bin->slotDeleteClip();
-                return;
-            }
+    for (auto *bin : std::as_const(m_binWidgets)) {
+        if (EditorWorkspace::hasFocus(bin)) {
+            bin->slotDeleteClip();
+            return;
         }
     }
-    auto *speechEditor = pCore->textEditWidget();
-    QWidget *focus = QApplication::focusWidget();
-    if (focus && (focus == speechEditor || speechEditor->isAncestorOf(focus))) {
-        speechEditor->deleteItem();
-    } else {
-        QWidget *widget = QApplication::focusWidget();
-        while ((widget != nullptr) && widget != this) {
-            if (widget == m_effectStackDock) {
-                m_assetPanel->deleteCurrentEffect();
-                return;
-            }
-            if (widget == pCore->guidesList()) {
-                if (pCore->guidesList()->hasListFocus()) {
-                    pCore->guidesList()->removeGuide();
-                }
-                return;
-            }
-            widget = widget->parentWidget();
+    if (EditorWorkspace::hasFocus(pCore->textEditWidget())) {
+        pCore->textEditWidget()->deleteItem();
+    } else if (EditorWorkspace::hasFocus(m_effectStackDock)) {
+        m_assetPanel->deleteCurrentEffect();
+    } else if (EditorWorkspace::hasFocus(pCore->guidesList())) {
+        if (pCore->guidesList()->hasListFocus()) {
+            pCore->guidesList()->removeGuide();
         }
-
-        // effect stack has no focus
+    } else {
         getCurrentTimeline()->controller()->deleteSelectedClips();
     }
 }
@@ -3320,10 +2906,10 @@ void MainWindow::slotAddClipMarker()
         pos = GenTime(m_clipMonitor->position(), pCore->getCurrentFps());
     }
     if (!clip) {
-        m_messageLabel->setMessage(i18n("Cannot find clip to add marker"), ErrorMessage);
+        m_statusMessages->setMessage(i18n("Cannot find clip to add marker"), ErrorMessage);
         return;
     }
-    MarkerDialog::edit(*clip->getMarkerModel(), pos, this, true, clip);
+    MarkerDialog::edit(*clip->getMarkerModel(), pos, editorWindow(), true, clip);
 }
 
 void MainWindow::slotDeleteClipMarker(bool allowGuideDeletion)
@@ -3338,7 +2924,7 @@ void MainWindow::slotDeleteClipMarker(bool allowGuideDeletion)
         pos = GenTime(m_clipMonitor->position(), pCore->getCurrentFps());
     }
     if (!clip) {
-        m_messageLabel->setMessage(i18n("Cannot find clip to remove marker"), ErrorMessage);
+        m_statusMessages->setMessage(i18n("Cannot find clip to remove marker"), ErrorMessage);
         return;
     }
 
@@ -3348,7 +2934,7 @@ void MainWindow::slotDeleteClipMarker(bool allowGuideDeletion)
         if (allowGuideDeletion && m_projectMonitor->isActive()) {
             slotDeleteGuide();
         } else {
-            m_messageLabel->setMessage(i18n("No marker found at cursor time"), ErrorMessage);
+            m_statusMessages->setMessage(i18n("No marker found at cursor time"), ErrorMessage);
         }
         return;
     }
@@ -3365,12 +2951,12 @@ void MainWindow::slotDeleteAllClipMarkers()
         clip = m_clipMonitor->currentController();
     }
     if (!clip) {
-        m_messageLabel->setMessage(i18n("Cannot find clip to remove marker"), ErrorMessage);
+        m_statusMessages->setMessage(i18n("Cannot find clip to remove marker"), ErrorMessage);
         return;
     }
     bool ok = clip->getMarkerModel()->removeAllMarkers();
     if (!ok) {
-        m_messageLabel->setMessage(i18n("An error occurred while deleting markers"), ErrorMessage);
+        m_statusMessages->setMessage(i18n("An error occurred while deleting markers"), ErrorMessage);
         return;
     }
 }
@@ -3380,7 +2966,7 @@ void MainWindow::slotDeleteAllSequenceMarkers()
     auto model = pCore->currentDoc()->getGuideModel(pCore->currentTimelineId());
     bool ok = model->removeAllMarkers();
     if (!ok) {
-        m_messageLabel->setMessage(i18n("An error occurred while deleting markers"), ErrorMessage);
+        m_statusMessages->setMessage(i18n("An error occurred while deleting markers"), ErrorMessage);
         return;
     }
 }
@@ -3397,20 +2983,20 @@ void MainWindow::slotEditClipMarker()
         pos = GenTime(m_clipMonitor->position(), pCore->getCurrentFps());
     }
     if (!clip) {
-        m_messageLabel->setMessage(i18n("Cannot find clip to edit marker"), ErrorMessage);
+        m_statusMessages->setMessage(i18n("Cannot find clip to edit marker"), ErrorMessage);
         return;
     }
 
     bool markerFound = false;
     clip->getMarkerModel()->getMarker(pos, &markerFound);
     if (!markerFound) {
-        m_messageLabel->setMessage(i18n("No marker found at cursor time"), ErrorMessage);
+        m_statusMessages->setMessage(i18n("No marker found at cursor time"), ErrorMessage);
         return;
     }
 
-    MarkerDialog::edit(*clip->getMarkerModel(), pos, this, false, clip);
+    MarkerDialog::edit(*clip->getMarkerModel(), pos, editorWindow(), false, clip);
     // Focus back clip monitor
-    m_clipMonitor->setFocus();
+    m_clipMonitor->fixFocus();
 }
 
 void MainWindow::slotAddMarkerGuideQuickly()
@@ -3574,19 +3160,15 @@ void MainWindow::slotSelectTrack()
 
 void MainWindow::slotSelectAllTracks()
 {
-    if (QApplication::focusWidget() != nullptr) {
-        if (QApplication::focusWidget()->parentWidget() != nullptr) {
-            for (auto &bin : m_binWidgets) {
-                if (bin->isAncestorOf(QApplication::focusWidget())) {
-                    bin->selectAll();
-                    return;
-                }
-            }
-        }
-        if (QApplication::focusWidget() == pCore->guidesList() && pCore->guidesList()->hasListFocus()) {
-            pCore->guidesList()->selectAll();
+    for (auto *bin : std::as_const(m_binWidgets)) {
+        if (EditorWorkspace::hasFocus(bin)) {
+            bin->selectAll();
             return;
         }
+    }
+    if (EditorWorkspace::hasFocus(pCore->guidesList()) && pCore->guidesList()->hasListFocus()) {
+        pCore->guidesList()->selectAll();
+        return;
     }
     getCurrentTimeline()->controller()->selectAll();
 }
@@ -3603,7 +3185,7 @@ void MainWindow::slotEditGuide()
 
 void MainWindow::slotSearchGuide()
 {
-    KDDockWidgets::QtWidgets::DockWidget *dock = qobject_cast<KDDockWidgets::QtWidgets::DockWidget *>(pCore->guidesList()->parentWidget());
+    EditorDock *dock = EditorWorkspace::dock(pCore->guidesList());
     if (dock) {
         dock->open();
         dock->setAsCurrentTab();
@@ -3620,7 +3202,7 @@ void MainWindow::slotExportGuides()
 {
     auto *timeline = getCurrentTimeline();
     const auto model = pCore->currentDoc()->getGuideModel(timeline->getUuid());
-    ExportGuidesDialog(model.get(), GenTime(qMax(0, timeline->controller()->duration() - 1), pCore->getCurrentFps()), this).exec();
+    ExportGuidesDialog(model.get(), GenTime(qMax(0, timeline->controller()->duration() - 1), pCore->getCurrentFps()), editorWindow()).exec();
 }
 
 void MainWindow::slotLockGuides(bool lock)
@@ -3815,24 +3397,6 @@ void MainWindow::slotAddProjectClipList(const QList<QUrl> &urls)
     pCore->activeBin()->droppedUrls(urls);
 }
 
-void MainWindow::slotAddTransition(QAction *result)
-{
-    if (!result) {
-        return;
-    }
-    // TODO refac
-    /*
-    QStringList info = result->data().toStringList();
-    if (info.isEmpty() || info.count() < 2) {
-        return;
-    }
-    QDomElement transition = transitions.getEffectByTag(info.at(0), info.at(1));
-    if (pCore->projectManager()->currentTimeline() && !transition.isNull()) {
-        pCore->projectManager()->currentTimeline()->projectView()->slotAddTransitionToSelectedClips(transition.cloneNode().toElement());
-    }
-    */
-}
-
 void MainWindow::slotAddEffect(QAction *result)
 {
     if (!result) {
@@ -3862,13 +3426,13 @@ void MainWindow::addEffect(const QString &effectId)
 
 void MainWindow::slotZoomIn(bool zoomOnMouse)
 {
-    slotSetZoom(m_zoomSlider->value() - 1, WunjoSettings::timelinemousezoomonplayhead() ? false : zoomOnMouse);
+    slotSetZoom(m_timelineZoom - 1, WunjoSettings::timelinemousezoomonplayhead() ? false : zoomOnMouse);
     slotShowZoomSliderToolTip();
 }
 
 void MainWindow::slotZoomOut(bool zoomOnMouse)
 {
-    slotSetZoom(m_zoomSlider->value() + 1, WunjoSettings::timelinemousezoomonplayhead() ? false : zoomOnMouse);
+    slotSetZoom(m_timelineZoom + 1, WunjoSettings::timelinemousezoomonplayhead() ? false : zoomOnMouse);
     slotShowZoomSliderToolTip();
 }
 
@@ -3879,46 +3443,39 @@ void MainWindow::slotFitZoom()
 
 void MainWindow::slotSetZoom(int value, bool zoomOnMouse)
 {
-    value = qBound(m_zoomSlider->minimum(), value, m_zoomSlider->maximum());
+    value = qBound(0, value, 20);
     Q_EMIT m_timelineTabs->changeZoom(value, zoomOnMouse);
     updateZoomSlider(value);
 }
 
 void MainWindow::updateZoomSlider(int value)
 {
-    slotUpdateZoomSliderToolTip(value);
     WunjoDoc *project = pCore->currentDoc();
     if (project) {
         project->setZoom(pCore->currentTimelineId(), value);
     }
-    m_zoomOut->setEnabled(value < m_zoomSlider->maximum());
-    m_zoomIn->setEnabled(value > m_zoomSlider->minimum());
-    QSignalBlocker blocker(m_zoomSlider);
-    m_zoomSlider->setValue(value);
+    setTimelineZoom(value);
+}
+
+void MainWindow::setTimelineZoom(int value)
+{
+    m_timelineZoom = value;
+    m_zoomOut->setEnabled(value < 20);
+    m_zoomIn->setEnabled(value > 0);
+    m_shell->setZoom(value);
 }
 
 void MainWindow::slotShowZoomSliderToolTip(int zoomlevel)
 {
-    if (zoomlevel != -1) {
-        slotUpdateZoomSliderToolTip(zoomlevel);
-    }
-
-    QPoint global = m_zoomSlider->rect().topLeft();
-    global.ry() += m_zoomSlider->height() / 2;
-    QHelpEvent toolTipEvent(QEvent::ToolTip, QPoint(0, 0), m_zoomSlider->mapToGlobal(global));
-    QApplication::sendEvent(m_zoomSlider, &toolTipEvent);
+    Q_UNUSED(zoomlevel)
+    m_shell->showZoomHint();
 }
 
-void MainWindow::slotUpdateZoomSliderToolTip(int zoomlevel)
-{
-    int max = m_zoomSlider->maximum() + 1;
-    m_zoomSlider->setToolTip(i18n("Zoom Level: %1/%2", max - zoomlevel, max));
-}
 
 void MainWindow::customEvent(QEvent *e)
 {
     if (e->type() == QEvent::User) {
-        m_messageLabel->setMessage(static_cast<MltErrorEvent *>(e)->message(), MltError);
+        m_statusMessages->setMessage(static_cast<MltErrorEvent *>(e)->message(), MltError);
     }
 }
 
@@ -4121,64 +3678,47 @@ void MainWindow::showToolMessage()
 
     applyToolMessageStyling();
 
-    m_trimLabel->setText(toolLabel);
-    m_messageLabel->setKeyMap(message);
+    m_shell->setToolLabel(toolLabel);
+    m_statusMessages->setKeyMap(message);
 }
 
 void MainWindow::setWidgetKeyBinding(const QString &mess)
 {
-    m_messageLabel->setKeyMap(mess);
+    m_statusMessages->setKeyMap(mess);
 }
 
 void MainWindow::showKeyBinding(const QString &text)
 {
-    m_messageLabel->setTmpKeyMap(text);
+    m_statusMessages->setTmpKeyMap(text);
 }
 
 void MainWindow::slotCopy()
 {
-    QWidget *widget = QApplication::focusWidget();
-    while ((widget != nullptr) && widget != this) {
-        if (widget == m_effectStackDock) {
-            m_assetPanel->sendStandardCommand(KStandardAction::Copy);
-            return;
-        } else if (widget == m_effectList2 && m_effectList2->infoPanelIsFocused()) {
-            m_effectList2->processCopy();
-            return;
-        } else if (widget == m_compositionList && m_compositionList->infoPanelIsFocused()) {
-            m_compositionList->processCopy();
-            return;
-        }
-        widget = widget->parentWidget();
+    if (EditorWorkspace::hasFocus(m_effectStackDock)) {
+        m_assetPanel->sendStandardCommand(KStandardAction::Copy);
+    } else if (EditorWorkspace::hasFocus(m_effectListDock) && m_effectList2->infoPanelIsFocused()) {
+        m_effectList2->processCopy();
+    } else if (EditorWorkspace::hasFocus(m_compositionListDock) && m_compositionList->infoPanelIsFocused()) {
+        m_compositionList->processCopy();
+    } else {
+        getCurrentTimeline()->controller()->copyItem();
     }
-    getCurrentTimeline()->controller()->copyItem();
 }
 
 void MainWindow::slotCut()
 {
-    QWidget *widget = QApplication::focusWidget();
-    while ((widget != nullptr) && widget != this) {
-        if (widget == m_effectStackDock) {
-            // Todo: cut effect?
-            // m_assetPanel->sendStandardCommand(KStandardAction::Copy);
-            return;
-        }
-        widget = widget->parentWidget();
+    if (!EditorWorkspace::hasFocus(m_effectStackDock)) {
+        getCurrentTimeline()->controller()->cutItem();
     }
-    getCurrentTimeline()->controller()->cutItem();
 }
 
 void MainWindow::slotPaste()
 {
-    QWidget *widget = QApplication::focusWidget();
-    while ((widget != nullptr) && widget != this) {
-        if (widget == m_effectStackDock) {
-            m_assetPanel->sendStandardCommand(KStandardAction::Paste);
-            return;
-        }
-        widget = widget->parentWidget();
+    if (EditorWorkspace::hasFocus(m_effectStackDock)) {
+        m_assetPanel->sendStandardCommand(KStandardAction::Paste);
+    } else {
+        getCurrentTimeline()->controller()->pasteItem();
     }
-    getCurrentTimeline()->controller()->pasteItem();
 }
 
 void MainWindow::slotPasteEffects()
@@ -4189,7 +3729,7 @@ void MainWindow::slotPasteEffects()
 void MainWindow::slotClipInTimeline(const QString &clipId, const QList<int> &ids)
 {
     Q_UNUSED(clipId)
-    QMenu *inTimelineMenu = static_cast<QMenu *>(factory()->container(QStringLiteral("clip_in_timeline"), this));
+    MenuModel *inTimelineMenu = commandMenu(QStringLiteral("clip_in_timeline"));
     QList<QAction *> actionList;
     for (int i = 0; i < ids.count(); ++i) {
         ObjectId oid(WunjoObjectType::TimelineClip, ids.at(i), pCore->currentTimelineId());
@@ -4223,7 +3763,7 @@ void MainWindow::raiseBin(bool unconditionally)
 {
     Bin *bin = activeBin();
     if (bin) {
-        KDDockWidgets::QtWidgets::DockWidget *dock = qobject_cast<KDDockWidgets::QtWidgets::DockWidget *>(bin->parentWidget());
+        EditorDock *dock = EditorWorkspace::dock(bin);
         if (!unconditionally) {
             if (dock && dock->asDockWidgetController()->isTabbed()) {
                 if (dock->asGroupController()->containsDockWidget(m_clipMonitorDock->asDockWidgetController())) {
@@ -4241,7 +3781,7 @@ void MainWindow::focusTimeline()
 {
     auto tl = getCurrentTimeline();
     if (tl) {
-        tl->setFocus();
+        tl->focusPanel();
         Q_EMIT tl->controller()->selectionChanged();
     }
 }
@@ -4305,14 +3845,6 @@ void MainWindow::slotSelectClipInTimeline()
     getCurrentTimeline()->controller()->focusItem(clipId);
 }
 
-/** Gets called when the window gets hidden */
-void MainWindow::hideEvent(QHideEvent * /*event*/)
-{
-    if (isMinimized() && pCore->monitorManager()) {
-        pCore->monitorManager()->pauseActiveMonitor();
-    }
-}
-
 void MainWindow::slotResizeItemStart()
 {
     getCurrentTimeline()->controller()->setInPoint(m_activeTool == ToolType::RippleTool);
@@ -4363,7 +3895,8 @@ void MainWindow::slotUpdateTimelineView(QAction *action)
 void MainWindow::loadClipActions()
 {
     unplugActionList(QStringLiteral("add_effect"));
-    plugActionList(QStringLiteral("add_effect"), m_effectsMenu->actions());
+    const auto effects = m_effectsMenu->actions();
+    plugActionList(QStringLiteral("add_effect"), effects);
 
     QList<QAction *> clipJobActions = getExtraActions(QStringLiteral("clipjobs"));
     unplugActionList(QStringLiteral("clip_jobs"));
@@ -4380,7 +3913,7 @@ void MainWindow::loadClipActions()
 
 void MainWindow::loadDockActions()
 {
-    QList<QAction *> list = wunjoCategoryMap.value(QStringLiteral("interface"))->actions();
+    QList<QAction *> list = m_commands.categoryActions(QStringLiteral("interface"));
     // Sort actions
     QMap<QString, QAction *> sorted;
     QMap<QString, QAction *> bins;
@@ -4388,18 +3921,20 @@ void MainWindow::loadDockActions()
     QStringList sortedList;
     QStringList binsList;
     QStringList scopesList;
+    // KXMLGUI needs the previous list intact to recompute the insertion index.
+    unplugActionList(QStringLiteral("dock_actions"));
     delete m_binsListMenu;
     delete m_scopesListMenu;
-    m_scopesListMenu = new QMenu(i18n("Scopes"));
+    m_scopesListMenu = new MenuModel(i18n("Scopes"), this);
     QAction *a = m_scopesListMenu->menuAction();
     a->setData(i18n("Scopes"));
     list << a;
 
     // Group bins
     if (m_binWidgets.size() > 1) {
-        m_binsListMenu = new QMenu(i18n("Project Bins"));
+        m_binsListMenu = new MenuModel(i18n("Project Bins"), this);
         a = m_binsListMenu->menuAction();
-        a->setData(m_binsListMenu->title());
+        a->setData(m_binsListMenu->menuAction()->text());
         list << a;
     } else {
         m_binsListMenu = nullptr;
@@ -4449,38 +3984,31 @@ void MainWindow::loadDockActions()
     }
     m_scopesListMenu->addActions(orderedScopesList);
 
-    unplugActionList(QStringLiteral("dock_actions"));
     plugActionList(QStringLiteral("dock_actions"), orderedList);
 }
 
 void MainWindow::buildDynamicActions()
 {
-    if (wunjoCategoryMap.contains(QStringLiteral("clipjobs"))) {
-        auto ts = wunjoCategoryMap.take(QStringLiteral("clipjobs"));
-        QList<QAction *> acs = ts->actions();
-        qDeleteAll(acs);
-        delete ts;
+    for (auto *category : std::as_const(m_extraCategories)) {
+        qDeleteAll(category->actions());
+        delete category;
     }
-    if (wunjoCategoryMap.contains(QStringLiteral("transcoderslist"))) {
-        auto ts = wunjoCategoryMap.take(QStringLiteral("transcoderslist"));
-        QList<QAction *> acs = ts->actions();
-        qDeleteAll(acs);
-        delete ts;
-    }
-    if (wunjoCategoryMap.contains(QStringLiteral("audiotranscoderslist"))) {
-        auto ts = wunjoCategoryMap.take(QStringLiteral("audiotranscoderslist"));
-        QList<QAction *> acs = ts->actions();
-        qDeleteAll(acs);
-        delete ts;
-    }
+    m_extraCategories.clear();
 
-    auto cjobs = new KActionCategory(i18n("Clip Jobs"), m_extraFactory->actionCollection());
+    auto cjobs = new KActionCategory(i18n("Clip Jobs"), m_extraActions);
     QAction *action;
-    QMap<QString, QString> jobValues = ClipJobManager::getClipJobNames();
+    auto jobValues = ClipJobSettings::customJobs();
+    if (EffectsRepository::get()->exists(QLatin1String("vidstab"))) {
+        jobValues.insert(QStringLiteral("stabilize;v"), i18n("Stabilize"));
+    }
+    jobValues.insert(QStringLiteral("scenesplit;v"), i18n("Automatic Scene Split…"));
+    if (WunjoSettings::producerslist().contains(QLatin1String("timewarp"))) {
+        jobValues.insert(QStringLiteral("timewarp;av"), i18n("Duplicate Clip with Speed Change…"));
+    }
     QMapIterator<QString, QString> k(jobValues);
     while (k.hasNext()) {
         k.next();
-        action = new QAction(k.value(), m_extraFactory->actionCollection());
+        action = new QAction(k.value(), m_extraActions);
         action->setData(k.key());
         if (k.key() == QLatin1String("stabilize;v")) {
             connect(action, &QAction::triggered, this, [this]() { StabilizeTask::start(this); });
@@ -4493,14 +4021,14 @@ void MainWindow::buildDynamicActions()
         }
         cjobs->addAction(action->text(), action);
     }
-    action = new QAction(QIcon::fromTheme(QStringLiteral("configure")), i18n("Configure Clip Jobs…"), m_extraFactory->actionCollection());
+    action = new QAction(QIcon::fromTheme(QStringLiteral("configure")), i18n("Configure Clip Jobs…"), m_extraActions);
     cjobs->addAction(action->text(), action);
     connect(action, &QAction::triggered, this, [this]() { manageClipJobs(); });
-    wunjoCategoryMap.insert(QStringLiteral("clipjobs"), cjobs);
+    m_extraCategories.insert(QStringLiteral("clipjobs"), cjobs);
 
     // transcoders
-    auto ts = new KActionCategory(i18n("Transcoders"), m_extraFactory->actionCollection());
-    auto ats = new KActionCategory(i18n("Extract Audio"), m_extraFactory->actionCollection());
+    auto ts = new KActionCategory(i18n("Transcoders"), m_extraActions);
+    auto ats = new KActionCategory(i18n("Extract Audio"), m_extraActions);
     KSharedConfigPtr config = KSharedConfig::openConfig(QStringLiteral("transcodingrc"), KConfig::CascadeConfig, QStandardPaths::AppDataLocation);
     KConfigGroup transConfig(config, "Transcoding");
     // read the entries
@@ -4510,7 +4038,7 @@ void MainWindow::buildDynamicActions()
         i.next();
         QStringList transList;
         transList << i.value().split(QLatin1Char(';'));
-        auto *a = new QAction(i.key(), m_extraFactory->actionCollection());
+        auto *a = new QAction(i.key(), m_extraActions);
         a->setData(transList);
         if (transList.count() > 1) {
             a->setToolTip(transList.at(1));
@@ -4588,57 +4116,40 @@ void MainWindow::buildDynamicActions()
             ts->addAction(i.key(), a);
         }
     }
-    wunjoCategoryMap.insert(QStringLiteral("transcoderslist"), ts);
-    wunjoCategoryMap.insert(QStringLiteral("audiotranscoderslist"), ats);
+    m_extraCategories.insert(QStringLiteral("transcoderslist"), ts);
+    m_extraCategories.insert(QStringLiteral("audiotranscoderslist"), ats);
     updateDockMenu();
 }
 
 void MainWindow::updateDockMenu()
 {
-    // Populate View menu with show / hide actions for dock widgets
-    KActionCategory *guiActions = nullptr;
-    QList<QAction *> existing;
-    if (wunjoCategoryMap.contains(QStringLiteral("interface"))) {
-        guiActions = wunjoCategoryMap.value(QStringLiteral("interface"));
-        existing = guiActions->actions();
-    } else {
-        guiActions = new KActionCategory(i18n("Interface"), actionCollection());
-    }
-
-    QList<KDDockWidgets::QtWidgets::DockWidget *> docks = findChildren<KDDockWidgets::QtWidgets::DockWidget *>();
-    for (auto dock : std::as_const(docks)) {
-        QAction *dockInfo = dock->toggleAction();
-        if (!dockInfo || existing.contains(dockInfo)) {
-            continue;
-        }
-        guiActions->addAction(dock->objectName(), dockInfo);
-    }
-    wunjoCategoryMap.insert(QStringLiteral("interface"), guiActions);
+    // addDock registers each action, including secondary bins.
     loadDockActions();
 }
 
-QList<QAction *> MainWindow::getExtraActions(const QString &name)
+QList<QAction *> MainWindow::getExtraActions(const QString &name) const
 {
-    if (!wunjoCategoryMap.contains(name)) {
+    if (!m_extraCategories.contains(name)) {
         return QList<QAction *>();
     }
-    return wunjoCategoryMap.value(name)->actions();
+    return m_extraCategories.value(name)->actions();
 }
 
 void MainWindow::slotTranscode(const QStringList &urls)
 {
-    Q_ASSERT(!urls.isEmpty());
-    QString params;
-    QString desc;
-    ClipTranscode *d = new ClipTranscode(urls, params, QStringList(), desc, pCore->activeBin()->getCurrentFolder());
-    connect(d, &ClipTranscode::addClip, this, &MainWindow::slotAddProjectClip);
-    d->show();
+    if (urls.isEmpty()) {
+        return;
+    }
+    auto session = std::make_unique<TranscodeSession>(urls);
+    const auto folder = pCore->activeBin()->getCurrentFolder();
+    connect(session.get(), &TranscodeSession::converted, this, [this, folder](const QUrl &, const QUrl &output) {
+        slotAddProjectClip(output, folder);
+    });
+    ProjectDialog::open(Core::sharedQmlEngine(), editorWindow(), pCore->currentDoc(), QStringLiteral("TranscodeWindow"), std::move(session));
 }
 
 void MainWindow::slotFriendlyTranscode(const QString &binId, bool checkProfile)
 {
-    QString params;
-    QString desc;
     std::shared_ptr<ProjectClip> clip = pCore->projectItemModel()->getClipByBinID(binId);
     if (clip == nullptr) {
         qDebug() << "// NO CLIP FOUND FOR BIN ID: " << binId;
@@ -4652,8 +4163,8 @@ void MainWindow::slotFriendlyTranscode(const QString &binId, bool checkProfile)
     sourceProps.insert(QStringLiteral("wunjo:clipname"), clip->clipName());
     sourceProps.insert(QStringLiteral("wunjo:proxy"), clip->getProducerProperty(QStringLiteral("wunjo:proxy")));
     sourceProps.insert(QStringLiteral("_fullreload"), QStringLiteral("1"));
-    ClipTranscode *d = new ClipTranscode(urls, params, QStringList(), desc, pCore->activeBin()->getCurrentFolder());
-    connect(d, &ClipTranscode::addClip, [&, binId, sourceProps](const QUrl &url, const QString & /*folderInfo*/) {
+    TranscodeSession session(urls);
+    connect(&session, &TranscodeSession::converted, this, [binId, sourceProps](const QUrl &, const QUrl &url) {
         QMap<QString, QString> newProps;
         newProps.insert(QStringLiteral("resource"), url.toLocalFile());
         newProps.insert(QStringLiteral("wunjo:originalurl"), url.toLocalFile());
@@ -4663,7 +4174,7 @@ void MainWindow::slotFriendlyTranscode(const QString &binId, bool checkProfile)
         QMetaObject::invokeMethod(pCore->activeBin(), "slotEditClipCommand", Qt::QueuedConnection, Q_ARG(QString, binId), Q_ARG(stringMap, sourceProps),
                                   Q_ARG(stringMap, newProps));
     });
-    d->exec();
+    ProjectDialog::exec(Core::sharedQmlEngine(), editorWindow(), QStringLiteral("TranscodeWindow"), &session);
     if (checkProfile) {
         pCore->bin()->slotCheckProfile(binId);
     }
@@ -4673,7 +4184,7 @@ void MainWindow::slotTranscodeClip()
 {
     const QString dialogFilter = FileFilter::Builder().defaultCategories().toQFilter();
     QString clipFolder = KRecentDirs::dir(QStringLiteral(":WunjoClipFolder"));
-    QStringList urls = QFileDialog::getOpenFileNames(this, i18nc("@title:window", "Files to Transcode"), clipFolder, dialogFilter);
+    QStringList urls = FilePicker::openMany(i18nc("@title:window", "Files to Transcode"), clipFolder, dialogFilter);
     if (urls.isEmpty()) {
         return;
     }
@@ -4710,46 +4221,37 @@ void MainWindow::slotUpdateTimecodeFormat(int ix)
 
 void MainWindow::applyToolMessageStyling()
 {
-    if (!m_trimLabel) {
-        return;
-    }
-
-    KColorScheme scheme(QApplication::palette().currentColorGroup());
-
-    switch (m_currentEditMode) {
-    case TimelineMode::InsertEdit:
-        // Use a red color from the palette for insert mode
-        m_trimLabel->setStyleSheet(QStringLiteral("QLabel { padding-left: 2; padding-right: 2; background-color :%1; }")
-                                       .arg(scheme.foreground(KColorScheme::NegativeText).color().name()));
-        break;
-    case TimelineMode::OverwriteEdit:
-        // Use a green color from the palette for overwrite mode
-        m_trimLabel->setStyleSheet(QStringLiteral("QLabel { padding-left: 2; padding-right: 2; background-color :%1; }")
-                                       .arg(scheme.foreground(KColorScheme::PositiveText).color().name()));
-        break;
-    default:
-        // Use normal window background color for normal edit mode
-        m_trimLabel->setStyleSheet(
-            QStringLiteral("QLabel { padding-left: 2; padding-right: 2; background-color :%1; }").arg(QApplication::palette().window().color().name()));
-        break;
-    }
+    m_shell->setToolMode(m_currentEditMode == TimelineMode::InsertEdit, m_currentEditMode == TimelineMode::OverwriteEdit);
 }
 
-void MainWindow::applyZoomLevelButtonStyling()
-{
-    if (!m_statusZoomLevelButton) {
-        return;
-    }
 
-    m_statusZoomLevelButton->setStyleSheet(
-        QStringLiteral("QPushButton { padding: 2px; background-color: rgba(255, 0, 0, 0.25); border: none; border-radius: 4px; } "
-                       "QPushButton:hover { border: 1px solid palette(highlight); } "
-                       "QPushButton:disabled { color: palette(text); background-color: transparent; }"));
+bool MainWindow::handleEscape()
+{
+    if (pCore->isMediaCapturing()) {
+        pCore->switchCapture();
+        return true;
+    }
+    if (pCore->isMediaMonitoring()) {
+        slotShowTrackRec(false);
+        return true;
+    }
+    if (!m_commandStack || !m_commandStack->activeStack() || !m_commandStack->activeStack()->canUndo()) {
+        return false;
+    }
+    if (m_activeTool != ToolType::SelectTool) {
+        m_buttonSelectTool->trigger();
+    } else {
+        getCurrentTimeline()->model()->requestClearSelection();
+    }
+    return true;
 }
 
 void MainWindow::slotRemoveFocus()
 {
-    getCurrentTimeline()->setFocus();
+    if (handleEscape()) {
+        return;
+    }
+    getCurrentTimeline()->focusPanel();
 }
 
 void MainWindow::slotShutdown()
@@ -4839,15 +4341,13 @@ void MainWindow::slotArchiveProject()
     pCore->projectManager()->prepareSave();
     QString sceneData = pCore->projectManager()->projectSceneList(doc->url().adjusted(QUrl::RemoveFilename | QUrl::StripTrailingSlash).toLocalFile()).first;
     if (sceneData.isEmpty()) {
-        KMessageBox::error(this, i18n("Project file could not be saved for archiving."));
+        Prompt::error(editorWindow(), i18n("Project file could not be saved for archiving."));
         return;
     }
-    QStringList compositionLumas = doc->extractCompositionLumas();
-    QStringList externalEffectFiles = doc->extractExternalEffectFiles();
-
-    QPointer<ArchiveWidget> d(new ArchiveWidget(doc->url().fileName(), sceneData, compositionLumas, externalEffectFiles, this));
-    if (d->exec() != 0) {
-        m_messageLabel->setMessage(i18n("Archiving project"), OperationCompletedMessage);
+    ArchiveController archive(ProjectArchive::Plan::current(sceneData, doc->extractCompositionLumas(), doc->extractExternalEffectFiles()));
+    ProjectDialog::exec(Core::sharedQmlEngine(), editorWindow(), QStringLiteral("ArchiveWindow"), &archive);
+    if (archive.success()) {
+        m_statusMessages->setMessage(i18n("Project was successfully archived."), OperationCompletedMessage);
     }
 }
 
@@ -4882,44 +4382,38 @@ void MainWindow::slotAlignPlayheadToMousePos()
 
 void MainWindow::triggerKey(QKeyEvent *ev)
 {
-    // Hack: The QQuickWindow that displays fullscreen monitor does not integrate with QActions.
-    // So on keypress events we parse keys and check for shortcuts in all existing actions
-    QKeySequence seq;
-    // Remove the Num modifier or some shortcuts like "*" will not work
-    auto mods = ev->modifiers() & ~Qt::KeypadModifier;
-    // Some shortcuts are translated, for example Shift+5 is equal to '%' in a swiss keyboard
-    // So we need to remove the Shift Modifier to match. Logic copied from KKeySequenceRecorder
-    if (WunjoKeySequence::isShiftAsModifierAllowed(ev->key())) {
-        seq = QKeySequence(static_cast<int>(mods) + ev->key());
-    } else {
-        seq = QKeySequence(static_cast<int>(mods & ~Qt::ShiftModifier) + ev->key());
+    if (m_commands.triggerMonitorShortcut(*ev)) {
+        ev->accept();
+        return;
     }
-    QList<KActionCollection *> collections = KActionCollection::allCollections();
-    for (int i = 0; i < collections.count(); ++i) {
-        KActionCollection *coll = collections.at(i);
-        for (QAction *tempAction : coll->actions()) {
-            if (tempAction->shortcuts().contains(seq)) {
-                // Trigger action
-                tempAction->trigger();
-                ev->accept();
-                return;
-            }
-        }
-    }
-    QWidget::keyPressEvent(ev);
+    ev->ignore();
 }
 
-KDDockWidgets::QtWidgets::DockWidget *MainWindow::addDock(const QString &title, const QString &objectName, QWidget *widget, KDDockWidgets::Location area,
-                                                          KDDockWidgets::QtWidgets::DockWidget *otherDockWidget, const QSize preferredSize)
+EditorDock *MainWindow::addDock(const QString &title, const QString &objectName, EditorSurface *surface, KDDockWidgets::Location area,
+                                                          EditorDock *otherDockWidget, const QSize preferredSize)
 {
-    auto dock = new KDDockWidgets::QtWidgets::DockWidget(objectName);
+    auto dock = new EditorDock(objectName);
     qDebug() << "Building dock: " << objectName;
-    Q_ASSERT(widget != nullptr);
-    widget->setProperty("_breeze_force_frame", false);
+    Q_ASSERT(surface);
     dock->setTitle(title);
-    dock->setWidget(widget);
     dock->setObjectName(objectName);
-    dock->toggleAction()->setData(QStringLiteral("%1#%2").arg(title, objectName));
+    surface->setObjectName(objectName);
+    surface->setParent(dock);
+    dock->setGuestItem(surface);
+    auto *dockAction = new QAction(title, dock);
+    dockAction->setCheckable(true);
+    dockAction->setChecked(dock->isOpen());
+    connect(dock, &EditorDock::isOpenChanged, dockAction, &QAction::setChecked);
+    connect(dock, &EditorDock::titleChanged, dockAction, [dock, dockAction]() { dockAction->setText(dock->title()); });
+    connect(dockAction, &QAction::triggered, dock, [dock](bool open) {
+        if (open) {
+            dock->open();
+            dock->setAsCurrentTab();
+        } else {
+            dock->close();
+        }
+    });
+    dockAction->setData(QStringLiteral("%1#%2").arg(title, objectName));
     if (area == KDDockWidgets::Location_None) {
         // Add widget as tab
         qDebug() << "Creating dock: " << objectName;
@@ -4928,22 +4422,7 @@ KDDockWidgets::QtWidgets::DockWidget *MainWindow::addDock(const QString &title, 
     } else {
         mainDockWindow->addDockWidget(dock, area, otherDockWidget, preferredSize);
     }
-    KActionCategory *guiActions = nullptr;
-    if (wunjoCategoryMap.contains(QStringLiteral("interface"))) {
-        guiActions = wunjoCategoryMap.take(QStringLiteral("interface"));
-    } else {
-        guiActions = new KActionCategory(i18n("Interface"), actionCollection());
-    }
-    auto dockAction = dock->toggleAction();
-    connect(dockAction, &QAction::triggered, this, [dock](bool dockVisible) {
-        if (!dockVisible && !WunjoSettings::showtitlebars()) {
-            // Hack: when titlebar is hidden and a standalone widget is hidden through its
-            // menu action, empty space is not automatically reused. So we hack around by
-            // showing widget again, then hiding
-            dock->open();
-            dock->close();
-        }
-    });
+    auto *guiActions = m_commands.category(QStringLiteral("interface"), i18n("Interface"));
     guiActions->addAction(objectName, dockAction);
     const QString actionText = KLocalizedString::removeAcceleratorMarker(dockAction->text());
     QAction *action = new QAction(i18n("Raise %1", actionText), this);
@@ -4953,8 +4432,8 @@ KDDockWidgets::QtWidgets::DockWidget *MainWindow::addDock(const QString &title, 
         dock->setAsCurrentTab();
         dock->setFocus(Qt::OtherFocusReason);
     });
+    action->setParent(dock);
     guiActions->addAction("raise_" + dock->objectName(), action);
-    wunjoCategoryMap.insert(QStringLiteral("interface"), guiActions);
     return dock;
 }
 
@@ -4966,7 +4445,7 @@ bool MainWindow::isMixedTabbed() const
 
 void MainWindow::slotUpdateMonitorOverlays(int id, int code)
 {
-    QMenu *monitorOverlay = static_cast<QMenu *>(factory()->container(QStringLiteral("monitor_config_overlay"), this));
+    MenuModel *monitorOverlay = commandMenu(QStringLiteral("monitor_config_overlay"));
     if (!monitorOverlay) {
         return;
     }
@@ -5003,18 +4482,18 @@ void MainWindow::slotToggleAutoPreview(bool enable)
     }
 }
 
-void MainWindow::showTimelineToolbarMenu(const QPoint &pos)
+void MainWindow::showTimelineToolbarMenu(const QPointF &pos)
 {
-    QMenu menu;
-    menu.addAction(actionCollection()->action(KStandardAction::name(KStandardAction::ConfigureToolbars)));
-    QMenu *contextSize = new QMenu(i18n("Icon Size"));
-    menu.addMenu(contextSize);
+    auto *menu = new MenuModel(this);
+    menu->addAction(actionCollection()->action(KStandardAction::name(KStandardAction::ConfigureToolbars)));
+    auto *contextSize = menu->addMenu(i18n("Icon Size"));
     auto *sizeGroup = new QActionGroup(contextSize);
-    int currentSize = m_timelineToolBar->iconSize().width();
+    const int currentSize = m_layout->iconSize();
+    const int defaultSize = m_layout->defaultIconSize();
     QAction *a = new QAction(i18nc("@item:inmenu Icon size", "Default"), contextSize);
-    a->setData(m_timelineToolBar->iconSizeDefault());
+    a->setData(defaultSize);
     a->setCheckable(true);
-    if (m_timelineToolBar->iconSizeDefault() == currentSize) {
+    if (defaultSize == currentSize) {
         a->setChecked(true);
     }
     a->setActionGroup(sizeGroup);
@@ -5083,9 +4562,8 @@ void MainWindow::showTimelineToolbarMenu(const QPoint &pos)
             }
         }
     }
-    connect(contextSize, &QMenu::triggered, this, &MainWindow::setTimelineToolbarIconSize);
-    menu.exec(m_timelineToolBar->mapToGlobal(pos));
-    contextSize->deleteLater();
+    connect(contextSize, &MenuModel::triggered, this, &MainWindow::setTimelineToolbarIconSize);
+    QuickMenu::popupTemporary(menu, m_timelineTabs->rootObject(), pos);
 }
 
 void MainWindow::setTimelineToolbarIconSize(QAction *a)
@@ -5094,18 +4572,46 @@ void MainWindow::setTimelineToolbarIconSize(QAction *a)
         return;
     }
     int size = a->data().toInt();
-    m_timelineToolBar->setIconDimensions(size);
-    KSharedConfigPtr config = KSharedConfig::openConfig();
-    KConfigGroup mainConfig(config, QStringLiteral("MainWindow"));
-    KConfigGroup tbGroup(&mainConfig, QStringLiteral("Toolbar timelineToolBar"));
-    m_timelineToolBar->saveSettings(tbGroup);
+    m_layout->setIconSize(size);
 }
 
 void MainWindow::slotManageCache()
 {
-    QPointer<TemporaryData> d(new TemporaryData(pCore->currentDoc(), false, this));
-    connect(d, &TemporaryData::disableProxies, this, &MainWindow::slotDisableProxies);
-    d->exec();
+    auto *doc = pCore->currentDoc();
+    if (!doc) {
+        return;
+    }
+    ProjectCache project(doc, nullptr);
+    CacheManager cache(doc, &project);
+    connect(&project, &ProjectCache::disableProxies, this, &MainWindow::slotDisableProxies);
+    connect(&project, &ProjectCache::disablePreview, this, [this] { slotClearPreviewRender(false); });
+
+    QQuickView view(Core::sharedQmlEngine(), nullptr);
+    view.setTransientParent(editorWindow());
+    view.setModality(Qt::ApplicationModal);
+    view.setTitle(i18n("Manage Cache Data"));
+    view.setResizeMode(QQuickView::SizeRootObjectToView);
+    view.setMinimumSize(QSize(580, 480));
+    view.resize(QSize(720, 616).boundedTo(view.screen()->availableSize() * 0.95));
+    view.setInitialProperties({{QStringLiteral("backend"), QVariant::fromValue(&cache)},
+                               {QStringLiteral("project"), QVariant::fromValue(&project)},
+                               {QStringLiteral("hasProject"), pCore->bin()->hasUserClip()}});
+    view.loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("ManageCache"));
+    if (!view.rootObject()) {
+        qWarning() << view.errors();
+        return;
+    }
+    QEventLoop loop;
+    connect(doc, &QObject::destroyed, &view, &QWindow::close);
+    connect(&view, &QWindow::visibleChanged, &loop, [&loop](bool visible) {
+        if (!visible) {
+            loop.quit();
+        }
+    });
+    view.show();
+    if (view.isVisible()) {
+        loop.exec();
+    }
 }
 
 void MainWindow::slotUpdateCompositing(bool checked)
@@ -5121,11 +4627,12 @@ void MainWindow::slotUpdateCompositeAction(bool enable)
 
 void MainWindow::showMenuBar(bool show)
 {
-    if (!show && toolBar()->isHidden()) {
-        KMessageBox::information(this, i18n("This will hide the menu bar completely. You can show it again by typing Ctrl+M."), i18n("Hide menu bar"),
-                                 QStringLiteral("show-menubar-warning"));
+    if (!show) {
+        Prompt::information(editorWindow(), i18n("This will hide the menu bar completely. You can show it again by typing Ctrl+M."),
+                            i18n("Hide menu bar"), QStringLiteral("show-menubar-warning"));
     }
-    menuBar()->setVisible(show);
+    m_shell->setMenuVisible(show);
+    KSharedConfig::openConfig()->group("MainWindow").writeEntry("MenuBar", show ? "Enabled" : "Disabled");
 }
 
 TimelineWidget *MainWindow::getCurrentTimeline() const
@@ -5234,10 +4741,6 @@ void MainWindow::slotAudioZoomReset()
     WunjoSettings::setWaveformScaler(1);
     slotNormalizeAudioChannel(true);
 
-    // Close the audio thumbs menu when reset is clicked
-    if (m_audioThumbsMenu && m_audioThumbsMenu->isVisible()) {
-        m_audioThumbsMenu->close();
-    }
 }
 
 void MainWindow::slotAudioZoomCycle()
@@ -5258,7 +4761,7 @@ void MainWindow::updateAudioWaveformActionIcon()
     // TODO: remove icon check once we require KF > 6.1
     QString waveformIconName = QIcon::hasThemeIcon(QStringLiteral("waveform")) ? QStringLiteral("waveform") : QStringLiteral("wunjo-show-audiothumb");
     if (WunjoSettings::waveformScaler() > 1 && WunjoSettings::audiothumbnails()) {
-        int iconSize = style()->pixelMetric(QStyle::PM_SmallIconSize);
+        int iconSize = QApplication::style()->pixelMetric(QStyle::PM_SmallIconSize);
         QImage img = QIcon::fromTheme(waveformIconName).pixmap(iconSize, iconSize).toImage();
         KIconEffect::toMonochrome(img, Qt::red, Qt::red, 1.0);
         m_buttonAudioThumbs->setIcon(QIcon(QPixmap::fromImage(img)));
@@ -5269,42 +4772,22 @@ void MainWindow::updateAudioWaveformActionIcon()
 
 void MainWindow::slotCollapse()
 {
-    if ((QApplication::focusWidget() != nullptr) && (QApplication::focusWidget()->parentWidget() != nullptr) &&
-        QApplication::focusWidget()->parentWidget() == pCore->bin()) {
-        // Bin expand/collapse
+    if (EditorWorkspace::hasFocus(pCore->bin())) {
         pCore->bin()->expandCurrent();
-
+    } else if (EditorWorkspace::hasFocus(m_effectStackDock)) {
+        m_assetPanel->collapseCurrentEffect();
     } else {
-        QWidget *widget = QApplication::focusWidget();
-        while ((widget != nullptr) && widget != this) {
-            if (widget == m_effectStackDock) {
-                m_assetPanel->collapseCurrentEffect();
-                return;
-            }
-            widget = widget->parentWidget();
-        }
-        // Collapse / expand track
         getCurrentTimeline()->controller()->collapseActiveTrack();
     }
 }
 
 void MainWindow::slotCollapseAll()
 {
-    if ((QApplication::focusWidget() != nullptr) && (QApplication::focusWidget()->parentWidget() != nullptr) &&
-        QApplication::focusWidget()->parentWidget() == pCore->bin()) {
-        // Bin expand/collapse
+    if (EditorWorkspace::hasFocus(pCore->bin())) {
         pCore->bin()->expandAll();
-
+    } else if (EditorWorkspace::hasFocus(m_effectStackDock)) {
+        Q_EMIT m_assetPanel->slotSwitchCollapseAll();
     } else {
-        QWidget *widget = QApplication::focusWidget();
-        while ((widget != nullptr) && widget != this) {
-            if (widget == m_effectStackDock) {
-                Q_EMIT m_assetPanel->slotSwitchCollapseAll();
-                return;
-            }
-            widget = widget->parentWidget();
-        }
-        // Collapse / expand track
         getCurrentTimeline()->controller()->collapseAllTracks();
     }
 }
@@ -5316,7 +4799,7 @@ void MainWindow::slotExpandClip()
 
 bool MainWindow::timelineVisible() const
 {
-    return !centralWidget()->isHidden();
+    return m_timelineTabs && m_timelineTabs->isVisible();
 }
 
 void MainWindow::slotActivateAudioTrackSequence()
@@ -5521,31 +5004,10 @@ void MainWindow::slotCopyDebugInfo()
 bool MainWindow::eventFilter(QObject *object, QEvent *event)
 {
     switch (event->type()) {
-    case QEvent::ShortcutOverride:
-        if (static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
-            if (pCore->isMediaCapturing()) {
-                pCore->switchCapture();
-                return true;
-            }
-            if (pCore->isMediaMonitoring()) {
-                slotShowTrackRec(false);
-                return true;
-            }
-            if (m_commandStack && m_commandStack->activeStack()) {
-                if (m_commandStack->activeStack()->canUndo()) {
-                    if (m_activeTool != ToolType::SelectTool) {
-                        m_buttonSelectTool->trigger();
-                        return true;
-                    } else {
-                        // Don't call selection clear if a drag operation is in progress
-                        getCurrentTimeline()->model()->requestClearSelection();
-                    }
-                    return true;
-                }
-            }
-        }
-        break;
     case QEvent::ApplicationPaletteChange:
+        if (object != this && object != editorWindow()) {
+            break;
+        }
         // The bundled icons use stroke:currentColor + a ColorScheme-Text style
         // that KIconLoader rewrites from the active scheme. Drop cached renders
         // and notify consumers so icons recolor (white↔dark) on a theme switch.
@@ -5557,19 +5019,17 @@ bool MainWindow::eventFilter(QObject *object, QEvent *event)
             m_assetPanel->clear();
         }
         if (m_clipMonitor) {
-            m_clipMonitor->setPalette(qApp->palette());
+            m_clipMonitor->refreshPalette();
         }
         if (m_projectMonitor) {
-            m_projectMonitor->setPalette(qApp->palette());
+            m_projectMonitor->refreshPalette();
         }
         if (m_timelineTabs) {
-            m_timelineTabs->setPalette(qApp->palette());
             if (getCurrentTimeline() && getCurrentTimeline()->controller()) {
                 getCurrentTimeline()->controller()->resetView();
             }
         }
         applyToolMessageStyling();
-        applyZoomLevelButtonStyling();
 
         Q_EMIT pCore->updatePalette();
         break;
@@ -5581,11 +5041,11 @@ bool MainWindow::eventFilter(QObject *object, QEvent *event)
 
 void MainWindow::slotRemoveBinDock(const QString &name)
 {
-    QWidget *toDelete = nullptr;
+    EditorDock *toDelete = nullptr;
     int ix = 0;
     for (auto &b : m_binWidgets) {
-        if (b->parentWidget()->objectName() == name) {
-            toDelete = b->parentWidget();
+        if (b->dockName() == name) {
+            toDelete = EditorWorkspace::dock(b);
             m_binWidgets.takeAt(ix);
             break;
         }
@@ -5615,7 +5075,7 @@ void MainWindow::addBin(Bin *bin, const QString &binName, bool updateCount, cons
         // Ensure we have a unique id
         QStringList objectNames;
         for (auto &b : m_binWidgets) {
-            QWidget *p = b->parentWidget();
+            auto *p = EditorWorkspace::dock(b);
             if (p) {
                 objectNames << p->objectName();
             }
@@ -5625,8 +5085,8 @@ void MainWindow::addBin(Bin *bin, const QString &binName, bool updateCount, cons
             ix++;
             newBinName = QStringLiteral("project_bin_%1").arg(ix);
         }
-        KDDockWidgets::QtWidgets::DockWidget *binDock =
-            addDock(binName.isEmpty() ? i18n("Project Bin %1", ix) : binName, newBinName, bin, KDDockWidgets::Location_None, m_projectBinDock);
+        EditorDock *binDock =
+            addDock(binName.isEmpty() ? i18n("Project Bin %1", ix) : binName, newBinName, EditorWorkspace::surface(bin), KDDockWidgets::Location_None, m_projectBinDock);
         if (pCore->guiReady()) {
             bin->setupGeneratorMenu();
         }
@@ -5646,22 +5106,21 @@ void MainWindow::addBin(Bin *bin, const QString &binName, bool updateCount, cons
 void MainWindow::cleanBins()
 {
     // Close secondary bins
-    QWidget *wid = QApplication::focusWidget();
     bool binHasFocus = false;
     while (m_binWidgets.size() > 1) {
         int ix = 0;
         auto bin = m_binWidgets.at(ix);
-        if (!binHasFocus && (bin == wid || bin->isAncestorOf(wid))) {
+        if (!binHasFocus && (EditorWorkspace::hasFocus(bin))) {
             binHasFocus = true;
         }
         if (bin->isMainBin()) {
             ix = 1;
             bin = m_binWidgets.at(ix);
-            if (!binHasFocus && (bin == wid || bin->isAncestorOf(wid))) {
+            if (!binHasFocus && (EditorWorkspace::hasFocus(bin))) {
                 binHasFocus = true;
             }
         }
-        auto toDelete = bin->parentWidget();
+        auto toDelete = EditorWorkspace::dock(bin);
         m_binWidgets.takeAt(ix);
         delete toDelete;
     }
@@ -5686,7 +5145,7 @@ void MainWindow::loadExtraBins(const QStringList binInfo)
     pCore->lastActiveBin.clear();
 
     for (auto &bin : m_binWidgets) {
-        KDDockWidgets::QtWidgets::DockWidget *dock = qobject_cast<KDDockWidgets::QtWidgets::DockWidget *>(bin->parentWidget());
+        EditorDock *dock = EditorWorkspace::dock(bin);
         if (!dock) {
             continue;
         }
@@ -5720,9 +5179,9 @@ void MainWindow::folderRenamed(const QString &binId, const QString &folderName)
     for (auto &b : m_binWidgets) {
         // Find out dock widget
         if (b->rootFolderId() == binId) {
-            KDDockWidgets::QtWidgets::DockWidget *dock = qobject_cast<KDDockWidgets::QtWidgets::DockWidget *>(b->parentWidget());
+            EditorDock *dock = EditorWorkspace::dock(b);
             if (dock) {
-                dock->setWindowTitle(folderName);
+                dock->setTitle(folderName);
             }
             break;
         }
@@ -5748,17 +5207,14 @@ Bin *MainWindow::activeBin()
 {
     if (!pCore->lastActiveBin.isEmpty()) {
         for (auto &bin : m_binWidgets) {
-            if (bin->parentWidget()->objectName() == pCore->lastActiveBin) {
+            if (bin->dockName() == pCore->lastActiveBin) {
                 return bin;
             }
         }
     }
-    QWidget *wid = QApplication::focusWidget();
-    if (wid) {
-        for (auto &bin : m_binWidgets) {
-            if (bin == wid || bin->isAncestorOf(wid)) {
-                return bin;
-            }
+    for (auto *bin : std::as_const(m_binWidgets)) {
+        if (EditorWorkspace::hasFocus(bin)) {
+            return bin;
         }
     }
     return m_binWidgets.first();
@@ -5831,7 +5287,7 @@ void MainWindow::checkForNewVersion()
         const QString page = release.value(QStringLiteral("html_url")).toString();
         QAction *updateAction = new QAction(i18n("Go to download page"), this);
         connect(updateAction, &QAction::triggered, this, [page]() {
-            QDesktopServices::openUrl(QUrl(page.isEmpty() ? QStringLiteral("https://wunjo.online/download") : page));
+            QDesktopServices::openUrl(QUrl(page.isEmpty() ? QStringLiteral("https://wunjo.online/product/make#install") : page));
         });
         QAction *abortAction = new QAction(i18n("Never check again"), this);
         connect(abortAction, &QAction::triggered, this, []() { WunjoSettings::setCheckForUpdate(false); });
@@ -5911,10 +5367,10 @@ void MainWindow::checkMaxCacheSize()
     }
 }
 
-void MainWindow::manageClipJobs(AbstractTask::JOBTYPE type, QWidget *parentWidget)
+void MainWindow::manageClipJobs(AbstractTask::JOBTYPE type, QWindow *owner)
 {
-    QScopedPointer<ClipJobManager> dialog(new ClipJobManager(type, parentWidget ? parentWidget : this));
-    dialog->exec();
+    ClipJobSettings dialog(type == AbstractTask::SPEEDJOB ? QStringLiteral("timewarp") : QStringLiteral("stabilize"));
+    ProjectDialog::exec(Core::sharedQmlEngine(), owner ? owner : editorWindow(), QStringLiteral("ClipJobManagerWindow"), &dialog);
     // Rebuild list of clip jobs
     buildDynamicActions();
     loadClipActions();
@@ -5966,14 +5422,13 @@ void MainWindow::connectTimeline()
     });
     connect(pCore->library(), &LibraryWidget::saveTimelineSelection, getCurrentTimeline()->controller(), &TimelineController::saveTimelineSelection,
             Qt::UniqueConnection);
-    getCurrentTimeline()->controller()->clipActions = wunjoCategoryMap.value(QStringLiteral("timelineselection"))->actions();
+    getCurrentTimeline()->controller()->clipActions = m_commands.categoryActions(QStringLiteral("timelineselection"));
     connect(getCurrentTimeline()->controller(), &TimelineController::durationChanged, pCore->projectManager(), &ProjectManager::adjustProjectDuration);
     connect(pCore.get(), &Core::processDragEnd, getCurrentTimeline(), &TimelineWidget::endDrag);
     pCore->monitorManager()->activateMonitor(Wunjo::ProjectMonitor);
 
     WunjoDoc *project = pCore->currentDoc();
-    QSignalBlocker blocker(m_zoomSlider);
-    m_zoomSlider->setValue(project->zoom(uuid).x());
+    setTimelineZoom(project->zoom(uuid).x());
     pCore->monitorManager()->projectMonitor()->adjustRulerSize(getCurrentTimeline()->model()->duration() - 1, project->getFilteredGuideModel(uuid));
     pCore->monitorManager()->projectMonitor()->loadZone(getCurrentTimeline()->controller()->zoneIn(), getCurrentTimeline()->controller()->zoneOut());
 
@@ -6214,52 +5669,8 @@ void MainWindow::slotCreateRangeMarkerFromZoneQuick()
     }
 }
 
-QSize MainWindow::sizeHint() const
-{
-    const QSize desktopSize = QGuiApplication::primaryScreen()->availableSize();
-    return KXmlGuiWindow::sizeHint().expandedTo(desktopSize * 0.8);
-}
-
 void MainWindow::slotEditToolbars()
 {
-    // backup all current shortcuts
-    QMap<QString, QKeySequence> shortcutBackup;
-    for (auto *action : actionCollection()->actions()) {
-        if (!action->shortcut().isEmpty()) {
-            shortcutBackup.insert(action->objectName(), action->shortcut());
-        }
-    }
-
-    // open the standard KDE Toolbar Editor
-    KEditToolBar dlg(guiFactory(), this);
-
-    // connect dialog changes to Wunjo's refresh/save function (Fixes visual toolbar updates)
-    connect(&dlg, &KEditToolBar::newToolBarConfig, this, &MainWindow::saveNewToolbarConfig);
-
-    dlg.exec();
-
-    // restore shortcuts
-    bool restorationHappened = false;
-
-    for (auto i = shortcutBackup.begin(); i != shortcutBackup.end(); ++i) {
-        QAction *action = actionCollection()->action(i.key());
-        if (action && action->shortcut() != i.value()) {
-            if (!i.value().isEmpty()) {
-                for (auto *otherAction : actionCollection()->actions()) {
-                    if (otherAction != action && otherAction->shortcut() == i.value()) {
-                        otherAction->setShortcut(QKeySequence());
-                    }
-                }
-            }
-            action->setShortcut(i.value());
-            actionCollection()->setShortcutsConfigurable(action, true);
-            restorationHappened = true;
-        }
-    }
-
-    // PERSISTENCE FIX: Force the action collection to write its current state (with our restored shortcuts)
-    // to the standard XML file immediately.
-    if (restorationHappened) {
-        actionCollection()->writeSettings();
-    }
+    auto *settings = new CommandSettings(m_layout);
+    settings->open(editorWindow(), false);
 }

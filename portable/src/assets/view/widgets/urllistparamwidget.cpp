@@ -9,47 +9,22 @@
 #include "core.h"
 #include "doc/wunjodoc.h"
 #include "wunjosettings.h"
-#include "mainwindow.h"
+#include "assets/stackitem.hpp"
 #include "mltconnection.h"
 #include "plugins/pluginmanager.h"
 #include "plugins/pluginsetstore.h"
 #include "timeline2/model/timelineitemmodel.hpp"
 
-
+#include "dialogs/localresources.h"
+#include <KRecentDirs>
 #include <QDirIterator>
-#include <QFileDialog>
 #include <QPointer>
 #include <QtConcurrent/QtConcurrentRun>
 
-UrlListParamWidget::UrlListParamWidget(std::shared_ptr<AssetParameterModel> model, QModelIndex index, QWidget *parent)
-    : AbstractParamWidget(std::move(model), index, parent)
-    , m_listType(OTHERLIST)
+UrlListParamWidget::UrlListParamWidget(std::shared_ptr<AssetParameterModel> model, QModelIndex index, QObject *parent)
+    : QuickParamWidget(std::move(model), index, parent)
 {
-    setupUi(this);
-
-    // Get data from model
-    const QString comment = m_model->data(m_index, AssetParameterModel::CommentRole).toString();
-    const QString configFile = m_model->data(m_index, AssetParameterModel::NewStuffRole).toString();
-
-    m_widgetComment->setHidden(true);
-    setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
-    m_list->setIconSize(QSize(50, 30));
-    setMinimumHeight(m_list->sizeHint().height());
-    // setup download
-    if (!configFile.isEmpty()) {
-        m_knsbutton->setConfigFile(configFile);
-        connect(m_knsbutton, &KNSWidgets::Button::dialogFinished, this, [this, configFile](const QList<KNSCore::Entry> &changedEntries) {
-            if (changedEntries.count() > 0) {
-                if (configFile.contains(QStringLiteral("wunjo_wipes.knsrc"))) {
-                    MltConnection::refreshLumas();
-                }
-                slotRefresh();
-            }
-        });
-    } else {
-        m_knsbutton->hide();
-    }
-
+    QVariantMap properties;
     QStringList values = m_model->data(m_index, AssetParameterModel::ListValuesRole).toStringList();
     if (!values.isEmpty()) {
         if (values.first() == QLatin1String("%lumaPaths")) {
@@ -65,123 +40,81 @@ UrlListParamWidget::UrlListParamWidget(std::shared_ptr<AssetParameterModel> mode
             m_setKind = values.first().section(QLatin1Char(':'), 1);
         }
     }
-    if (m_listType == MASKLIST) {
-        m_maskButton->setIcon(QIcon::fromTheme(QStringLiteral("path-mask-edit")));
-        m_maskButton->setToolTip(i18n("Create or edit a mask for this clip"));
-        connect(m_maskButton, &QToolButton::clicked, this, [this]() { Q_EMIT pCore->switchMaskPanel(true); });
-    } else if (m_listType == PLUGINSETLIST) {
-        // the pen leads to where sets are recorded, the list is only the choice
-        m_maskButton->setIcon(QIcon::fromTheme(QStringLiteral("document-edit")));
-        m_maskButton->setToolTip(i18n("Record a set from a video or a photo"));
-        connect(m_maskButton, &QToolButton::clicked, this, [this]() {
-            const QString plugin = PluginManager::instance().pluginForEffect(m_model->getAssetId());
-            if (!plugin.isEmpty()) {
-                Q_EMIT pCore->switchPluginSetPanel(plugin, m_setKind, true);
+    if (m_listType == LUMALIST || m_listType == LUTLIST) {
+        const auto kind = m_listType == LUMALIST ? ResourceKind::Wipes : ResourceKind::Luts;
+        auto *libraryAction = LocalResources::action(kind, this, [this] {
+            if (m_listType == LUMALIST) {
+                MltConnection::refreshLumas();
+            }
+            slotRefresh();
+        });
+        properties.insert(QStringLiteral("libraryAction"), QVariant::fromValue(libraryAction));
+    }
+    if (m_listType == MASKLIST || m_listType == PLUGINSETLIST) {
+        const bool mask = m_listType == MASKLIST;
+        properties.insert(QStringLiteral("editIcon"), mask ? QStringLiteral("path-mask-edit") : QStringLiteral("document-edit"));
+        properties.insert(QStringLiteral("editLabel"), mask ? i18n("Create or edit a mask for this clip") : i18n("Record a set from a video or a photo"));
+        connect(this, &StackItem::command, this, [this, mask](const QString &action) {
+            if (action != QLatin1String("edit")) {
+                return;
+            }
+            if (mask) {
+                Q_EMIT pCore->switchMaskPanel(true);
+            } else {
+                const auto plugin = PluginManager::instance().pluginForEffect(m_model->getAssetId());
+                if (!plugin.isEmpty()) {
+                    Q_EMIT pCore->switchPluginSetPanel(plugin, m_setKind, true);
+                }
             }
         });
-    } else {
-        m_maskButton->hide();
     }
-    UrlListParamWidget::slotRefresh();
-
-    // Q_EMIT the signal of the base class when appropriate
-    // The connection is ugly because the signal "currentIndexChanged" is overloaded in QComboBox
-    connect(this->m_list, static_cast<void (QComboBox::*)(int)>(&QComboBox::activated), this, [this](int index) {
-        if (m_list->currentData() == QStringLiteral("custom_file")) {
-            openFile();
-        } else {
-            m_currentIndex = index;
-            if (m_listType == MASKLIST) {
-                int in = m_list->currentData(Qt::UserRole + 1).toInt();
-                int out = m_list->currentData(Qt::UserRole + 2).toInt();
-                if (out == 0) {
-                    out = -1;
-                }
-                /*const QModelIndex ix = m_model->getParamIndexFromName(QStringLiteral("in"));
-                //Q_EMIT valueChanged(ix, QString::number(in), true);
-                const QModelIndex ix2 = m_model->getParamIndexFromName(QStringLiteral("out"));
-                //Q_EMIT valueChanged(ix2, QString::number(out), true);
-                const QList<QModelIndex> ixes{ix, ix2, m_index};
-                const QStringList sourceValues{QString::number(in), QString::number(out), m_list->currentData().toString()};
-                Q_EMIT valuesChanged(ixes, sourceValues, {}, true);*/
-                paramVector paramValues;
-                paramValues.append({m_model->data(m_index, AssetParameterModel::NameRole).toString(), m_list->currentData()});
-                paramValues.append({QStringLiteral("in"), in});
-                paramValues.append({QStringLiteral("out"), out});
-                QMetaObject::invokeMethod(m_model.get(), "setParametersFromTask", Q_ARG(paramVector, paramValues));
-                // m_model->setParametersFromTask(paramValues);
-            } else if (m_listType == PLUGINSETLIST) {
-                applyPluginSet(m_list->currentData().toString());
-            } else {
-                Q_EMIT valueChanged(m_index, m_list->currentData().toString(), true);
+    loadEditor(QStringLiteral("choice"), properties);
+    if (m_listType == PLUGINSETLIST) {
+        connect(pCore.get(), &Core::switchPluginSetPanel, this, [this](const QString &, const QString &, bool show) {
+            if (!show) {
+                slotRefresh();
             }
-        }
-    });
-}
-
-UrlListParamWidget::~UrlListParamWidget()
-{
-    if (m_watcher.isRunning()) {
-        m_abortJobs = true;
-        m_watcher.waitForFinished();
+        });
     }
+    slotRefresh();
 }
 
-void UrlListParamWidget::setCurrentIndex(int index)
+void UrlListParamWidget::selectChoice(int row)
 {
-    m_list->setCurrentIndex(index);
-}
-
-void UrlListParamWidget::setCurrentText(const QString &text)
-{
-    m_list->setCurrentText(text);
-}
-
-void UrlListParamWidget::addItem(const QString &text, const QVariant &value)
-{
-    m_list->addItem(text, value);
-}
-
-void UrlListParamWidget::setItemIcon(int index, const QIcon &icon)
-{
-    m_list->setItemIcon(index, icon);
-}
-
-void UrlListParamWidget::setIconSize(const QSize &size)
-{
-    m_list->setIconSize(size);
-}
-
-void UrlListParamWidget::slotShowComment(bool show)
-{
-    if (!m_labelComment->text().isEmpty()) {
-        m_widgetComment->setVisible(show);
+    if (row < 0 || row >= m_choices.size()) {
+        return;
     }
-}
-
-QString UrlListParamWidget::getValue()
-{
-    return m_list->currentData().toString();
+    const auto choice = m_choices.at(row).toMap();
+    const auto path = choice.value(QStringLiteral("value")).toString();
+    if (path == QStringLiteral("custom_file")) {
+        openFile();
+        return;
+    }
+    setField("selected", row);
+    if (m_listType == MASKLIST) {
+        const int out = choice.value(QStringLiteral("out")).toInt();
+        paramVector params;
+        params.append({m_index.data(AssetParameterModel::NameRole).toString(), path});
+        params.append({QStringLiteral("in"), choice.value(QStringLiteral("in")).toInt()});
+        params.append({QStringLiteral("out"), out == 0 ? -1 : out});
+        QMetaObject::invokeMethod(m_model.get(), "setParametersFromTask", Q_ARG(paramVector, params));
+    } else if (m_listType == PLUGINSETLIST) {
+        applyPluginSet(path);
+    } else {
+        Q_EMIT valueChanged(m_index, path, true);
+    }
 }
 
 void UrlListParamWidget::slotRefresh()
 {
-    const QSignalBlocker bk(m_list);
-    m_list->clear();
+    m_choices.clear();
     QStringList names = m_model->data(m_index, AssetParameterModel::ListNamesRole).toStringList();
     QStringList values = m_model->data(m_index, AssetParameterModel::ListValuesRole).toStringList();
     QString currentValue = m_model->data(m_index, AssetParameterModel::ValueRole).toString();
     QString filter = m_model->data(m_index, AssetParameterModel::FilterRole).toString();
     QMap<QString, QString> listValues;
-    QStringList thumbnailsToBuild;
-    filter.remove(0, filter.indexOf("(") + 1);
-    filter.remove(filter.indexOf(")") - 1, -1);
-    m_fileExt = filter.split(" ");
-    if (!values.isEmpty() && values.first() == QLatin1String("%lumaPaths")) {
-        // special case: Luma files
-        m_listType = LUMALIST;
-        values.clear();
-        names.clear();
+    m_fileExt = filter.section(QLatin1Char('('), 1).section(QLatin1Char(')'), 0, 0).split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    if (m_listType == LUMALIST) {
         values = pCore->getLumasForProfile();
         // Fetch names
         for (auto &v : values) {
@@ -199,7 +132,7 @@ void UrlListParamWidget::slotRefresh()
             listValues.insert(lumaName, v);
         }
         values.clear();
-        m_list->addItem(i18n("None (Dissolve)"));
+        addChoice(i18n("None (Dissolve)"));
         bool builtIn = false;
         QFileInfo info(currentValue);
         // This is an MLT build luma
@@ -217,26 +150,9 @@ void UrlListParamWidget::slotRefresh()
         while (i.hasNext()) {
             i.next();
             const QString &entry = i.value();
-            m_list->addItem(i.key(), entry);
-            int ix = m_list->findData(entry);
-            // Create thumbnails
-            if (!entry.isEmpty() &&
-                (entry.endsWith(QLatin1String(".png"), Qt::CaseInsensitive) || entry.endsWith(QLatin1String(".pgm"), Qt::CaseInsensitive))) {
-                if (MainWindow::m_lumacache.contains(entry)) {
-                    m_list->setItemIcon(ix, QPixmap::fromImage(MainWindow::m_lumacache.value(entry)));
-                } else {
-                    // render thumbnails in another thread, except for build-ins
-                    if (!lumaRegexp.match(entry).hasMatch()) {
-                        thumbnailsToBuild << entry;
-                    }
-                }
-            }
+            addChoice(i.key(), entry, QFileInfo::exists(entry) ? QUrl::fromLocalFile(entry) : QUrl());
         }
-    } else if (!values.isEmpty() && values.first() == QLatin1String("%lutPaths")) {
-        // special case: LUT files
-        values.clear();
-        names.clear();
-        m_listType = LUTLIST;
+    } else if (m_listType == LUTLIST) {
         // check for Wunjo installed luts files
         QStringList customLuts = QStandardPaths::locateAll(QStandardPaths::AppLocalDataLocation, QStringLiteral("luts"), QStandardPaths::LocateDirectory);
         const QString lastUsedPath = KRecentDirs::dir(QStringLiteral(":WunjoUrlLutParamFolder"));
@@ -285,13 +201,9 @@ void UrlListParamWidget::slotRefresh()
         while (i.hasNext()) {
             i.next();
             const QString &entry = i.value();
-            m_list->addItem(i.key(), entry);
+            addChoice(i.key(), entry);
         }
-    } else if (!values.isEmpty() && values.first() == QLatin1String("%maskPaths")) {
-        // check for Wunjo project masks
-        values.clear();
-        names.clear();
-        m_listType = MASKLIST;
+    } else if (m_listType == MASKLIST) {
         QString binId;
         QVector<MaskInfo> masks;
         ObjectId owner = m_model->getOwnerId();
@@ -316,51 +228,34 @@ void UrlListParamWidget::slotRefresh()
             if (!currentFound && filePath == currentValue) {
                 currentFound = true;
             }
-            m_list->addItem(mask.maskName, filePath);
-            int ix = m_list->findData(filePath);
-            m_list->setItemData(ix, mask.in, Qt::UserRole + 1);
-            m_list->setItemData(ix, mask.out, Qt::UserRole + 2);
-            // Create thumbnails
-            QString thumbFile = filePath.section(QLatin1Char('.'), 0, -2);
-            thumbFile.append(QStringLiteral(".png"));
-            m_list->setItemIcon(ix, QPixmap::fromImage(QImage(thumbFile)));
+            const QString thumbnail = filePath.section(QLatin1Char('.'), 0, -2) + QStringLiteral(".png");
+            addChoice(mask.maskName, filePath, QFileInfo::exists(thumbnail) ? QUrl::fromLocalFile(thumbnail) : QUrl());
+            auto entry = m_choices.last().toMap();
+            entry.insert(QStringLiteral("in"), mask.in);
+            entry.insert(QStringLiteral("out"), mask.out);
+            m_choices.last() = entry;
         }
         if (!currentFound) {
-            QFileInfo info(currentValue);
-            m_list->addItem(info.baseName(), currentValue);
+            addChoice(QFileInfo(currentValue).baseName(), currentValue);
         }
-    } else if (!values.isEmpty() && values.first().startsWith(QLatin1String("%pluginSets"))) {
-        // the sets the owning plugin recorded in this project
-        values.clear();
-        names.clear();
-        m_listType = PLUGINSETLIST;
+    } else if (m_listType == PLUGINSETLIST) {
         const QString plugin = PluginManager::instance().pluginForEffect(m_model->getAssetId());
         const QVector<PluginSets::Set> sets = PluginSets::sets(plugin, m_setKind);
-        // A face is one photo, and "(1 frame)" after every name says nothing;
-        // the picture next to the name does — two portraits called the same
-        // are told apart by it, which no label manages.
         const bool stills = m_setKind == QLatin1String("face");
-        m_list->setIconSize(QSize(32, 32));
-        m_list->addItem(i18n("None"), QString());
+        bool found = currentValue.isEmpty();
+        addChoice(i18n("None"));
         QVector<PluginSets::Set> withoutPicture;
-        for (const PluginSets::Set &set : sets) {
-            m_list->addItem(stills ? set.name : i18np("%2 (%1 frame)", "%2 (%1 frames)", set.count, set.name), set.file);
-            const int row = m_list->count() - 1;
-            if (!set.source.isEmpty()) {
-                m_list->setItemData(row, set.source, Qt::ToolTipRole);
-            }
-            if (!set.thumb.isEmpty()) {
-                m_list->setItemIcon(row, QIcon(set.thumb));
-            } else if (!set.source.isEmpty() && !m_setThumbsTried.contains(set.file)) {
+        for (const auto &set : sets) {
+            found |= set.file == currentValue;
+            addChoice(stills ? set.name : i18np("%2 (%1 frame)", "%2 (%1 frames)", set.count, set.name), set.file, QUrl::fromLocalFile(set.thumb), set.source);
+            if (set.thumb.isEmpty() && !set.source.isEmpty() && !m_setThumbsTried.contains(set.file)) {
+                m_setThumbsTried.insert(set.file);
                 withoutPicture.append(set);
             }
         }
         if (!withoutPicture.isEmpty()) {
             // Sets recorded before pictures existed get one from their source,
             // once and off the GUI thread — a video has to be opened for it.
-            for (const PluginSets::Set &set : withoutPicture) {
-                m_setThumbsTried.insert(set.file);
-            }
             QPointer<UrlListParamWidget> guard(this);
             const QFuture<void> pictures = QtConcurrent::run([guard, withoutPicture]() {
                 for (const PluginSets::Set &set : withoutPicture) {
@@ -379,75 +274,30 @@ void UrlListParamWidget::slotRefresh()
             });
             Q_UNUSED(pictures)
         }
-        if (!currentValue.isEmpty() && m_list->findData(currentValue) < 0) {
-            // the set was deleted, keep the name visible instead of silently
-            // switching the effect to another one
-            m_list->addItem(i18n("%1 (missing)", QFileInfo(currentValue).completeBaseName()), currentValue);
+        if (!found) {
+            addChoice(i18n("%1 (missing)", QFileInfo(currentValue).completeBaseName()), currentValue);
         }
     }
 
     if (m_listType == OTHERLIST) {
-        // build ui list
-        QMap<QString, QString> entryMap;
-        int ix = 0;
-        // Put all name/value combinations in a map
-        for (const QString &value : std::as_const(values)) {
-            if (ix < names.count()) {
-                entryMap.insert(names.at(ix), value);
-            }
-            ix++;
+        for (int i = 0; i < values.size(); ++i) {
+            addChoice(names.value(i, values.at(i)), values.at(i));
         }
     } else if (m_listType != PLUGINSETLIST) {
-        // sets are recorded in their panel, never picked as a loose file
-        m_list->addItem(i18n("Custom…"), QStringLiteral("custom_file"));
+        addChoice(i18n("Custom…"), QStringLiteral("custom_file"));
     }
-
-    // select current value
-    if (!currentValue.isEmpty()) {
-        int ix = m_list->findData(currentValue);
-        if (ix > -1) {
-            m_list->setCurrentIndex(ix);
-            m_currentIndex = ix;
-        } else {
-            // If the project file references a luma file in the Appimage, but the widget lists system installed luma files, try harder to find a match
-            if (currentValue.startsWith(QStringLiteral("/tmp/.mount_"))) {
-                const QString endPath = currentValue.section(QLatin1Char('/'), -2);
-                // Parse all entries to see if we have a matching filename
-                for (int j = 0; j < m_list->count(); j++) {
-                    if (m_list->itemData(j, Qt::UserRole).toString().endsWith(endPath)) {
-                        m_list->setCurrentIndex(j);
-                        m_currentIndex = j;
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    if (!thumbnailsToBuild.isEmpty() && !m_watcher.isRunning()) {
-        m_thumbJob = QtConcurrent::run(&UrlListParamWidget::buildThumbnails, this, thumbnailsToBuild);
-        m_watcher.setFuture(m_thumbJob);
-    }
-}
-
-void UrlListParamWidget::showEvent(QShowEvent *event)
-{
-    QWidget::showEvent(event);
-    if (m_listType == PLUGINSETLIST) {
-        // coming back from the set panel, where sets were just added or deleted
-        slotRefresh();
-    }
+    showChoices(currentValue);
 }
 
 void UrlListParamWidget::applyPluginSet(const QString &file)
 {
     if (file.isEmpty()) {
         Q_EMIT valueChanged(m_index, QString(), true);
-        m_currentIndex = m_list->currentIndex();
         return;
     }
     const PluginSets::Set set = PluginSets::read(file);
     if (!set.isValid()) {
-        m_list->setCurrentIndex(m_currentIndex);
+        showChoices(m_index.data(AssetParameterModel::ValueRole).toString());
         return;
     }
     // The effect only points at the set: the recording plays at the density it
@@ -458,24 +308,9 @@ void UrlListParamWidget::applyPluginSet(const QString &file)
     // timeline below stays the user's own instead: what is drawn there is added
     // on top of the recording.
     Q_EMIT valueChanged(m_index, file, true);
-    m_currentIndex = m_list->currentIndex();
     const int duration = pCore->getItemDuration(m_model->getOwnerId());
     if (duration > 0 && set.count > duration) {
         pCore->displayMessage(i18n("%1 holds %2 frames, this clip is %3 — the rest is cut when it renders", set.name, set.count, duration), InformationMessage);
-    }
-}
-
-void UrlListParamWidget::buildThumbnails(const QStringList files)
-{
-    for (auto &f : files) {
-        QImage pix(f);
-        if (m_abortJobs) {
-            break;
-        }
-        if (!pix.isNull()) {
-            MainWindow::m_lumacache.insert(f, pix.scaled(50, 30, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-            QMetaObject::invokeMethod(this, "updateItemThumb", Q_ARG(QString, f));
-        }
     }
 }
 
@@ -496,14 +331,6 @@ void UrlListParamWidget::addItemsInSameFolder(const QString currentValue, QMap<Q
                 (*listValues).insert(QFileInfo(currentValue).baseName(), currentValue);
             }
         }
-    }
-}
-
-void UrlListParamWidget::updateItemThumb(const QString &path)
-{
-    int ix = m_list->findData(path);
-    if (ix > -1) {
-        m_list->setItemIcon(ix, QPixmap::fromImage(MainWindow::m_lumacache.value(path)));
     }
 }
 
@@ -544,33 +371,23 @@ void UrlListParamWidget::openFile()
     default:
         path = KRecentDirs::dir(QStringLiteral(":WunjoUrlListParamFolder"));
     }
-    const QString filter = m_model->data(m_index, AssetParameterModel::FilterRole).toString();
+    browse(path.isEmpty() ? QDir::homePath() : path);
+}
 
-    if (path.isEmpty()) {
-        path = QStandardPaths::writableLocation(QStandardPaths::HomeLocation);
+void UrlListParamWidget::fileSelected(const QString &urlString)
+{
+    if (urlString.isEmpty()) {
+        return;
     }
-
-    const QString urlString = QFileDialog::getOpenFileName(this, QString(), path, filter);
-
-    if (!urlString.isEmpty()) {
-        if (m_listType == LUTLIST) {
-            KRecentDirs::add(QStringLiteral(":WunjoUrlLutParamFolder"), QFileInfo(urlString).absolutePath());
-        } else if (m_listType == LUMALIST || m_listType == OTHERLIST) {
-            KRecentDirs::add(QStringLiteral(":WunjoUrlListParamFolder"), QFileInfo(urlString).absolutePath());
-        }
-        if (m_listType == LUTLIST && urlString.endsWith(QLatin1String(".cube"), Qt::CaseInsensitive)) {
-            if (isValidCubeFile(urlString)) {
-                Q_EMIT valueChanged(m_index, urlString, true);
-                slotRefresh();
-                return;
-            } else {
-                pCore->displayMessage(i18n("Invalid LUT file %1", urlString), ErrorMessage);
-            }
-        } else {
-            Q_EMIT valueChanged(m_index, urlString, true);
-            slotRefresh();
+    if (m_listType == LUTLIST) {
+        KRecentDirs::add(QStringLiteral(":WunjoUrlLutParamFolder"), QFileInfo(urlString).absolutePath());
+        if (urlString.endsWith(QLatin1String(".cube"), Qt::CaseInsensitive) && !isValidCubeFile(urlString)) {
+            pCore->displayMessage(i18n("Invalid LUT file %1", urlString), ErrorMessage);
             return;
         }
+    } else if (m_listType == LUMALIST || m_listType == OTHERLIST) {
+        KRecentDirs::add(QStringLiteral(":WunjoUrlListParamFolder"), QFileInfo(urlString).absolutePath());
     }
-    m_list->setCurrentIndex(m_currentIndex);
+    Q_EMIT valueChanged(m_index, urlString, true);
+    slotRefresh();
 }

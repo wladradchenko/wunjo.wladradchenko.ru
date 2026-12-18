@@ -9,8 +9,7 @@
 #include <QtQml/qqmlregistration.h>
 
 class QAction;
-class QMenu;
-class QWidget;
+class MenuModel;
 
 class ProjectBinControls final : public QAbstractListModel
 {
@@ -26,12 +25,12 @@ public:
     enum Interaction { Command, Menu, SplitMenu };
     Q_ENUM(Interaction)
 
-    explicit ProjectBinControls(QWidget *view);
+    explicit ProjectBinControls(QObject *parent);
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
-    void addControl(QAction *action, QMenu *menu = nullptr, Interaction interaction = Command);
+    void addControl(QAction *action, MenuModel *menu = nullptr, Interaction interaction = Command);
     Q_INVOKABLE void activate(int row, bool useMenu, const QPointF &anchor);
 
     QString searchText() const;
@@ -47,10 +46,9 @@ private:
     enum Role { Label = Qt::UserRole, Icon, ToolTip, Available, Visible, Checkable, Checked, Mode };
     struct Control {
         QAction *action;
-        QMenu *menu;
+        MenuModel *menu;
         Interaction interaction;
     };
-    QWidget *const m_view;
     QList<Control> m_controls;
     QString m_searchText;
     MediaType m_mediaType = All;

@@ -38,9 +38,8 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 
 #include <KStyleManager>
-#include <QProxyStyle>
 #include <QStyle>
-#include <kddockwidgets/DockWidget.h>
+#include <kddockwidgets/KDDockWidgets.h>
 
 #include <KLocalizedString>
 #include <QApplication>
@@ -170,20 +169,6 @@ static void resetConfig()
     }
 }
 
-// Wunjo: suppress the mnemonic-accelerator underlines (e.g. the "S" in "&Save")
-// that some styles draw permanently — the brand UI wants clean labels.
-class WunjoProxyStyle : public QProxyStyle
-{
-public:
-    using QProxyStyle::QProxyStyle;
-    int styleHint(StyleHint hint, const QStyleOption *option, const QWidget *widget, QStyleHintReturn *returnData) const override
-    {
-        if (hint == QStyle::SH_UnderlineShortcut) {
-            return 0;
-        }
-        return QProxyStyle::styleHint(hint, option, widget, returnData);
-    }
-};
 
 class Application : public QApplication
 {
@@ -313,44 +298,11 @@ int main(int argc, char *argv[])
     // trigger initialisation of proper application style
     KStyleManager::initStyle();
 
-    // Wrap the active style so mnemonic accelerators are never underlined.
-    // The style is rebuilt from its name rather than wrapped in place, because a
-    // proxy takes ownership of its base and setStyle deletes the old one. Breeze
-    // leaves objectName empty, and the guard on that silently skipped the wrap
-    // altogether — which is why the dock tabs still underlined their first
-    // letter.
-    QString widgetStyleName;
-    if (QStyle *baseStyle = qApp->style()) {
-        QString baseName = baseStyle->objectName();
-        if (baseName.isEmpty()) {
-            baseName = QStringLiteral("breeze");
-        }
 #ifdef Q_OS_MACOS
-        // The bundle ships no Breeze widget style — Contents/PlugIns/styles holds
-        // libqmacstyle and nothing else — so KStyleManager leaves the native
-        // macOS style in place, and the brand stylesheet, written for Breeze,
-        // lands on top of a style it was never meant for. A native style takes
-        // its metrics from AppKit rather than from the sheet, which is why a
-        // combo box put its text in a corner with no padding around it and the
-        // welcome screen drew one icon at several times its size.
-        //
-        // It also draws through AppKit's NSCell path, and that is where the
-        // application died: an assertion inside NSCrackRect, AppKit's own
-        // geometry, with nothing of ours on the stack.
-        //
-        // Breeze is a runtime dependency of the macOS package for exactly this
-        // reason, so it should be here. Fusion stands in if a build ever lacks
-        // it: compiled into QtWidgets rather than shipped as a plugin, so it is
-        // always available, and the same non-native footing Breeze is built on.
-        // Either is right; the native style is the one thing that is not.
-        // Linux is not touched — there Breeze is present and already chosen.
-        baseName = QStyleFactory::keys().contains(QStringLiteral("Breeze"), Qt::CaseInsensitive)
-                       ? QStringLiteral("Breeze")
-                       : QStringLiteral("Fusion");
+    // Avoid AppKit's native NSCell drawing in the desktop controls used by Qt Quick.
+    qApp->setStyle(QStyleFactory::keys().contains(QStringLiteral("Breeze"), Qt::CaseInsensitive)
+                       ? QStringLiteral("Breeze") : QStringLiteral("Fusion"));
 #endif
-        widgetStyleName = baseName;
-        qApp->setStyle(new WunjoProxyStyle(baseName));
-    }
 
     // Load bundled Wunjo brand fonts and set the default UI font
     {
@@ -376,12 +328,6 @@ int main(int argc, char *argv[])
             qApp->setFont(wunjoFont);
         }
     }
-
-    // Wunjo: global brand stylesheet, layered on top of the Breeze QStyle.
-    // Rules and constraints are documented in src/assets/style.qss. The accent
-    // and theme greys are baked in as tokens; WunjoTheme::init() (below, once the
-    // config file name is known) rewrites them for the persisted theme + accent
-    // and calls qApp->setStyleSheet().
 
     // Try to detect package type
     LinuxPackageType packageType = getPackageType();
@@ -432,14 +378,11 @@ int main(int argc, char *argv[])
     KLocalizedString::setApplicationDomain("wunjo");
 
     // Create KAboutData
-    QString otherText = i18n("Please report bugs to <a href=\"%1\">%2</a>", QStringLiteral("https://github.com/wladradchenko/wunjo.wladradchenko.ru/issues"),
-                             QStringLiteral("github.com/wladradchenko/wunjo.wladradchenko.ru"));
-
     // The copyright range ends wherever the build happens to be: hardcoding the
     // year means every January the About box quietly starts lying.
     const QString copyright = i18n("Copyright © 2024–%1 Wunjo", QString::number(QDate::currentDate().year()));
-    KAboutData aboutData(QByteArray("wunjo"), i18n("Wunjo Make"), WUNJO_VERSION, i18n("An open source software."), KAboutLicense::GPL_V3, copyright,
-                         otherText, QStringLiteral("https://wunjo.online"));
+    KAboutData aboutData(QByteArray("wunjo"), i18n("Wunjo Make"), WUNJO_VERSION, i18n("Open source video editor"), KAboutLicense::GPL_V3, copyright,
+                         QString(), QStringLiteral("https://wunjo.online"));
     aboutData.addAuthor(i18n("Wlad Radchenko"), i18n("Author and maintainer"), QStringLiteral("i@wladradchenko.ru"));
 
     // Kept as it was when KDBusService derived the bus name from it: it now only
@@ -580,10 +523,7 @@ int main(int argc, char *argv[])
         icons[QStringLiteral("themeFound")] = themeFound;
         icons[QStringLiteral("searchPaths")] = QJsonArray::fromStringList(iconSearchPaths);
         report[QStringLiteral("icons")] = icons;
-        // Which widget style the brand stylesheet is sitting on. A native style
-        // here means the sheet is decorating something it was not written for,
-        // and the interface comes out wrong in ways no packaging check can see.
-        report[QStringLiteral("widgetStyle")] = widgetStyleName;
+        report[QStringLiteral("widgetStyle")] = qApp->style()->objectName();
         const QString outputFilename = parser.value(saveDebugOption);
         if (!outputFilename.isEmpty()) {
             QFile file(outputFilename);
@@ -672,8 +612,6 @@ int main(int argc, char *argv[])
         RenderRequest *renderrequest = new RenderRequest();
         renderrequest->setOutputFile(renderUrl.toLocalFile());
         renderrequest->loadPresetParams(presetName);
-        // request->setPresetParams(m_params);
-        renderrequest->setDelayedRendering(false);
         renderrequest->setProxyRendering(false);
         renderrequest->setEmbedSubtitles(false);
         renderrequest->setTwoPass(false);
@@ -753,7 +691,7 @@ int main(int argc, char *argv[])
         clipsToLoad = parser.value(clipsOption).split(QLatin1Char(','));
     }
 
-    KDDockWidgets::initFrontend(KDDockWidgets::FrontendType::QtWidgets);
+    KDDockWidgets::initFrontend(KDDockWidgets::FrontendType::QtQuick);
 
     if (!Core::build(packageType, false, parser.isSet(debugOption), app.url.isEmpty() && clipsToLoad.isEmpty() && !parser.isSet(disableWelcome))) {
         // App is crashing, delete config files and restart

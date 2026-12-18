@@ -6,105 +6,35 @@
 #include "transitionlistwidget.hpp"
 #include "../model/transitiontreemodel.hpp"
 #include "core.h"
-#include "dialogs/profilesdialog.h"
-#include "wunjosettings.h"
-#include "mainwindow.h"
 #include "mltconnection.h"
-#include "transitionicondelegate.hpp"
 #include "transitions/transitionlist/model/transitionfilter.hpp"
 #include "transitions/transitionsrepository.hpp"
+#include "wunjosettings.h"
 
+#include "dialogs/localresources.h"
 #include <QDir>
-#include <QHeaderView>
-#include <QProcess>
-#include <QScrollBar>
 #include <QStandardPaths>
-#include <QToolBar>
-#include <qsplitter.h>
-#include <qstackedwidget.h>
 
-TransitionListWidget::TransitionListWidget(QAction *includeList, QAction *tenBit, QWidget *parent)
-    : AssetListWidget(false, includeList, tenBit, parent)
+TransitionListWidget::TransitionListWidget(QAction *includeList, QAction *tenBit, QObject *parent)
+    : AssetListWidget(false, parent)
 {
     m_model = TransitionTreeModel::construct(true, this);
     m_proxyModel = std::make_unique<TransitionFilter>(this);
-    m_proxyModel->setSourceModel(m_model.get());
-    m_proxyModel->setSortRole(AssetTreeModel::NameRole);
-    m_proxyModel->sort(0, Qt::AscendingOrder);
-
-    // Set up tree view
-    m_effectsTree->setModel(m_proxyModel.get());
-    m_effectsTree->setColumnHidden(1, true);
-    m_effectsTree->setColumnHidden(2, true);
-    m_effectsTree->setColumnHidden(3, true);
-    m_effectsTree->setColumnHidden(4, true);
-    m_effectsTree->setColumnHidden(5, true);
-    m_effectsTree->setColumnHidden(6, true);
-    m_effectsTree->header()->setStretchLastSection(true);
-
-    // Set up icon view with custom delegate
-    m_effectsIcon->setModel(m_proxyModel.get());
-    int iconHeight = QFontMetrics(font()).lineSpacing() * 4.5;
-    QSize iconSize;
-    if (pCore->getCurrentDar() > 1.) {
-        iconSize = QSize(iconHeight, iconHeight / pCore->getCurrentDar());
-    } else {
-        iconSize = QSize(iconHeight / pCore->getCurrentDar(), iconHeight);
-    }
-    m_effectsIcon->setIconSize(iconSize);
-    m_iconDelegate = new TransitionIconDelegate(iconSize, this);
-
-    m_effectsIcon->setViewMode(QListView::IconMode);
-    m_effectsIcon->setItemDelegate(m_iconDelegate);
-    m_effectsIcon->setMouseTracking(true);
-
-    // Connect selection models
-    QItemSelectionModel *sel = m_effectsTree->selectionModel();
-    connect(sel, &QItemSelectionModel::currentChanged, this, &TransitionListWidget::updateAssetInfo);
-
-    QItemSelectionModel *iconSel = m_effectsIcon->selectionModel();
-    connect(iconSel, &QItemSelectionModel::currentChanged, this, &TransitionListWidget::updateTransitionInfo);
-    connect(m_effectsIcon, &QAbstractItemView::entered, this, &TransitionListWidget::iconViewEntered);
-    connect(m_effectsIcon, &AssetListView::exited, this, &TransitionListWidget::iconViewExited);
-
-    // Add "Generate Previews" action to toolbar, only if python is found
+    connect(m_model.get(), &AssetTreeModel::rowsInserted, this, [this]() { m_proxyModel->sort(0); });
 #ifdef Q_OS_WIN
-    const QString pythonName = QStringLiteral("python");
+    m_python = QStandardPaths::findExecutable(QStringLiteral("python"));
 #else
-    const QString pythonName = QStringLiteral("python3");
+    m_python = QStandardPaths::findExecutable(QStringLiteral("python3"));
 #endif
-    const QString pythonExe = QStandardPaths::findExecutable(pythonName);
-    if (!pythonExe.isEmpty()) {
-        m_generatePreviewAction = new QAction(QIcon::fromTheme(QStringLiteral("view-refresh")), i18n("Generate Previews"), this);
-        connect(m_generatePreviewAction, &QAction::triggered, this, &TransitionListWidget::generatePreviews);
-        m_toolbar->addAction(m_generatePreviewAction);
-    }
-    connect(this, &AssetListWidget::checkAssetPreview, this, &TransitionListWidget::checkPreviews);
-    connect(m_model.get(), &AssetTreeModel::rowsInserted, this, [this]() { m_proxyModel->sort(0, Qt::AscendingOrder); });
-
-    if (!WunjoSettings::showTransitionsInfo()) {
-        m_viewSplitter->setSizes({50, 0});
-    } else {
-        const QByteArray restoreData = WunjoSettings::transitionsInfoHeight().toLatin1();
-        if (restoreData.isEmpty()) {
-            m_viewSplitter->setSizes({50, 20});
-            const QByteArray splitterData = m_viewSplitter->saveState();
-            WunjoSettings::setTransitionsInfoHeight(QString::fromLatin1(splitterData));
-        } else {
-            // Use a single-shot timer to restore the state
-            QTimer::singleShot(0, this, [this, restoreData]() { m_viewSplitter->restoreState(restoreData); });
-        }
-    }
-    connect(m_viewSplitter, &QSplitter::splitterMoved, this, [this]() {
-        const QByteArray splitterData = m_viewSplitter->saveState();
-        WunjoSettings::setTransitionsInfoHeight(QString::fromLatin1(splitterData));
+    auto *libraryAction = LocalResources::action(ResourceKind::Wipes, this, [this] {
+        refreshLumas();
+        m_model->reparseUpdatedAssets();
+        generatePreviews();
     });
-    connect(m_effectsIcon->verticalScrollBar(), &QScrollBar::valueChanged, this, [this]() {
-        auto currentIndex = m_effectsIcon->indexAt(m_effectsIcon->mapFromGlobal(QCursor::pos()));
-        if (currentIndex.isValid()) {
-            iconViewEntered(currentIndex);
-        }
-    });
+    initializeBrowser(includeList, tenBit, libraryAction);
+    if (WunjoSettings::transitionViewAsIcon()) {
+        setGridMode(true);
+    }
 }
 
 TransitionListWidget::~TransitionListWidget()
@@ -116,41 +46,31 @@ TransitionListWidget::~TransitionListWidget()
     }
 }
 
-void TransitionListWidget::switchSplitter(bool enable)
+void TransitionListWidget::setGridMode(bool enabled)
 {
-    WunjoSettings::setShowTransitionsInfo(enable);
-    if (enable) {
-        const QByteArray restoreData = WunjoSettings::transitionsInfoHeight().toLatin1();
-        if (restoreData.isEmpty()) {
-            m_viewSplitter->setSizes({50, 20});
-            const QByteArray saveData = m_viewSplitter->saveState();
-            WunjoSettings::setTransitionsInfoHeight(QString::fromLatin1(saveData));
-        } else {
-            m_viewSplitter->restoreState(restoreData);
+    WunjoSettings::setTransitionViewAsIcon(enabled);
+    if (enabled && canGenerate()) {
+        const QDir folder(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/transitions/previews"));
+        if (!folder.exists() || folder.isEmpty()) {
+            generatePreviews();
         }
-    } else {
-        m_viewSplitter->setSizes({50, 0});
     }
 }
 
-void TransitionListWidget::checkPreviews(bool force)
+QUrl TransitionListWidget::previewUrl(const QString &id, int type) const
 {
-    const QString outputDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/transitions/previews");
-    QDir previewFolder(outputDir);
-    if (m_generatePreviewAction && (force || !previewFolder.exists() || previewFolder.isEmpty())) {
-        generatePreviews();
+    const QString name = type == AssetListType::LumaTransition ? QFileInfo(id).baseName() : id;
+    const QString stem = QStringLiteral("transitions/previews/") + name;
+    QString path = QStandardPaths::locate(QStandardPaths::AppDataLocation, stem + QStringLiteral(".webp"));
+    if (path.isEmpty()) {
+        path = QStandardPaths::locate(QStandardPaths::AppDataLocation, stem + QStringLiteral(".gif"));
     }
+    return QUrl::fromLocalFile(path);
 }
 
 bool TransitionListWidget::isAudio(const QString &assetId) const
 {
     return TransitionsRepository::get()->isAudio(assetId);
-}
-
-QString TransitionListWidget::getMimeType(const QString &assetId) const
-{
-    Q_UNUSED(assetId);
-    return QStringLiteral("wunjo/composition");
 }
 
 void TransitionListWidget::setFilterType(const QString &type)
@@ -169,66 +89,40 @@ void TransitionListWidget::setFilterType(const QString &type)
 void TransitionListWidget::refreshLumas()
 {
     MltConnection::refreshLumas();
-    // TODO: refresh currently displayed trans ?
 }
-
-void TransitionListWidget::reloadCustomEffectIx(const QModelIndex &) {}
-
-void TransitionListWidget::reloadCustomEffect(const QString &) {}
-
-void TransitionListWidget::reloadTemplates() {}
-
-void TransitionListWidget::editCustomAsset(const QModelIndex &) {}
-
-void TransitionListWidget::exportCustomEffect(const QModelIndex &) {}
 
 void TransitionListWidget::generatePreviews()
 {
-    if (m_previewProcess) {
-        // Already running, abort
+    if (generating()) {
         return;
     }
-    // Find the script in the standard install location
+    if (!canGenerate()) {
+        Q_EMIT notice(i18n("Python interpreter not found. Please make sure Python is installed."), true, 7000);
+        return;
+    }
     QString scriptPath = QStandardPaths::locate(QStandardPaths::AppDataLocation, QStringLiteral("scripts/generate_transition_previews.py"));
-
-    // If not found, try fallback locations
     if (scriptPath.isEmpty()) {
-        // Try development environment location
-        QString devPath = QString::fromLocal8Bit(qgetenv("WUNJO_SOURCE_DIR"));
-        if (!devPath.isEmpty()) {
-            scriptPath = devPath + QStringLiteral("/data/scripts/generate_transition_previews.py");
-            if (!QFile::exists(scriptPath)) {
-                scriptPath.clear();
-            }
-        }
-
-        // If still not found, try relative to application directory
-        if (scriptPath.isEmpty()) {
-            scriptPath = QCoreApplication::applicationDirPath() + QStringLiteral("/../share/wunjo/scripts/generate_transition_previews.py");
-            if (!QFile::exists(scriptPath)) {
-                scriptPath = QCoreApplication::applicationDirPath() + QStringLiteral("/scripts/generate_transition_previews.py");
+        const QString app = QCoreApplication::applicationDirPath();
+        const QString source = qEnvironmentVariable("WUNJO_SOURCE_DIR");
+        const QStringList folders{source.isEmpty() ? QString() : source + QStringLiteral("/data"), app + QStringLiteral("/../share/wunjo"), app};
+        for (const auto &folder : folders) {
+            const QString candidate = folder + QStringLiteral("/scripts/generate_transition_previews.py");
+            if (!folder.isEmpty() && QFileInfo::exists(candidate)) {
+                scriptPath = candidate;
+                break;
             }
         }
     }
-
-    qDebug() << "Using script path:" << scriptPath;
-
-    // If still not found, show error
-    if (scriptPath.isEmpty() || !QFile::exists(scriptPath)) {
-        m_infoBar->setMessageType(KMessageWidget::Warning);
-        m_infoBar->setText(i18n("Could not find the preview generation script. Please make sure it is installed correctly."));
-        m_infoBar->setVisible(true);
-        QTimer::singleShot(7000, this, [&]() { m_infoBar->setVisible(false); });
+    if (scriptPath.isEmpty()) {
+        Q_EMIT notice(i18n("Could not find the preview generation script. Please make sure it is installed correctly."), true, 7000);
         return;
     }
 
-    // Create output directory
     const QString outputDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/transitions/previews");
     QDir().mkpath(outputDir);
 
     qDebug() << "Generating previews to:" << outputDir;
 
-    // Run the script
     m_previewProcess.reset(new QProcess(this));
     m_previewProcess->setProcessChannelMode(QProcess::MergedChannels);
 
@@ -238,15 +132,12 @@ void TransitionListWidget::generatePreviews()
     connect(m_previewProcess.get(), QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, &TransitionListWidget::previewDone,
             Qt::UniqueConnection);
 
-    const QStringList xmlFolders = TransitionsRepository::get()->assetDirs();
-    QStringList encodedXmlFolders;
-    for (auto &l : xmlFolders) {
-        encodedXmlFolders << QUrl::toPercentEncoding(l, "{/}");
-    }
-    // Start the process
-    QStringList args;
-    // Don't generate previews for default transitions
-    // args << QStringLiteral("--xml-dir") << encodedXmlFolders.join(QLatin1Char(' '));
+    connect(m_previewProcess.get(), &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            previewDone(-1, QProcess::CrashExit);
+        }
+    });
+    QStringList args{scriptPath};
     args << QStringLiteral("--output-dir") << outputDir;
     args << QStringLiteral("--width") << QStringLiteral("176");
     args << QStringLiteral("--height") << QStringLiteral("99");
@@ -261,108 +152,19 @@ void TransitionListWidget::generatePreviews()
         args << QStringLiteral("--luma-path") << encodedLumas.join(QLatin1Char(' '));
     }
 
-#ifdef Q_OS_WIN
-    const QString pythonName = QStringLiteral("python");
-#else
-    const QString pythonName = QStringLiteral("python3");
-#endif
-    const QString pythonExe = QStandardPaths::findExecutable(pythonName);
-    if (!pythonExe.isEmpty()) {
-        args.prepend(scriptPath);
-        m_generatePreviewAction->setEnabled(false);
-        m_previewProcess->start(pythonExe, args);
-    } else {
-        m_infoBar->setMessageType(KMessageWidget::Warning);
-        m_infoBar->setText(i18n("Python interpreter not found. Please make sure Python is installed."));
-        m_infoBar->setVisible(true);
-        QTimer::singleShot(7000, this, [&]() { m_infoBar->setVisible(false); });
-        m_previewProcess.reset();
-        return;
-    }
-
-    m_infoBar->setMessageType(KMessageWidget::Information);
-    m_infoBar->setText(i18n("Generating transition previews. This may take a few minutes..."));
-    m_infoBar->setVisible(true);
+    Q_EMIT generatingChanged();
+    Q_EMIT notice(i18n("Generating transition previews. This may take a few minutes..."), false, 0);
+    m_previewProcess->start(m_python, args);
 }
 
 void TransitionListWidget::previewDone(int exitCode, QProcess::ExitStatus exitStatus)
 {
-    m_generatePreviewAction->setEnabled(true);
+    m_previewProcess.release()->deleteLater();
+    Q_EMIT generatingChanged();
     if (exitCode == 0 && exitStatus == QProcess::NormalExit) {
-        // Force refresh of the view
-        if (isIconView()) {
-            m_effectsIcon->reset();
-        }
-        m_infoBar->setMessageType(KMessageWidget::Information);
-        m_infoBar->setText(i18n("Transition previews have been generated successfully."));
-        m_infoBar->setVisible(true);
-        QTimer::singleShot(5000, this, [&]() { m_infoBar->setVisible(false); });
+        Q_EMIT previewsReady();
+        Q_EMIT notice(i18n("Transition previews have been generated successfully."), false, 5000);
     } else {
-        m_infoBar->setMessageType(KMessageWidget::Warning);
-        m_infoBar->setText(i18n("Failed to generate transition previews. Check the application log for details."));
-        m_infoBar->setVisible(true);
-        QTimer::singleShot(7000, this, [&]() { m_infoBar->setVisible(false); });
-    }
-    m_previewProcess.reset();
-}
-
-void TransitionListWidget::switchTenBitFilter()
-{
-    WunjoSettings::setTransitionsFilter(m_filterButton->isChecked());
-    m_proxyModel->invalidate();
-}
-
-void TransitionListWidget::showLumas()
-{
-    WunjoSettings::setTransitionsFilter(m_filterButton->isChecked());
-    m_proxyModel->invalidate();
-}
-
-void TransitionListWidget::updateTransitionInfo(const QModelIndex &current, const QModelIndex &previous)
-{
-    // Get transition ID
-    QString transitionId = current.data(AssetTreeModel::IdRole).toString();
-    if (transitionId.isEmpty() || transitionId == QLatin1String("root")) {
-        return;
-    }
-    updateAssetInfo(current, previous);
-}
-
-void TransitionListWidget::iconViewEntered(const QModelIndex &ix)
-{
-    QString transitionId = ix.data(AssetTreeModel::IdRole).toString();
-    if (transitionId.isEmpty() || transitionId == QLatin1String("root")) {
-        iconViewExited();
-        return;
-    }
-    // Luma transition id is the full path to luma, adjust
-    auto type = ix.data(AssetTreeModel::TypeRole).value<AssetListType::AssetType>();
-    if (type == AssetListType::AssetType::LumaTransition) {
-        transitionId = QFileInfo(transitionId).baseName();
-    }
-    if (transitionId == m_hoveredTransition) {
-        return;
-    }
-    iconViewExited();
-    auto movie = m_iconDelegate->getMovie(transitionId, true);
-    if (movie) {
-        m_hoveredTransition = transitionId;
-        // Connect to frameChanged to trigger repaint
-        m_hoverAnimationConnection = connect(movie, &QMovie::updated, [this, ix]() {
-            auto index = m_proxyModel->mapToSource(ix);
-            Q_EMIT m_model->dataChanged(index, index, {Qt::DecorationRole, Qt::DisplayRole});
-        });
-        movie->start();
-        qDebug() << "Start Animation...";
-    }
-}
-
-void TransitionListWidget::iconViewExited()
-{
-    if (!m_hoveredTransition.isEmpty()) {
-        auto movie = m_iconDelegate->getMovie(m_hoveredTransition, true);
-        movie->stop();
-        QObject::disconnect(m_hoverAnimationConnection);
-        m_hoveredTransition.clear();
+        Q_EMIT notice(i18n("Failed to generate transition previews. Check the application log for details."), true, 7000);
     }
 }

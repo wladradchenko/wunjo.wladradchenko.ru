@@ -6,105 +6,52 @@
 */
 
 #include "recmanager.h"
-//#include "capture/mltdevicecapture.h"
+#include "dialogs/userprompt.h"
 #include "core.h"
 #include "wunjosettings.h"
 #include "monitor.h"
 
 #include "klocalizedstring.h"
-#include <KMessageBox>
 
-#include <QApplication>
-#include <QCheckBox>
-#include <QComboBox>
+#include <QGuiApplication>
+#include "widgets/quickpanel.h"
+#include <QQuickItem>
 #include <QDir>
 #include <QFile>
-#include <QMenu>
 #include <QScreen>
 #include <QStandardPaths>
-#include <QToolBar>
-#include <QToolButton>
-#include <QWidgetAction>
 
-RecManager::RecManager(Monitor *parent)
+RecManager::RecManager(Monitor *parent, QQuickItem *surface)
     : QObject(parent)
     , m_monitor(parent)
-    , m_recToolbar(new QToolBar(parent))
+    , m_recToolbar(new QuickPanel(Core::sharedQmlEngine(), surface))
 {
-    m_playAction = m_recToolbar->addAction(QIcon::fromTheme(QStringLiteral("media-playback-start")), i18n("Preview"));
+    m_playAction = new QAction(i18n("Preview"), this);
     m_playAction->setCheckable(true);
 
-    m_recAction = new QAction(QIcon::fromTheme(QStringLiteral("media-record")), i18n("Screen Grab"));
+    m_recAction = new QAction(QIcon::fromTheme(QStringLiteral("media-record")), i18n("Screen Grab"), this);
     m_recAction->setCheckable(true);
     connect(m_recAction, &QAction::toggled, this, &RecManager::slotRecord);
 
     m_showLogAction = new QAction(i18n("Show log"), this);
     connect(m_showLogAction, &QAction::triggered, this, &RecManager::slotShowLog);
 
-    m_recVideo = new QCheckBox(i18n("Video"));
-    m_recAudio = new QCheckBox(i18n("Audio"));
-    m_recToolbar->addWidget(m_recVideo);
-    m_recToolbar->addWidget(m_recAudio);
-
-    QWidget *spacer = new QWidget(parent);
-    spacer->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Preferred);
-    m_recToolbar->addWidget(spacer);
-
-    m_audio_device = new QComboBox(parent);
-    QStringList audioDevices = pCore->getAudioCaptureDevices();
-    m_audio_device->addItems(audioDevices);
-    connect(m_audio_device, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), this, &RecManager::slotAudioDeviceChanged);
-    QString selectedDevice = WunjoSettings::defaultaudiocapture();
-    int selectedIndex = m_audio_device->findText(selectedDevice);
-    if (!selectedDevice.isNull() && selectedIndex > -1) {
-        m_audio_device->setCurrentIndex(selectedIndex);
-    }
-    m_recToolbar->addWidget(m_audio_device);
-
-    m_audioCaptureSlider = new QSlider(Qt::Vertical);
-    m_audioCaptureSlider->setRange(0, 100);
-    m_audioCaptureSlider->setValue(WunjoSettings::audiocapturevolume());
-    connect(m_audioCaptureSlider, &QSlider::valueChanged, this, &RecManager::slotSetVolume);
-    auto *widgetslider = new QWidgetAction(parent);
-    widgetslider->setText(i18n("Audio Capture Volume"));
-    widgetslider->setDefaultWidget(m_audioCaptureSlider);
-    auto *menu = new QMenu(parent);
-    menu->addAction(widgetslider);
-    m_audioCaptureButton = new QToolButton(parent);
-    m_audioCaptureButton->setMenu(menu);
-    m_audioCaptureButton->setToolTip(i18n("Audio Capture Volume"));
-    m_audioCaptureButton->setPopupMode(QToolButton::InstantPopup);
-    QIcon icon;
-    if (WunjoSettings::audiocapturevolume() == 0) {
-        icon = QIcon::fromTheme(QStringLiteral("audio-volume-muted"));
-    } else {
-        icon = QIcon::fromTheme(QStringLiteral("audio-volume-medium"));
-    }
-    m_audioCaptureButton->setIcon(icon);
-    m_recToolbar->addWidget(m_audioCaptureButton);
-    m_recToolbar->addSeparator();
-
-    m_device_selector = new QComboBox(parent);
-    // TODO: re-implement firewire / decklink capture
-    // m_device_selector->addItems(QStringList() << i18n("Firewire") << i18n("Webcam") << i18n("Screen Grab") << i18n("Blackmagic Decklink"));
-    m_device_selector->addItem(i18n("Webcam"), Video4Linux);
-    m_device_selector->addItem(i18n("Screen Grab"), ScreenGrab);
-    selectedIndex = m_device_selector->findData(WunjoSettings::defaultcapture());
-
-    if (selectedIndex > -1) {
-        m_device_selector->setCurrentIndex(selectedIndex);
-    }
-    connect(m_device_selector, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), this, &RecManager::slotVideoDeviceChanged);
-    m_recToolbar->addWidget(m_device_selector);
-
-    QAction *configureRec = m_recToolbar->addAction(QIcon::fromTheme(QStringLiteral("configure")), i18n("Configure Recording"));
-    connect(configureRec, &QAction::triggered, this, &RecManager::showRecConfig);
-    m_recToolbar->addSeparator();
-    m_switchRec = m_recToolbar->addAction(QIcon::fromTheme(QStringLiteral("list-add")), i18n("Show Record Control"));
+    m_switchRec = new QAction(i18n("Show Record Control"), this);
     m_switchRec->setCheckable(true);
     connect(m_switchRec, &QAction::toggled, m_monitor, &Monitor::slotSwitchRec);
-    m_recToolbar->setVisible(false);
-    slotVideoDeviceChanged();
+    const QStringList devices = pCore->getAudioCaptureDevices();
+    const int device = WunjoSettings::defaultcapture() == ScreenGrab ? ScreenGrab : Video4Linux;
+    m_recToolbar->setInitialProperties({{"preview", QVariant::fromValue(m_playAction)}, {"switchAction", QVariant::fromValue(m_switchRec)},
+                                       {"devices", devices}, {"audioIndex", qMax(0, int(devices.indexOf(WunjoSettings::defaultaudiocapture())))},
+                                       {"device", device}, {"volume", WunjoSettings::audiocapturevolume()}});
+    m_recToolbar->loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("MonitorRecording"));
+    auto *root = m_recToolbar->rootObject();
+    connect(root, SIGNAL(videoEdited(int)), this, SLOT(slotVideoDeviceChanged(int)));
+    connect(root, SIGNAL(audioEdited(QString)), this, SLOT(slotAudioDeviceChanged(QString)));
+    connect(root, SIGNAL(volumeEdited(int)), this, SLOT(slotSetVolume(int)));
+    connect(root, SIGNAL(configure()), this, SLOT(showRecConfig()));
+    root->setVisible(false);
+    slotVideoDeviceChanged(device);
     connect(m_monitor, &Monitor::screenChanged, this, &RecManager::slotSetScreen);
 }
 
@@ -112,12 +59,12 @@ RecManager::~RecManager() = default;
 
 void RecManager::showRecConfig()
 {
-    Q_EMIT pCore->showConfigDialog(Wunjo::PageCapture, m_device_selector->currentData().toInt());
+    Q_EMIT pCore->showConfigDialog(Wunjo::PageCapture, WunjoSettings::defaultcapture());
 }
 
-QToolBar *RecManager::toolbar() const
+QQuickItem *RecManager::toolbar() const
 {
-    return m_recToolbar;
+    return m_recToolbar->rootObject();
 }
 
 QAction *RecManager::recAction() const
@@ -181,13 +128,20 @@ void RecManager::slotRecord(bool record)
         Q_EMIT warningMessage(i18n("The directory %1, could not be created.\nPlease "
                                    "make sure you have the required permissions.",
                                    captureFolder.absolutePath()));
-        m_recAction->blockSignals(true);
         m_recAction->setChecked(false);
-        m_recAction->blockSignals(false);
         return;
     }
 
-    m_captureProcess = new QProcess;
+#ifndef Q_OS_WIN
+    const auto screens = QGuiApplication::screens();
+    const auto display = qEnvironmentVariable("DISPLAY");
+    if (display.isEmpty() || screens.isEmpty()) {
+        m_recAction->setChecked(false);
+        Q_EMIT warningMessage(i18n("No X11 display available for screen capture."));
+        return;
+    }
+#endif
+    m_captureProcess = new QProcess(this);
     connect(m_captureProcess, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, &RecManager::slotProcessStatus);
     connect(m_captureProcess, &QProcess::readyReadStandardError, this, &RecManager::slotReadProcessInfo);
 
@@ -220,7 +174,6 @@ void RecManager::slotRecord(bool record)
         tst.waitForStarted();
         tst.waitForFinished();
         QString dshowOutput = QString::fromUtf8(tst.readAllStandardOutput());
-        // KMessageBox::information(QApplication::activeWindow(), dshowOutput);
         if (dshowOutput.contains(QLatin1String("DirectShow audio devices"))) {
             dshowOutput = dshowOutput.section(QLatin1String("DirectShow audio devices"), 1);
             qDebug() << "GOT FILTERED DSOW1: " << dshowOutput;
@@ -243,8 +196,8 @@ void RecManager::slotRecord(bool record)
         qDebug().noquote() << "== STARTING WIN CAPTURE: " << params << "\n___________";
         m_captureProcess->setNativeArguments(params);
         m_captureProcess->start(WunjoSettings::ffmpegpath(), {});
-    } else if (!WunjoSettings::grab_parameters().simplified().isEmpty()) {
-        captureArgs << WunjoSettings::grab_parameters().simplified().split(QLatin1Char(' '));
+    } else {
+        captureArgs << WunjoSettings::grab_parameters().simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
         captureArgs << path;
         m_captureProcess->start(WunjoSettings::ffmpegpath(), captureArgs);
     }
@@ -256,25 +209,13 @@ void RecManager::slotRecord(bool record)
     if (!WunjoSettings::grab_hide_frame()) {
         captureArgs << QStringLiteral("-show_region") << QStringLiteral("1");
     }
-    QString captureSize = QStringLiteral(":0.0");
-    if (WunjoSettings::grab_capture_type() == 0) {
-        // Full screen capture
-        QRect screenSize = QApplication::screens().at(m_screenIndex)->geometry();
-        captureArgs << QStringLiteral("-s") << QString::number(screenSize.width()) + QLatin1Char('x') + QString::number(screenSize.height());
-        captureSize.append(QLatin1Char('+') + QString::number(screenSize.left()) + QLatin1Char('.') + QString::number(screenSize.top()));
-    } else {
-        // Region capture
-        captureArgs << QStringLiteral("-s")
-                    << QString::number(WunjoSettings::grab_width()) + QLatin1Char('x') + QString::number(WunjoSettings::grab_height());
-        captureSize.append(QLatin1Char('+') + QString::number(WunjoSettings::grab_offsetx()) + QLatin1Char(',') +
-                           QString::number(WunjoSettings::grab_offsety()));
-    }
-    if (WunjoSettings::grab_hide_mouse()) {
-        captureSize.append(QStringLiteral("+nomouse"));
-    }
-    // fps
-    captureArgs << QStringLiteral("-r") << QString::number(WunjoSettings::grab_fps());
-    captureArgs << QStringLiteral("-i") << captureSize;
+    const QRect region = WunjoSettings::grab_capture_type() == 0
+        ? screens.value(m_screenIndex, screens.first())->geometry()
+        : QRect(WunjoSettings::grab_offsetx(), WunjoSettings::grab_offsety(), WunjoSettings::grab_width(), WunjoSettings::grab_height());
+    captureArgs << QStringLiteral("-video_size") << QStringLiteral("%1x%2").arg(region.width()).arg(region.height());
+    captureArgs << QStringLiteral("-draw_mouse") << QString::number(!WunjoSettings::grab_hide_mouse());
+    captureArgs << QStringLiteral("-framerate") << QString::number(WunjoSettings::grab_fps());
+    captureArgs << QStringLiteral("-i") << QStringLiteral("%1+%2,%3").arg(display).arg(region.x()).arg(region.y());
     if (!WunjoSettings::grab_parameters().simplified().isEmpty()) {
         captureArgs << WunjoSettings::grab_parameters().simplified().split(QLatin1Char(' '));
     }
@@ -284,30 +225,24 @@ void RecManager::slotRecord(bool record)
 #endif
 
     if (!m_captureProcess->waitForStarted()) {
-        // Problem launching capture app
+        m_captureProcess->deleteLater();
+        m_captureProcess = nullptr;
+        m_recAction->setChecked(false);
         Q_EMIT warningMessage(i18n("Failed to start the capture application:\n%1", WunjoSettings::ffmpegpath()));
-        // delete m_captureProcess;
     }
 }
 
 void RecManager::slotProcessStatus(int exitCode, QProcess::ExitStatus exitStatus)
 {
+    // finished() can run inside waitForFinished(). Release the process after that call returns.
+    m_captureProcess->deleteLater();
+    m_captureProcess = nullptr;
     m_recAction->setEnabled(true);
     m_recAction->setChecked(false);
-    m_device_selector->setEnabled(true);
-    if (exitStatus == QProcess::CrashExit) {
+    if (exitStatus == QProcess::CrashExit || (exitCode != 0 && exitCode != 255) || !QFileInfo(m_captureFile.toLocalFile()).size()) {
         Q_EMIT warningMessage(i18n("Capture crashed, please check your parameters"), -1, QList<QAction *>() << m_showLogAction);
     } else {
-        if (exitCode != 0 && exitCode != 255) {
-            Q_EMIT warningMessage(i18n("Capture crashed, please check your parameters"), -1, QList<QAction *>() << m_showLogAction);
-        } else {
-            // Capture successful, add clip to project
-            Q_EMIT addClipToProject(m_captureFile);
-        }
-    }
-    if (m_captureProcess) {
-        delete m_captureProcess;
-        m_captureProcess = nullptr;
+        Q_EMIT addClipToProject(m_captureFile);
     }
 }
 
@@ -317,62 +252,20 @@ void RecManager::slotReadProcessInfo()
     m_recError.append(data + QLatin1Char('\n'));
 }
 
-void RecManager::slotAudioDeviceChanged(int)
+void RecManager::slotAudioDeviceChanged(const QString &device)
 {
-    QString currentDevice = m_audio_device->currentText();
-    WunjoSettings::setDefaultaudiocapture(currentDevice);
+    WunjoSettings::setDefaultaudiocapture(device);
 }
 
 void RecManager::slotSetVolume(int volume)
 {
     WunjoSettings::setAudiocapturevolume(volume);
-    QIcon icon;
-
-    if (volume == 0) {
-        icon = QIcon::fromTheme(QStringLiteral("audio-volume-muted"));
-    } else {
-        icon = QIcon::fromTheme(QStringLiteral("audio-volume-medium"));
-    }
-    m_audioCaptureButton->setIcon(icon);
 }
-void RecManager::slotVideoDeviceChanged(int)
-{
-    int currentItem = m_device_selector->currentData().toInt();
-    WunjoSettings::setDefaultcapture(currentItem);
-    switch (currentItem) {
-    case Video4Linux:
-        m_playAction->setEnabled(true);
-        break;
-    case BlackMagic:
-        m_playAction->setEnabled(false);
-        break;
-    default:
-        m_playAction->setEnabled(false);
-        break;
-    }
-    /*
-    m_previewSettings->setEnabled(ix == Video4Linux || ix == BlackMagic);
-    control_frame->setVisible(ix == Video4Linux);
-    monitor_box->setVisible(ix == ScreenBag && monitor_box->count() > 0);
-    m_playAction->setVisible(ix != ScreenBag);
-    m_fwdAction->setVisible(ix == Firewire);
-    m_discAction->setVisible(ix == Firewire);
-    m_rewAction->setVisible(ix == Firewire);
-    m_recAction->setEnabled(ix != Firewire);
-    m_logger.setVisible(ix == BlackMagic);
-    if (m_captureDevice) {
-        // MLT capture still running, abort
-        m_monitorManager->clearScopeSource();
-        m_captureDevice->stop();
-        delete m_captureDevice;
-        m_captureDevice = nullptr;
-    }
 
-    // The m_videoBox container has to be shown once before the MLT consumer is build, or preview will fail
-    switch (ix) {
-    case ScreenBag:
-    }
-    */
+void RecManager::slotVideoDeviceChanged(int index)
+{
+    WunjoSettings::setDefaultcapture(index);
+    m_playAction->setEnabled(index == Video4Linux);
 }
 
 void RecManager::slotSetScreen(int screenIndex)
@@ -382,5 +275,5 @@ void RecManager::slotSetScreen(int screenIndex)
 
 void RecManager::slotShowLog()
 {
-    KMessageBox::information(QApplication::activeWindow(), m_recError);
+    Prompt::information(nullptr, m_recError);
 }

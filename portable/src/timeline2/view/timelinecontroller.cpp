@@ -3,7 +3,9 @@
     SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
+#include "layouts/editorcommands.h"
 #include "timelinecontroller.h"
+#include "dialogs/userprompt.h"
 #include "assets/keyframes/model/keyframemodellist.hpp"
 #include "audiomixer/mixermanager.hpp"
 #include "bin/bin.h"
@@ -38,9 +40,7 @@
 #include "timeline2/model/timelinefunctions.hpp"
 #include "timeline2/model/trackmodel.hpp"
 #include "timeline2/view/dialogs/clipdurationdialog.h"
-#include "timeline2/view/dialogs/spacerdialog.h"
-#include "timeline2/view/dialogs/speeddialog.h"
-#include "timeline2/view/dialogs/trackdialog.h"
+#include "timeline2/view/dialogs/timelinedialog.h"
 #include "timeline2/view/previewmanager.h"
 #include "timeline2/view/timelinewidget.h"
 #include "transitions/transitionsrepository.hpp"
@@ -48,12 +48,9 @@
 
 #include <KColorScheme>
 #include <KGuiItem>
-#include <KMessageBox>
 #include <KRecentDirs>
-#include <KStandardGuiItem>
-#include <KUrlRequesterDialog>
 #include <QClipboard>
-#include <QFileDialog>
+#include "project/dialogs/filepicker.h"
 #include <QFontDatabase>
 #include <QJsonArray>
 #include <QQuickItem>
@@ -968,11 +965,14 @@ void TimelineController::beginAddTrack(int tid)
     if (tid == -1) {
         tid = m_activeTrack;
     }
-    QScopedPointer<TrackDialog> d(new TrackDialog(m_model, tid, qApp->activeWindow()));
-    if (d->exec() == QDialog::Accepted) {
-        auto trackName = d->trackName();
-        bool result =
-            m_model->addTracksAtPosition(d->selectedTrackPosition(), d->tracksCount(), trackName, d->addAudioTrack(), d->addAVTrack(), d->addRecTrack());
+    const auto edit = TimelineDialog::run(QStringLiteral("TimelineTrackWindow"), TimelineDialog::tracks(*m_model, tid, false, -1));
+    if (edit) {
+        const bool audio = edit->value("audio").toBool();
+        const int kind = edit->value("kind").toInt();
+        const int position = TimelineDialog::insertionPosition(edit->value("position").toInt(), audio, edit->value("under").toBool(),
+                                                              WunjoSettings::audiotracksbelow() == 0);
+        QString name = edit->value("name").toString();
+        const bool result = m_model->addTracksAtPosition(position, edit->value("count").toInt(), name, audio, kind == 2, kind == 3);
         if (!result) {
             pCore->displayMessage(i18n("Could not insert track"), ErrorMessage, 500);
         }
@@ -983,11 +983,15 @@ void TimelineController::deleteMultipleTracks(int tid)
 {
     Fun undo = []() { return true; };
     Fun redo = []() { return true; };
-    QScopedPointer<TrackDialog> d(new TrackDialog(m_model, tid, qApp->activeWindow(), true, m_activeTrack));
-    if (d->exec() == QDialog::Accepted) {
+    const auto edit = TimelineDialog::run(QStringLiteral("TimelineTrackWindow"), TimelineDialog::tracks(*m_model, tid, true, m_activeTrack));
+    if (edit) {
         bool result = true;
-        QList<int> allIds = d->toDeleteTrackIds();
-        for (int selectedTrackIx : std::as_const(allIds)) {
+        const auto allIds = edit->value("ids").toList();
+        if (allIds.isEmpty() || allIds.size() >= m_model->getTracksCount()) {
+            return;
+        }
+        for (const auto &id : allIds) {
+            const int selectedTrackIx = id.toInt();
             result = m_model->requestTrackDeletion(selectedTrackIx, undo, redo);
             if (!result) {
                 break;
@@ -1418,7 +1422,7 @@ void TimelineController::editMarker(int cid, int position)
     std::shared_ptr<ProjectClip> clip = pCore->bin()->getBinClip(getClipBinId(cid));
     if (clip->getMarkerModel()->hasMarker(position)) {
         GenTime pos(position, pCore->getCurrentFps());
-        MarkerDialog::edit(*clip->getMarkerModel(), pos, qApp->activeWindow(), false, clip);
+        MarkerDialog::edit(*clip->getMarkerModel(), pos, QGuiApplication::focusWindow(), false, clip);
     } else {
         pCore->displayMessage(i18n("Cannot find clip to edit marker"), ErrorMessage, 500);
     }
@@ -1446,7 +1450,7 @@ void TimelineController::addMarker(int cid, int position)
     }
     std::shared_ptr<ProjectClip> clip = pCore->bin()->getBinClip(getClipBinId(cid));
     GenTime pos(position, pCore->getCurrentFps());
-    MarkerDialog::edit(*clip->getMarkerModel(), pos, qApp->activeWindow(), true, clip);
+    MarkerDialog::edit(*clip->getMarkerModel(), pos, QGuiApplication::focusWindow(), true, clip);
 }
 
 int TimelineController::getMainSelectedClip()
@@ -1723,7 +1727,7 @@ void TimelineController::editGuide(int frame)
     }
     const QString binId = pCore->projectItemModel()->getSequenceId(m_model->uuid());
     auto clip = pCore->projectItemModel()->getClipByBinID(binId);
-    MarkerDialog::edit(*guideModel, pos, qApp->activeWindow(), false, clip);
+    MarkerDialog::edit(*guideModel, pos, QGuiApplication::focusWindow(), false, clip);
 }
 
 void TimelineController::moveGuideById(int id, int newFrame)
@@ -1800,7 +1804,7 @@ void TimelineController::switchGuide(int frame, bool deleteOnly, bool showGui)
         if (showGui) {
             const QString binId = pCore->projectItemModel()->getSequenceId(m_model->uuid());
             auto clip = pCore->projectItemModel()->getClipByBinID(binId);
-            MarkerDialog::edit(*m_model->getGuideModel(), pos, qApp->activeWindow(), true, clip);
+            MarkerDialog::edit(*m_model->getGuideModel(), pos, QGuiApplication::focusWindow(), true, clip);
         } else {
             m_model->getGuideModel()->addMarker(pos, i18n("Marker"));
             if (WunjoSettings::guidesShowThumbs()) {
@@ -2320,7 +2324,7 @@ void TimelineController::seekToMouse()
 
 const QPoint TimelineController::getMousePosInTimeline() const
 {
-    QPoint mousPosInWidget = pCore->window()->getCurrentTimeline()->mapFromGlobal(QCursor::pos());
+    QPoint mousPosInWidget = pCore->window()->getCurrentTimeline()->rootObject()->mapFromGlobal(QCursor::pos()).toPoint();
     return mousPosInWidget;
 }
 
@@ -3055,15 +3059,13 @@ void TimelineController::insertSpace(int trackId, int frame)
     if (trackId == -1) {
         trackId = m_activeTrack;
     }
-    QPointer<SpacerDialog> d = new SpacerDialog(GenTime(65, pCore->getCurrentFps()), pCore->currentDoc()->timecode(), qApp->activeWindow());
-    if (d->exec() != QDialog::Accepted) {
-        delete d;
+    const auto edit = TimelineDialog::run(QStringLiteral("TimelineSpaceWindow"), {{"duration", 65}});
+    if (!edit) {
         return;
     }
-    bool affectAllTracks = d->affectAllTracks();
-    int cid = requestSpacerStartOperation(affectAllTracks ? -1 : trackId, frame);
-    int spaceDuration = d->selectedDuration().frames(pCore->getCurrentFps());
-    delete d;
+    const bool affectAllTracks = edit->value("allTracks").toBool();
+    const int spaceDuration = edit->value("duration").toInt();
+    const int cid = requestSpacerStartOperation(affectAllTracks ? -1 : trackId, frame);
     if (cid == -1) {
         pCore->displayMessage(i18n("No clips found to insert space"), ErrorMessage, 500);
         return;
@@ -3323,17 +3325,16 @@ void TimelineController::changeItemSpeed(int clipId, double speed)
             pitchCompensate = firstPitchCompensate;
         }
     }
-    qDebug() << "Requesting dialog with speed " << speed << " min " << minSpeed << " and max " << maxSpeed;
-    QScopedPointer<SpeedDialog> d(
-        new SpeedDialog(QApplication::activeWindow(), std::abs(speed), duration, minSpeed, maxSpeed, speed < 0, pitchCompensate, isTimeLineOrPlaylistClip, isSingleOrPartnerClip)
-    );
-    if (d->exec() != QDialog::Accepted) {
-        Q_EMIT regainFocus();
+    const auto edit = TimelineDialog::run(QStringLiteral("ClipSpeedWindow"),
+                                          {{"speed", std::abs(speed)}, {"duration", duration}, {"minimum", minSpeed}, {"maximum", maxSpeed},
+                                           {"reverse", speed < 0}, {"pitch", pitchCompensate}, {"playlist", isTimeLineOrPlaylistClip},
+                                           {"single", isSingleOrPartnerClip}, {"pitchAvailable", EffectsRepository::get()->exists(QStringLiteral("rbpitch"))}});
+    Q_EMIT regainFocus();
+    if (!edit) {
         return;
     }
-    Q_EMIT regainFocus();
-    speed = d->getValue();
-    pitchCompensate = d->getPitchCompensate();
+    speed = edit->value("speed").toDouble();
+    pitchCompensate = edit->value("pitch").toBool();
     for (int cid : sel) {
         qDebug() << "Requesting speed " << speed << " for clip " << cid << "from dialog";
     
@@ -4350,8 +4351,7 @@ void TimelineController::editItemDuration()
         }
     }
 
-    ClipDurationDialog dialog(m_model, items_list, qApp->activeWindow());
-    dialog.exec();
+    ClipDurationDialog(m_model).edit(items_list);
     Q_EMIT regainFocus();
 }
 
@@ -4595,12 +4595,12 @@ void TimelineController::replaceClip()
         }
     }
     if (!binReplacement) {
-        auto res = KMessageBox::questionTwoActions(
-            pCore->window(), i18n("No replacement clip selected in project bin. Select a clip in the bin and try this action again, or import a new clip."),
-            i18nc("@title:window", "Replace Clip"), KGuiItem(i18n("Import New Clip")), KStandardGuiItem::cancel());
-        if (res == KMessageBox::PrimaryAction) {
+        auto res = Prompt::choose(
+            nullptr, i18n("No replacement clip selected in project bin. Select a clip in the bin and try this action again, or import a new clip."),
+            i18nc("@title:window", "Replace Clip"), i18n("Import New Clip"), i18n("Cancel"));
+        if (res == Prompt::Primary) {
             pCore->bin()->setReadyCallBack([this](const QString &) { replaceClip(); });
-            pCore->window()->actionCollection()->action(QStringLiteral("add_clip"))->trigger();
+            pCore->commands().action(QStringLiteral("add_clip"))->trigger();
         }
         return;
     }
@@ -4653,8 +4653,8 @@ void TimelineController::replaceClip()
             i18np("Replace <b>%1</b> clip with <b>%2</b>?", "Replace <b>%1</b> clips with <b>%2</b>?", int(replacements.size()), binReplacement->clipName());
     }
 
-    if (KMessageBox::questionTwoActions(pCore->window(), message, i18nc("@title:window", "Replace Clip"), KGuiItem(i18n("Replace Clip")),
-                                        KStandardGuiItem::cancel(), QStringLiteral("showReplaceConfirmation")) != KMessageBox::PrimaryAction) {
+    if (Prompt::choose(nullptr, message, i18nc("@title:window", "Replace Clip"), i18n("Replace Clip"), i18n("Cancel"),
+                       QStringLiteral("showReplaceConfirmation")) != Prompt::Primary) {
         return;
     }
 
@@ -5789,8 +5789,7 @@ void TimelineController::temporaryUnplug(const QList<int> &clipIds, bool hide)
 
 void TimelineController::importSubtitle(const QString &path)
 {
-    const auto *parent = QApplication::activeWindow();
-    importSubtitleFromDialog(path, false, parent ? parent->windowHandle() : nullptr);
+    importSubtitleFromDialog(path, false, QGuiApplication::focusWindow());
     Q_EMIT regainFocus();
 }
 
@@ -5825,31 +5824,25 @@ void TimelineController::exportSubtitle()
         pCore->displayMessage(i18n("No subtitles in current project"), ErrorMessage);
         return;
     }
-    QString selectedFilter;
     QString url;
 
     while (true) {
-        url = QFileDialog::getSaveFileName(qApp->activeWindow(), i18n("Export subtitle file"), url.isEmpty() ? pCore->currentDoc()->url().toLocalFile() : url,
-                                           i18n("Sub Station Alpha v4.00+ File (*.ass);;SubRip Subtitle File (*.srt)"), &selectedFilter);
+        const QFileInfo project(pCore->currentDoc()->url().toLocalFile());
+        const auto initial = url.isEmpty() ? project.dir().filePath(project.completeBaseName()) : url;
+        url = FilePicker::save(i18n("Export subtitle file"), initial,
+                               i18n("Sub Station Alpha v4.00+ File (*.ass);;SubRip Subtitle File (*.srt)"), {QStringLiteral("ass"), QStringLiteral("srt")});
         if (url.isEmpty()) {
             return;
         }
-        if (!url.endsWith(QStringLiteral(".ass")) && !url.endsWith(QStringLiteral(".srt"))) {
-            if (selectedFilter.contains(QStringLiteral(".ass"))) {
-                url.append(QStringLiteral(".ass"));
-            } else {
-                url.append(QStringLiteral(".srt"));
-            }
-        }
-        if (url.endsWith(".srt")) {
+        if (url.endsWith(QStringLiteral(".srt"), Qt::CaseInsensitive)) {
             if (m_model->getSubtitleModel()->getMaxLayer() > 0) {
-                if (KMessageBox::warningContinueCancel(qApp->activeWindow(),
-                                                       i18n("The current subtitle track contains multiple layers, meaning that "
-                                                            "if subtitles on different layers share the same start position, "
-                                                            "only the subtitle from the lowest layer will be retained. This may "
-                                                            "result in the loss of some subtitles in the exported file. "
-                                                            "Do you wish to continue?"),
-                                                       i18n("Warning")) == KMessageBox::Cancel) {
+                if (Prompt::confirm(nullptr,
+                                    i18n("The current subtitle track contains multiple layers, meaning that "
+                                         "if subtitles on different layers share the same start position, "
+                                         "only the subtitle from the lowest layer will be retained. This may "
+                                         "result in the loss of some subtitles in the exported file. "
+                                         "Do you wish to continue?"),
+                                    i18n("Warning")) == Prompt::Cancel) {
                     continue;
                 }
             }
@@ -5861,24 +5854,23 @@ void TimelineController::exportSubtitle()
     if (srcFile.exists()) {
         srcFile.remove();
     }
-    if (url.endsWith(".ass")) {
+    if (url.endsWith(QStringLiteral(".ass"), Qt::CaseInsensitive)) {
         QFile src(currentSub);
         if (!src.copy(srcFile.fileName())) {
-            KMessageBox::error(qApp->activeWindow(), i18n("Cannot write to file %1", srcFile.fileName()));
+            Prompt::error(nullptr, i18n("Cannot write to file %1", srcFile.fileName()));
         }
     } else {
         int line = m_model->getSubtitleModel()->saveSubtitleData(m_model->getSubtitleModel()->toJson(), url);
         if (line <= 0) {
-            KMessageBox::error(qApp->activeWindow(), i18n("Cannot write to file %1", srcFile.fileName()));
+            Prompt::error(nullptr, i18n("Cannot write to file %1", srcFile.fileName()));
         }
     }
 }
 
 void TimelineController::subtitleSpeechRecognition()
 {
-    auto *owner = qApp->activeWindow();
     SpeechDialog dialog(m_model, m_zone, m_activeTrack);
-    dialog.exec(owner ? owner->windowHandle() : nullptr);
+    dialog.exec(QGuiApplication::focusWindow());
 }
 
 bool TimelineController::subtitlesWarning() const
@@ -5888,8 +5880,8 @@ bool TimelineController::subtitlesWarning() const
 
 void TimelineController::subtitlesWarningDetails()
 {
-    KMessageBox::error(nullptr, i18n("The avfilter.subtitles filter is required, but was not found."
-                                     " The subtitles feature will probably not work as expected."));
+    Prompt::error(nullptr, i18n("The avfilter.subtitles filter is required, but was not found."
+                                " The subtitles feature will probably not work as expected."));
     Q_EMIT regainFocus();
 }
 
@@ -6312,8 +6304,8 @@ void TimelineController::enableBuildInTransform()
 void TimelineController::showSubtitleManager(int page)
 {
     int currentIx = pCore->currentDoc()->getSequenceProperty(m_model->uuid(), QStringLiteral("wunjo:activeSubtitleIndex"), QStringLiteral("0")).toInt();
-    ManageSubtitles dialog(m_model->getSubtitleModel(), this, currentIx, qApp->activeWindow());
-    dialog.exec(page);
+    ManageSubtitles dialog(m_model->getSubtitleModel(), this, currentIx);
+    dialog.exec(page, QGuiApplication::focusWindow());
 }
 
 void TimelineController::setTimelineMouseOffset(int offset)

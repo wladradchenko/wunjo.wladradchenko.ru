@@ -37,7 +37,6 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMimeData>
-#include <QProgressDialog>
 #include <QStorageInfo>
 #include <QTemporaryFile>
 

@@ -10,19 +10,14 @@
 
 #include <QImage>
 #include <QObject>
-#include <QWidget>
 
 class MonitorManager;
 
 class AbstractRender : public QObject
 {
-    Q_OBJECT public :
-
-        /** @brief Build an abstract MLT Renderer
-         *  @param name A unique identifier for this renderer
-         *  @param winid The parent widget identifier (required for SDL display). Set to 0 for OpenGL rendering
-         *  @param profile The MLT profile used for the renderer (default one will be used if empty). */
-        explicit AbstractRender(Wunjo::MonitorId name, QWidget *parent = nullptr)
+    Q_OBJECT
+public:
+    explicit AbstractRender(Wunjo::MonitorId name, QObject *parent = nullptr)
         : QObject(parent)
         , sendFrameForAnalysis(false)
         , analyseAudio(false)
@@ -57,11 +52,11 @@ Q_SIGNALS:
     void scopesClear();
 };
 
-class AbstractMonitor : public QWidget
+class AbstractMonitor : public QObject
 {
     Q_OBJECT
 public:
-    AbstractMonitor(Wunjo::MonitorId id, MonitorManager *manager, QWidget *parent = nullptr);
+    AbstractMonitor(Wunjo::MonitorId id, MonitorManager *manager, QObject *parent = nullptr);
     Wunjo::MonitorId id() { return m_id; }
     ~AbstractMonitor() override;
     bool isActive() const;

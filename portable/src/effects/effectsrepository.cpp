@@ -4,24 +4,36 @@
 */
 
 #include "effectsrepository.hpp"
+#include <QSaveFile>
 #include "assets/assetlist/view/assetlistwidget.hpp"
 #include "core.h"
 #include "wunjosettings.h"
 #include "xml/xml.hpp"
 
-#include <QApplication>
 #include <QDir>
 #include <QFile>
 #include <QStandardPaths>
 #include <QTextStream>
 
 #include <KLocalizedString>
-#include <KMessageBox>
 
 #include <mlt++/Mlt.h>
 
 std::unique_ptr<EffectsRepository> EffectsRepository::instance;
 std::once_flag EffectsRepository::m_onceFlag;
+
+namespace {
+AssetListType::AssetType templateType(const QString &path, bool audio)
+{
+    const auto folder = QFileInfo(path).absolutePath();
+    const bool local = folder == QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/effect-templates")
+        || folder == QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + QStringLiteral("/effect-templates");
+    if (audio) {
+        return local ? AssetListType::TemplateCustomAudio : AssetListType::TemplateAudio;
+    }
+    return local ? AssetListType::TemplateCustom : AssetListType::Template;
+}
+}
 
 EffectsRepository::EffectsRepository()
     : AbstractAssetsRepository<AssetListType::AssetType>()
@@ -72,27 +84,11 @@ void EffectsRepository::parseCustomAssetFile(const QString &file_name, std::unor
             result.description = Xml::getSubTagContent(base, QStringLiteral("description"));
             // Get group type
             QString type = base.attribute(QStringLiteral("type"), QString());
-            if (file_name.contains(QStringLiteral("effect-templates"))) {
-                const QString localFolder = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
-                bool isLocalFile = false;
-                if (!localFolder.isEmpty()) {
-                    QDir localDir(localFolder);
-                    if (!localDir.relativeFilePath(file_name).startsWith(QLatin1String(".."))) {
-                        // The file is inside our local storage folder
-                        isLocalFile = true;
-                    }
-                }
-                if (type == QLatin1String("customAudio")) {
-                    result.type = isLocalFile ? AssetListType::AssetType::TemplateCustomAudio : AssetListType::AssetType::TemplateAudio;
-                } else {
-                    result.type = isLocalFile ? AssetListType::AssetType::TemplateCustom : AssetListType::AssetType::Template;
-                }
+            const bool audio = type == QLatin1String("customAudio");
+            if (QFileInfo(file_name).dir().dirName() == QLatin1String("effect-templates")) {
+                result.type = templateType(file_name, audio);
             } else {
-                if (type == QLatin1String("customAudio")) {
-                    result.type = AssetListType::AssetType::CustomAudio;
-                } else {
-                    result.type = AssetListType::AssetType::Custom;
-                }
+                result.type = audio ? AssetListType::CustomAudio : AssetListType::Custom;
             }
             setDefaultFeatures(result);
             // TODO: handle effect group features
@@ -132,6 +128,7 @@ void EffectsRepository::parseCustomAssetFile(const QString &file_name, std::unor
                         result.features.insert(e.attribute(QLatin1String("name")), e.attribute(QLatin1String("supported")) == QLatin1String("true"));
                     }
                 }
+                result.sourceFile = file_name;
                 customAssets[result.id] = result;
             }
             return;
@@ -186,6 +183,10 @@ void EffectsRepository::parseCustomAssetFile(const QString &file_name, std::unor
             continue;
         }
         if (result.type != AssetListType::AssetType::Hidden) {
+            if (QFileInfo(file_name).dir().dirName() == QLatin1String("effect-templates")) {
+                const bool audio = AssetListWidget::isAudioType(assetType) || AssetListWidget::isAudioType(result.type);
+                assetType = templateType(file_name, audio);
+            }
             result.type = assetType;
         }
 
@@ -194,6 +195,7 @@ void EffectsRepository::parseCustomAssetFile(const QString &file_name, std::unor
                 continue;
             }
         }
+        result.sourceFile = file_name;
         customAssets[result.id] = result;
     }
 }
@@ -208,7 +210,7 @@ QStringList EffectsRepository::assetDirs() const
 {
     QStringList dirs = QStandardPaths::locateAll(QStandardPaths::AppDataLocation, QStringLiteral("effect-templates"), QStandardPaths::LocateDirectory);
 #ifdef Q_OS_WIN
-    // On Windows, KNS downloads effects in AppData/local
+    // On Windows, also search the old local data directory
     dirs << QStandardPaths::locateAll(QStandardPaths::AppLocalDataLocation, QStringLiteral("effect-templates"), QStandardPaths::LocateDirectory);
 #endif
     dirs.append(QStandardPaths::locateAll(QStandardPaths::AppDataLocation, QStringLiteral("effects"), QStandardPaths::LocateDirectory));
@@ -276,10 +278,8 @@ bool EffectsRepository::hasInternalEffect(const QString &effectId) const
 
 QString EffectsRepository::getCustomPath(const QString &id)
 {
-    QString customAssetDir = QStandardPaths::locate(QStandardPaths::AppDataLocation, QStringLiteral("effects"), QStandardPaths::LocateDirectory);
-    QPair<QStringList, QStringList> results;
-    QDir current_dir(customAssetDir);
-    return current_dir.absoluteFilePath(QStringLiteral("%1.xml").arg(id));
+    const auto it = m_assets.find(id);
+    return it == m_assets.end() ? QString() : it->second.sourceFile;
 }
 
 QPair<QString, QString> EffectsRepository::reloadCustom(const QString &path)
@@ -425,13 +425,12 @@ QPair<QString, QString> EffectsRepository::fixCustomAssetFile(const QString &pat
             results.second = path;
             return results;
         }
-        if (file.open(QFile::WriteOnly | QFile::Truncate)) {
-            QTextStream out(&file);
-            out << doc.toString();
-        } else {
-            KMessageBox::error(QApplication::activeWindow(), i18n("Cannot write to file %1", file.fileName()));
+        QSaveFile updated(path);
+        const auto data = doc.toByteArray();
+        if (!updated.open(QIODevice::WriteOnly) || updated.write(data) != data.size() || !updated.commit()) {
+            results.second = path;
+            return results;
         }
-        file.close();
         results.first = path;
     }
     return results;
@@ -442,10 +441,9 @@ void EffectsRepository::deleteEffect(const QString &id)
     if (!exists(id)) {
         return;
     }
-    QDir dir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/effects/"));
-    QFile file(dir.absoluteFilePath(id + QStringLiteral(".xml")));
-    if (file.exists()) {
-        file.remove();
+    const QDir local(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation));
+    const auto path = getCustomPath(id);
+    if (!path.isEmpty() && !local.relativeFilePath(path).startsWith(QStringLiteral("../")) && QFile::remove(path)) {
         m_assets.erase(id);
     }
 }

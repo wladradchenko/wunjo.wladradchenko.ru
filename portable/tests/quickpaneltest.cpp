@@ -1,0 +1,719 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+#include <KLocalizedQmlContext>
+#include "catch.hpp"
+#include "project/dialogs/clipjobdialog.h"
+#include "project/dialogs/mediapicker.h"
+#include "project/dialogs/projectdialog.h"
+#include "assets/assetlist/view/assetlistwidget.hpp"
+#include "dialogs/localresources.h"
+#include <QScopeGuard>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QTest>
+#include "project/invaliddialog.h"
+#include "widgets/quickpanel.h"
+#include "widgets/quickmenu.h"
+#include "bin/bin.h"
+#include "bin/mediafiledialog.h"
+#include "widgets/menumodel.h"
+#include "widgets/kdemenus.h"
+#include "plugins/plugineffects.h"
+#include <QApplication>
+#include <QMenu>
+#include <KActionCollection>
+#include <QShortcut>
+#include "layouts/editorcommands.h"
+#include "layouts/commandfile.h"
+#include "layouts/commandlayout.h"
+#include "layouts/commandsettings.h"
+
+#include <QQmlComponent>
+#include <QQmlEngine>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QSignalSpy>
+#include <QEventLoop>
+#include <QTimer>
+
+using namespace Qt::StringLiterals;
+
+TEST_CASE("A native panel follows its slot size and releases the previous scene", "[quickpanel]")
+{
+    QQmlEngine engine;
+    KLocalization::setupLocalizedContext(&engine);
+    QQuickWindow window;
+    QQuickItem surface(window.contentItem());
+    surface.setSize({360, 38});
+    QObject owner;
+    QuickPanel panel(&engine, &surface);
+    REQUIRE(panel.parent() == &surface);
+    const auto load = [&panel](int level) {
+        panel.setInitialProperties({{u"level"_s, level}});
+        panel.loadFromModule(u"online.wunjo.make"_s, u"MonitorVolume"_s);
+    };
+    load(0);
+    QPointer<QQuickItem> first(panel.rootObject());
+    REQUIRE(first);
+    CHECK(first->parentItem() == &surface);
+    CHECK(panel.ownerWindow() == &window);
+    CHECK(first->size() == surface.size());
+    surface.setWidth(254);
+    CHECK(first->width() == 254);
+    panel.setParent(&owner);
+    load(88);
+    panel.setParent(nullptr);
+    REQUIRE_FALSE(first);
+    REQUIRE(panel.rootObject());
+    auto *slider = panel.rootObject()->findChild<QObject *>(u"monitorVolume"_s);
+    REQUIRE(slider);
+    CHECK(slider->property("value").toInt() == 88);
+    QSignalSpy changed(panel.rootObject(), SIGNAL(edited(int)));
+    REQUIRE(slider->setProperty("value", 0));
+    REQUIRE(QMetaObject::invokeMethod(slider, "moved"));
+    REQUIRE(changed.count() == 1);
+    CHECK(changed.first().first().toInt() == 0);
+    panel.unload();
+    CHECK_FALSE(panel.rootObject());
+    CHECK(surface.childItems().isEmpty());
+}
+
+TEST_CASE("About links align with the description at minimum width", "[quickpanel]")
+{
+    QQmlEngine engine;
+    KLocalization::setupLocalizedContext(&engine);
+    QQmlComponent component(&engine);
+    component.loadFromModule(u"online.wunjo.make"_s, u"EditorAboutWindow"_s);
+    const QVariantMap app{{u"displayName"_s, u"Wunjo Make"_s}, {u"version"_s, u"1.0"_s}, {u"shortDescription"_s, u"Video editor"_s},
+                          {u"copyrightStatement"_s, u"Copyright"_s}, {u"homepage"_s, u"https://wunjo.online"_s}};
+    const QString issues = u"https://github.com/example/long-repository-name/issues/new/choose"_s;
+    const QVariantMap backend{{u"app"_s, app}, {u"kde"_s, false}, {u"issueTracker"_s, issues}};
+    std::unique_ptr<QObject> view(component.createWithInitialProperties({{u"backend"_s, backend}}));
+    auto *window = qobject_cast<QQuickWindow *>(view.get());
+    REQUIRE(window);
+    auto *description = window->findChild<QQuickItem *>(u"aboutDescription"_s);
+    auto *home = window->findChild<QQuickItem *>(u"aboutHome"_s);
+    auto *report = window->findChild<QQuickItem *>(u"aboutIssues"_s);
+    REQUIRE(description);
+    REQUIRE(home);
+    REQUIRE(report);
+    CHECK(report->property("url").toString() == issues);
+    window->resize(window->minimumSize());
+    window->show();
+    REQUIRE(QTest::qWaitFor([&] { return report->width() > 0 && report->height() > 0; }));
+    for (auto *link : {home, report}) {
+        auto *label = link->property("contentItem").value<QQuickItem *>();
+        REQUIRE(label);
+        CHECK(label->mapToScene({}).x() == description->mapToScene({}).x());
+        CHECK(label->property("paintedWidth").toReal() <= label->width() + 1);
+        CHECK(label->mapToScene({}).x() + label->width() <= window->width());
+    }
+    CHECK(report->y() >= home->y() + home->height());
+}
+
+TEST_CASE("Invalid clips arriving during review keep their original removal order", "[quickpanel]")
+{
+    InvalidDialog dialog(u"Review"_s);
+    QSignalSpy changed(&dialog, &InvalidDialog::clipsChanged);
+    dialog.addClip(u"2"_s, u"sequence.mov"_s);
+    dialog.addClip(u"2"_s, u"sequence.mov"_s);
+    dialog.addClip(u"1"_s, u"sequence.mov"_s);
+    CHECK(changed.count() == 2);
+    CHECK(dialog.paths().size() == 2);
+    CHECK(dialog.getIds() == QStringList({u"2"_s, u"1"_s}));
+}
+
+TEST_CASE("Tag changes preserve identity and reject duplicate colors", "[quickpanel]")
+{
+    QQmlEngine engine;
+    KLocalization::setupLocalizedContext(&engine);
+    const QVariantList tags{QVariantMap{{u"key"_s, 1}, {u"shade"_s, u"#ff0000"_s}, {u"name"_s, u"Intro"_s}},
+                            QVariantMap{{u"key"_s, 2}, {u"shade"_s, u"#0000ff"_s}, {u"name"_s, u"Review"_s}}};
+    ClipJobDialog draft({{u"tags"_s, tags}});
+    QQmlComponent component(&engine);
+    component.loadFromModule(u"online.wunjo.make"_s, u"TagManagerWindow"_s);
+    INFO(component.errorString().toStdString());
+    REQUIRE(component.isReady());
+    std::unique_ptr<QObject> window(component.createWithInitialProperties({{u"backend"_s, QVariant::fromValue(&draft)}}));
+    REQUIRE(window);
+    auto *editor = window.get();
+    REQUIRE(QMetaObject::invokeMethod(editor, "edit", Q_ARG(int, 1)));
+    REQUIRE(editor->setProperty("shade", QColor(Qt::red)));
+    REQUIRE(QMetaObject::invokeMethod(editor, "checkColor"));
+    REQUIRE(QMetaObject::invokeMethod(editor, "applyEdit"));
+    CHECK(editor->property("editing").toInt() == 1);
+    CHECK_FALSE(draft.result());
+    REQUIRE(editor->setProperty("shade", QColor(Qt::green)));
+    REQUIRE(QMetaObject::invokeMethod(editor, "checkColor"));
+    REQUIRE(QMetaObject::invokeMethod(editor, "applyEdit"));
+    REQUIRE(QMetaObject::invokeMethod(editor, "move", Q_ARG(int, 1), Q_ARG(int, 0)));
+    REQUIRE(QMetaObject::invokeMethod(editor, "submit"));
+    REQUIRE(draft.result());
+    const auto result = draft.result()->value(u"tags"_s).toList();
+    REQUIRE(result.size() == 2);
+    CHECK(result.first().toMap().value(u"key"_s).toInt() == 2);
+    CHECK(result.first().toMap().value(u"shade"_s).toString() == u"#00ff00"_s);
+    CHECK(result.last() == tags.first());
+}
+
+TEST_CASE("Monitor messages release their height when dismissed and reset their timeout", "[quickpanel]")
+{
+    QQmlEngine engine;
+    KLocalization::setupLocalizedContext(&engine);
+    QQuickWindow window;
+    QQuickItem surface(window.contentItem());
+    surface.setSize({360, 38});
+    QuickPanel panel(&engine, &surface);
+    panel.loadFromModule(u"online.wunjo.make"_s, u"MonitorControls"_s);
+    auto *controls = panel.rootObject();
+    REQUIRE(controls);
+    window.show();
+    auto settle = []() {
+        QEventLoop loop;
+        QTimer::singleShot(120, &loop, &QEventLoop::quit);
+        loop.exec();
+    };
+    settle();
+    REQUIRE(controls->implicitHeight() == 38);
+    auto show = [controls](int delay) {
+        const QVariantMap message{{u"text"_s, u"Warning"_s}, {u"timeout"_s, delay}, {u"warning"_s, true}, {u"closable"_s, true}};
+        REQUIRE(controls->setProperty("notice", message));
+    };
+    show(40);
+    show(-1);
+    settle();
+    CHECK(controls->implicitHeight() > 38);
+    CHECK(controls->property("notice").toMap().value(u"text"_s).toString() == u"Warning"_s);
+    show(40);
+    settle();
+    CHECK(controls->property("notice").toMap().isEmpty());
+    CHECK(controls->implicitHeight() == 38);
+}
+
+TEST_CASE("Media selection keeps mixed files and folders, PNG export and Cancel separate", "[quickpanel][files]")
+{
+    QTemporaryDir temp;
+    REQUIRE(temp.isValid());
+    const QString file = temp.filePath(u"My clip 1.mp4"_s);
+    const QString folder = temp.filePath(u"My clips"_s);
+    REQUIRE(QDir().mkdir(folder));
+    QFile sample(file);
+    REQUIRE(sample.open(QIODevice::WriteOnly));
+    sample.close();
+    QQmlEngine engine;
+    KLocalization::setupLocalizedContext(&engine);
+    QSignalSpy warnings(&engine, &QQmlEngine::warnings);
+    const QVariantMap initial{{u"title"_s, u"Import"_s}, {u"folder"_s, temp.path()}, {u"saving"_s, false}, {u"sequence"_s, true},
+                              {u"filters"_s, QStringList{u"Clips (*.mp4)"_s}}};
+    MediaPicker import(initial);
+    auto view = ProjectDialog::createWindow(&engine, nullptr, u"MediaPickerWindow"_s, &import);
+    REQUIRE(view);
+    view->show();
+    auto *files = view->findChild<QObject *>(u"files"_s);
+    REQUIRE(files);
+    REQUIRE(QTest::qWaitFor([files]() { return files->property("count").toInt() == 2; }));
+    REQUIRE(QMetaObject::invokeMethod(view.get(), "select", Q_ARG(int, 0), Q_ARG(int, 0)));
+    REQUIRE(QMetaObject::invokeMethod(view.get(), "select", Q_ARG(int, 1), Q_ARG(int, int(Qt::ControlModifier))));
+    REQUIRE(QMetaObject::invokeMethod(view.get(), "submit"));
+    REQUIRE(import.result());
+    const auto selected = import.result()->value(u"urls"_s).value<QList<QUrl>>();
+    CHECK(selected == QList<QUrl>{QUrl::fromLocalFile(folder), QUrl::fromLocalFile(file)});
+    CHECK(import.result()->value(u"sequence"_s).toBool());
+    CHECK_FALSE(import.result()->value(u"flatten"_s).toBool());
+    view.reset();
+
+    MediaPicker cancelled(initial);
+    view = ProjectDialog::createWindow(&engine, nullptr, u"MediaPickerWindow"_s, &cancelled);
+    REQUIRE(view);
+    view->show();
+    view->close();
+    CHECK_FALSE(cancelled.result());
+    view.reset();
+
+    MediaPicker frame({{u"title"_s, u"Save Image"_s}, {u"folder"_s, temp.path()}, {u"saving"_s, true}, {u"name"_s, u"Frame 01"_s}, {u"extensions"_s, QStringList{u"png"_s}},
+                       {u"filters"_s, QStringList{u"Images (*.png)"_s}}, {u"showSource"_s, true}, {u"source"_s, true}});
+    view = ProjectDialog::createWindow(&engine, nullptr, u"MediaPickerWindow"_s, &frame);
+    REQUIRE(view);
+    view->show();
+    REQUIRE(QMetaObject::invokeMethod(view.get(), "submit"));
+    REQUIRE(frame.result());
+    CHECK(frame.result()->value(u"path"_s).toString() == temp.filePath(u"Frame 01.png"_s));
+    CHECK(frame.result()->value(u"source"_s).toBool());
+    view.reset();
+    CHECK(warnings.isEmpty());
+}
+
+TEST_CASE("Save As shows the suggested name and returns the final path", "[quickpanel][files]")
+{
+    QTemporaryDir temp;
+    REQUIRE(temp.isValid());
+    QQmlEngine engine;
+    KLocalization::setupLocalizedContext(&engine);
+    MediaPicker project({{u"title"_s, u"Save Project"_s}, {u"folder"_s, temp.path()}, {u"saving"_s, true},
+                         {u"name"_s, u"Project copy"_s}, {u"extensions"_s, QStringList{u"wmproj"_s}}, {u"filters"_s, QStringList{u"Projects (*.wmproj)"_s}}});
+    auto view = ProjectDialog::createWindow(&engine, nullptr, u"MediaPickerWindow"_s, &project);
+    REQUIRE(view);
+    view->show();
+    auto *name = view->findChild<QQuickItem *>(u"saveFileName"_s);
+    REQUIRE(name);
+    REQUIRE(QTest::qWaitFor([name] { return name->isVisible() && name->width() > 0; }));
+    CHECK(name->property("text").toString() == u"Project copy"_s);
+    REQUIRE(QTest::qWaitForWindowExposed(view.get()));
+    name->forceActiveFocus();
+    REQUIRE(name->hasActiveFocus());
+    QTest::keyClick(view.get(), Qt::Key_Return);
+    REQUIRE(QTest::qWaitFor([&project] { return project.result().has_value(); }));
+    CHECK(project.result()->value(u"path"_s).toString() == temp.filePath(u"Project copy.wmproj"_s));
+    CHECK(project.result()->value(u"filterIndex"_s).toInt() == 0);
+}
+
+TEST_CASE("Project Bin zoom is callable from the QML controls", "[quickpanel]")
+{
+    const auto &meta = Bin::staticMetaObject;
+    const int index = meta.indexOfMethod("slotSetIconSize(int)");
+    REQUIRE(index >= 0);
+    CHECK(meta.method(index).access() == QMetaMethod::Public);
+}
+
+TEST_CASE("Menu groups discard temporary entries and retain shared commands", "[quickpanel][menu]")
+{
+    MenuModel root;
+    QAction shared(u"Shared"_s);
+    QPointer<MenuModel> child = root.addMenu(u"Tools"_s);
+    QPointer<QAction> temporary = child->addAction(u"Temporary"_s);
+    child->addAction(&shared);
+    child->addAction(&shared);
+    child->insertAction(temporary, &shared);
+    REQUIRE(child->actions().size() == 2);
+    CHECK(child->actions().first() == &shared);
+    CHECK(MenuModel::submenu(child->menuAction()) == child);
+    CHECK_FALSE(MenuModel::submenu(temporary));
+    QSignalSpy received(&root, &MenuModel::triggered);
+    shared.trigger();
+    REQUIRE(received.count() == 1);
+    CHECK(received.first().first().value<QAction *>() == &shared);
+    root.clear();
+    CHECK_FALSE(child);
+    CHECK_FALSE(temporary);
+    CHECK(root.isEmpty());
+    shared.trigger();
+    CHECK(received.count() == 1);
+}
+
+TEST_CASE("Plugin menus replace dynamic groups without removing built-in commands", "[quickpanel][menu]")
+{
+    QTemporaryDir folder;
+    REQUIRE(folder.isValid());
+    QFile manifest(folder.filePath(u"plugin.json"_s));
+    REQUIRE(manifest.open(QIODevice::WriteOnly));
+    manifest.write(R"({"manifest_version":1,"id":"menu-test","name":"Menu test","version":"1.0","kind":"local","target":"video","entry":"entry.py"})");
+    manifest.close();
+    QFile entry(folder.filePath(u"entry.py"_s));
+    REQUIRE(entry.open(QIODevice::WriteOnly));
+    entry.close();
+    const auto plugin = PluginManifest::fromDir(folder.path(), false);
+    REQUIRE(plugin.isValid());
+
+    MenuModel root;
+    auto *original = root.addAction(u"Built-in"_s);
+    int calls = 0;
+    const PluginEffects::MenuEntry first{u"First"_s, [&] { ++calls; }};
+    const PluginEffects::MenuEntry second{u"Second"_s, [&] { calls += 10; }};
+    const auto dynamic = u"ai_plugin_dynamic"_s;
+    for (int visit = 0; visit < 2; ++visit) {
+        root.addSeparator()->setObjectName(dynamic);
+        auto *item = PluginEffects::addToMenu(&root, plugin, {first, second});
+        REQUIRE(item);
+        item->setObjectName(dynamic);
+        QPointer<MenuModel> branch = MenuModel::submenu(item);
+        REQUIRE(branch);
+        REQUIRE(branch->actions().size() == 2);
+        branch->actions().first()->trigger();
+        CHECK(calls == visit + 1);
+        PluginEffects::clearMenuEntries(&root, dynamic);
+        CHECK_FALSE(branch);
+        REQUIRE(root.actions().size() == 1);
+        CHECK(root.actions().first() == original);
+    }
+    auto *single = PluginEffects::addToMenu(&root, plugin, {second});
+    REQUIRE(single);
+    CHECK_FALSE(MenuModel::submenu(single));
+    single->trigger();
+    CHECK(calls == 12);
+}
+
+TEST_CASE("XMLGUI action lists stay in sync with the Quick model", "[quickpanel][menu]")
+{
+    QMenu native;
+    auto *original = native.addAction(u"Original"_s);
+    auto *group = KdeMenus::fromNative(&native);
+    REQUIRE(group);
+    CHECK(KdeMenus::forAction(native.menuAction()) == group);
+    QAction first(u"First"_s);
+    native.insertAction(original, &first);
+    REQUIRE(group->actions().size() == 2);
+    CHECK(group->actions().first() == &first);
+    native.removeAction(&first);
+    REQUIRE(group->actions().size() == 1);
+    CHECK(group->actions().first() == original);
+    native.clear();
+    CHECK(group->isEmpty());
+    auto *branch = native.addMenu(u"Dynamic"_s);
+    auto *child = MenuModel::submenu(branch->menuAction());
+    REQUIRE(child);
+    QObject::connect(branch, &QMenu::aboutToShow, branch, [branch] {
+        branch->clear();
+        branch->addAction(u"New command"_s);
+    });
+    QuickMenu presenter(group);
+    CHECK(presenter.prepare(child).size() == 1);
+    CHECK(presenter.prepare(child).size() == 1);
+    QSignalSpy hidden(branch, &QMenu::aboutToHide);
+    presenter.dismissed(child);
+    CHECK(hidden.count() == 1);
+    delete branch;
+    CHECK(group->isEmpty());
+}
+
+TEST_CASE("Quick menus refresh their commands, preserve shortcuts and deliver one trigger", "[quickpanel]")
+{
+    QQmlEngine engine;
+    KLocalization::setupLocalizedContext(&engine);
+    QQuickWindow window;
+    window.resize(640, 420);
+    QQmlComponent surface(&engine);
+    surface.setData("import QtQuick\nItem { width: 640; height: 420 }", QUrl());
+    std::unique_ptr<QObject> owner(surface.create());
+    auto *anchor = qobject_cast<QQuickItem *>(owner.get());
+    REQUIRE(anchor);
+    anchor->setParentItem(window.contentItem());
+    window.show();
+    REQUIRE(QTest::qWaitForWindowExposed(&window));
+
+    MenuModel source;
+    source.addSeparator();
+    source.addAction(u"Hidden"_s)->setVisible(false);
+    auto *toggle = source.addAction(u"Show Date"_s);
+    toggle->setObjectName(u"showDate"_s);
+    toggle->setCheckable(true);
+    toggle->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_D));
+    source.addSeparator();
+    source.addSeparator();
+    auto *submenu = source.addMenu(u"View Mode"_s);
+    submenu->addAction(u"List"_s)->setObjectName(u"listMode"_s);
+    source.addSeparator();
+    QSignalSpy shown(&source, &MenuModel::aboutToShow);
+    QSignalSpy hidden(&source, &MenuModel::aboutToHide);
+    QSignalSpy invoked(toggle, &QAction::triggered);
+    QSignalSpy forwarded(&source, &MenuModel::triggered);
+    const auto open = [&] {
+        QuickMenu::popup(&source, anchor, anchor->mapToGlobal({10, 10}));
+        auto *view = anchor->findChild<QObject *>(u"commandMenu"_s);
+        REQUIRE(view);
+        REQUIRE(QTest::qWaitFor([view] { return view->property("opened").toBool(); }));
+        CHECK_FALSE(QApplication::activePopupWidget());
+        return QPointer<QObject>(view);
+    };
+    auto view = open();
+    CHECK(view->property("count").toInt() == 3);
+    auto *presenter = source.findChild<QuickMenu *>();
+    REQUIRE(presenter);
+    CHECK(presenter->shortcut(toggle) == toggle->shortcut().toString(QKeySequence::NativeText));
+    auto *item = view->findChild<QQuickItem *>(u"showDate"_s);
+    REQUIRE(item);
+    REQUIRE(item->window());
+    QTest::mouseClick(item->window(), Qt::LeftButton, Qt::NoModifier, item->mapToScene(item->boundingRect().center()).toPoint());
+    REQUIRE(QTest::qWaitFor([&view] { return !view; }));
+    CHECK(toggle->isChecked());
+    CHECK(invoked.count() == 1);
+    CHECK(forwarded.count() == 1);
+    QObject::connect(&source, &MenuModel::aboutToShow, toggle, [toggle] { toggle->setVisible(false); });
+    view = open();
+    CHECK(view->property("count").toInt() == 1);
+    auto *content = view->property("contentItem").value<QQuickItem *>();
+    REQUIRE(content);
+    REQUIRE(content->window());
+    QTest::keyClick(content->window(), Qt::Key_Down);
+    for (int visit = 0; visit < 2; ++visit) {
+        QTest::keyClick(content->window(), Qt::Key_Right);
+        const auto findItem = [&view] { return view->findChild<QQuickItem *>(u"listMode"_s); };
+        REQUIRE(QTest::qWaitFor([&] { return findItem() && findItem()->hasActiveFocus(); }));
+        QPointer<QQuickItem> current = findItem();
+        QTest::keyClick(current->window(), Qt::Key_Left);
+        REQUIRE(QTest::qWaitFor([&] { return !current; }));
+        REQUIRE(view);
+        CHECK(view->property("opened").toBool());
+    }
+    QTest::keyClick(content->window(), Qt::Key_Escape);
+    REQUIRE(QTest::qWaitFor([&view] { return !view; }));
+    CHECK(shown.count() == 2);
+    CHECK(hidden.count() == 2);
+    CHECK(invoked.count() == 1);
+}
+
+TEST_CASE("Editor commands follow the Quick window without a widget host", "[quickpanel][commands]")
+{
+    EditorCommands commands;
+    auto *collection = commands.actionCollection();
+    REQUIRE(collection->parentGUIClient() == &commands);
+    CHECK(commands.xmlFile() == u"ui.rc"_s);
+    QQuickWindow window;
+    window.resize(400, 200);
+    window.show();
+    window.requestActivate();
+    REQUIRE(QTest::qWaitForWindowActive(&window));
+    const auto bindings = [&] { return window.findChildren<QShortcut *>().size(); };
+    const auto initial = bindings();
+    QAction first(u"&Original"_s, nullptr);
+    commands.add(u"sample"_s, &first, Qt::Key_X, u"monitor"_s);
+    commands.bindShortcuts(&window);
+    commands.bindShortcuts(&window);
+    REQUIRE(bindings() == initial + 1);
+    CHECK(commands.categoryActions(u"monitor"_s).contains(&first));
+    CHECK(commands.mappableActions().value(u"Original"_s) == u"sample"_s);
+    const auto matches = commands.search(u"  orgnl  "_s);
+    REQUIRE(matches.size() == 1);
+    CHECK(matches.first().toMap().value(u"command"_s).value<QAction *>() == &first);
+    CHECK(matches.first().toMap().value(u"label"_s).toString() == u"Original"_s);
+    CHECK(commands.search(u"absent"_s).isEmpty());
+    QSignalSpy calls(&first, &QAction::triggered);
+    QTest::keyClick(&window, Qt::Key_X);
+    CHECK(calls.count() == 1);
+    first.setEnabled(false);
+    CHECK(commands.search({}).isEmpty());
+    QTest::keyClick(&window, Qt::Key_X);
+    first.setEnabled(true);
+    first.setVisible(false);
+    CHECK(commands.search({}).isEmpty());
+    QTest::keyClick(&window, Qt::Key_X);
+    first.setVisible(true);
+    CHECK(calls.count() == 1);
+
+    first.setShortcuts({QKeySequence(Qt::Key_Y), QKeySequence(Qt::Key_Z)});
+    CHECK(commands.shortcuts().value(u"sample"_s) == first.shortcuts());
+    calls.clear();
+    const QKeyEvent keypad(QEvent::KeyPress, Qt::Key_Z, Qt::KeypadModifier);
+    CHECK(commands.triggerMonitorShortcut(keypad));
+    CHECK(calls.count() == 1);
+    first.setEnabled(false);
+    CHECK_FALSE(commands.triggerMonitorShortcut(keypad));
+    CHECK(calls.count() == 1);
+    first.setEnabled(true);
+
+    calls.clear();
+    QTest::keyClick(&window, Qt::Key_X);
+    CHECK(calls.isEmpty());
+    QTest::keyClick(&window, Qt::Key_Y);
+    QTest::keyClick(&window, Qt::Key_Z);
+    CHECK(calls.count() == 2);
+
+    REQUIRE(collection->takeAction(&first) == &first);
+    CHECK(commands.mappableActions().isEmpty());
+    REQUIRE(QTest::qWaitFor([&] { return bindings() == initial; }));
+    QAction second(u"Replacement"_s, nullptr);
+    commands.add(u"sample"_s, &second, Qt::Key_X);
+    QSignalSpy replacement(&second, &QAction::triggered);
+    REQUIRE(QTest::qWaitFor([&] { return bindings() == initial + 1; }));
+    QTest::keyClick(&window, Qt::Key_X);
+    CHECK(replacement.count() == 1);
+    CHECK(calls.count() == 2);
+    second.setShortcuts({});
+    CHECK(bindings() == initial);
+    CHECK(commands.shortcuts().value(u"sample"_s).isEmpty());
+    commands.bindShortcuts(nullptr);
+    second.setShortcut(Qt::Key_X);
+    CHECK(bindings() == initial);
+}
+
+TEST_CASE("Offline libraries separate file types and preserve originals", "[quickpanel][resources]")
+{
+    QTemporaryDir dir;
+    REQUIRE(dir.isValid());
+    const auto token = QFileInfo(dir.path()).fileName();
+    const bool wasTesting = QStandardPaths::isTestModeEnabled();
+    QStandardPaths::setTestModeEnabled(true);
+    QStringList installed;
+    const auto cleanup = qScopeGuard([&] {
+        for (const auto &path : std::as_const(installed)) {
+            QFile::remove(path);
+        }
+        QStandardPaths::setTestModeEnabled(wasTesting);
+    });
+
+    const auto source = [&dir](const QString &name, const QByteArray &data) {
+        QFile file(dir.filePath(name));
+        REQUIRE(file.open(QIODevice::WriteOnly));
+        REQUIRE(file.write(data) == data.size());
+        return file.fileName();
+    };
+    const auto checkImport = [&](ResourceKind kind, const QString &file, const QString &folder, const QString &name) {
+        LocalResources library(kind);
+        const auto base = kind == ResourceKind::Shortcuts || kind == ResourceKind::Effects
+            ? QStandardPaths::AppDataLocation : QStandardPaths::AppLocalDataLocation;
+        const auto target = QStandardPaths::writableLocation(base) + u'/' + folder + u'/' + name;
+        REQUIRE_FALSE(QFile::exists(target));
+        const auto error = library.importFile(file);
+        INFO(error.toStdString());
+        REQUIRE(error.isEmpty());
+        installed << target;
+        CHECK(QFile::exists(target));
+        CHECK(library.files().contains(name));
+        CHECK_FALSE(library.importFile(file).isEmpty());
+        library.remove(u"../"_s + name);
+        CHECK(QFile::exists(target));
+        CHECK(QFile::exists(file));
+    };
+    const auto xml = token + u".xml"_s;
+    const auto cube = token + u".cube"_s;
+    const auto title = token + u".kdenlivetitle"_s;
+    const auto wipe = token + u".png"_s;
+    const auto effect = source(xml, R"(<effect tag="volume" id="user-volume" type="customAudio"/>)");
+    checkImport(ResourceKind::Effects, effect, u"effect-templates"_s, xml);
+    LocalResources presets(ResourceKind::RenderPresets);
+    CHECK_FALSE(presets.importFile(effect).isEmpty());
+    const QByteArray profile = R"(<profiles version="1"><profile name="Test" extension="mp4" args="f=mp4"/></profiles>)";
+    for (const auto &reserved : {u"profiles.xml"_s, u"customprofiles.xml"_s}) {
+        CHECK_FALSE(presets.importFile(source(reserved, profile)).isEmpty());
+    }
+    checkImport(ResourceKind::RenderPresets, source(xml, profile), u"export"_s, xml);
+    checkImport(ResourceKind::Titles, source(title, "<kdenlivetitle/>"), u"titles"_s, title);
+    checkImport(ResourceKind::Luts, source(cube, "LUT_3D_SIZE 2\n0 0 0\n"), u"luts"_s, cube);
+    LocalResources wipes(ResourceKind::Wipes);
+    CHECK_FALSE(wipes.importFile(source(wipe, "not an image")).isEmpty());
+    QImage image(8, 8, QImage::Format_Grayscale8);
+    image.fill(Qt::black);
+    REQUIRE(image.save(dir.filePath(wipe)));
+    checkImport(ResourceKind::Wipes, dir.filePath(wipe), u"lumas/HD"_s, wipe);
+    checkImport(ResourceKind::Shortcuts, source(token + u".shortcuts"_s, "[Shortcuts]\nfile_open=Ctrl+O\n"), u"shortcuts"_s, token);
+    LocalResources schemes(ResourceKind::Shortcuts, token);
+    CHECK(schemes.isActive(token));
+    schemes.remove(token);
+    CHECK(schemes.files().contains(token));
+    CHECK_FALSE(schemes.importFile(source(u"Default"_s, "[Shortcuts]\nfile_open=Ctrl+O\n")).isEmpty());
+}
+
+TEST_CASE("Asset help resolves known pages and falls back to a manual section", "[quickpanel][resources]")
+{
+    const auto url = AssetListWidget::buildLink(u"opencv.tracker"_s, AssetListType::Video);
+    CHECK(url.endsWith(u"/motion_tracker.html"));
+    CHECK(AssetListWidget::buildLink(u"unknown"_s, AssetListType::Video).endsWith(u"/effects_and_filters.html"));
+    CHECK(AssetListWidget::buildLink(u"unknown"_s, AssetListType::VideoTransition).endsWith(u"/compositing.html"));
+    CHECK(AssetListWidget::buildLink(u"luma01.pgm"_s, AssetListType::LumaTransition).isEmpty());
+}
+
+TEST_CASE("Media file previews preserve extensions and reject ambiguous destinations", "[quickpanel][media]")
+{
+    QTemporaryDir dir;
+    REQUIRE(dir.isValid());
+    const auto item = [&dir](const QString &name) { return KFileItem(QUrl::fromLocalFile(dir.filePath(name))); };
+    const KFileItemList files{item(u"scene A.mp4"_s), item(u"scene B.mp4"_s)};
+    const QStringList numbered{u"Shot 009.mp4"_s, u"Shot 010.mp4"_s};
+    CHECK(MediaFiles::plannedNames(files, u"Shot ###"_s, 9) == numbered);
+    CHECK(MediaFiles::plannedNames(files, u"clip"_s, 1, u"scene"_s).first() == u"clip A.mp4"_s);
+    CHECK(MediaFiles::plannedNames(files, u"raw-"_s, 1, {}, 1).last() == u"raw-scene B.mp4"_s);
+    CHECK(MediaFiles::plannedNames(files, u"-raw"_s, 1, {}, 2).last() == u"scene B-raw.mp4"_s);
+    CHECK(MediaFiles::plannedNames(files, u"A"_s, 1, u"B"_s).isEmpty());
+    CHECK(MediaFiles::plannedNames({files.first()}, u"new.mov"_s, 1).first() == u"new.mov"_s);
+    for (const auto &name : {u".."_s, u" "_s, u"../outside"_s, u"sub\\file"_s}) {
+        CHECK(MediaFiles::plannedNames({files.first()}, name, 1).isEmpty());
+    }
+}
+
+TEST_CASE("Shortcut search retains the action hierarchy and follows edited bindings", "[quickpanel][commands]")
+{
+    EditorCommands commands;
+    QAction plain(u"About"_s, nullptr);
+    QAction nested(u"Title"_s, nullptr);
+    QAction other(u"Color"_s, nullptr);
+    commands.add(u"about"_s, &plain, Qt::Key_S);
+    commands.add(u"new_title"_s, &nested, Qt::Key_X, u"addclip"_s);
+    commands.add(u"new_color"_s, &other, Qt::Key_C, u"addclip"_s);
+    CommandLayout layout(commands, nullptr);
+    CommandSettings settings(&layout);
+    auto *tree = settings.shortcutTree();
+    REQUIRE(tree->rowCount() == 1);
+    const auto general = tree->index(0, 0);
+    REQUIRE(tree->rowCount(general) == 2);
+    const int folder = tree->hasChildren(tree->index(0, 0, general)) ? 0 : 1;
+    const auto group = tree->index(folder, 0, general);
+    REQUIRE(tree->rowCount(group) == 2);
+    CHECK(tree->index(1 - folder, 0, general).data() == u"About"_s);
+    settings.filterShortcuts(group.data().toString());
+    CHECK(tree->rowCount(tree->index(0, 0, tree->index(0, 0))) == 2);
+
+    settings.assign(u"new_title"_s, 1, u"F7"_s);
+    for (const auto &query : {u" new_TITLE "_s, u"Title"_s, u"F7"_s}) {
+        settings.filterShortcuts(query);
+        const auto root = tree->index(0, 0);
+        REQUIRE(tree->rowCount(root) == 1);
+        const auto category = tree->index(0, 0, root);
+        REQUIRE(tree->rowCount(category) == 1);
+        CHECK(tree->index(0, 0, category).data() == u"Title"_s);
+    }
+    settings.reset(u"new_title"_s);
+    CHECK(tree->rowCount() == 0);
+    settings.filterShortcuts({});
+    CHECK(tree->rowCount(tree->index(0, 0)) == 2);
+}
+
+TEST_CASE("Editing a shortcut is isolated until it is saved", "[quickpanel][commands]")
+{
+    EditorCommands commands;
+    QAction razor(u"Razor"_s, nullptr);
+    QAction select(u"Select"_s, nullptr);
+    commands.add(u"razor_tool"_s, &razor, Qt::Key_X);
+    commands.add(u"select_tool"_s, &select, Qt::Key_S);
+    select.setShortcuts({QKeySequence(Qt::Key_S), QKeySequence(Qt::Key_F8)});
+    CommandLayout layout(commands, nullptr);
+    CommandSettings settings(&layout);
+    const auto row = [&](const QString &id) {
+        const auto rows = settings.commands();
+        for (const auto &entry : rows) {
+            if (entry.toMap().value(u"id"_s) == id) {
+                return entry.toMap();
+            }
+        }
+        return QVariantMap{};
+    };
+    CHECK(settings.capture(Qt::Key_Control, Qt::ControlModifier).isEmpty());
+    CHECK(settings.conflict(u"razor_tool"_s, 0, u"S"_s) == u"Select"_s);
+    settings.assign(u"razor_tool"_s, 0, u"S"_s);
+    CHECK(row(u"razor_tool"_s).value(u"primary"_s) == u"S"_s);
+    CHECK(row(u"select_tool"_s).value(u"primary"_s).toString().isEmpty());
+    CHECK(row(u"select_tool"_s).value(u"alternate"_s) == u"F8"_s);
+    settings.assign(u"razor_tool"_s, 1, u"F7"_s);
+    settings.assign(u"razor_tool"_s, 0, u"S"_s);
+    CHECK(row(u"razor_tool"_s).value(u"alternate"_s) == u"F7"_s);
+    settings.reset({});
+    CHECK(row(u"razor_tool"_s).value(u"primary"_s) == u"X"_s);
+    CHECK(razor.shortcut() == QKeySequence(Qt::Key_X));
+    CHECK(select.shortcuts().size() == 2);
+}
+
+TEST_CASE("Shortcut files preserve toolbar order, unknown actions and cleared keys", "[quickpanel][commands]")
+{
+    QTemporaryDir folder;
+    REQUIRE(folder.isValid());
+    const auto path = folder.filePath(u"ui.rc"_s);
+    QDomDocument doc;
+    REQUIRE(bool(doc.setContent(uR"(<gui><ToolBar name="timelineToolBar"><Action name="select_tool"/><Spacer/></ToolBar>
+        <ActionProperties><Action name="plugin_command" shortcut="F8"/>
+        <Action name="select_tool" shortcut="none"/></ActionProperties></gui>)"_s)));
+    auto group = CommandFile::properties(doc, u"Default"_s);
+    auto action = doc.createElement(u"Action"_s);
+    action.setAttribute(u"name"_s, u"razor_tool"_s);
+    const QList<QKeySequence> keys{QKeySequence(Qt::CTRL | Qt::Key_F8), QKeySequence(Qt::CTRL | Qt::Key_F9)};
+    action.setAttribute(u"shortcut"_s, QKeySequence::listToString(keys));
+    group.appendChild(action);
+    REQUIRE(CommandFile::write(doc, path));
+    CHECK_FALSE(CommandFile::write(QDomDocument(), path));
+    const auto bar = CommandFile::read(path).documentElement().firstChildElement(u"ToolBar"_s);
+    CHECK(bar.firstChildElement().attribute(u"name"_s) == u"select_tool"_s);
+    CHECK(bar.lastChildElement().tagName() == u"Spacer"_s);
+    CommandFile::Keys loaded;
+    REQUIRE(CommandFile::readKeys(path, loaded));
+    REQUIRE(loaded.contains(u"select_tool"_s));
+    CHECK(loaded.value(u"select_tool"_s).isEmpty());
+    CHECK(loaded.value(u"razor_tool"_s) == keys);
+    CHECK(loaded.value(u"plugin_command"_s).first() == QKeySequence(Qt::Key_F8));
+    CHECK(CommandFile::schemePath(u"../other"_s).isEmpty());
+}

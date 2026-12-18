@@ -6,51 +6,42 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #pragma once
 
-#include "assets/model/assetparametermodel.hpp"
-#include "assets/view/assetparameterview.hpp"
-#include <QDialog>
-#include <QMenu>
-#include <QPair>
-#include <QPixmap>
+#include "project/dialogs/clipduration.h"
+#include <QVariantMap>
+#include <QUrl>
+#include <memory>
 
+class AssetParameterView;
+class MenuModel;
+class QWindow;
 namespace Mlt {
 class Producer;
 }
 
-class QLabel;
-class QResizeEvent;
-class ParameterContainer;
-class TimecodeDisplay;
-
-/** @class Generators
-    @brief Base class for clip generators.
- */
-class Generators : public QDialog
+class Generators final : public ClipDuration
 {
     Q_OBJECT
-
+    Q_PROPERTY(QVariantMap initial MEMBER m_initial CONSTANT)
+    Q_PROPERTY(QUrl preview MEMBER m_preview NOTIFY previewChanged)
 public:
-    explicit Generators(const QString &path, QWidget *parent = nullptr);
+    explicit Generators(const QString &path);
     ~Generators() override;
-
-    static void getGenerators(const QStringList &producers, QMenu *menu);
+    static void getGenerators(const QStringList &producers, MenuModel *menu);
     static QPair<QString, QString> parseGenerator(const QString &path, const QStringList &producers);
-    QUrl getSavedClip(QString path = QString());
-
-    void resizeEvent(QResizeEvent *event) override;
+    QUrl run(QWindow *owner);
+    Q_INVOKABLE void updateDuration(int duration);
+    Q_INVOKABLE bool save(const QUrl &url, int duration);
+Q_SIGNALS:
+    void previewChanged();
 
 private:
-    Mlt::Producer *m_producer;
-    TimecodeDisplay *m_timePos;
-    ParameterContainer *m_container;
-    AssetParameterView *m_view;
-    std::shared_ptr<AssetParameterModel> m_assetModel;
-    QLabel *m_preview;
-    QPixmap m_pixmap;
-    QMap<QString, QStringList> m_audioCondition;
     bool hasAudio() const;
-
-private Q_SLOTS:
     void updateProducer();
-    void updateDuration(int duration);
+    std::unique_ptr<Mlt::Producer> m_producer;
+    std::unique_ptr<AssetParameterView> m_view;
+    QMap<QString, QStringList> m_audioCondition;
+    QVariantMap m_initial;
+    QUrl m_preview;
+    QUrl m_saved;
+    bool m_refreshDuration{false};
 };

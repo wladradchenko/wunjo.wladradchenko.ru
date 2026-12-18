@@ -9,8 +9,8 @@
 
 #include <d3dcompiler.h>
 
-D3DVideoWidget::D3DVideoWidget(int id, QObject *parent)
-    : VideoWidget{id, parent}
+D3DVideoWidget::D3DVideoWidget(int id)
+    : VideoWidget{id}
 {
     m_maxTextureSize = D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
     ::memset(&m_constants, 0, sizeof(m_constants));
@@ -33,14 +33,14 @@ D3DVideoWidget::~D3DVideoWidget()
 void D3DVideoWidget::initialize()
 {
     m_initialized = true;
-    QSGRendererInterface *rif = quickWindow()->rendererInterface();
+    QSGRendererInterface *rif = this->rendererInterface();
 
     // We are not prepared for anything other than running with the RHI and its D3D11 backend.
     Q_ASSERT(rif->graphicsApi() == QSGRendererInterface::Direct3D11);
 
-    m_device = reinterpret_cast<ID3D11Device *>(rif->getResource(quickWindow(), QSGRendererInterface::DeviceResource));
+    m_device = reinterpret_cast<ID3D11Device *>(rif->getResource(this, QSGRendererInterface::DeviceResource));
     Q_ASSERT(m_device);
-    m_context = reinterpret_cast<ID3D11DeviceContext *>(rif->getResource(quickWindow(), QSGRendererInterface::DeviceContextResource));
+    m_context = reinterpret_cast<ID3D11DeviceContext *>(rif->getResource(this, QSGRendererInterface::DeviceContextResource));
     Q_ASSERT(m_context);
 
     if (m_vert.isEmpty()) prepareShader(VertexStage);
@@ -94,12 +94,12 @@ void D3DVideoWidget::initialize()
 
 void D3DVideoWidget::beforeRendering()
 {
-    quickWindow()->beginExternalCommands();
+    beginExternalCommands();
     m_context->ClearState();
 
     // Provide vertices of triangle strip
-    float width = rect().width() * devicePixelRatioF() / 2.0f;
-    float height = rect().height() * devicePixelRatioF() / 2.0f;
+    float width = rect().width() * devicePixelRatio() / 2.0f;
+    float height = rect().height() * devicePixelRatio() / 2.0f;
     float vertexData[] = {
         // x,y plus u,v texture coordinates
         width,  -height, 1.f, 1.f, // bottom left
@@ -110,17 +110,17 @@ void D3DVideoWidget::beforeRendering()
 
     // Setup an orthographic projection
     QMatrix4x4 modelView;
-    width = this->width() * devicePixelRatioF();
-    height = this->height() * devicePixelRatioF();
+    width = this->width() * devicePixelRatio();
+    height = this->height() * devicePixelRatio();
     modelView.scale(2.0f / width, 2.0f / height);
 
     if (!m_monitorOffset.isNull()) {
-        modelView.translate(m_monitorOffset.x() * devicePixelRatioF(), -m_monitorOffset.y() * devicePixelRatioF());
+        modelView.translate(m_monitorOffset.x() * devicePixelRatio(), -m_monitorOffset.y() * devicePixelRatio());
     }
 
     // Set model-view
     if (rect().width() > 0.0 && zoom() > 0.0) {
-        if (offset().x() || offset().y()) modelView.translate(-offset().x() * devicePixelRatioF(), offset().y() * devicePixelRatioF());
+        if (offset().x() || offset().y()) modelView.translate(-offset().x() * devicePixelRatio(), offset().y() * devicePixelRatio());
         modelView.scale(zoom(), zoom());
     }
     for (int i = 0; i < 4; i++) {
@@ -135,7 +135,7 @@ void D3DVideoWidget::beforeRendering()
     m_mutex.lock();
     if (!m_sharedFrame.is_valid()) {
         m_mutex.unlock();
-        quickWindow()->endExternalCommands();
+        endExternalCommands();
         VideoWidget::beforeRendering();
         return;
     }
@@ -159,12 +159,12 @@ void D3DVideoWidget::beforeRendering()
         ::memcpy(mp.pData, &m_constants, sizeof(m_constants));
         m_context->Unmap(m_cbuf, 0);
     } else {
-        quickWindow()->endExternalCommands();
+        endExternalCommands();
         qFatal("Failed to map constant buffer: 0x%x", uint(hr));
         return;
     }
 
-    quickWindow()->endExternalCommands();
+    endExternalCommands();
     VideoWidget::beforeRendering();
 }
 
@@ -174,13 +174,13 @@ void D3DVideoWidget::renderVideo()
         VideoWidget::renderVideo();
         return;
     }
-    quickWindow()->beginExternalCommands();
+    beginExternalCommands();
 
     D3D11_VIEWPORT v;
     v.TopLeftX = 0.f;
-    v.TopLeftY = -qRound(m_displayRulerHeight * devicePixelRatioF() * 0.5);
-    v.Width = this->width() * devicePixelRatioF();
-    v.Height = this->height() * devicePixelRatioF();
+    v.TopLeftY = -qRound(m_displayRulerHeight * devicePixelRatio() * 0.5);
+    v.Width = this->width() * devicePixelRatio();
+    v.Height = this->height() * devicePixelRatio();
     v.MinDepth = 0.f;
     v.MaxDepth = 1.f;
 
@@ -198,7 +198,7 @@ void D3DVideoWidget::renderVideo()
     m_context->PSSetShaderResources(0, 3, m_texture);
     m_context->Draw(4, 0);
 
-    quickWindow()->endExternalCommands();
+    endExternalCommands();
     VideoWidget::renderVideo();
 }
 

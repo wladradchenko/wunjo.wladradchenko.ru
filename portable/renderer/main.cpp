@@ -10,7 +10,13 @@
 #include "renderjob.h"
 
 #include <../config-wunjo.h>
+#ifdef WUNJO_MLT_QT_GUI
+#include <QGuiApplication>
+using RenderApplication = QGuiApplication;
+#else
 #include <QApplication>
+using RenderApplication = QApplication;
+#endif
 #include <QCommandLineParser>
 #include <QDebug>
 #include <QDir>
@@ -46,11 +52,7 @@ QString getCIMltRepositoryPath()
 
 int main(int argc, char **argv)
 {
-    // wunjo_render needs to be a full QApplication since some MLT modules
-    // like wunjo_title require a full App to launch a QGraphicsView.
-    // If you need to render on a headless server, you must start rendering using a
-    // virtual server, like xvfb-run...
-    QApplication app(argc, argv);
+    RenderApplication app(argc, argv);
     QCoreApplication::setApplicationName("wunjo_render");
     QCoreApplication::setApplicationVersion(WUNJO_VERSION);
     QImageReader::setAllocationLimit(1024);
@@ -284,7 +286,7 @@ int main(int argc, char **argv)
         auto *rJob = new RenderJob(render, playlist, target, pid, in, out, subtitleFile, debugMode, &app);
         QObject::connect(rJob, &RenderJob::renderingFinished, rJob, [&]() {
             rJob->deleteLater();
-            qApp->quit();
+            QCoreApplication::quit();
         });
         // app.setQuitOnLastWindowClosed(false);
         QMetaObject::invokeMethod(rJob, "start", Qt::QueuedConnection);

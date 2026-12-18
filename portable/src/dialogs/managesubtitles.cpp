@@ -21,7 +21,6 @@
 #include <QScopeGuard>
 #include <QTemporaryFile>
 #include <QUrl>
-#include <QWidget>
 #include <algorithm>
 
 namespace {
@@ -78,10 +77,9 @@ QString uniqueStyleName(const std::map<QString, SubtitleStyle> &styles, const QS
 }
 } // namespace
 
-ManageSubtitles::ManageSubtitles(std::shared_ptr<SubtitleModel> model, TimelineController *controller, int activeFile, QWidget *parent)
+ManageSubtitles::ManageSubtitles(std::shared_ptr<SubtitleModel> model, TimelineController *controller, int activeFile)
     : m_model(std::move(model))
     , m_controller(controller)
-    , m_parent(parent)
     , m_activeFile(activeFile)
 {
     const auto files = m_model->getSubtitlesList();
@@ -90,7 +88,7 @@ ManageSubtitles::ManageSubtitles(std::shared_ptr<SubtitleModel> model, TimelineC
     }
 }
 
-void ManageSubtitles::exec(int initialPage)
+void ManageSubtitles::exec(int initialPage, QWindow *owner)
 {
     QQmlComponent component(Core::sharedQmlEngine());
     component.loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("ManageSubtitlesDialog"));
@@ -101,7 +99,6 @@ void ManageSubtitles::exec(int initialPage)
         qWarning().noquote() << component.errorString();
         return;
     }
-    auto *owner = m_parent ? m_parent->window()->windowHandle() : nullptr;
     m_window->setTransientParent(owner);
     m_window->setModality(owner ? Qt::WindowModal : Qt::ApplicationModal);
     if (owner) {
@@ -306,8 +303,7 @@ QString ManageSubtitles::editStyle(const QString &name, bool global)
     }
     QString editedName = name;
     bool accepted = false;
-    const auto style = SubtitleStyleEdit::getStyle(m_parent, name.isEmpty() ? SubtitleStyle() : styles.at(name), editedName, m_model, global, &accepted,
-                                                   m_window);
+    const auto style = SubtitleStyleEdit::getStyle(name.isEmpty() ? SubtitleStyle() : styles.at(name), editedName, m_model, global, &accepted, m_window);
     if (accepted && m_controller) {
         m_model->setSubtitleStyle(editedName, style, global);
         Q_EMIT changed();

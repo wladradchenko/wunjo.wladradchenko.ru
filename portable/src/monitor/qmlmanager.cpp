@@ -13,7 +13,6 @@
 #include <QFontDatabase>
 #include <QQmlContext>
 #include <QQuickItem>
-#include <QQuickWidget>
 
 QmlManager::QmlManager(VideoWidget *view, Monitor *monitor)
     : QObject(monitor)

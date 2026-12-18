@@ -2,10 +2,11 @@
 #pragma once
 
 #include <QObject>
+#include <QPointer>
 #include <QVariantMap>
 
 class MarkerListModel;
-class QWidget;
+class QWindow;
 
 class MarkerDialogBase : public QObject
 {
@@ -13,15 +14,15 @@ class MarkerDialogBase : public QObject
     Q_PROPERTY(bool frameDisplay READ frameDisplay CONSTANT)
 
 public:
-    explicit MarkerDialogBase(QWidget *parent);
+    explicit MarkerDialogBase(QWindow *parent);
     bool frameDisplay() const;
     Q_INVOKABLE QString formatFrame(int frame, int offset) const;
     Q_INVOKABLE int parseFrame(const QString &text, int offset) const;
+    static QVariantList categories(const MarkerListModel *model = nullptr);
 
 protected:
-    static QVariantList categories(const MarkerListModel *model = nullptr);
     void openWindow(const QString &component, QVariantMap properties = {});
 
 private:
-    QWidget *m_parent;
+    QPointer<QWindow> m_parent;
 };

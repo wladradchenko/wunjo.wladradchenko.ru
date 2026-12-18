@@ -44,7 +44,6 @@ bool KeyframeMonitorHelper::isPlaying() const
 
 void KeyframeMonitorHelper::addIndex(const QPersistentModelIndex &index)
 {
-    QString name = m_model->data(index, AssetParameterModel::NameRole).toString();
     m_indexes << index;
 }
 
@@ -55,19 +54,22 @@ QList<QPersistentModelIndex> KeyframeMonitorHelper::getIndexes()
 
 void KeyframeMonitorHelper::refreshParamsWhenReady(int pos)
 {
+    disconnect(m_sceneReady);
     if (!m_monitor) {
         return;
     }
     if (m_monitor->effectSceneDisplayed(m_requestedSceneType)) {
         refreshParams(pos);
-    } else {
-        // Scene is not ready yet
-        connect(m_monitor, &Monitor::sceneChanged, this, [this, pos](SceneType::MonitorSceneType sceneType) {
-            if (sceneType == m_requestedSceneType) {
+        return;
+    }
+    m_sceneReady = connect(m_monitor, &Monitor::sceneChanged, this, [this, pos](SceneType::MonitorSceneType sceneType) {
+        if (sceneType == m_requestedSceneType) {
+            disconnect(m_sceneReady);
+            if (m_model->isActive()) {
                 refreshParams(pos);
             }
-        });
-    }
+        }
+    });
 }
 
 void KeyframeMonitorHelper::refreshParams(int pos)

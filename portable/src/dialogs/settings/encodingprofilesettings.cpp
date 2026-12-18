@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "encodingprofilesettings.h"
 
-#include "dialogs/encodingprofilesdialog.h"
+#include "dialogs/encodingprofilesmanager.h"
 #include "utils/uiutils.h"
 #include "wunjosettings.h"
 
 #include <KConfig>
+#include <KConfigGroup>
 #include <KLocalizedString>
 #include <QStandardPaths>
 

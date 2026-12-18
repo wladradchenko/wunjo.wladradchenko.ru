@@ -12,8 +12,8 @@
 #include <QPainter>
 #include <QPainterPath>
 
-BezierSplineEditor::BezierSplineEditor(QWidget *parent)
-    : AbstractCurveWidget(parent)
+BezierSplineEditor::BezierSplineEditor(QObject *parent)
+    : CurveItem(parent)
 
 {
     m_curve = CubicBezierSpline();
@@ -21,11 +21,9 @@ BezierSplineEditor::BezierSplineEditor(QWidget *parent)
 
 BezierSplineEditor::~BezierSplineEditor() = default;
 
-void BezierSplineEditor::paintEvent(QPaintEvent *event)
+void BezierSplineEditor::paint(QPainter *painter)
 {
-    Q_UNUSED(event)
-
-    QPainter p(this);
+    QPainter &p = *painter;
 
     paintBackground(&p);
 
@@ -49,7 +47,7 @@ void BezierSplineEditor::paintEvent(QPaintEvent *event)
         next = m_curve.getPoint(i + 1, m_wWidth, m_wHeight, true);
         splinePath.cubicTo(point.h2, next.h1, next.p);
     }
-    p.setPen(QPen(palette().text().color(), 1, Qt::SolidLine));
+    p.setPen(QPen(colors().text().color(), 1, Qt::SolidLine));
     p.drawPath(splinePath);
 
     /*
@@ -97,12 +95,13 @@ void BezierSplineEditor::mousePressEvent(QMouseEvent *event)
     wWidth -= 2 * offsetX;
     wHeight -= 2 * offsetY;
 
-    double x = (event->pos().x() - offsetX) / double(wWidth);
-    double y = 1.0 - (event->pos().y() - offsetY) / double(wHeight);
+    double x = (event->position().x() - offsetX) / double(wWidth);
+    double y = 1.0 - (event->position().y() - offsetY) / double(wHeight);
 
     BPoint::PointType selectedPoint;
     int closestPointIndex = nearestPointInRange(QPointF(x, y), wWidth, wHeight, &selectedPoint);
 
+    forceActiveFocus(Qt::MouseFocusReason);
     if (event->button() == Qt::RightButton && closestPointIndex > 0 && closestPointIndex < m_curve.count() - 1 && selectedPoint == BPoint::PointType::P) {
         m_currentPointIndex = closestPointIndex;
         slotDeleteCurrentPoint();
@@ -145,7 +144,7 @@ void BezierSplineEditor::mousePressEvent(QMouseEvent *event)
     update();
 }
 
-void BezierSplineEditor::mouseMoveEvent(QMouseEvent *event)
+void BezierSplineEditor::pointerMove(QSinglePointEvent *event)
 {
     int wWidth = width() - 1;
     int wHeight = height() - 1;
@@ -154,8 +153,8 @@ void BezierSplineEditor::mouseMoveEvent(QMouseEvent *event)
     wWidth -= 2 * offsetX;
     wHeight -= 2 * offsetY;
 
-    double x = (event->pos().x() - offsetX) / double(wWidth);
-    double y = 1.0 - (event->pos().y() - offsetY) / double(wHeight);
+    double x = (event->position().x() - offsetX) / double(wWidth);
+    double y = 1.0 - (event->position().y() - offsetY) / double(wHeight);
 
     if (m_state == State_t::NORMAL) {
         // If no point is selected set the cursor shape if on top
@@ -299,9 +298,4 @@ void BezierSplineEditor::setShowAllHandles(bool show)
         m_showAllHandles = show;
         update();
     }
-}
-
-QList<BPoint> BezierSplineEditor::getPoints() const
-{
-    return m_curve.getPoints();
 }

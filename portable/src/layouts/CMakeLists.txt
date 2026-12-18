@@ -3,8 +3,15 @@
 
 set(wunjo_SRCS
   ${wunjo_SRCS}
+    layouts/workspacepanels.cpp
+    layouts/dockarea.cpp
+    layouts/editordialogs.cpp
+    layouts/editorcommands.cpp
+    layouts/commandlayout.cpp
+    layouts/commandfile.cpp
+    layouts/commandsettings.cpp
+    layouts/editorshell.cpp
     layouts/layoutmanagement.cpp
     layouts/layoutmanagerdialog.cpp
-    layouts/layoutswitcher.cpp
     layouts/layoutcollection.cpp
   PARENT_SCOPE)

@@ -45,7 +45,7 @@ private:
 };
 } // namespace
 
-MarkerDialog::MarkerDialog(std::shared_ptr<ProjectClip> clip, const CommentedTime &marker, const QString &caption, Mode mode, QWidget *parent)
+MarkerDialog::MarkerDialog(std::shared_ptr<ProjectClip> clip, const CommentedTime &marker, const QString &caption, Mode mode, QWindow *parent)
     : MarkerDialogBase(parent)
     , m_clip(std::move(clip))
     , m_marker(marker)
@@ -67,7 +67,7 @@ MarkerDialog::MarkerDialog(std::shared_ptr<ProjectClip> clip, const CommentedTim
     });
 }
 
-bool MarkerDialog::edit(MarkerListModel &model, const GenTime &position, QWidget *parent, bool createIfMissing, std::shared_ptr<ProjectClip> clip)
+bool MarkerDialog::edit(MarkerListModel &model, const GenTime &position, QWindow *parent, bool createIfMissing, std::shared_ptr<ProjectClip> clip)
 {
     bool exists;
     auto marker = model.getMarker(position, &exists);
@@ -101,7 +101,7 @@ bool MarkerDialog::edit(MarkerListModel &model, const GenTime &position, QWidget
     return true;
 }
 
-bool MarkerDialog::changeCategory(MarkerListModel &model, const QList<GenTime> &positions, QWidget *parent)
+bool MarkerDialog::changeCategory(MarkerListModel &model, const QList<GenTime> &positions, QWindow *parent)
 {
     if (positions.isEmpty()) {
         return false;
@@ -116,7 +116,7 @@ bool MarkerDialog::changeCategory(MarkerListModel &model, const QList<GenTime> &
     return dialog.exec() && model.setMarkerCategory(positions, dialog.marker().markerType());
 }
 
-bool MarkerDialog::add(MarkerListModel &model, const GenTime &position, QWidget *parent, std::shared_ptr<ProjectClip> clip)
+bool MarkerDialog::add(MarkerListModel &model, const GenTime &position, QWindow *parent, std::shared_ptr<ProjectClip> clip)
 {
     bool exists;
     auto marker = model.getMarker(position, &exists);
@@ -158,7 +158,7 @@ bool MarkerDialog::exec()
     const int start = qBound(0, m_marker.time().frames(fps), maximum);
     const int end = qBound(start, markerEnd, maximum);
     int timelineOffset = 0;
-    if (!m_clip) {
+    if (!m_clip && project) {
         timelineOffset = pCore->currentTimelineOffset();
     } else if (clipType == ClipType::Timeline) {
         timelineOffset = m_clip->getStartTimecode();

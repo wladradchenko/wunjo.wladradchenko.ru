@@ -20,135 +20,50 @@
 #include "timeline2/model/timelinemodel.hpp"
 #include "xml/xml.hpp"
 
+#include "assets/stackitem.hpp"
 #include <QDir>
-#include <QDrag>
-#include <QDragEnterEvent>
-#include <QFontDatabase>
-#include <QFormLayout>
-#include <QFutureWatcher>
-#include <QHBoxLayout>
-#include <QInputDialog>
-#include <QLabel>
-#include <QMenu>
-#include <QMimeData>
-#include <QMutexLocker>
-#include <QPainter>
-#include <QScrollBar>
-#include <QTreeView>
-#include <QVBoxLayout>
-#include <QtConcurrent/QtConcurrentRun>
+#include <QPointer>
+#include <QTemporaryFile>
+#include "stackdialog.hpp"
 
-#include <KIconEffect>
-#include <KMessageBox>
-
-MaskManager::MaskManager(QWidget *parent)
-    : QWidget(parent)
+MaskManager::MaskManager(QObject *parent)
+    : StackItem(parent)
+    , m_maskHelper(new AutomaskHelper(this))
 {
-    setupUi(this);
-    setFont(QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont));
-    maskColor->setColor(WunjoSettings::maskColor());
-    borderColor->setColor(WunjoSettings::maskBorderColor());
-    borderWidth->setValue(WunjoSettings::maskBorderWidth());
+    load(QStringLiteral("MaskPanel"), {
+        {QStringLiteral("fillColor"), WunjoSettings::maskColor()},
+        {QStringLiteral("strokeColor"), WunjoSettings::maskBorderColor()},
+        {QStringLiteral("strokeWidth"), WunjoSettings::maskBorderWidth()},
+    });
+    connect(this, &StackItem::command, this, &MaskManager::handleCommand);
     m_paramsTimer.setSingleShot(true);
     m_paramsTimer.setInterval(500);
-    connect(maskColor, &KColorButton::changed, this, [this](QColor color) {
-        WunjoSettings::setMaskColor(color);
-        m_paramsTimer.start();
-    });
-    connect(borderColor, &KColorButton::changed, this, [this](QColor color) {
-        WunjoSettings::setMaskBorderColor(color);
-        m_paramsTimer.start();
-    });
-    connect(borderWidth, &QSpinBox::valueChanged, this, [this](int width) {
-        WunjoSettings::setMaskBorderWidth(width);
-        m_paramsTimer.start();
-    });
-    connect(resetMask, &QToolButton::clicked, this, [this]() {
-        maskColor->setColor(QColor(255, 100, 100, 180));
-        borderColor->setColor(QColor(255, 100, 100, 100));
-        borderWidth->setValue(0);
-    });
-    samProgress->hide();
-    buttonAbort->hide();
-    samStatus->setCloseButtonVisible(false);
-    samStatus->hide();
-    samStatus->setText(i18n("Please configure the SAM2 plugin"));
-    samStatus->setMessageType(KMessageWidget::Warning);
-    QAction *ac = new QAction(i18n("Configure"), this);
-    connect(ac, &QAction::triggered, this, []() { pCore->window()->slotShowPreferencePage(Wunjo::PageSpeech, 1); });
-    samStatus->addAction(ac);
-    connect(buttonAdd, &QToolButton::clicked, this, [this]() { initMaskMode(); });
-    connect(buttonDelete, &QToolButton::clicked, this, &MaskManager::deleteMask);
-    connect(buttonImport, &QToolButton::clicked, this, &MaskManager::importMask);
-    connect(buttonEdit, &QPushButton::toggled, this, &MaskManager::editMask);
-    connect(buttonPreview, &QPushButton::toggled, this, &MaskManager::previewMask);
-    connect(maskTree, &QTreeWidget::itemDoubleClicked, this, [this]() { previewMask(true); });
-    connect(maskTree, &QTreeWidget::currentItemChanged, this, [this]() { updateMasksButtons(); });
-    m_iconSize = QSize(80, 60);
-    m_maskHelper = new AutomaskHelper(this);
     connect(&m_paramsTimer, &QTimer::timeout, m_maskHelper, &AutomaskHelper::updateMaskParams);
-    maskTree->setRootIsDecorated(false);
-    maskTree->setAlternatingRowColors(true);
-    maskTree->setAllColumnsShowFocus(true);
-    maskTree->setIconSize(m_iconSize);
-    maskTree->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(maskTree, &QTreeWidget::customContextMenuRequested, this, &MaskManager::prepareMenu);
     checkModelAvailability();
-    connect(buttonAbort, &QToolButton::clicked, m_maskHelper, &AutomaskHelper::abortJob);
-    connect(m_maskHelper, &AutomaskHelper::showMessage, this, [this](QString message, KMessageWidget::MessageType type) {
+    connect(m_maskHelper, &AutomaskHelper::showMessage, this, [this](const QString &message, bool failed) {
         if (message.isEmpty()) {
-            samProgress->hide();
-            buttonAbort->hide();
-            samStatus->hide();
+            setField("progress", 100);
             Q_EMIT progressUpdate(100, false);
+        }
+        if (failed && message.length() > 60) {
+            m_log = message;
+            setStatus(i18n("Job failed"), true, QStringLiteral("log"));
         } else {
-            // Remove existing actions if any
-            QList<QAction *> acts = samStatus->actions();
-            while (!acts.isEmpty()) {
-                QAction *a = acts.takeFirst();
-                samStatus->removeAction(a);
-                delete a;
-            }
-            if (message.length() > 60) {
-                // Display message in a separate popup
-                samStatus->setText(i18n("Job failed"));
-                QAction *ac = new QAction(i18n("Show log"), this);
-                samStatus->addAction(ac);
-                connect(ac, &QAction::triggered, this, [this, message](bool) { KMessageBox::error(this, message, i18n("Detailed log")); });
-            } else {
-                samStatus->setText(message);
-            }
-            samStatus->setMessageType(type);
-            samStatus->show();
+            setStatus(message, failed);
         }
     });
     connect(m_maskHelper, &AutomaskHelper::updateProgress, this, [this](int progress) {
-        if (m_owner != m_filterOwner) {
-            return;
+        if (m_owner == m_filterOwner) {
+            setField("progress", progress);
+            Q_EMIT progressUpdate(progress, false);
         }
-        samProgress->setValue(progress);
-        bool visible = progress < 100;
-        Q_EMIT progressUpdate(progress, false);
-        samProgress->setVisible(visible);
-        buttonAbort->setVisible(visible);
     });
-    connect(m_maskHelper, &AutomaskHelper::samJobFinished, this, [this]() {
-        buttonPreview->setChecked(false);
-        buttonEdit->setChecked(false);
-        maskTools->setCurrentIndex(0);
-        disconnectMonitor();
-    });
-    connect(m_maskHelper, &AutomaskHelper::processCrashed, this, [this](QString errorMessage) {
-        Monitor *clipMon = pCore->getMonitor(Wunjo::ClipMonitor);
-        clipMon->abortPreviewMask();
-        buttonPreview->setChecked(false);
-        buttonEdit->setChecked(false);
-        maskTools->setCurrentIndex(0);
+    connect(m_maskHelper, &AutomaskHelper::samJobFinished, this, &MaskManager::resetMode);
+    connect(m_maskHelper, &AutomaskHelper::processCrashed, this, [this](const QString &errorMessage) {
+        pCore->getMonitor(Wunjo::ClipMonitor)->abortPreviewMask();
+        resetMode();
         Q_EMIT pCore->processInvalidFilter(QString(), i18n("Mask plugin crashed"), errorMessage);
-        disconnectMonitor();
     });
-    connect(buttonStop, &QPushButton::clicked, m_maskHelper, &AutomaskHelper::abortJob);
-    connect(buttonApply, &QPushButton::clicked, this, [this]() { applyMask(); });
     connect(pCore.get(), &Core::samConfigUpdated, this, &MaskManager::checkModelAvailability);
 }
 
@@ -157,29 +72,61 @@ MaskManager::~MaskManager()
     m_maskHelper->terminate();
 }
 
-void MaskManager::updateMasksButtons()
+void MaskManager::resetMode()
 {
-    QTreeWidgetItem *item = maskTree->currentItem();
-    if (item) {
-        buttonDelete->setEnabled(true);
-        if (!item->data(0, MASKMISSING).isNull()) {
-            // Invalid mask
-            buttonPreview->setEnabled(false);
-            buttonApply->setEnabled(false);
-            buttonEdit->setEnabled(true);
-            buttonImport->setEnabled(false);
-        } else {
-            buttonPreview->setEnabled(true);
-            buttonApply->setEnabled(true);
-            buttonEdit->setEnabled(true);
-            buttonImport->setEnabled(true);
+    m_previewing = false;
+    m_editing = false;
+    setField("preview", false);
+    setField("creating", false);
+    setField("busy", false);
+    disconnectMonitor();
+}
+
+const MaskInfo *MaskManager::selection() const
+{
+    return m_selected >= 0 && m_selected < m_masks.size() ? &m_masks.at(m_selected) : nullptr;
+}
+
+void MaskManager::setStatus(const QString &message, bool warning, const QString &action)
+{
+    setField("warning", warning);
+    setField("message", message);
+    setField("action", action);
+}
+
+void MaskManager::handleCommand(const QString &action, const QVariant &value)
+{
+    if (action == QLatin1String("select")) {
+        if (m_previewing && value.toInt() != m_selected) {
+            previewMask(false);
         }
-    } else {
-        buttonPreview->setEnabled(false);
-        buttonApply->setEnabled(false);
-        buttonEdit->setEnabled(false);
-        buttonImport->setEnabled(false);
-        buttonDelete->setEnabled(false);
+        m_selected = value.toInt();
+    } else if (action == QLatin1String("configure")) {
+        pCore->window()->slotShowPreferencePage(Wunjo::PageSpeech, 1);
+    } else if (action == QLatin1String("log")) {
+        StackDialog::notify(ownerWindow(), m_log, i18n("Detailed log"));
+    } else if (action == QLatin1String("add")) {
+        m_zone = QPoint();
+        initMaskMode();
+    } else if (action == QLatin1String("delete")) {
+        deleteMask();
+    } else if (action == QLatin1String("import")) {
+        importMask();
+    } else if (action == QLatin1String("apply")) {
+        applyMask();
+    } else if (action == QLatin1String("edit")) {
+        editMask(true);
+    } else if (action == QLatin1String("preview")) {
+        previewMask(value.toBool());
+    } else if (action == QLatin1String("folder")) {
+        slotOpenFolder();
+    } else if (action == QLatin1String("abort")) {
+        abortPreviewByMonitor();
+    } else if (action == QLatin1String("style")) {
+        WunjoSettings::setMaskColor(field("fillColor").value<QColor>());
+        WunjoSettings::setMaskBorderColor(field("strokeColor").value<QColor>());
+        WunjoSettings::setMaskBorderWidth(field("strokeWidth").toInt());
+        m_paramsTimer.start();
     }
 }
 
@@ -193,7 +140,7 @@ bool MaskManager::initMaskMode(bool autoAdd, bool editMode)
 {
     if (!m_maskHelper->pythonReady()) {
         // Check our python env is working
-        KMessageBox::information(this, i18n("Please configure the SAM2 plugin"));
+        StackDialog::notify(ownerWindow(), i18n("Please configure the SAM2 plugin"));
         return false;
     }
     // Define operating zone
@@ -210,11 +157,10 @@ bool MaskManager::initMaskMode(bool autoAdd, bool editMode)
     if (m_zone.y() - m_zone.x() > 300) {
         // TODO (SAM): Adjust this warning or remove it now that high memory consumption is fixed. Maybe we should still keep it for much longer clips (more
         //  than a few minutes) just because it will take a long time to process.
-        if (KMessageBox::warningContinueCancel(
-                this,
-                i18n("Creating masks for clips more than a few seconds long can fail due to memory shortage. You can try to enable the <i>Offload video to "
-                     "CPU</i> option in the settings, or create several masks for shorter durations."),
-                QString(), KStandardGuiItem::cont(), KStandardGuiItem::cancel(), QStringLiteral("sam2limit")) != KMessageBox::Continue) {
+        if (!StackDialog::confirm(ownerWindow(),
+                i18n("Creating masks for clips more than a few seconds long can fail due to memory shortage. You can try to enable the Offload video to "
+                     "CPU option in the settings, or create several masks for shorter durations."),
+                i18n("Continue"), QStringLiteral("sam2limit"))) {
             return false;
         }
     }
@@ -232,44 +178,47 @@ bool MaskManager::initMaskMode(bool autoAdd, bool editMode)
         m_connected = true;
     }
     clipMon->abortPreviewMask();
-    maskTools->setCurrentIndex(1);
+    setField("creating", true);
+    m_editing = editMode;
 
     m_maskFolder = pCore->currentDoc()->getCacheDir(CacheMask, &ok);
     exportFrames(autoAdd, editMode);
-    return true;
+    return m_connected;
 }
 
 void MaskManager::exportFrames(bool autoAdd, bool editMode)
 {
     if (pCore->taskManager.hasPendingJob(m_owner, AbstractTask::MELTJOB)) {
         // Export task is running
-        samStatus->setText(i18n("Another transcode task is running, try later."));
-        samStatus->show();
+        setStatus(i18n("Another transcode task is running, try later."), true);
+        resetMode();
         return;
     }
     if (m_maskHelper->jobRunning()) {
-        samStatus->setText(i18n("Another mask task is running, try later."));
-        samStatus->show();
+        setStatus(i18n("Another mask task is running, try later."), true);
+        resetMode();
         return;
     }
     m_maskHelper->cleanup();
-    buttonAdd->setEnabled(false);
+    setField("busy", true);
     QTemporaryFile src(QDir::temp().absoluteFilePath(QStringLiteral("XXXXXX.mlt")));
     src.setAutoRemove(false);
     if (!src.open()) {
+        resetMode();
         pCore->displayMessage(i18n("Cannot open temporary file"), ErrorMessage);
         return;
     }
     src.close();
     std::shared_ptr<ProjectClip> clip = getOwnerClip();
     if (!clip) {
-        samStatus->setText(i18n("Missing source clip"));
-        samStatus->show();
+        setStatus(i18n("Missing source clip"), true);
+        resetMode();
         return;
     }
     bool ok;
     QDir srcMaskFolder = pCore->currentDoc()->getCacheDir(CacheMaskSource, &ok);
     if (!ok) {
+        resetMode();
         pCore->displayMessage(i18n("Cannot access project folder"), ErrorMessage);
         return;
     }
@@ -288,14 +237,13 @@ void MaskManager::exportFrames(bool autoAdd, bool editMode)
     QStringList args = {QStringLiteral("xml:%1").arg(src.fileName()), QStringLiteral("-consumer"),
                         QStringLiteral("avformat:%1").arg(srcMaskFolder.absoluteFilePath(QStringLiteral("%05d.jpg"))), QStringLiteral("start_number=0"),
                         QStringLiteral("progress=1")};
-    if (false) { // rescale) {
-        const QSize fullSize = pCore->getCurrentFrameSize() / 2;
-        args << QStringLiteral("width=%1").arg(fullSize.width()) << QStringLiteral("height=%1").arg(fullSize.height());
-    }
     args << QStringLiteral("-preset") << QStringLiteral("stills/JPEG");
-    std::function<void(const QString &)> callBack = [this, autoAdd, zone = m_zone, editMode, binId = clip->binId()](const QString &) {
-        QMetaObject::invokeMethod(samStatus, "hide", Qt::QueuedConnection);
-        buttonAdd->setEnabled(!pCore->taskManager.hasPendingJob(m_owner, AbstractTask::MELTJOB));
+    auto ready = [this, autoAdd, zone = m_zone, editMode, binId = clip->binId(), owner = m_owner]() {
+        if (!m_connected || owner != m_owner || (editMode && !selection())) {
+            return;
+        }
+        setStatus({});
+        setField("busy", pCore->taskManager.hasPendingJob(m_owner, AbstractTask::MELTJOB));
         Monitor *clipMon = pCore->getMonitor(Wunjo::ClipMonitor);
         clipMon->slotActivateMonitor();
         if (editMode) {
@@ -311,21 +259,22 @@ void MaskManager::exportFrames(bool autoAdd, bool editMode)
         }
         previewFolder.cd(QStringLiteral("source-frames"));
         if (editMode) {
-            const QString maskFile = maskTree->currentItem()->data(0, MASKFILE).toString();
+            const QString maskFile = selection()->maskFile;
             clipMon->previewMask(binId, maskFile, zone.x(), zone.y(), MaskModeType::MaskInput);
         } else {
             clipMon->loadQmlScene(SceneType::MonitorSceneAutoMask);
             clipMon->getControllerProxy()->setMaskMode(MaskModeType::MaskInput);
         }
         m_maskHelper->launchSam(previewFolder, clipMon->getZoneStart(), m_owner, autoAdd, zone.x());
-        return true;
     };
     const QString binId = clip->clipId();
-    samStatus->setText(i18n("Exporting video frames for analysis"));
-    samStatus->clearActions();
-    samStatus->setMessageType(KMessageWidget::Information);
-    samStatus->animatedShow();
-    MeltTask::start(m_owner, binId, src.fileName(), args, i18n("Exporting video frames"), clip.get(), std::bind(callBack, binId));
+    setStatus(i18n("Exporting video frames for analysis"));
+    MeltTask::start(m_owner, binId, src.fileName(), args, i18n("Exporting video frames"), clip.get(),
+                    [guard = QPointer<MaskManager>(this), ready]() {
+                        if (guard) {
+                            QMetaObject::invokeMethod(guard.data(), ready, Qt::QueuedConnection);
+                        }
+                    });
 }
 
 void MaskManager::addControlPoint(int position, QSize frameSize, int xPos, int yPos, bool extend, bool exclude)
@@ -417,16 +366,13 @@ void MaskManager::setOwner(ObjectId owner)
     m_owner = owner;
     m_zone = QPoint();
     // Enable new mask if no job running
-    buttonAdd->setEnabled(!pCore->taskManager.hasPendingJob(m_owner, AbstractTask::MELTJOB));
-    buttonPreview->setChecked(false);
-    buttonEdit->setChecked(false);
+    resetMode();
+    setField("busy", pCore->taskManager.hasPendingJob(m_owner, AbstractTask::MELTJOB));
     if (!m_maskHelper->jobRunning() && !pCore->taskManager.hasPendingJob(m_filterOwner, AbstractTask::MASKJOB)) {
         m_maskHelper->cleanup();
     }
 
-    if (m_owner.type != WunjoObjectType::NoItem) {
-        loadMasks();
-    }
+    loadMasks();
 }
 
 void MaskManager::generateMask()
@@ -438,72 +384,64 @@ void MaskManager::generateMask()
     }
     QString maskFile;
     QString maskName;
-    if (buttonEdit->isChecked() && maskTree->currentItem()) {
-        maskName = maskTree->currentItem()->text(0);
-        maskFile = maskTree->currentItem()->data(0, MASKFILE).toString();
+    if (m_editing && selection()) {
+        maskName = selection()->maskName;
+        maskFile = selection()->maskFile;
     } else {
-        maskName = i18n("mask %1", 1 + maskTree->topLevelItemCount());
+        maskName = i18n("mask %1", 1 + m_masks.size());
     }
     if (m_maskHelper->generateMask(clip->clipId(), maskName, maskFile, m_zone)) {
-        samStatus->setText(i18n("Generating mask %1", maskName));
-        samStatus->clearActions();
-        samStatus->setMessageType(KMessageWidget::Information);
-        samStatus->animatedShow();
+        setStatus(i18n("Generating mask %1", maskName));
     }
     // Exit mask creation mode
     disconnectMonitor();
-    maskTools->setCurrentIndex(0);
+    setField("creating", false);
 }
 
 void MaskManager::loadMasks()
 {
-    maskTree->clear();
-    if (samStatus->messageType() == KMessageWidget::Information) {
-        samStatus->hide();
+    const auto previous = selection() ? selection()->maskFile : QString();
+    m_masks.clear();
+    m_selected = -1;
+    if (!field("warning").toBool()) {
+        setStatus({});
     }
-    std::shared_ptr<ProjectClip> clip = getOwnerClip();
-    if (!clip) {
-        return;
-    }
-    connect(clip.get(), &ProjectClip::masksUpdated, this, &MaskManager::loadMasks, Qt::UniqueConnection);
-    QVector<MaskInfo> masks = clip->masks();
-    for (auto &mask : masks) {
-        QTreeWidgetItem *item = new QTreeWidgetItem(maskTree, {mask.maskName, QStringLiteral("%1 - %2").arg(mask.in).arg(mask.out)});
-        QString maskFile = mask.maskFile;
-        item->setData(0, MASKFILE, maskFile);
-        item->setData(0, MASKIN, mask.in);
-        item->setData(0, MASKOUT, mask.out);
-        item->setData(0, MASKINCLUDEPOINTS, mask.includepoints);
-        item->setData(0, MASKEXCLUDEPOINTS, mask.excludepoints);
-        item->setData(0, MASKBOXES, mask.boxes);
-        QString thumbFile = maskFile.section(QLatin1Char('.'), 0, -2);
-        thumbFile.append(QStringLiteral(".png"));
-        QIcon icon(thumbFile);
-        if (icon.isNull()) {
-            icon = QIcon::fromTheme(QStringLiteral("image-missing"));
-        }
-        if (!mask.isValid) {
-            // Missing mask, allow to recreate it
-            QImage img = icon.pixmap(m_iconSize).toImage();
-            QImage overlay = QIcon::fromTheme(QStringLiteral("image-missing")).pixmap(m_iconSize).toImage();
-            KIconEffect::overlay(img, overlay);
-            icon = QIcon(QPixmap::fromImage(overlay));
-            item->setData(0, MASKMISSING, 1);
-        }
-        item->setIcon(0, icon);
-        if (!mask.maskFile.isEmpty() && maskFile == mask.maskFile) {
-            maskTree->setCurrentItem(item);
+    if (m_owner.type != WunjoObjectType::NoItem) {
+        if (auto clip = getOwnerClip()) {
+            connect(clip.get(), &ProjectClip::masksUpdated, this, &MaskManager::loadMasks, Qt::UniqueConnection);
+            m_masks = clip->masks();
         }
     }
-    if (!maskTree->currentItem() && maskTree->topLevelItemCount() > 0) {
-        maskTree->setCurrentItem(maskTree->topLevelItem(maskTree->topLevelItemCount() - 1));
-        updateMasksButtons();
+    QVariantList entries;
+    for (const auto &mask : std::as_const(m_masks)) {
+        if (!previous.isEmpty() && previous == mask.maskFile) {
+            m_selected = int(entries.size());
+        }
+        const QString thumbnail = mask.maskFile.section(QLatin1Char('.'), 0, -2) + QStringLiteral(".png");
+        entries.append(QVariantMap{{QStringLiteral("name"), mask.maskName},
+                                   {QStringLiteral("zone"), QStringLiteral("%1 - %2").arg(mask.in).arg(mask.out)},
+                                   {QStringLiteral("valid"), mask.isValid},
+                                   {QStringLiteral("image"), QFileInfo::exists(thumbnail) ? QUrl::fromLocalFile(thumbnail) : QUrl()}});
     }
-    maskTree->resizeColumnToContents(0);
+    if (m_selected < 0) {
+        m_selected = int(entries.size()) - 1;
+    }
+    setField("masks", entries);
+    setField("selected", m_selected);
 }
 
 void MaskManager::previewMask(bool show)
 {
+    if (!show) {
+        pCore->getMonitor(Wunjo::ClipMonitor)->abortPreviewMask();
+        resetMode();
+        return;
+    }
+    const auto *mask = selection();
+    const auto clip = getOwnerClip();
+    if (!mask || !mask->isValid || !clip) {
+        return;
+    }
     if (!m_connected) {
         Monitor *clipMon = pCore->getMonitor(Wunjo::ClipMonitor);
         Q_ASSERT(clipMon != nullptr);
@@ -514,59 +452,42 @@ void MaskManager::previewMask(bool show)
                 Qt::UniqueConnection);
         m_connected = true;
     }
-    if (show && maskTree->currentItem()) {
-        auto clip = getOwnerClip();
-        QString binId = clip->binId();
-        const QString maskIncludePoints = maskTree->currentItem()->data(0, MASKINCLUDEPOINTS).toString();
-        const QString maskExcludePoints = maskTree->currentItem()->data(0, MASKEXCLUDEPOINTS).toString();
-        const QString maskBoxes = maskTree->currentItem()->data(0, MASKBOXES).toString();
-        int in = maskTree->currentItem()->data(0, MASKIN).toInt();
-        int out = maskTree->currentItem()->data(0, MASKOUT).toInt();
-        buttonPreview->setChecked(true);
-        const QString maskFile = maskTree->currentItem()->data(0, MASKFILE).toString();
-        pCore->getMonitor(Wunjo::ClipMonitor)->previewMask(binId, maskFile, in, out, MaskModeType::MaskPreview);
-    } else {
-        pCore->getMonitor(Wunjo::ClipMonitor)->abortPreviewMask();
-    }
+    m_previewing = true;
+    setField("preview", true);
+    pCore->getMonitor(Wunjo::ClipMonitor)->previewMask(clip->binId(), mask->maskFile, mask->in, mask->out, MaskModeType::MaskPreview);
 }
 
 void MaskManager::editMask(bool show)
 {
-    if (show && maskTree->currentItem()) {
-        bool ok;
-        m_maskFolder = pCore->currentDoc()->getCacheDir(CacheMask, &ok);
-        const QString maskIncludePoints = maskTree->currentItem()->data(0, MASKINCLUDEPOINTS).toString();
-        const QString maskExcludePoints = maskTree->currentItem()->data(0, MASKEXCLUDEPOINTS).toString();
-        const QString maskBoxes = maskTree->currentItem()->data(0, MASKBOXES).toString();
-        m_zone.setX(maskTree->currentItem()->data(0, MASKIN).toInt());
-        m_zone.setY(maskTree->currentItem()->data(0, MASKOUT).toInt());
-        initMaskMode(false, true);
-        m_maskHelper->loadData(maskIncludePoints, maskExcludePoints, maskBoxes, m_zone.x(), m_maskFolder);
-    } else {
-        pCore->getMonitor(Wunjo::ClipMonitor)->abortPreviewMask();
+    if (show && selection()) {
+        const auto mask = *selection();
+        m_zone = QPoint(mask.in, mask.out);
+        if (initMaskMode(false, true)) {
+            m_maskHelper->loadData(mask.includepoints, mask.excludepoints, mask.boxes, m_zone.x(), m_maskFolder);
+        }
     }
 }
 
 void MaskManager::checkModelAvailability()
 {
-    if (WunjoSettings::samModelFile().isEmpty() || !QFile::exists(WunjoSettings::samModelFile())) {
-        samStatus->show();
-        buttonAdd->setEnabled(false);
+    const bool ready = QFileInfo::exists(WunjoSettings::samModelFile());
+    setField("configured", ready);
+    if (ready) {
+        setStatus({});
     } else {
-        samStatus->hide();
-        buttonAdd->setEnabled(true);
+        setStatus(i18n("Please configure the SAM2 plugin"), true, QStringLiteral("configure"));
     }
 }
 
 void MaskManager::applyMask()
 {
-    auto item = maskTree->currentItem();
+    const auto *item = selection();
     if (!item) {
         return;
     }
-    const QString maskFile = item->data(0, MASKFILE).toString();
-    int in = item->data(0, MASKIN).toInt();
-    int out = item->data(0, MASKOUT).toInt();
+    const QString maskFile = item->maskFile;
+    int in = item->in;
+    int out = item->out;
     m_filterOwner = m_owner;
 
     qDebug() << "//// APPLYING MASK FILE TO: " << maskFile << " / ID: " << m_filterOwner.itemId;
@@ -589,46 +510,48 @@ void MaskManager::applyMask()
         // Warning, something is not normal..
         qDebug() << "//// ERROR NO EFFECT STACK\n";
     }
-    if (buttonPreview->isChecked() || buttonEdit->isChecked()) {
+    if (m_previewing || m_editing) {
         // Disable preview
         pCore->getMonitor(Wunjo::ClipMonitor)->abortPreviewMask();
     }
     // Switch back to effect stack
-    maskTools->setCurrentIndex(0);
+    setField("creating", false);
     Q_EMIT pCore->switchMaskPanel(false);
 }
 
 void MaskManager::deleteMask()
 {
-    auto *item = maskTree->currentItem();
+    const auto *item = selection();
     if (!item) {
         return;
     }
-    const QString maskFile = item->data(0, MASKFILE).toString();
-    const QString maskName = item->text(0);
+    const QString maskFile = item->maskFile;
+    const QString maskName = item->maskName;
     QFile file(maskFile);
     if (file.exists()) {
-        if (KMessageBox::warningContinueCancel(
-                this, i18n("This will delete mask <b>%1</b> file:<br/>%2<br/>This operation cannot be undone.", maskName, maskFile)) != KMessageBox::Continue) {
+        if (!StackDialog::confirm(ownerWindow(), i18n("This will delete the mask %1.\n%2\nThis operation cannot be undone.", maskName, maskFile), i18n("Delete"))) {
             return;
         }
-        file.remove();
+        if (!file.remove()) {
+            setStatus(file.errorString(), true);
+            return;
+        }
     }
     std::shared_ptr<ProjectClip> clip = getOwnerClip();
     if (clip) {
         clip->removeMask(maskName);
-        delete item;
+        loadMasks();
     }
 }
 
 void MaskManager::importMask()
 {
-    auto *item = maskTree->currentItem();
+    const auto *item = selection();
     if (!item) {
         return;
     }
-    const QString maskFile = item->data(0, MASKFILE).toString();
-    const QString maskName = item->text(0);
+    const QString maskFile = item->maskFile;
+    const QString maskName = item->maskName;
     QDomDocument xml = ClipCreator::getXmlFromUrl(maskFile);
     if (!xml.isNull()) {
         QString id;
@@ -646,7 +569,7 @@ void MaskManager::importMask()
 
 void MaskManager::abortPreviewByMonitor()
 {
-    disconnectMonitor();
+    resetMode();
     m_maskHelper->abortJob();
 }
 
@@ -669,26 +592,9 @@ bool MaskManager::isLocked() const
     return m_connected;
 }
 
-void MaskManager::prepareMenu(const QPoint &pos)
-{
-    QTreeWidgetItem *item = maskTree->itemAt(pos);
-    if (!item) {
-        return;
-    }
-    QAction *openFolder = new QAction(QIcon::fromTheme(QStringLiteral("edit-find")), i18n("Open Containing Folder"), this);
-    connect(openFolder, &QAction::triggered, this, &MaskManager::slotOpenFolder);
-
-    QMenu menu(this);
-    menu.addAction(openFolder);
-    menu.exec(maskTree->mapToGlobal(pos));
-}
-
 void MaskManager::slotOpenFolder()
 {
-    QTreeWidgetItem *current = maskTree->currentItem();
-    if (!current) {
-        return;
+    if (const auto *mask = selection()) {
+        pCore->highlightFileInExplorer({QUrl::fromLocalFile(mask->maskFile)});
     }
-    const QString filePath = current->data(0, Qt::UserRole).toString();
-    pCore->highlightFileInExplorer({QUrl::fromLocalFile(filePath)});
 }

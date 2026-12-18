@@ -363,8 +363,8 @@ Control {
             anchors.margins: 1
             radius: 3
             border.width: root.dropRow === entry.index ? 1 : 0
-            border.color: colors.highlight
-            color: entry.selected ? colors.highlight : (entry.index % 2 || rowHover.hovered ? colors.alternateBase : colors.base)
+            border.color: entry.palette.highlight
+            color: entry.selected ? entry.palette.highlight : (entry.index % 2 || rowHover.hovered ? entry.palette.alternateBase : entry.palette.base)
         }
         MouseArea {
             anchors.fill: parent
@@ -425,7 +425,7 @@ Control {
                     Layout.fillWidth: true
                     text: entry.entryName
                     textFormat: Text.PlainText
-                    color: entry.selected ? colors.highlightedText : colors.text
+                    color: entry.selected ? entry.palette.highlightedText : entry.palette.text
                     font.bold: true
                     elide: Text.ElideMiddle
                 }
@@ -433,7 +433,7 @@ Control {
                     Layout.fillWidth: true
                     text: entry.entryTimestamp
                     textFormat: Text.PlainText
-                    color: entry.selected ? colors.highlightedText : colors.text
+                    color: entry.selected ? entry.palette.highlightedText : entry.palette.text
                     opacity: .72
                     elide: Text.ElideRight
                 }

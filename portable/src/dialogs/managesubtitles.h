@@ -11,7 +11,7 @@
 #include <memory>
 
 class QQuickWindow;
-class QWidget;
+class QWindow;
 class SubtitleModel;
 class TimelineController;
 
@@ -26,8 +26,8 @@ class ManageSubtitles : public QObject
     Q_PROPERTY(QStringList localStyleNames READ localStyleNames NOTIFY changed)
 
 public:
-    ManageSubtitles(std::shared_ptr<SubtitleModel> model, TimelineController *controller, int activeFile, QWidget *parent);
-    void exec(int initialPage);
+    ManageSubtitles(std::shared_ptr<SubtitleModel> model, TimelineController *controller, int activeFile);
+    void exec(int initialPage, QWindow *owner);
     QUrl exportFolder() const;
     int activeFile() const;
     QVariantList files() const;
@@ -62,7 +62,6 @@ private:
 
     std::shared_ptr<SubtitleModel> m_model;
     QPointer<TimelineController> m_controller;
-    QPointer<QWidget> m_parent;
     QPointer<QQuickWindow> m_window;
     int m_activeFile;
 };

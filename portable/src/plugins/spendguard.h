@@ -14,7 +14,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include <functional>
 
-class QWidget;
+class QWindow;
 
 /** @class SpendGuard
     @brief The user's say over what an assistant spends.
@@ -35,7 +35,7 @@ class SpendGuard : public QObject
 {
     Q_OBJECT
 public:
-    explicit SpendGuard(QWidget *window);
+    explicit SpendGuard(QWindow *window);
 
     struct Spend {
         QString pluginId;
@@ -74,7 +74,7 @@ Q_SIGNALS:
 private:
     void settle(int request, const QString &job, const QString &by, const Spend &spend);
 
-    QPointer<QWidget> m_window;
+    QPointer<QWindow> m_window;
     int m_next = 0;
     QHash<int, QJsonObject> m_states;
     /** @brief Card or effect → the question open about it. */

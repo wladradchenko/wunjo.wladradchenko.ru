@@ -6,6 +6,7 @@ import org.kde.kirigami as Kirigami
 
 Button {
     id: button
+    property bool alignToStart: false
     implicitHeight: Math.max(34, Math.ceil(metrics.height) + 10)
     icon.width: 16
     icon.height: 16
@@ -32,7 +33,7 @@ Button {
         RowLayout {
             id: contents
             anchors.centerIn: parent
-            width: Math.min(implicitWidth, parent.width)
+            width: button.alignToStart ? parent.width : Math.min(implicitWidth, parent.width)
             spacing: button.spacing
             Kirigami.Icon {
                 visible: button.icon.name.length > 0 && button.display !== AbstractButton.TextOnly
@@ -48,7 +49,9 @@ Button {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 font: button.font
-                color: button.palette.buttonText
+                // Some themes supply black disabled text even on dark buttons.
+                color: button.enabled ? button.palette.buttonText : button.palette.active.buttonText
+                opacity: button.enabled ? 1 : 0.62
                 text: button.text
                 textFormat: Text.PlainText
                 elide: Text.ElideRight

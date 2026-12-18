@@ -5,9 +5,12 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 // KLocalizedQmlContext include has to be before mlt includes,
 // because it breaks due to some macros in MLT
+#include "layouts/editorcommands.h"
+#include <KActionCollection>
 #include <KLocalizedQmlContext>
 
 #include "assets/keyframes/model/keyframemodel.hpp"
+#include "dialogs/userprompt.h"
 #include "audiomixer/mixermanager.hpp"
 #include "bin/bin.h"
 #include "bin/mediabrowser.h"
@@ -43,7 +46,6 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <mlt++/MltRepository.h>
 
 #include <KIO/OpenFileManagerWindowJob>
-#include <KMessageBox>
 #include <kddockwidgets/Config.h>
 #include <kddockwidgets/core/Draggable_p.h>
 
@@ -52,8 +54,9 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QDir>
 #include <QQmlContext>
 #include <QImageReader>
-#include <QInputDialog>
+
 #include <QQuickStyle>
+#include <QQuickView>
 
 static bool m_inhibitHideBarTimer{false};
 
@@ -136,6 +139,7 @@ bool Core::build(LinuxPackageType packageType, bool testMode, bool debugMode, bo
     }
     m_self.reset(new Core(packageType, debugMode));
     m_self->initLocale();
+    m_self->m_commands = std::make_unique<EditorCommands>();
 
     qRegisterMetaType<audioShortVector>("audioShortVector");
     qRegisterMetaType<QVector<double>>("QVector<double>");
@@ -181,9 +185,8 @@ bool Core::build(LinuxPackageType packageType, bool testMode, bool debugMode, bo
             // a previous instance crashed, propose some actions
             if (WunjoSettings::gpu_accel()) {
                 // Propose to disable movit
-                if (KMessageBox::questionTwoActions(QApplication::activeWindow(),
-                                                    i18n("Wunjo crashed on last startup.\nDo you want to disable experimental GPU processing (Movit) ?"), {},
-                                                    KGuiItem(i18n("Disable GPU processing")), KStandardGuiItem::cont()) == KMessageBox::PrimaryAction) {
+                if (Prompt::choose(nullptr, i18n("Wunjo crashed on last startup.\nDo you want to disable experimental GPU processing (Movit) ?"), {},
+                                   i18n("Disable GPU processing"), i18n("Continue")) == Prompt::Primary) {
                     WunjoSettings::setGpu_accel(false);
                 }
             } else {
@@ -314,12 +317,12 @@ void Core::buildSplash(bool firstRun, bool showWelcome, bool showCrashRecovery, 
                 // Open project settings
                 if (m_splash->hasEventLoop() || !m_guiConstructed) {
                     connect(this, &Core::mainWindowReady, this, [&]() {
-                        m_mainWindow->show();
+                        m_mainWindow->showEditor();
                         m_splash->fadeOut();
                         QMetaObject::invokeMethod(m_projectManager, "newFile", Qt::QueuedConnection, Q_ARG(bool, true));
                     });
                 } else {
-                    m_mainWindow->show();
+                    m_mainWindow->showEditor();
                     m_splash->fadeOut();
                     m_projectManager->newFile(true);
                 }
@@ -327,11 +330,11 @@ void Core::buildSplash(bool firstRun, bool showWelcome, bool showCrashRecovery, 
                 Q_EMIT loadingMessageNewStage(i18n("Loading project…"));
                 if (m_splash->hasEventLoop() || !m_guiConstructed) {
                     connect(this, &Core::mainWindowReady, this, [&, url]() {
-                        m_mainWindow->show();
+                        m_mainWindow->showEditor();
                         QMetaObject::invokeMethod(m_projectManager, "newFile", Qt::QueuedConnection, Q_ARG(QString, url), Q_ARG(bool, false));
                     });
                 } else {
-                    m_mainWindow->show();
+                    m_mainWindow->showEditor();
                     m_projectManager->newFile(url, false);
                 }
             }
@@ -405,7 +408,7 @@ void Core::initGUI(const QString &MltPath, const QUrl &Url, const QStringList &c
         // cleanup
         pCore->updateHideBarsTimer(false);
     });
-    m_mainWindow = new MainWindow();
+    m_mainWindow = new MainWindow(*m_commands);
 
     // The MLT Factory will be initiated there, all MLT classes will be usable only after this
     bool inSandbox = m_packageType == LinuxPackageType::AppImage || m_packageType == LinuxPackageType::Flatpak || m_packageType == LinuxPackageType::Snap;
@@ -462,7 +465,8 @@ void Core::initGUI(const QString &MltPath, const QUrl &Url, const QStringList &c
     }
 
     if (!ProfileRepository::get()->profileExists(m_profile)) {
-        KMessageBox::error(m_mainWindow, i18n("The default profile of Wunjo is not set or invalid, press OK to set it to a correct value."));
+        Prompt::error(m_mainWindow ? m_mainWindow->editorWindow() : nullptr,
+                      i18n("The default profile of Wunjo is not set or invalid, press OK to set it to a correct value."));
 
         // TODO this simple widget should be improved and probably use profileWidget
         // we get the list of profiles
@@ -473,10 +477,10 @@ void Core::initGUI(const QString &MltPath, const QUrl &Url, const QStringList &c
         }
 
         // ask the user
-        bool ok;
-        QString item = QInputDialog::getItem(m_mainWindow, i18nc("@title:window", "Select Default Profile"), i18n("Profile:"), all_descriptions, 0, false, &ok);
-        if (ok) {
-            ok = false;
+        bool ok = false;
+        const QString item = Prompt::input(m_mainWindow ? m_mainWindow->editorWindow() : nullptr, i18nc("@title:window", "Select Default Profile"),
+                                           i18n("Profile:"), {}, all_descriptions);
+        if (!item.isEmpty()) {
             for (const auto &profile : std::as_const(all_profiles)) {
                 if (profile.first == item) {
                     m_profile = profile.second;
@@ -485,9 +489,8 @@ void Core::initGUI(const QString &MltPath, const QUrl &Url, const QStringList &c
             }
         }
         if (!ok) {
-            KMessageBox::error(
-                m_mainWindow,
-                i18n("The given profile is invalid. We default to the profile \"dv_pal\", but you can change this from Wunjo's settings panel"));
+            Prompt::error(m_mainWindow ? m_mainWindow->editorWindow() : nullptr,
+                          i18n("The given profile is invalid. We default to the profile \"dv_pal\", but you can change this from Wunjo's settings panel"));
             m_profile = QStringLiteral("dv_pal");
         }
         WunjoSettings::setDefault_profile(m_profile);
@@ -496,10 +499,6 @@ void Core::initGUI(const QString &MltPath, const QUrl &Url, const QStringList &c
     profileChanged();
     resetThumbProfile();
 
-    if (qApp->isSessionRestored()) {
-        // NOTE: we are restoring only one window, because Wunjo only uses one MainWindow
-        m_mainWindow->restore(1, false);
-    }
 
     if (!Url.isEmpty()) {
         Q_EMIT loadingMessageNewStage(i18n("Loading project…"));
@@ -580,7 +579,7 @@ void Core::startFromGuessedProfile(QString descriptiveString, QString fps, bool 
 
     WunjoSettings::setVideotracks(vTracks);
     WunjoSettings::setAudiotracks(aTracks);
-    m_mainWindow->show();
+    m_mainWindow->showEditor();
     QMetaObject::invokeMethod(pCore->projectManager(), "slotLoadOnOpen", Qt::QueuedConnection);
 }
 
@@ -598,7 +597,7 @@ void Core::restoreLayout()
         layoutId = QStringLiteral("editing");
     }
     Q_EMIT loadLayoutById(layoutId, true);
-    m_mainWindow->show();
+    m_mainWindow->showEditor();
     if (!WunjoSettings::showtitlebars()) {
         Q_EMIT pCore->hideBars(true);
     }
@@ -607,7 +606,7 @@ void Core::restoreLayout()
 void Core::buildDocks()
 {
     // Mixer
-    m_mixerWidget = new MixerManager(m_mainWindow);
+    m_mixerWidget = new MixerManager(EditorWorkspace::panelParent(m_mainWindow));
     connect(m_capture.get(), &MediaCapture::recordStateChanged, m_mixerWidget, &MixerManager::recordStateChanged);
     connect(m_mixerWidget, &MixerManager::updateRecVolume, m_capture.get(), &MediaCapture::setAudioVolume);
     connect(m_monitorManager, &MonitorManager::cleanMixer, m_mixerWidget, &MixerManager::clearMixers);
@@ -615,16 +614,16 @@ void Core::buildDocks()
     connect(m_mixerWidget, &MixerManager::showEffectStack, m_projectManager, &ProjectManager::showTrackEffectStack);
 
     // Media Browser
-    m_mediaBrowser = new MediaBrowser(m_mainWindow);
+    m_mediaBrowser = new MediaBrowser(EditorWorkspace::panelParent(m_mainWindow));
 
     // Library
-    m_library = new LibraryWidget(m_projectManager, m_mainWindow);
+    m_library = new LibraryWidget(m_projectManager, EditorWorkspace::panelParent(m_mainWindow));
     connect(m_library, SIGNAL(addProjectClips(QList<QUrl>)), m_mainWindow->getBin(), SLOT(droppedUrls(QList<QUrl>)));
     connect(this, &Core::updateLibraryPath, m_library, &LibraryWidget::slotUpdateLibraryPath);
     m_library->setupActions();
 
     // Subtitles
-    m_subtitleWidget = new SubtitleEdit(m_mainWindow);
+    m_subtitleWidget = new SubtitleEdit(EditorWorkspace::panelParent(m_mainWindow));
     connect(m_subtitleWidget, &SubtitleEdit::addSubtitle, m_mainWindow, &MainWindow::slotAddSubtitle);
     connect(m_subtitleWidget, &SubtitleEdit::cutSubtitle, this, [this](int id, int cursorPos) {
         if (m_guiConstructed && m_mainWindow->getCurrentTimeline()->controller()) {
@@ -637,13 +636,15 @@ void Core::buildDocks()
     });
 
     // Text edit speech
-    m_textEditWidget = new TextBasedEdit(m_mainWindow);
+    m_textEditWidget = new TextBasedEdit(EditorWorkspace::panelParent(m_mainWindow));
 
     // Time remap
-    m_timeRemapWidget = new TimeRemap(m_mainWindow);
+    m_timeRemapWidget = new TimeRemap(EditorWorkspace::panelParent(m_mainWindow));
 
     // Guides
-    m_guidesList = new GuidesList(m_mainWindow);
+    m_guidesList = new GuidesList(EditorWorkspace::panelParent(m_mainWindow), m_commands->action(QStringLiteral("lock_guides")));
+    connect(bin(), &Bin::updateTabName, m_guidesList, &GuidesList::renameTimeline);
+    connect(m_guidesList, &GuidesList::configureGuides, m_mainWindow, [this] { m_mainWindow->slotEditProjectSettings(2); });
 }
 
 void Core::buildLumaThumbs(const QStringList &values)
@@ -1734,7 +1735,7 @@ int Core::getMonitorPosition(Wunjo::MonitorId id) const
 
 void Core::triggerAction(const QString &name)
 {
-    QAction *action = m_mainWindow->actionCollection()->action(name);
+    QAction *action = m_commands->action(name);
     if (action) {
         action->trigger();
     }
@@ -1742,7 +1743,7 @@ void Core::triggerAction(const QString &name)
 
 const QString Core::actionText(const QString &name)
 {
-    QAction *action = m_mainWindow->actionCollection()->action(name);
+    QAction *action = m_commands->action(name);
     if (action) {
         return action->toolTip();
     }
@@ -1751,7 +1752,7 @@ const QString Core::actionText(const QString &name)
 
 void Core::addActionToCollection(const QString &name, QAction *action)
 {
-    m_mainWindow->actionCollection()->addAction(name, action);
+    m_commands->actionCollection()->addAction(name, action);
 }
 
 void Core::clean()
@@ -2022,8 +2023,27 @@ void Core::updateMasterZones()
 
 void Core::testProxies()
 {
-    QScopedPointer<ProxyTest> dialog(new ProxyTest(QApplication::activeWindow()));
-    dialog->exec();
+    auto *view = new QQuickView(sharedQmlEngine(), nullptr);
+    auto *test = new ProxyTest(currentDoc()->getDocumentProperty(QStringLiteral("proxyresize")).toInt(), view);
+    view->setTransientParent(QGuiApplication::focusWindow());
+    view->setModality(Qt::WindowModal);
+    view->setTitle(i18nc("@title:window", "Compare Proxy Profile"));
+    view->setMinimumSize(QSize(510, 360));
+    view->setResizeMode(QQuickView::SizeRootObjectToView);
+    view->resize(680, 490);
+    view->setInitialProperties({{QStringLiteral("backend"), QVariant::fromValue(test)}});
+    view->loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("ProxyTestWindow"));
+    if (!view->rootObject()) {
+        qWarning() << view->errors();
+        delete view;
+        return;
+    }
+    connect(view, &QWindow::visibleChanged, view, [view](bool visible) {
+        if (!visible) {
+            view->deleteLater();
+        }
+    });
+    view->show();
 }
 
 void Core::resizeMix(const ObjectId id, int duration, MixAlignment align, int leftFrames)
@@ -2325,10 +2345,8 @@ void Core::openDocumentationLink(const QUrl &link)
         highlightFileInExplorer({link});
         return;
     }
-    if (KMessageBox::questionTwoActions(
-            QApplication::activeWindow(),
-            i18n("This will open a browser to display Wunjo's online documentation at the following url:\n %1", link.toDisplayString()), {},
-            KGuiItem(i18n("Open Browser")), KStandardGuiItem::cancel(), QStringLiteral("allow_browser_help")) == KMessageBox::SecondaryAction) {
+    if (Prompt::choose(nullptr, i18n("This will open a browser to display Wunjo's online documentation at the following url:\n %1", link.toDisplayString()), {},
+                       i18n("Open Browser"), i18n("Cancel"), QStringLiteral("allow_browser_help")) == Prompt::Secondary) {
         // Stop
         return;
     }
@@ -2341,9 +2359,8 @@ void Core::openLink(const QUrl &link)
     // and gets the confirmation.
     if (link.host() != QLatin1String("wunjo.online") && link.host() != QLatin1String("wunjo.online") && link.host() != QLatin1String("docs.wunjo.online") &&
         link.host() != QLatin1String("github.com") &&
-        KMessageBox::questionTwoActions(QApplication::activeWindow(), i18n("This will open a browser to display a link:\n %1", link.toDisplayString()), {},
-                                        KGuiItem(i18n("Open Browser")), KStandardGuiItem::cancel(),
-                                        QStringLiteral("allow_browser_help")) == KMessageBox::SecondaryAction) {
+        Prompt::choose(nullptr, i18n("This will open a browser to display a link:\n %1", link.toDisplayString()), {}, i18n("Open Browser"), i18n("Cancel"),
+                       QStringLiteral("allow_browser_help")) == Prompt::Secondary) {
         // Stop
         return;
     }

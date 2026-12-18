@@ -6,15 +6,11 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #pragma once
 
-#include <QComboBox>
-#include <QDockWidget>
 #include <QEvent>
 #include <QImage>
 #include <QJsonObject>
 #include <QMap>
 #include <QProcessEnvironment>
-#include <QProgressDialog>
-#include <QShortcut>
 #include <QString>
 #include <QUuid>
 
@@ -23,9 +19,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <KColorSchemeManager>
 #include <KIO/Global>
 #include <KSelectAction>
-#include <KXmlGuiWindow>
-#include <kddockwidgets/DockWidget.h>
-#include <kddockwidgets/MainWindow.h>
+#include "layouts/editordock.h"
 #include <kddockwidgets/core/Layout.h>
 
 #include <mlt++/Mlt.h>
@@ -37,13 +31,19 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "otio/otioexport.h"
 #include "otio/otioimport.h"
 #include "powermanagementinterface.h"
-#include "statusbarmessagelabel.h"
 
+class EditorCommands;
+class CommandLayout;
+class KActionCollection;
+class MenuModel;
+class EditorShell;
+class StatusMessages;
 class ScriptingServer;
 class AssetPanel;
 class AudioGraphSpectrum;
 class AutomaskHelper;
 class ChatWidget;
+class TaskProgress;
 class QUndoGroup;
 class ResourceWidget;
 class ResourceService;
@@ -59,7 +59,6 @@ class RenderWidget;
 class ScopeManager;
 class TimelineTabs;
 class TimelineWidget;
-class TimelineContainer;
 class Transition;
 class TimelineItemModel;
 class MonitorProxy;
@@ -80,16 +79,21 @@ private:
     QString m_message;
 };
 
-class MainWindow : public KXmlGuiWindow
+class MainWindow : public QObject
 {
     Q_OBJECT
+    EditorCommands &m_commands;
 
 public:
     friend class RenderWidget;
     friend class Monitor;
     friend class WunjoSettingsDialog;
 
-    explicit MainWindow(QWidget *parent = nullptr);
+    explicit MainWindow(EditorCommands &commands);
+    KActionCollection *actionCollection() const;
+    void setWindowTitle(const QString &title);
+    friend class EditorShell;
+    MenuModel *commandMenu(const QString &name) const;
     /** @brief Initialises the main window.
      * @param MltPath (optional) path to MLT environment
      * @param Url (optional) file to open
@@ -100,6 +104,8 @@ public:
      * a default new file will be created. */
     void init();
     ~MainWindow() override;
+    QWindow *editorWindow() const;
+    void showEditor();
 
     /** @brief The socket this window's scriptable methods are served on, or
      *  empty when the server did not start. Every process that has to talk back
@@ -112,17 +118,6 @@ public:
     static QMap<QString, QImage> m_lumacache;
     static QMap<QString, QStringList> m_lumaFiles;
 
-    /** @brief Adds an action to the action collection and stores the name. */
-    void addAction(const QString &name, QAction *action, const QKeySequence &shortcut = QKeySequence(), KActionCategory *category = nullptr);
-    /** @brief Same as above, but takes a string for category to populate it with wunjoCategoryMap */
-    void addAction(const QString &name, QAction *action, const QKeySequence &shortcut, const QString &category);
-    /** @brief Adds an action to the action collection and stores the name. */
-    QAction *addAction(const QString &name, const QString &text, const QObject *receiver, const char *member, const QIcon &icon = QIcon(),
-                       const QKeySequence &shortcut = QKeySequence(), KActionCategory *category = nullptr);
-    /** @brief Same as above, but takes a string for category to populate it with wunjoCategoryMap */
-    QAction *addAction(const QString &name, const QString &text, const QObject *receiver, const char *member, const QIcon &icon, const QKeySequence &shortcut,
-                       const QString &category);
-
     void processRestoreState(const QByteArray &state);
 
     /**
@@ -134,16 +129,14 @@ public:
      * @param otherDockWidget if any, the widget that will be used to get the relative area
      * @returns the created dock widget
      */
-    KDDockWidgets::QtWidgets::DockWidget *addDock(const QString &title, const QString &objectName, QWidget *widget,
+    EditorDock *addDock(const QString &title, const QString &objectName, EditorSurface *surface,
                                                   KDDockWidgets::Location area = KDDockWidgets::Location_OnRight,
-                                                  KDDockWidgets::QtWidgets::DockWidget *otherDockWidget = nullptr, const QSize preferredSize = QSize());
+                                                  EditorDock *otherDockWidget = nullptr, const QSize preferredSize = QSize());
 
     QUndoGroup *m_commandStack{nullptr};
     /** @brief holds info about whether movit is available on this system */
     bool m_gpuAllowed;
     int m_exitCode{EXIT_SUCCESS};
-    QMap<QString, KActionCategory *> wunjoCategoryMap;
-    QList<QAction *> getExtraActions(const QString &name);
 
     /** @brief Returns true if mixer widget is tabbed */
     bool isMixedTabbed() const;
@@ -236,22 +229,13 @@ protected:
      * @return false if the user presses "Cancel" on a confirmation dialog or
      *     the operation requested (starting waiting jobs or saving file) fails,
      *     true otherwise */
-    bool queryClose() override;
     bool m_windowClosing{false};
-    void closeEvent(QCloseEvent *) override;
-    QSize sizeHint() const override;
+    bool queryClose();
     bool eventFilter(QObject *object, QEvent *event) override;
 
     /** @brief Reports a message in the status bar when an error occurs. */
     void customEvent(QEvent *e) override;
 
-    /** @brief Stops the active monitor when the window gets hidden. */
-    void hideEvent(QHideEvent *e) override;
-
-    /** @brief Saves the file and the window properties when saving the session. */
-    void saveProperties(KConfigGroup &config) override;
-
-    void saveNewToolbarConfig() override;
     /** @brief Power management to inhibit sleep while rendering */
     PowerManagementInterface mPowerInterface;
     Wunjo::ConfigPage m_lastConfigPage = Wunjo::NoPage;
@@ -285,30 +269,34 @@ private:
     OtioImport *m_otioImport{nullptr};
     KColorSchemeManager *m_colorschemes;
     ScopeManager *m_scopesManager{nullptr};
-    KDDockWidgets::QtWidgets::MainWindow *mainDockWindow;
-    KDDockWidgets::QtWidgets::DockWidget *m_timelineDock{nullptr};
-    KDDockWidgets::QtWidgets::DockWidget *m_projectBinDock{nullptr};
-    KDDockWidgets::QtWidgets::DockWidget *m_effectListDock{nullptr};
-    KDDockWidgets::QtWidgets::DockWidget *m_compositionListDock{nullptr};
+    EditorDockArea *mainDockWindow{nullptr};
+    EditorShell *m_shell{nullptr};
+    CommandLayout *m_layout{nullptr};
+    void plugActionList(const QString &name, const QList<QAction *> &actions);
+    void unplugActionList(const QString &name);
+    EditorDock *m_timelineDock{nullptr};
+    EditorDock *m_projectBinDock{nullptr};
+    EditorDock *m_effectListDock{nullptr};
+    EditorDock *m_compositionListDock{nullptr};
     TransitionListWidget *m_compositionList{nullptr};
     EffectListWidget *m_effectList2{nullptr};
 
     AssetPanel *m_assetPanel{nullptr};
-    KDDockWidgets::QtWidgets::DockWidget *m_effectStackDock{nullptr};
+    EditorDock *m_effectStackDock{nullptr};
 
-    KDDockWidgets::QtWidgets::DockWidget *m_clipMonitorDock{nullptr};
+    EditorDock *m_clipMonitorDock{nullptr};
     Monitor *m_clipMonitor{nullptr};
 
-    KDDockWidgets::QtWidgets::DockWidget *m_projectMonitorDock{nullptr};
+    EditorDock *m_projectMonitorDock{nullptr};
     Monitor *m_projectMonitor{nullptr};
 
     AudioGraphSpectrum *m_audioSpectrum{nullptr};
 
-    KDDockWidgets::QtWidgets::DockWidget *m_undoViewDock{nullptr};
-    KDDockWidgets::QtWidgets::DockWidget *m_chatDock{nullptr};
+    EditorDock *m_undoViewDock{nullptr};
+    EditorDock *m_chatDock{nullptr};
     ChatWidget *m_chatWidget{nullptr};
-    KDDockWidgets::QtWidgets::DockWidget *m_mixerDock{nullptr};
-    KDDockWidgets::QtWidgets::DockWidget *m_onlineResourcesDock{nullptr};
+    EditorDock *m_mixerDock{nullptr};
+    EditorDock *m_onlineResourcesDock{nullptr};
     ResourceWidget *m_onlineResources{nullptr};
     ResourceService *m_resourceService{nullptr};
     SpendGuard *m_spendGuard{nullptr};
@@ -323,32 +311,20 @@ private:
     QVector<Bin *> m_binWidgets;
 
     KActionCategory *m_effectActions;
-    KActionCategory *m_transitionActions;
-    QMenu *m_effectsMenu{nullptr};
-    QMenu *m_transitionsMenu{nullptr};
-    QMenu *m_timelineContextMenu{nullptr};
-    QMenu *m_binsListMenu{nullptr};
-    QMenu *m_scopesListMenu{nullptr};
+    MenuModel *m_effectsMenu{nullptr};
+    MenuModel *m_binsListMenu{nullptr};
+    MenuModel *m_scopesListMenu{nullptr};
     QList<QAction *> m_timelineClipActions;
     KDualAction *m_useTimelineZone{nullptr};
 
-    /** Action names that can be used in the slotDoAction() slot, with their i18n() names */
-    QStringList m_actionNames;
-
-    /** @brief Shortcut to remove the focus from any element.
-     *
-     * It allows one to get out of e.g. text input fields and to press another
-     * shortcut. */
-    QShortcut *m_shortcutRemoveFocus{nullptr};
+    bool handleEscape();
 
     RenderWidget *m_renderWidget{nullptr};
     void ensureRenderWidget(bool interactive);
-    StatusBarMessageLabel *m_messageLabel{nullptr};
+    StatusMessages *m_statusMessages{nullptr};
     QList<QAction *> m_transitions;
     QAction *m_buttonAudioThumbs;
     QAction *m_buttonVideoThumbs;
-    QPushButton *m_statusZoomLevelButton;
-    QMenu *m_audioThumbsMenu;
     QAction *m_buttonShowMarkers;
     QAction *m_buttonFitZoom;
     QAction *m_buttonTimelineTags;
@@ -367,9 +343,10 @@ private:
     QAction *m_buttonSnap;
     QAction *m_buttonHideClipOverlays;
     QAction *m_saveAction;
-    QSlider *m_zoomSlider;
     QAction *m_zoomIn;
     QAction *m_zoomOut;
+    int m_timelineZoom{0};
+    void setTimelineZoom(int value);
     QAction *m_audioZoomIn;
     QAction *m_audioZoomOut;
     QAction *m_audioZoomReset;
@@ -382,15 +359,11 @@ private:
     QAction *m_buttonSubtitleEditTool;
     QString m_theme;
     KIconLoader *m_iconLoader;
-    KToolBar *m_timelineToolBar;
-    TimelineContainer *m_timelineToolBarContainer;
-    QLabel *m_trimLabel;
     QActionGroup *m_scaleGroup;
     ToolType::ProjectTool m_activeTool;
     /** @brief Store latest mouse position in timeline. */
     int m_mousePosition;
 
-    KHamburgerMenu *m_hamburgerMenu;
 
     /** @brief initialize startup values, return true if first run. */
     bool readOptions();
@@ -402,11 +375,13 @@ private:
     void loadContainerActions();
 
     QTime m_timer;
-    KXMLGUIClient *m_extraFactory;
+    KActionCollection *m_extraActions;
+    QMap<QString, KActionCategory *> m_extraCategories;
+    QList<QAction *> getExtraActions(const QString &name) const;
     bool m_themeInitialized{false};
     bool m_isDarkTheme{false};
     EffectBasket *m_effectBasket{nullptr};
-    QProgressDialog *m_loadingDialog{nullptr};
+    TaskProgress *m_loadingDialog{nullptr};
 
     // ── Scripting API (D-Bus: online.wunjo.make.MainWindow) ──────────────
 public Q_SLOTS:
@@ -860,7 +835,7 @@ public Q_SLOTS:
      * (triggered by WunjoDoc::setModified()) */
     void slotUpdateDocumentState(bool modified);
     /** @brief Open the clip job management dialog */
-    void manageClipJobs(AbstractTask::JOBTYPE type = AbstractTask::NOJOBTYPE, QWidget *parentWidget = nullptr);
+    void manageClipJobs(AbstractTask::JOBTYPE type = AbstractTask::NOJOBTYPE, QWindow *owner = nullptr);
     /** @brief Deletes item in timeline, project tree or effect stack depending on focus. */
     void slotDeleteItem();
     /** @brief Export a subtitle file */
@@ -897,8 +872,6 @@ private Q_SLOTS:
 
     /** @brief Makes the timeline zoom level fit the timeline content. */
     void slotFitZoom();
-    /** @brief Updates the zoom slider tooltip to fit @param zoomlevel. */
-    void slotUpdateZoomSliderToolTip(int zoomlevel);
     /** @brief Timeline was zoom, update slider to reflect that */
     void updateZoomSlider(int value);
 
@@ -942,7 +915,6 @@ private Q_SLOTS:
     void slotSelectAddTimelineClip();
     void slotSelectAddTimelineTransition();
     void slotAddEffect(QAction *result);
-    void slotAddTransition(QAction *result);
     void slotAddProjectClip(const QUrl &url, const QString &folderInfo);
     void slotAddTextNote(const QString &text);
     void slotAddProjectClipList(const QList<QUrl> &urls);
@@ -1017,7 +989,6 @@ private Q_SLOTS:
     /** @brief Apply tool message styling based on current edit mode */
     void applyToolMessageStyling();
     /** @brief Apply zoom level button styling based on current zoom level */
-    void applyZoomLevelButtonStyling();
 
     /** @brief Removes the focus of anything. */
     void slotRemoveFocus();
@@ -1052,7 +1023,7 @@ private Q_SLOTS:
     void slotCheckTabPosition();
     /** @brief Toggle automatic timeline preview on/off */
     void slotToggleAutoPreview(bool enable);
-    void showTimelineToolbarMenu(const QPoint &pos);
+    void showTimelineToolbarMenu(const QPointF &pos);
     /** @brief Open Cached Data management dialog. */
     void slotManageCache();
     void showMenuBar(bool show);
@@ -1125,6 +1096,4 @@ Q_SIGNALS:
     /** @brief Enable or disable the undo stack. For example undo/redo should not be enabled when dragging a clip in timeline or we risk corruption. */
     void enableUndo(bool enable);
     void removeBinDock(const QString &name);
-    /** @brief Connect a newly created dock to signals updating/hiding its title bar. */
-    void connectDockAfterInit(QDockWidget *);
 };

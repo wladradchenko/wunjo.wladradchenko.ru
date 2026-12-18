@@ -5,10 +5,9 @@ add_subdirectory(audiolevels)
 
 set(wunjo_SRCS
   ${wunjo_SRCS}
-  audiomixer/mixerwidget.cpp
+  audiomixer/mixerchannel.cpp
+  audiomixer/mixercontrols.cpp
   audiomixer/mixermanager.cpp
-  audiomixer/audioslider.cpp
-  audiomixer/mixerseparator.cpp
   PARENT_SCOPE)
 
 

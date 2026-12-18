@@ -16,7 +16,7 @@ Item {
         backend.setScrollEffect(enabled, direction.currentIndex, speed.value, upper.value, lower.value)
     }
 
-    component ValueField: SpinBox {
+    component ValueField: NumberInput {
         Layout.fillWidth: true
         implicitHeight: root.fieldHeight
         editable: true

@@ -2184,7 +2184,7 @@ QString PluginManager::registerSet(const QString &pluginId, const QString &sourc
     input.insert(QStringLiteral("action"), QStringLiteral("analyse"));
     input.insert(QStringLiteral("source"), source);
     input.insert(QStringLiteral("kind"), kind);
-    return runPlugin(pluginId, input, nullptr);
+    return runPlugin(pluginId, input);
 }
 
 QString PluginManager::runGenerator(const QString &pluginId, const QString &generatorId, const QJsonObject &fields, const QUuid &timelineUuid, int frame,
@@ -2248,9 +2248,8 @@ QString PluginManager::runGenerator(const QString &pluginId, const QString &gene
     return card;
 }
 
-QString PluginManager::runPlugin(const QString &id, const QJsonObject &input, QWidget *messageParent)
+QString PluginManager::runPlugin(const QString &id, const QJsonObject &input)
 {
-    Q_UNUSED(messageParent)
     const auto it = m_plugins.constFind(id);
     if (it == m_plugins.constEnd()) {
         return {};

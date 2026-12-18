@@ -23,12 +23,12 @@ class MarkerDialog : public MarkerDialogBase
 public:
     enum class Mode { Edit, Add, Category, Zone };
 
-    MarkerDialog(std::shared_ptr<ProjectClip> clip, const CommentedTime &marker, const QString &caption, Mode mode, QWidget *parent);
+    MarkerDialog(std::shared_ptr<ProjectClip> clip, const CommentedTime &marker, const QString &caption, Mode mode, QWindow *parent);
     ~MarkerDialog() override;
 
-    static bool edit(MarkerListModel &model, const GenTime &position, QWidget *parent, bool createIfMissing, std::shared_ptr<ProjectClip> clip);
-    static bool changeCategory(MarkerListModel &model, const QList<GenTime> &positions, QWidget *parent);
-    static bool add(MarkerListModel &model, const GenTime &position, QWidget *parent, std::shared_ptr<ProjectClip> clip);
+    static bool edit(MarkerListModel &model, const GenTime &position, QWindow *parent, bool createIfMissing, std::shared_ptr<ProjectClip> clip);
+    static bool changeCategory(MarkerListModel &model, const QList<GenTime> &positions, QWindow *parent);
+    static bool add(MarkerListModel &model, const GenTime &position, QWindow *parent, std::shared_ptr<ProjectClip> clip);
 
     bool exec();
     const CommentedTime &marker() const;

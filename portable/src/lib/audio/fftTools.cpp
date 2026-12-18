@@ -111,11 +111,10 @@ void FFTTools::fftNormalized(const audioShortVector &audioFrame, const uint chan
     QTime start = QTime::currentTime();
 #endif
 
-    const uint numSamples = uint(audioFrame.size()) / numChannels;
-
-    if (((windowSize & 1) != 0u) || windowSize < 2) {
+    if (channel >= numChannels || (windowSize & 1) != 0u || windowSize < 2) {
         return;
     }
+    const uint numSamples = uint(audioFrame.size()) / numChannels;
 
     const QString cfgSig = cfgSignature(int(windowSize));
     const QString winSig = windowSignature(windowType, int(windowSize), param);
@@ -157,15 +156,10 @@ void FFTTools::fftNormalized(const audioShortVector &audioFrame, const uint chan
         windowScaleFactor = 1.0f / window[int(windowSize)];
     }
 
-    // Prepare frequency space vector. The resulting FFT vector is only half as long.
-    auto *freqData = new kiss_fft_cpx[size_t(windowSize) / 2];
-    auto *data = new float[size_t(windowSize)];
+    // kiss_fftr writes both DC and the Nyquist bin, including index windowSize / 2.
+    QVector<kiss_fft_cpx> freqData(windowSize / 2 + 1);
+    QVector<float> data(windowSize, 0.f);
 
-    // Copy the first channel's audio into a vector for the FFT display;
-    // Fill the data vector indices that cannot be covered with sample data with 0
-    if (numSamples < windowSize) {
-        std::fill(&data[numSamples], &data[windowSize - 1], 0);
-    }
     // Normalize signals to [0,1] to get correct dB values later on
     for (uint i = 0; i < numSamples && i < windowSize; ++i) {
         // Performance note: Benchmarking has shown that using the if/else inside the loop
@@ -179,7 +173,7 @@ void FFTTools::fftNormalized(const audioShortVector &audioFrame, const uint chan
     }
 
     // Calculate the Fast Fourier Transform for the input data
-    kiss_fftr(myCfg, data, freqData);
+    kiss_fftr(myCfg, data.constData(), freqData.data());
 
     // Logarithmic scale: 20 * log ( 2 * magnitude / N ) with magnitude = sqrt(r² + i²)
     // with N = FFT size (after FFT, 1/2 window size)
@@ -201,13 +195,13 @@ void FFTTools::fftNormalized(const audioShortVector &audioFrame, const uint chan
     } else {
         mFile << "val = [ ";
 
-        for (int sample = 0; sample < 256; ++sample) {
+        for (int sample = 0; sample < qMin(256, int(windowSize / 2)); ++sample) {
             mFile << data[sample] << ' ';
         }
         mFile << " ];\n";
 
         mFile << "freq = [ ";
-        for (int sample = 0; sample < 256; ++sample) {
+        for (int sample = 0; sample < qMin(256, int(windowSize / 2)); ++sample) {
             mFile << freqData[sample].r << '+' << freqData[sample].i << "*i ";
         }
         mFile << " ];\n";
@@ -220,8 +214,6 @@ void FFTTools::fftNormalized(const audioShortVector &audioFrame, const uint chan
 #ifdef DEBUG_FFTTOOLS
     qCDebug(WUNJO_LOG) << "Calculated FFT in " << start.elapsed() << " ms.";
 #endif
-    delete[] freqData;
-    delete[] data;
 }
 
 const QVector<float> FFTTools::interpolatePeakPreserving(const QVector<float> &in, const uint targetSize, uint left, uint right, float fill)

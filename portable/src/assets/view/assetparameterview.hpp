@@ -9,13 +9,9 @@
 #include <QModelIndex>
 #include <QMutex>
 #include <QVector>
-#include <QWidget>
+#include "assets/stackitem.hpp"
 #include <memory>
 
-class QVBoxLayout;
-class QFormLayout;
-class QMenu;
-class QActionGroup;
 class AbstractParamWidget;
 class AssetParameterModel;
 class KeyframeContainer;
@@ -23,22 +19,21 @@ class KeyframeContainer;
 /** @class AssetParameterView
     @brief This class is the view for a list of parameters.
  */
-class AssetParameterView : public QWidget
+class AssetParameterView : public StackItem
 {
     Q_OBJECT
+    Q_PROPERTY(QStringList presets MEMBER m_presets NOTIFY presetsChanged)
+    Q_PROPERTY(QString currentPreset MEMBER m_currentPreset NOTIFY presetsChanged)
 
 public:
-    AssetParameterView(QWidget *parent = nullptr);
+    AssetParameterView(QObject *parent = nullptr);
 
     /** Sets the model to be displayed by current view */
-    virtual void setModel(const std::shared_ptr<AssetParameterModel> &model, QSize frameSize, bool addSpacer = false);
+    virtual void setModel(const std::shared_ptr<AssetParameterModel> &model, QSize frameSize);
 
     /** Set the widget to display no model (this yield ownership on the smart-ptr)*/
     void unsetModel();
     void disconnectKeyframeWidget();
-
-    /** Returns the preferred widget height */
-    int contentHeight() const;
 
     /** Returns the type of monitor overlay required by this effect */
     SceneType::MonitorSceneType needsMonitorEffectScene() const;
@@ -49,20 +44,14 @@ public:
     bool hasMultipleKeyframes() const;
     /** Returns true is the keyframes should be hidden on first opening*/
     bool modelHideKeyframes() const;
-    /** Returns the preset menu to be embedded in toolbars */
-    QMenu *presetMenu();
-
 public Q_SLOTS:
     void slotRefresh();
     void toggleKeyframes(bool enable);
     /** Reset all parameter values to default */
     void resetValues();
-    /** Save all parameters to a preset */
-    void slotSavePreset(QString presetName = QString());
-    /** Save all parameters to a preset */
-    void slotLoadPreset();
-    void slotUpdatePreset();
-    void slotDeleteCurrentPreset();
+    void refreshPresets();
+    void slotSavePreset(QString presetName);
+    void slotLoadPreset(const QString &presetName);
     void slotDeletePreset(const QString &presetName);
 
 protected:
@@ -70,7 +59,8 @@ protected:
         It basically instructs the widgets in the given range to be refreshed */
     void refresh(const QModelIndex &topLeft, const QModelIndex &bottomRight, const QVector<int> &roles);
 
-    QFormLayout *m_lay;
+    StackItem *addCompositionControls(bool mix);
+    StackItem *m_compositionControls{nullptr};
     /** @brief Protect from concurrent operations
      **/
     QMutex m_lock;
@@ -78,10 +68,11 @@ protected:
     std::vector<AbstractParamWidget *> m_widgets;
     KeyframeContainer *m_mainKeyframeWidget{nullptr};
     AbstractParamWidget *m_mainCurveWidget{nullptr};
-    QMenu *m_presetMenu;
-    std::shared_ptr<QActionGroup> m_presetGroup;
 
 private:
+    QString m_presetFile;
+    QStringList m_presets;
+    QString m_currentPreset;
     QVector<QPair<QString, QVariant>> getDefaultValues() const;
 
 private Q_SLOTS:
@@ -97,9 +88,7 @@ private Q_SLOTS:
 Q_SIGNALS:
     void seekToPos(int);
     void initKeyframeView(bool active, bool outside);
-    /** @brief clear and refill the effect presets */
-    void updatePresets(const QString &presetName = QString());
-    void updateHeight();
+    void presetsChanged();
     void activateEffect();
     void nextKeyframe();
     void previousKeyframe();

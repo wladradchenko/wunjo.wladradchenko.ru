@@ -4,8 +4,10 @@
 set(wunjo_SRCS
   ${wunjo_SRCS}
   doc/documentchecker.cpp
-  doc/dcresolvedialog.cpp
-  doc/documentcheckertreemodel.cpp
+  doc/missingclipsmodel.cpp
+  doc/missingclipscontroller.cpp
+  doc/missingstorage.h
+  doc/proxywarning.cpp
   doc/documentvalidator.cpp
   doc/wunjodoc.cpp
   doc/kthumb.cpp

@@ -3,14 +3,14 @@
 */
 
 #include "projectbincontrols.h"
+#include "widgets/quickmenu.h"
+#include "widgets/quickpanel.h"
 
 #include <QAction>
-#include <QMenu>
-#include <QWidget>
+#include "widgets/menumodel.h"
 
-ProjectBinControls::ProjectBinControls(QWidget *view)
-    : QAbstractListModel(view)
-    , m_view(view)
+ProjectBinControls::ProjectBinControls(QObject *parent)
+    : QAbstractListModel(parent)
 {
 }
 
@@ -54,7 +54,7 @@ QHash<int, QByteArray> ProjectBinControls::roleNames() const
             {Visible, "shown"}, {Checkable, "toggle"}, {Checked, "on"}, {Mode, "interaction"}};
 }
 
-void ProjectBinControls::addControl(QAction *action, QMenu *menu, Interaction interaction)
+void ProjectBinControls::addControl(QAction *action, MenuModel *menu, Interaction interaction)
 {
     const int row = m_controls.size();
     beginInsertRows({}, row, row);
@@ -76,7 +76,8 @@ void ProjectBinControls::activate(int row, bool useMenu, const QPointF &anchor)
         return;
     }
     if (control.menu && (control.interaction == Menu || useMenu)) {
-        control.menu->popup(m_view->mapToGlobal(anchor.toPoint()));
+        auto *panel = qobject_cast<QuickPanel *>(parent());
+        QuickMenu::popup(control.menu, panel ? panel->rootObject() : nullptr, anchor);
     } else {
         control.action->trigger();
     }

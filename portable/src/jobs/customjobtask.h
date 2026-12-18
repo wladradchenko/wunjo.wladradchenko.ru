@@ -9,8 +9,6 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "abstracttask.h"
 #include <QTemporaryFile>
 
-class QProcess;
-
 class CustomJobTask : public AbstractTask
 {
 public:
@@ -21,10 +19,8 @@ public:
 protected:
     void run() override;
 
-private Q_SLOTS:
-    void processLogInfo();
-
 private:
+    void processLogInfo(const QString &buffer);
     int m_jobDuration;
     bool m_isFfmpegJob;
     QMap<QString, QString> m_parameters;
@@ -32,8 +28,6 @@ private:
     int m_inPoint;
     int m_outPoint;
     QString m_jobId;
-    QProcess *m_jobProcess;
-    QString m_errorMessage;
     QString m_logDetails;
     QTemporaryFile m_tmpFrameFile;
 };

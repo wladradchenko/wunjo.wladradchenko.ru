@@ -74,7 +74,7 @@ QString escapeChapterTitle(const QString &title)
 
 } // namespace
 
-ExportGuidesDialog::ExportGuidesDialog(const MarkerListModel *model, GenTime duration, QWidget *parent)
+ExportGuidesDialog::ExportGuidesDialog(const MarkerListModel *model, GenTime duration, QWindow *parent)
     : MarkerDialogBase(parent)
     , m_model(model)
     , m_projectDuration(duration)

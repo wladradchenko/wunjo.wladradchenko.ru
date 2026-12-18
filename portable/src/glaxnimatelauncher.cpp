@@ -5,7 +5,9 @@
     SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
+#include "project/dialogs/filepicker.h"
 #include "glaxnimatelauncher.h"
+#include "dialogs/userprompt.h"
 #include "bin/projectclip.h"
 #include "bin/projectitemmodel.h"
 #include "core.h"
@@ -15,8 +17,6 @@
 #include "mainwindow.h"
 #include "timeline2/view/timelinewidget.h"
 
-#include <KMessageBox>
-#include <KUrlRequesterDialog>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QSharedMemory>
@@ -26,9 +26,9 @@ bool GlaxnimateLauncher::checkInstalled()
     if (!WunjoSettings::glaxnimatePath().isEmpty() && QFile(WunjoSettings::glaxnimatePath()).exists()) {
         return true;
     }
-    QUrl url = KUrlRequesterDialog::getUrl(QUrl(), nullptr, i18n("Enter path to the Glaxnimate application"));
+    QUrl url = FilePicker::openUrl(i18n("Enter path to the Glaxnimate application"), {}, {});
     if (url.isEmpty() || !QFile(url.toLocalFile()).exists()) {
-        KMessageBox::error(QApplication::activeWindow(), i18n("You need enter a valid path to be able to edit Lottie animations."));
+        Prompt::error(nullptr, i18n("You need enter a valid path to be able to edit Lottie animations."));
         return false;
     }
     WunjoSettings::setGlaxnimatePath(url.toLocalFile());
@@ -58,7 +58,7 @@ void GlaxnimateLauncher::openFile(const QString &filename)
 {
     QString error = pCore->openExternalApp(WunjoSettings::glaxnimatePath(), {filename}, ClipType::Animation);
     if (!error.isEmpty()) {
-        KMessageBox::detailedError(QApplication::activeWindow(), i18n("Failed to launch Glaxnimate application"), error);
+        Prompt::error(nullptr, i18n("Failed to launch Glaxnimate application"), {}, error);
         return;
     }
 }
@@ -120,7 +120,7 @@ void GlaxnimateLauncher::openClip(int clipId)
         }
     }
     if (!error.isEmpty()) {
-        KMessageBox::detailedError(QApplication::activeWindow(), i18n("Failed to launch Glaxnimate application"), error);
+        Prompt::error(nullptr, i18n("Failed to launch Glaxnimate application"), {}, error);
         return;
     }
 }

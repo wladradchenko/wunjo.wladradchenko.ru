@@ -5,57 +5,47 @@ SPDX-FileCopyrightText: 2020 Julius Künzel <julius.kuenzel@kde.org>
 SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
+#include "layouts/editorcommands.h"
 #include "layouts/layoutmanagement.h"
+#include "dialogs/userprompt.h"
 #include "core.h"
 #include "doc/wunjodoc.h"
 #include "wunjosettings.h"
 #include "layouts/layoutmanagerdialog.h"
-#include "layouts/layoutswitcher.h"
 #include "mainwindow.h"
-
-#include <KMessageBox>
-#include <QButtonGroup>
-#include <QDialog>
-#include <QDialogButtonBox>
-#include <QFileDialog>
-#include <QFrame>
-#include <QInputDialog>
+#include "project/dialogs/projectdialog.h"
+#include "widgets/quickpanel.h"
+#include <QQuickItem>
+#include <QSaveFile>
+#include <QDir>
+#include <QStandardPaths>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
-#include <QLabel>
-#include <QListWidget>
-#include <QMenu>
-#include <QMenuBar>
-#include <QVBoxLayout>
 
-#include <KColorScheme>
 #include <KConfigGroup>
-#include <KIconEffect>
 #include <KLocalizedString>
 #include <KSharedConfig>
-#include <KToolBar>
-#include <KXMLGUIFactory>
 
 LayoutManagement::LayoutManagement(QObject *parent)
     : QObject(parent)
 {
     // Initialize layout categories in KDE action framework
-    m_layoutCategory = new KActionCategory(i18n("Layouts"), pCore->window()->actionCollection());
-    m_loadLayout = new KSelectAction(i18n("Load Layout"), pCore->window()->actionCollection());
-    pCore->window()->actionCollection()->setShortcutsConfigurable(m_loadLayout, false);
+    m_layoutCategory = new KActionCategory(i18n("Layouts"), pCore->commands().actionCollection());
+    m_loadLayout = new KSelectAction(i18n("Load Layout"), pCore->commands().actionCollection());
+    pCore->commands().actionCollection()->setShortcutsConfigurable(m_loadLayout, false);
 
     // Required to enable user to add the load layout action to toolbar
     m_layoutCategory->addAction(QStringLiteral("load_layouts"), m_loadLayout);
     connect(m_loadLayout, &KSelectAction::actionTriggered, this,
             static_cast<void (LayoutManagement::*)(QAction *)>(&LayoutManagement::slotLoadLayoutFromAction));
 
-    QAction *saveLayout = new QAction(i18n("Save Layout…"), pCore->window()->actionCollection());
+    QAction *saveLayout = new QAction(i18n("Save Layout…"), pCore->commands().actionCollection());
     m_layoutCategory->addAction(QStringLiteral("save_layout"), saveLayout);
     connect(saveLayout, &QAction::triggered, this, &LayoutManagement::slotSaveLayout);
 
-    QAction *manageLayout = new QAction(i18n("Manage Layouts…"), pCore->window()->actionCollection());
+    QAction *manageLayout = new QAction(i18n("Manage Layouts…"), pCore->commands().actionCollection());
     m_layoutCategory->addAction(QStringLiteral("manage_layout"), manageLayout);
     connect(manageLayout, &QAction::triggered, this, &LayoutManagement::slotManageLayouts);
 
@@ -65,80 +55,25 @@ LayoutManagement::LayoutManagement(QObject *parent)
         m_layoutActions << m_layoutCategory->addAction("load_layout" + QString::number(i), load);
     }
 
-    // Create layout switcher for the menu bar
-    MainWindow *main = pCore->window();
-    m_container = new QWidget(main);
-    m_layoutSwitcher = new LayoutSwitcher(m_container);
-    connect(m_layoutSwitcher, &LayoutSwitcher::layoutSelected, this,
-            static_cast<bool (LayoutManagement::*)(const QString &)>(&LayoutManagement::slotLoadLayoutById));
-
-    auto *l1 = new QHBoxLayout;
-    l1->addStretch();
-    // space between the corner widget and the menu bar
-    l1->setContentsMargins(6, 0, 0, 0);
-    // space between the autosave label and the layout switcher
-    l1->setSpacing(0);
-
-    // Create separate containers for autosave label and layout switcher so we can apply different background colors
-    m_autosaveContainer = new QWidget(m_container);
-    m_autosaveContainer->setAutoFillBackground(false);
-    // The switcher pills float directly on the menu bar (styled via
-    // "LayoutSwitcher QPushButton" rules in style.qss), no tinted box behind.
-    m_switcherContainer = new QWidget(m_container);
-    m_switcherContainer->setAutoFillBackground(false);
-
-    auto *autosaveLayout = new QHBoxLayout(m_autosaveContainer);
-    autosaveLayout->setContentsMargins(4, 0, 4, 0);
-    autosaveLayout->setSpacing(0);
-
-    auto *switcherLayout = new QHBoxLayout(m_switcherContainer);
-    switcherLayout->setContentsMargins(0, 0, 0, 0);
-    switcherLayout->setSpacing(0);
-
-    // TODO: This autosave label & timer is not about autosaving layouts but the current project. Need to find a better location for this.
-    m_autosaveLabel = new QLabel(QString(), m_autosaveContainer);
-    m_autosaveLabel->setToolTip(i18n("Auto Save"));
-    int iconSize = main->style()->pixelMetric(QStyle::PM_SmallIconSize);
-    m_autosaveLabel->setFixedSize(iconSize, iconSize);
-    m_autosaveLabel->setScaledContents(true);
-    updateAutosaveIcon();
-    m_autosaveLabel->hide(); // Initially hidden
-
-    // Set fixed width for autosave container to prevent switcher from moving when icon is shown/hidden (8px for content margins)
-    m_autosaveContainer->setFixedWidth(iconSize + 8);
-
-    autosaveLayout->addWidget(m_autosaveLabel);
-    switcherLayout->addWidget(m_layoutSwitcher);
-
-    l1->addWidget(m_autosaveContainer);
-    l1->addWidget(m_switcherContainer);
-    m_container->setLayout(l1);
-
-    slotUpdatePalette();
-    connect(pCore.get(), &Core::updatePalette, this, &LayoutManagement::slotUpdatePalette);
-    // TODO: Setting up right corner of the menu bar should also probably sit elsewhere. Wouldn't expect to find this in the layout management class.
-    main->menuBar()->setCornerWidget(m_container, Qt::TopRightCorner);
-
     m_autosaveDisplayTimer.setInterval(2000);
     m_autosaveDisplayTimer.setSingleShot(true);
-    connect(&m_autosaveDisplayTimer, &QTimer::timeout, this, &LayoutManagement::hideAutoSave);
-    connect(pCore.get(), &Core::startAutoSave, this, &LayoutManagement::startAutoSave);
+    connect(&m_autosaveDisplayTimer, &QTimer::timeout, this, &LayoutManagement::savingChanged);
+    connect(pCore.get(), &Core::startAutoSave, this, [this]() {
+        m_autosaveDisplayTimer.start();
+        Q_EMIT savingChanged();
+    });
 
     // Load layouts and initialize UI
     initializeLayouts();
+
 }
 
-void LayoutManagement::startAutoSave()
+void LayoutManagement::setCurrentLayout(const QString &id)
 {
-    m_autosaveContainer->setAutoFillBackground(true);
-    m_autosaveLabel->show();
-    m_autosaveDisplayTimer.start();
-}
-
-void LayoutManagement::hideAutoSave()
-{
-    m_autosaveLabel->hide();
-    m_autosaveContainer->setAutoFillBackground(false);
+    if (m_currentLayoutId != id) {
+        m_currentLayoutId = id;
+        Q_EMIT currentLayoutChanged();
+    }
 }
 
 void LayoutManagement::initializeLayouts()
@@ -147,24 +82,19 @@ void LayoutManagement::initializeLayouts()
         return;
     }
 
-    // Get the currently selected layout
-    m_currentLayoutId = m_layoutSwitcher->currentLayout();
-    MainWindow *main = pCore->window();
-
     // Load layouts from config
     m_layoutCollection.loadLayouts();
 
     // Get all layouts and use the first 5 for the switcher
     QList<LayoutInfo> allLayouts = m_layoutCollection.getAllLayouts();
-    QList<QPair<QString, QString>> switcherLayouts;
-    int maxSwitcher = 5;
-    for (int i = 0; i < allLayouts.size() && i < maxSwitcher; ++i) {
-        const LayoutInfo &layout = allLayouts.at(i);
-        switcherLayouts.append(qMakePair(layout.internalId, layout.displayName));
+    m_shortcuts.clear();
+    for (const auto &layout : std::as_const(allLayouts)) {
+        if (m_shortcuts.size() == 5) {
+            break;
+        }
+        m_shortcuts.append(QVariantMap{{QStringLiteral("id"), layout.internalId}, {QStringLiteral("name"), layout.displayName}});
     }
-
-    // Update the switcher with the layouts
-    m_layoutSwitcher->setLayouts(switcherLayouts, m_currentLayoutId);
+    Q_EMIT shortcutsChanged();
 
     // Clear and recreate the menu actions
     m_loadLayout->removeAllActions();
@@ -199,7 +129,6 @@ void LayoutManagement::initializeLayouts()
     }
 
     // Required to trigger a refresh of the container buttons
-    main->menuBar()->resize(main->menuBar()->sizeHint());
 }
 
 void LayoutManagement::slotLoadLayoutFromAction(QAction *action)
@@ -228,10 +157,6 @@ bool LayoutManagement::slotLoadLayout(LayoutInfo layout, bool onlyIfNoPrevious)
         return false;
     }
 
-    // Set as current layout
-    m_currentLayoutId = layout.internalId;
-    WunjoSettings::setActiveLayout(layout.internalId);
-
     // Parse layout data
     KDDockWidgets::LayoutSaver dockLayout(KDDockWidgets::RestoreOption_RelativeToMainWindow);
     bool restore = false;
@@ -247,7 +172,8 @@ bool LayoutManagement::slotLoadLayout(LayoutInfo layout, bool onlyIfNoPrevious)
         return false;
     }
     m_firstLayoutLoaded = true;
-    m_layoutSwitcher->setCurrentLayout(layout.internalId);
+    setCurrentLayout(layout.internalId);
+    WunjoSettings::setActiveLayout(layout.internalId);
     if (!WunjoSettings::showtitlebars()) {
         Q_EMIT pCore->hideBars(!WunjoSettings::showtitlebars());
     }
@@ -280,8 +206,7 @@ bool LayoutManagement::slotLoadLayoutFromData(const QString &layoutData, bool on
         return false;
     }
     // Loaded a layout from Wunjo settings or document
-    m_currentLayoutId.clear();
-    m_layoutSwitcher->setCurrentLayout(QString());
+    setCurrentLayout({});
     if (!WunjoSettings::showtitlebars() && m_firstLayoutLoaded) {
         Q_EMIT pCore->hideBars(!WunjoSettings::showtitlebars());
     }
@@ -292,11 +217,15 @@ bool LayoutManagement::slotLoadLayoutFromData(const QString &layoutData, bool on
 void LayoutManagement::slotSaveLayout()
 {
     // Get a suggested name for the layout
-    QString saveName = m_layoutCollection.getTranslatedName(m_layoutSwitcher->currentLayout());
+    QString saveName = m_layoutCollection.getTranslatedName(m_currentLayoutId);
 
     // Ask user for a name
-    saveName = QInputDialog::getText(pCore->window(), i18nc("@title:window", "Save Layout"), i18n("Layout name:"), QLineEdit::Normal, saveName);
+    saveName = Prompt::input(pCore->window()->editorWindow(), i18nc("@title:window", "Save Layout"), i18n("Layout name:"), saveName);
     if (saveName.isEmpty()) {
+        return;
+    }
+    if (saveName.contains(QLatin1Char('/')) || saveName.contains(QLatin1Char('\\')) || saveName == QLatin1String(".") || saveName == QLatin1String("..")) {
+        Prompt::error(pCore->window()->editorWindow(), i18n("Invalid layout name: %1", saveName));
         return;
     }
     // Ensure the layout directory exists
@@ -313,8 +242,8 @@ void LayoutManagement::slotSaveLayout()
     }
     fileName = layoutsFolder.absoluteFilePath(fileName + QStringLiteral(".json"));
     if (QFile::exists(fileName)) {
-        if (KMessageBox::questionTwoActions(pCore->window(), i18n("The layout %1 already exists. Do you want to replace it?", saveName), {},
-                                            KStandardGuiItem::overwrite(), KStandardGuiItem::cancel()) != KMessageBox::PrimaryAction) {
+        if (Prompt::choose(nullptr, i18n("The layout %1 already exists. Do you want to replace it?", saveName), {}, i18n("Overwrite"), i18n("Cancel")) !=
+            Prompt::Primary) {
             return;
         }
     }
@@ -339,22 +268,20 @@ void LayoutManagement::slotSaveLayout()
         qDebug() << ":::: JSON INSERTED INFO: " << info.toVariantList();
         updatedObject.insert(QStringLiteral("wunjoInfo"), info);
         QJsonDocument updatedDoc(updatedObject);
-        QFile jsonFile(fileName);
-        ok = jsonFile.open(QFile::WriteOnly);
-        if (ok) {
-            ok = jsonFile.write(updatedDoc.toJson());
-            jsonFile.close();
-        }
+        QSaveFile jsonFile(fileName);
+        const QByteArray data = updatedDoc.toJson();
+        ok = jsonFile.open(QFile::WriteOnly) && jsonFile.write(data) == data.size() && jsonFile.commit();
     } else {
         ok = false;
         qDebug() << ":::: JSON IS NOT AN OBJECT. IS ARRAY: " << doc.isArray();
     }
     if (!ok) {
-        KMessageBox::error(QApplication::activeWindow(), i18n("Could not save layout to file: %1", fileName));
+        Prompt::error(nullptr, i18n("Could not save layout to file: %1", fileName));
+        return;
     }
 
     // Update UI if saved successfully
-    m_currentLayoutId = layout.internalId;
+    setCurrentLayout(layout.internalId);
     if (m_layoutCollection.hasLayout(layout.internalId)) {
         LayoutInfo currentLayout = m_layoutCollection.getLayout(layout.internalId);
         if (pCore->isVertical()) {
@@ -366,47 +293,12 @@ void LayoutManagement::slotSaveLayout()
     } else {
         m_layoutCollection.addLayout(layout);
     }
-    m_layoutSwitcher->setCurrentLayout(m_currentLayoutId);
     initializeLayouts();
 }
 
 void LayoutManagement::slotManageLayouts()
 {
-    QString currentLayoutId = m_layoutSwitcher->currentLayout();
-
-    // Use the new dialog
-    LayoutManagerDialog dlg(pCore->window(), m_layoutCollection, currentLayoutId);
-    dlg.exec();
-    dlg.updateOrder();
+    LayoutManagerDialog dialog(m_layoutCollection, m_currentLayoutId);
+    ProjectDialog::exec(Core::sharedQmlEngine(), pCore->window()->editorWindow(), QStringLiteral("LayoutManagerWindow"), &dialog);
     initializeLayouts();
-}
-
-void LayoutManagement::slotUpdatePalette()
-{
-    MainWindow *main = pCore->window();
-    KColorScheme scheme(main->palette().currentColorGroup(), KColorScheme::Button);
-    QColor bg = scheme.background(KColorScheme::AlternateBackground).color();
-
-    QPalette pal = m_autosaveContainer->palette();
-    // Create similar but more muted version of the same color
-    QColor mutedBg = bg;
-    mutedBg.setHsv(mutedBg.hue(), qMax(0, mutedBg.saturation() - 30), qMin(255, mutedBg.value() + 20));
-    pal.setColor(QPalette::Active, QPalette::Button, mutedBg);
-    m_autosaveContainer->setPalette(pal);
-
-    updateAutosaveIcon();
-}
-
-void LayoutManagement::updateAutosaveIcon()
-{
-    MainWindow *main = pCore->window();
-    qreal dpr = main->devicePixelRatioF();
-    int iconSize = main->style()->pixelMetric(QStyle::PM_SmallIconSize);
-
-    QSize iconPxSize = QSize(iconSize, iconSize) * dpr;
-    QIcon icon = QIcon::fromTheme(QStringLiteral("document-save"));
-    QPixmap iconPixmap = icon.pixmap(iconPxSize);
-    iconPixmap.setDevicePixelRatio(dpr);
-
-    m_autosaveLabel->setPixmap(iconPixmap);
 }

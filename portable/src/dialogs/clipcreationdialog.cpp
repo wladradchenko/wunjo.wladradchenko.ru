@@ -5,7 +5,9 @@ This file is part of Wunjo. See www.wunjo.online.
 SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
+#include "project/dialogs/filepicker.h"
 #include "clipcreationdialog.h"
+#include "dialogs/userprompt.h"
 #include "bin/bin.h"
 #include "bin/bincommands.h"
 #include "bin/clipcreator.hpp"
@@ -17,34 +19,27 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "glaxnimatelauncher.h"
 #include "wunjo_debug.h"
 #include "wunjosettings.h"
-#include "project/dialogs/slideshowclip.h"
-#include "titler/titlewidget.h"
-#include "titletemplatedialog.h"
-#include "ui_colorclip_ui.h"
-#include "ui_qtextclip_ui.h"
+#include "project/dialogs/projectdialog.h"
+#include "project/dialogs/slideshowdialog.h"
+#include "titler/titleeditor.h"
+#include "titler/textclip.h"
 #include "utils/qcolorutils.h"
-#include "widgets/timecodedisplay.h"
+#include "project/dialogs/clipduration.h"
+#include "project/dialogs/clipjobdialog.h"
 #include "xml/xml.hpp"
 
-#include <KDirOperator>
-#include <KFileWidget>
-#include <KIO/RenameDialog>
+#include "project/dialogs/mediapicker.h"
+#include <KFileItem>
 #include <KLocalizedString>
-#include <KMessageBox>
 #include <KRecentDirs>
-#include <KWindowConfig>
 
-#include <QDialog>
 #include <QDir>
-#include <QMimeDatabase>
-#include <QPointer>
-#include <QProcess>
-#include <QPushButton>
+#include <QGuiApplication>
+#include <QSaveFile>
 #include <QStandardPaths>
-#include <QUndoCommand>
 #include <QWindow>
 
-#include <unordered_map>
+#include <limits>
 #include <utility>
 
 
@@ -52,32 +47,12 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 void ClipCreationDialog::createColorClip(WunjoDoc *doc, const QString &parentFolder, std::shared_ptr<ProjectItemModel> model,
                                          const std::function<void(const QString &)> &readyCallBack, int suggestedDuration)
 {
-    QScopedPointer<QDialog> dia(new QDialog(qApp->activeWindow()));
-    Ui::ColorClip_UI dia_ui;
-    dia_ui.setupUi(dia.data());
-    dia->setAccessibleName(i18n("Color Clip Dialog"));
-    dia->setWindowTitle(i18nc("@title:window", "Color Clip"));
-    dia_ui.clip_name->setText(i18n("Color Clip"));
-    dia_ui.clip_name->selectAll();
-    dia_ui.clip_name->setAccessibleName(i18n("Clip Name"));
-
-    int defaultDuration = pCore->getDurationFromString(WunjoSettings::color_duration());
-    int duration = suggestedDuration > 0 ? qMin(suggestedDuration, defaultDuration) : defaultDuration;
-    dia_ui.clip_duration->setValue(duration);
-    dia_ui.clip_color->setColor(WunjoSettings::colorclipcolor());
-    dia->setTabOrder(dia_ui.clip_name, dia_ui.clip_color);
-    dia->setTabOrder(dia_ui.clip_color, dia_ui.clip_duration);
-    dia->setTabOrder(dia_ui.clip_duration, dia_ui.buttonBox->button(QDialogButtonBox::Ok));
-    dia->setTabOrder(dia_ui.buttonBox->button(QDialogButtonBox::Ok), dia_ui.buttonBox->button(QDialogButtonBox::Cancel));
-
-    if (dia->exec() == QDialog::Accepted) {
-        QString color = dia_ui.clip_color->color().name();
-        WunjoSettings::setColorclipcolor(color);
-        color = color.replace(0, 1, QStringLiteral("0x")) + "ff";
-        int finalDuration = doc->getFramePos(doc->timecode().getTimecode(dia_ui.clip_duration->gentime()));
-        QString name = dia_ui.clip_name->text();
-
-        ClipCreator::createColorClip(color, finalDuration, name, parentFolder, std::move(model), readyCallBack);
+    const int defaultDuration = pCore->getDurationFromString(WunjoSettings::color_duration());
+    ColorClipDialog dialog(doc->timecode(), WunjoSettings::frametimecode(), WunjoSettings::colorclipcolor(), defaultDuration, suggestedDuration);
+    ProjectDialog::exec(Core::sharedQmlEngine(), pCore->bin()->ownerWindow(), QStringLiteral("ColorClipWindow"), &dialog);
+    if (dialog.accepted()) {
+        WunjoSettings::setColorclipcolor(dialog.color());
+        ClipCreator::createColorClip(dialog.resource(), dialog.duration(), dialog.name(), parentFolder, std::move(model), readyCallBack);
     }
 }
 
@@ -107,46 +82,23 @@ void ClipCreationDialog::createAnimationClip(WunjoDoc *doc, const QString &paren
         fileName = number;
         ix++;
     }
-    QDialog d(QApplication::activeWindow());
-    d.setWindowTitle(i18n("Create animation"));
-    QDialogButtonBox *buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    auto *l = new QVBoxLayout;
-    d.setLayout(l);
-    KUrlRequester fileUrl(&d);
-    fileUrl.setAcceptMode(QFileDialog::AcceptSave);
-    fileUrl.setMode(KFile::File);
-    fileUrl.setUrl(QUrl::fromLocalFile(dir.absoluteFilePath(fileName)));
-    l->addWidget(new QLabel(i18n("Save animation as"), &d));
-    l->addWidget(&fileUrl);
-    QHBoxLayout *lay = new QHBoxLayout;
-    lay->addWidget(new QLabel(i18n("Animation duration"), &d));
-    TimecodeDisplay tCode(&d);
-    int defaultDuration = doc->getFramePos(doc->timecode().getTimecode(GenTime(5, doc->timecode().fps()))); // Default 5s
-    int duration = suggestedDuration > 0 ? qMin(suggestedDuration, defaultDuration) : defaultDuration;
-    tCode.setValue(doc->timecode().getTimecode(GenTime(duration, doc->timecode().fps())));
-    lay->addWidget(&tCode);
-    l->addLayout(lay);
-    l->addWidget(buttonBox);
-    d.connect(buttonBox, &QDialogButtonBox::rejected, &d, &QDialog::reject);
-    d.connect(buttonBox, &QDialogButtonBox::accepted, &d, &QDialog::accept);
-    if (d.exec() != QDialog::Accepted) {
+    const int defaultDuration = doc->getFramePos(doc->timecode().getTimecode(GenTime(5, doc->timecode().fps())));
+    const int duration = suggestedDuration > 0 ? qMin(suggestedDuration, defaultDuration) : defaultDuration;
+    ClipDuration clock(doc->timecode(), WunjoSettings::frametimecode());
+    ClipJobDialog dialog({{QStringLiteral("clock"), QVariant::fromValue(&clock)},
+                          {QStringLiteral("path"), dir.absoluteFilePath(fileName)},
+                          {QStringLiteral("duration"), duration}});
+    ProjectDialog::exec(Core::sharedQmlEngine(), QGuiApplication::focusWindow(), QStringLiteral("AnimationClipWindow"), &dialog);
+    if (!dialog.result()) {
         return;
     }
-    fileName = fileUrl.url().toLocalFile();
-    if (QFile::exists(fileName)) {
-        KIO::RenameDialog renameDialog(QApplication::activeWindow(), i18n("File already exists"), fileUrl.url(), fileUrl.url(),
-                                       KIO::RenameDialog_Option::RenameDialog_Overwrite);
-        if (renameDialog.exec() != QDialog::Rejected) {
-            QUrl final = renameDialog.newDestUrl();
-            if (final.isValid()) {
-                fileName = final.toLocalFile();
-            }
-        } else {
-            return;
-        }
+    fileName = dialog.result()->value(QStringLiteral("path")).toString();
+    fileName = FilePicker::resolveConflict(fileName);
+    if (fileName.isEmpty()) {
+        return;
     }
     KRecentDirs::add(QStringLiteral(":WunjoAnimationFolder"), QFileInfo(fileName).absolutePath());
-    int frameLength = tCode.getValue() - 1;
+    const int frameLength = dialog.result()->value(QStringLiteral("duration")).toInt() - 1;
     // Params: duration, framerate, width, height
     const QString templateRawr =
         QString(
@@ -170,20 +122,12 @@ void ClipCreationDialog::createAnimationClip(WunjoDoc *doc, const QString &paren
             .arg(QString::number(doc->timecode().fps()))
             .arg(pCore->getCurrentFrameSize().width())
             .arg(pCore->getCurrentFrameSize().height());
-    /*const QString templateJson =
-        QStringLiteral("{\"v\":\"5.7.1\",\"ip\":0,\"op\":%1,\"nm\":\"Animation\",\"mn\":\"{c9eac49f-b1f0-482f-a8d8-302293bd1e46}\",\"fr\":%2,\"w\":%3,\"h\":%4,"
-                "\"assets\":[],\"layers\":[{\"ddd\":0,\"ty\":3,\"ind\":0,\"st\":0,\"ip\":0,\"op\":90,\"nm\":\"Layer\",\"mn\":\"{4d7c9721-b5ef-4075-a89c-"
-                "c4c5629423db}\",\"ks\":{\"a\":{\"a\":0,\"k\":[960,540]},\"p\":{\"a\":0,\"k\":[960,540]},\"s\":{\"a\":0,\"k\":[100,100]},\"r\":{\"a\":0,\"k\":"
-                "0},\"o\":{\"a\":0,\"k\":100}}}],\"meta\":{\"g\":\"Glaxnimate 0.5.0-52-g36d6269d\"}}")
-            .arg(frameLength)
-            .arg(QString::number(doc->timecode().fps()))
-            .arg(pCore->getCurrentFrameSize().width())
-            .arg(pCore->getCurrentFrameSize().height());*/
-    QFile file(fileName);
-    file.open(QIODevice::WriteOnly | QIODevice::Text);
-    QTextStream out(&file);
-    out << templateRawr;
-    file.close();
+    QSaveFile file(fileName);
+    const auto data = templateRawr.toUtf8();
+    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
+        Prompt::error(QGuiApplication::focusWindow(), i18n("Could not write %1.", fileName), {}, file.errorString());
+        return;
+    }
     GlaxnimateLauncher::instance().openFile(fileName);
     // Add clip to project
     QDomDocument xml;
@@ -213,51 +157,28 @@ const QString ClipCreationDialog::createPlaylistClip(const QString &name, std::p
 void ClipCreationDialog::createQTextClip(const QString &parentId, Bin *bin, ProjectClip *clip, const std::function<void(const QString &)> &readyCallBack,
                                          int suggestedDuration)
 {
-    KSharedConfigPtr config = KSharedConfig::openConfig();
-    KConfigGroup titleConfig(config, "TitleWidget");
-    QScopedPointer<QDialog> dia(new QDialog(bin));
-    Ui::QTextClip_UI dia_ui;
-    dia_ui.setupUi(dia.data());
-    dia->setWindowTitle(i18nc("@title:window", "Text Clip"));
-    dia_ui.fgColor->setAlphaChannelEnabled(true);
-    dia_ui.lineColor->setAlphaChannelEnabled(true);
-    dia_ui.bgColor->setAlphaChannelEnabled(true);
+    TitleEditor editor(pCore->currentDoc()->projectDataFolder() + QStringLiteral("/titles"));
+    const int frames = qRound(5 * pCore->getCurrentFps());
+    QVariantMap fields{{"name", clip ? clip->clipName() : i18n("Text Clip")},
+                       {"duration", clip                    ? int(clip->frameDuration())
+                                    : suggestedDuration > 0 ? qMin(frames, suggestedDuration)
+                                                            : frames}};
     if (clip) {
-        dia_ui.name->setText(clip->clipName());
-        dia_ui.text->setPlainText(clip->getProducerProperty(QStringLiteral("text")));
-        dia_ui.fgColor->setColor(QColorUtils::stringToColor(clip->getProducerProperty(QStringLiteral("fgcolour"))));
-        dia_ui.bgColor->setColor(QColorUtils::stringToColor(clip->getProducerProperty(QStringLiteral("bgcolour"))));
-        dia_ui.pad->setValue(clip->getProducerProperty(QStringLiteral("pad")).toInt());
-        dia_ui.lineColor->setColor(QColorUtils::stringToColor(clip->getProducerProperty(QStringLiteral("olcolour"))));
-        dia_ui.lineWidth->setValue(clip->getProducerProperty(QStringLiteral("outline")).toInt());
-        dia_ui.font->setCurrentFont(QFont(clip->getProducerProperty(QStringLiteral("family"))));
-        dia_ui.fontSize->setValue(clip->getProducerProperty(QStringLiteral("size")).toInt());
-        dia_ui.weight->setValue(clip->getProducerProperty(QStringLiteral("weight")).toInt());
-        dia_ui.italic->setChecked(clip->getProducerProperty(QStringLiteral("style")) == QStringLiteral("italic"));
-        dia_ui.duration->setValue(clip->frameDuration());
-    } else {
-        dia_ui.name->setText(i18n("Text Clip"));
-        dia_ui.fgColor->setColor(titleConfig.readEntry(QStringLiteral("font_color")));
-        dia_ui.bgColor->setColor(titleConfig.readEntry(QStringLiteral("background_color")));
-        dia_ui.lineColor->setColor(titleConfig.readEntry(QStringLiteral("font_outline_color")));
-        dia_ui.lineWidth->setValue(titleConfig.readEntry(QStringLiteral("font_outline")).toInt());
-        dia_ui.font->setCurrentFont(QFont(titleConfig.readEntry(QStringLiteral("font_family"))));
-        dia_ui.fontSize->setValue(titleConfig.readEntry(QStringLiteral("font_pixel_size")).toInt());
-        dia_ui.weight->setValue(titleConfig.readEntry(QStringLiteral("font_weight")).toInt());
-        dia_ui.italic->setChecked(titleConfig.readEntry(QStringLiteral("font_italic")).toInt() != 0);
-        int defaultDuration =
-            pCore->currentDoc()->getFramePos(pCore->currentDoc()->timecode().getTimecode(GenTime(5, pCore->currentDoc()->timecode().fps()))); // Default 5s
-        int duration = suggestedDuration > 0 ? qMin(suggestedDuration, defaultDuration) : defaultDuration;
-        dia_ui.duration->setValue(duration);
+        for (const auto &key : TextClip::properties) {
+            const auto value = clip->getProducerProperty(key);
+            fields[key] = key.endsWith("colour") ? QColorUtils::stringToColor(value).name(QColor::HexArgb) : value;
+        }
     }
-    if (dia->exec() == QDialog::Accepted) {
-        // WunjoSettings::setColorclipcolor(color);
+    const auto result = editor.clipDialog(bin->ownerWindow(), false, fields);
+    if (!result.isEmpty()) {
         QMap<QString, QString> properties;
-        properties.insert(QStringLiteral("wunjo:clipname"), dia_ui.name->text());
+        for (const auto &key : TextClip::properties)
+            properties.insert(key, result[key].toString());
+        properties.insert(QStringLiteral("wunjo:clipname"), result["name"].toString());
         if (!parentId.isEmpty()) {
             properties.insert(QStringLiteral("wunjo:folderid"), parentId);
         }
-        int newDuration = dia_ui.duration->getValue();
+        int newDuration = result["duration"].toInt();
         if (clip && (newDuration != clip->getFramePlaytime())) {
             // duration changed, we need to update duration
             properties.insert(QStringLiteral("out"), clip->framesToTime(newDuration - 1));
@@ -269,18 +190,6 @@ void ClipCreationDialog::createQTextClip(const QString &parentId, Bin *bin, Proj
         }
 
         properties.insert(QStringLiteral("mlt_service"), QStringLiteral("qtext"));
-        // properties.insert(QStringLiteral("scale"), QStringLiteral("off"));
-        // properties.insert(QStringLiteral("fill"), QStringLiteral("0"));
-        properties.insert(QStringLiteral("text"), dia_ui.text->document()->toPlainText());
-        properties.insert(QStringLiteral("fgcolour"), dia_ui.fgColor->color().name(QColor::HexArgb));
-        properties.insert(QStringLiteral("bgcolour"), dia_ui.bgColor->color().name(QColor::HexArgb));
-        properties.insert(QStringLiteral("olcolour"), dia_ui.lineColor->color().name(QColor::HexArgb));
-        properties.insert(QStringLiteral("outline"), QString::number(dia_ui.lineWidth->value()));
-        properties.insert(QStringLiteral("pad"), QString::number(dia_ui.pad->value()));
-        properties.insert(QStringLiteral("family"), dia_ui.font->currentFont().family());
-        properties.insert(QStringLiteral("size"), QString::number(dia_ui.fontSize->value()));
-        properties.insert(QStringLiteral("style"), dia_ui.italic->isChecked() ? QStringLiteral("italic") : QStringLiteral("normal"));
-        properties.insert(QStringLiteral("weight"), QString::number(dia_ui.weight->value()));
         if (clip) {
             bin->slotEditClipCommand(clip->AbstractProjectItem::clipId(), clip->currentProperties(properties), properties);
         } else {
@@ -292,7 +201,7 @@ void ClipCreationDialog::createQTextClip(const QString &parentId, Bin *bin, Proj
             prod.setAttribute(QStringLiteral("id"), QString::number(id));
 
             prod.setAttribute(QStringLiteral("in"), QStringLiteral("0"));
-            prod.setAttribute(QStringLiteral("out"), newDuration);
+            prod.setAttribute(QStringLiteral("out"), newDuration - 1);
             Xml::addXmlProperties(prod, properties);
             QString clipId = QString::number(id);
             pCore->projectItemModel()->requestAddBinClip(clipId, xml.documentElement(), parentId, i18n("Create Text clip"), readyCallBack);
@@ -301,63 +210,47 @@ void ClipCreationDialog::createQTextClip(const QString &parentId, Bin *bin, Proj
 }
 
 // static
-void ClipCreationDialog::createSlideshowClip(WunjoDoc *doc, const QString &parentId, std::shared_ptr<ProjectItemModel> model,
-                                             const std::function<void(const QString &)> &readyCallBack, int suggestedDuration)
+void ClipCreationDialog::createSlideshowClip(const Timecode &timecode, const QString &parentId, const std::shared_ptr<ProjectItemModel> &model,
+                                             const QString &source, const std::function<void(const QString &)> &readyCallBack)
 {
-    QScopedPointer<SlideshowClip> dia(
-        new SlideshowClip(doc->timecode(), KRecentDirs::dir(QStringLiteral(":WunjoSlideShowFolder")), nullptr, QApplication::activeWindow()));
-
-    if (dia->exec() == QDialog::Accepted) {
-        // Ready, create xml
-        KRecentDirs::add(QStringLiteral(":WunjoSlideShowFolder"), QUrl::fromLocalFile(dia->selectedPath()).adjusted(QUrl::RemoveFilename).toLocalFile());
-        WunjoSettings::setSlideshowmimeextension(dia->extension());
-        std::unordered_map<QString, QString> properties;
-        properties[QStringLiteral("ttl")] = QString::number(doc->getFramePos(dia->clipDuration()));
-        properties[QStringLiteral("loop")] = QString::number(static_cast<int>(dia->loop()));
-        properties[QStringLiteral("crop")] = QString::number(static_cast<int>(dia->crop()));
-        properties[QStringLiteral("fade")] = QString::number(static_cast<int>(dia->fade()));
-        properties[QStringLiteral("luma_duration")] = QString::number(doc->getFramePos(dia->lumaDuration()));
-        properties[QStringLiteral("luma_file")] = dia->lumaFile();
-        properties[QStringLiteral("softness")] = QString::number(dia->softness());
-        properties[QStringLiteral("animation")] = dia->animation();
-        properties[QStringLiteral("low-pass")] = QString::number(dia->lowPass());
-        int duration = doc->getFramePos(dia->clipDuration()) * dia->imageCount();
-        ClipCreator::createSlideshowClip(dia->selectedPath(), duration, dia->clipName(), parentId, properties, model, readyCallBack);
+    const QString recentKey = QStringLiteral(":WunjoSlideShowFolder");
+    SlideshowDialog dialog(timecode, source.isEmpty() ? KRecentDirs::dir(recentKey) : source, pCore->getLumasForProfile());
+    ProjectDialog::exec(Core::sharedQmlEngine(), pCore->bin()->ownerWindow(), QStringLiteral("SlideshowWindow"), &dialog);
+    if (!dialog.accepted()) {
+        return;
     }
+    if (source.isEmpty()) {
+        KRecentDirs::add(recentKey, QFileInfo(dialog.resource()).absolutePath());
+        WunjoSettings::setSlideshowmimeextension(dialog.extension());
+    }
+    ClipCreator::createSlideshowClip(dialog.resource(), dialog.duration(), dialog.name(), parentId, dialog.properties(), model, readyCallBack);
 }
 
 void ClipCreationDialog::createTitleClip(WunjoDoc *doc, const QString &parentFolder, const QString &templatePath, std::shared_ptr<ProjectItemModel> model,
                                          const std::function<void(const QString &)> &readyCallBack, int suggestedDuration)
 {
-    // Make sure the titles folder exists
-    QDir dir(doc->projectDataFolder() + QStringLiteral("/titles"));
-    dir.mkpath(QStringLiteral("."));
-    QPointer<TitleWidget> dia_ui =
-        new TitleWidget(QUrl::fromLocalFile(templatePath), dir.absolutePath(), pCore->getMonitor(Wunjo::ProjectMonitor), pCore->bin());
-    if (suggestedDuration > 0) {
-        int duration = qMin(suggestedDuration, doc->getFramePos(WunjoSettings::title_duration()));
-        dia_ui->setDuration(duration);
+    TitleEditor editor(doc->projectDataFolder() + QStringLiteral("/titles"), pCore->getMonitor(Wunjo::ProjectMonitor));
+    if (!templatePath.isEmpty() && !editor.load(templatePath)) {
+        pCore->displayMessage(i18n("Cannot open title template"), ErrorMessage);
+        return;
     }
-    if (dia_ui->exec() == QDialog::Accepted) {
-        // Ready, create clip xml
-        std::unordered_map<QString, QString> properties;
-        properties[QStringLiteral("xmldata")] = dia_ui->xml().toString();
-        QString titleSuggestion = dia_ui->titleSuggest();
-
-        ClipCreator::createTitleClip(properties, dia_ui->duration(), titleSuggestion.isEmpty() ? i18n("Title clip") : titleSuggestion, parentFolder,
-                                     std::move(model), readyCallBack);
+    if (suggestedDuration > 0) editor.setDuration(qMin(suggestedDuration, editor.duration()));
+    if (editor.exec(pCore->bin()->ownerWindow()) == TitleEditor::Accepted) {
+        const auto name = editor.titleSuggest();
+        ClipCreator::createTitleClip({{QStringLiteral("xmldata"), editor.xml().toString()}}, editor.duration(), name.isEmpty() ? i18n("Title clip") : name,
+                                     parentFolder, std::move(model), readyCallBack);
     }
-    delete dia_ui;
 }
 
 void ClipCreationDialog::createTitleTemplateClip(WunjoDoc *doc, const QString &parentFolder, std::shared_ptr<ProjectItemModel> model,
                                                  const std::function<void(const QString &)> &readyCallBack, int suggestedDuration)
 {
 
-    QScopedPointer<TitleTemplateDialog> dia(new TitleTemplateDialog(doc->projectDataFolder(), QApplication::activeWindow()));
-
-    if (dia->exec() == QDialog::Accepted) {
-        QString templateClipName = dia->selectedText().simplified();
+    TitleEditor editor(doc->projectDataFolder() + QStringLiteral("/titles"));
+    const auto result = editor.clipDialog(pCore->bin()->ownerWindow(), true, {});
+    if (!result.isEmpty()) {
+        const QString text = result["text"].toString();
+        QString templateClipName = text.simplified();
         while (templateClipName.length() > 28 && templateClipName.contains(QLatin1Char(' '))) {
             templateClipName = templateClipName.section(QLatin1Char(' '), 0, -2);
         }
@@ -368,179 +261,72 @@ void ClipCreationDialog::createTitleTemplateClip(WunjoDoc *doc, const QString &p
         if (templateClipName.isEmpty()) {
             templateClipName = i18n("Template title clip");
         }
-        ClipCreator::createTitleTemplate(dia->selectedTemplate(), dia->selectedText(), templateClipName, parentFolder, std::move(model), readyCallBack,
-                                         suggestedDuration);
+        ClipCreator::createTitleTemplate(result["path"].toString(), text, templateClipName, parentFolder, std::move(model), readyCallBack, suggestedDuration);
     }
 }
 
-// void ClipCreationDialog::createClipsCommand(WunjoDoc *doc, const QList<QUrl> &urls, const QStringList &groupInfo, Bin *bin,
-//                                             const QMap<QString, QString> &data)
-// {
-//     auto *addClips = new QUndoCommand();
-
-// TODO: check files on removable volume
-/*listRemovableVolumes();
-for (const QUrl &file :  urls) {
-    if (QFile::exists(file.path())) {
-        //TODO check for duplicates
-        if (!data.contains("bypassDuplicate") && !getClipByResource(file.path()).empty()) {
-            if (KMessageBox::warningContinueCancel(QApplication::activeWindow(), i18n("Clip <b>%1</b><br />already exists in project, what do you want to
-do?", file.path()), i18n("Clip already exists")) == KMessageBox::Cancel)
-                continue;
-        }
-        if (isOnRemovableDevice(file) && !isOnRemovableDevice(m_doc->projectFolder())) {
-            int answer = KMessageBox::warningYesNoCancel(QApplication::activeWindow(), i18n("Clip <b>%1</b><br /> is on a removable device, will not be
-available when device is unplugged", file.path()), i18n("File on a Removable Device"), KGuiItem(i18n("Copy file to project folder")),
-KGuiItem(i18n("Continue")), KStandardGuiItem::cancel(), QStringLiteral("copyFilesToProjectFolder"));
-
-            if (answer == KMessageBox::Cancel) continue;
-            else if (answer == KMessageBox::Yes) {
-                // Copy files to project folder
-                QDir sourcesFolder(m_doc->projectFolder().toLocalFile());
-                sourcesFolder.cd("clips");
-                KIO::MkdirJob *mkdirJob = KIO::mkdir(QUrl::fromLocalFile(sourcesFolder.absolutePath()));
-                KJobWidgets::setWindow(mkdirJob, QApplication::activeWindow());
-                if (!mkdirJob->exec()) {
-                    KMessageBox::error(QApplication::activeWindow(), i18n("Cannot create directory %1", sourcesFolder.absolutePath()));
-                    continue;
-                }
-                //KIO::filesize_t m_requestedSize;
-                KIO::CopyJob *copyjob = KIO::copy(file, QUrl::fromLocalFile(sourcesFolder.absolutePath()));
-                //TODO: for some reason, passing metadata does not work...
-                copyjob->addMetaData("group", data.value("group"));
-                copyjob->addMetaData("groupId", data.value("groupId"));
-                copyjob->addMetaData("comment", data.value("comment"));
-                KJobWidgets::setWindow(copyjob, QApplication::activeWindow());
-                connect(copyjob, &KIO::CopyJob::copyingDone, this, &ClipManager::slotAddCopiedClip);
-                continue;
-            }
-        }*/
-
-// TODO check folders
-/*QList< QList<QUrl> > foldersList;
-QMimeDatabase db;
-for (const QUrl & file :  list) {
-    // Check there is no folder here
-    QMimeType type = db.mimeTypeForUrl(file);
-    if (type.inherits("inode/directory")) {
-        // user dropped a folder, import its files
-        list.removeAll(file);
-        QDir dir(file.path());
-        QStringList result = dir.entryList(QDir::Files);
-        QList<QUrl> folderFiles;
-        folderFiles << file;
-        for (const QString & path :  result) {
-            // TODO: create folder command
-            folderFiles.append(QUrl::fromLocalFile(dir.absoluteFilePath(path)));
-        }
-        if (folderFiles.count() > 1) foldersList.append(folderFiles);
-    }
-}*/
-//}
 
 void ClipCreationDialog::createClipsCommand(WunjoDoc *doc, const QString &parentFolder, const std::shared_ptr<ProjectItemModel> &model,
                                             const std::function<void(const QString &)> &readyCallBack, int suggestedDuration)
 {
-    qDebug() << "/////////// starting to add bin clips";
-    QList<QUrl> list;
-    QCheckBox *b = new QCheckBox(i18n("Import image sequence"));
-    b->setToolTip(i18n("Try to import an image sequence"));
-    b->setWhatsThis(
-        xi18nc("@info:whatsthis", "When enabled, Wunjo will look for other images with the same name pattern and import them as an image sequence."));
-    b->setChecked(WunjoSettings::autoimagesequence());
-    QCheckBox *bf = new QCheckBox(i18n("Ignore subfolder structure"));
-    bf->setChecked(WunjoSettings::ignoresubdirstructure());
-    bf->setToolTip(i18n("Do not create subfolders in Project Bin"));
-    bf->setWhatsThis(
-        xi18nc("@info:whatsthis",
-               "When enabled, Wunjo will import all clips contained in the folder and its subfolders without creating the subfolders in Project Bin."));
-    QFrame *f = new QFrame();
-    f->setFrameShape(QFrame::NoFrame);
-    auto *l = new QHBoxLayout;
-    l->addWidget(b);
-    l->addWidget(bf);
-    l->addStretch(5);
-    f->setLayout(l);
     QString clipFolder = KRecentDirs::dir(QStringLiteral(":WunjoClipFolder"));
     if (!QFileInfo::exists(clipFolder)) {
         clipFolder = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
     }
-    QScopedPointer<QDialog> dlg(new QDialog(static_cast<QWidget *>(doc->parent())));
-    QScopedPointer<KFileWidget> fileWidget(new KFileWidget(QUrl::fromLocalFile(clipFolder), dlg.data()));
-    auto *layout = new QVBoxLayout;
-    layout->addWidget(fileWidget.data());
-    fileWidget->setCustomWidget(f);
-    fileWidget->okButton()->show();
-    fileWidget->cancelButton()->show();
-    QObject::connect(fileWidget->okButton(), &QPushButton::clicked, fileWidget.data(), &KFileWidget::slotOk);
-    QObject::connect(fileWidget.data(), &KFileWidget::accepted, fileWidget.data(), &KFileWidget::accept);
-    QObject::connect(fileWidget.data(), &KFileWidget::accepted, dlg.data(), &QDialog::accept);
-    QObject::connect(fileWidget->cancelButton(), &QPushButton::clicked, dlg.data(), &QDialog::reject);
-    dlg->setLayout(layout);
-
-    auto dialogFilter = FileFilter::Builder().defaultCategories().toKFilter();
-    fileWidget->setFilters(dialogFilter);
-    fileWidget->setMode(KFile::Files | KFile::ExistingOnly | KFile::LocalOnly | KFile::Directory);
-    KSharedConfig::Ptr conf = KSharedConfig::openConfig();
-    dlg->winId(); // Make sure window gets created before getting the handle
-    QWindow *handle = dlg->windowHandle();
-    if ((handle != nullptr) && conf->hasGroup("FileDialogSize")) {
-        KWindowConfig::restoreWindowSize(handle, conf->group("FileDialogSize"));
-        dlg->resize(handle->size());
+    const auto filters = FileFilter::Builder().defaultCategories().toQFilter().split(QStringLiteral(";;"));
+    MediaPicker picker({{QStringLiteral("title"), i18nc("@title:window", "Add Clip or Folder")},
+                        {QStringLiteral("folder"), clipFolder}, {QStringLiteral("filters"), filters}, {QStringLiteral("saving"), false},
+                        {QStringLiteral("sequence"), WunjoSettings::autoimagesequence()}, {QStringLiteral("flatten"), WunjoSettings::ignoresubdirstructure()}});
+    if (!picker.run(pCore->bin()->ownerWindow())) {
+        return;
     }
-    int result = dlg->exec();
-    if (result == QDialog::Accepted) {
-        WunjoSettings::setAutoimagesequence(b->isChecked());
-        WunjoSettings::setIgnoresubdirstructure(bf->isChecked());
-        list = fileWidget->selectedUrls();
-        if (!list.isEmpty()) {
-            KRecentDirs::add(QStringLiteral(":WunjoClipFolder"), list.constFirst().adjusted(QUrl::RemoveFilename).toLocalFile());
-        }
-        if (WunjoSettings::autoimagesequence() && list.count() >= 1) {
-            // Check for image sequence
-            const QUrl &url = list.at(0);
-            QString fileName = url.fileName().section(QLatin1Char('.'), 0, -2);
-            if (!fileName.isEmpty() && fileName.at(fileName.size() - 1).isDigit()) {
-                KFileItem item(url);
-                if (item.mimetype().startsWith(QLatin1String("image"))) {
-                    // import as sequence if we found more than one image in the sequence
-                    QStringList patternlist;
-                    QString pattern = SlideshowClip::selectedPath(url, false, QString(), &patternlist);
-                    qCDebug(WUNJO_LOG) << " / // IMPORT PATTERN: " << pattern << " COUNT: " << patternlist.count();
-                    int count = patternlist.count();
-                    if (count > 1) {
-                        // get image sequence base name
-                        while (fileName.size() > 0 && fileName.at(fileName.size() - 1).isDigit()) {
-                            fileName.chop(1);
-                        }
+    const auto &result = *picker.result();
+    WunjoSettings::setAutoimagesequence(result.value(QStringLiteral("sequence")).toBool());
+    WunjoSettings::setIgnoresubdirstructure(result.value(QStringLiteral("flatten")).toBool());
+    auto list = result.value(QStringLiteral("urls")).value<QList<QUrl>>();
+    if (!list.isEmpty()) {
+        KRecentDirs::add(QStringLiteral(":WunjoClipFolder"), list.constFirst().adjusted(QUrl::RemoveFilename).toLocalFile());
+    }
+    if (WunjoSettings::autoimagesequence() && list.count() >= 1) {
+        // Check for image sequence
+        const QUrl &url = list.at(0);
+        QString fileName = url.fileName().section(QLatin1Char('.'), 0, -2);
+        if (!fileName.isEmpty() && fileName.at(fileName.size() - 1).isDigit()) {
+            KFileItem item(url);
+            if (item.mimetype().startsWith(QLatin1String("image"))) {
+                // import as sequence if we found more than one image in the sequence
+                const auto sequence = ImageSequence::scan(url.toLocalFile(), {});
+                const auto count = sequence.files.size();
+                if (count > 1) {
+                    // get image sequence base name
+                    while (fileName.size() > 0 && fileName.at(fileName.size() - 1).isDigit()) {
+                        fileName.chop(1);
+                    }
 
-                        QString duration = doc->timecode().reformatSeparators(WunjoSettings::sequence_duration());
-                        std::unordered_map<QString, QString> properties;
-                        properties[QStringLiteral("ttl")] = QString::number(doc->getFramePos(duration));
-                        properties[QStringLiteral("loop")] = QString::number(0);
-                        properties[QStringLiteral("crop")] = QString::number(0);
-                        properties[QStringLiteral("fade")] = QString::number(0);
-                        properties[QStringLiteral("luma_duration")] =
-                            QString::number(doc->getFramePos(doc->timecode().getTimecodeFromFrames(int(ceil(doc->timecode().fps())))));
-                        int frame_duration = doc->getFramePos(duration) * count;
-                        ClipCreator::createSlideshowClip(pattern, frame_duration, fileName, parentFolder, properties, model, readyCallBack);
+                    const int ttl = doc->getFramePos(doc->timecode().reformatSeparators(WunjoSettings::sequence_duration()));
+                    if (ttl <= 0 || count > std::numeric_limits<int>::max() / ttl) {
+                        Prompt::error(nullptr, i18n("Invalid image sequence duration."));
                         return;
                     }
+                    QMap<QString, QString> properties;
+                    properties[QStringLiteral("ttl")] = QString::number(ttl);
+                    properties[QStringLiteral("loop")] = QString::number(0);
+                    properties[QStringLiteral("crop")] = QString::number(0);
+                    properties[QStringLiteral("fade")] = QString::number(0);
+                    properties[QStringLiteral("luma_duration")] =
+                        QString::number(doc->getFramePos(doc->timecode().getTimecodeFromFrames(int(ceil(doc->timecode().fps())))));
+                    ClipCreator::createSlideshowClip(sequence.resource, ttl * int(count), fileName, parentFolder, properties, model, readyCallBack);
+                    return;
                 }
             }
         }
-    }
-    qDebug() << "/////////// found list" << list;
-    KConfigGroup group = conf->group("FileDialogSize");
-    if (handle) {
-        KWindowConfig::saveWindowSize(handle, group);
     }
     Fun undo = []() { return true; };
     Fun redo = []() { return true; };
     const QString id = ClipCreator::createClipsFromList(list, true, parentFolder, model, undo, redo, readyCallBack);
 
     // We reset the state of the "don't ask again" for the question about removable devices
-    KMessageBox::enableMessage(QStringLiteral("removable"));
+    Prompt::forget(QStringLiteral("removable"));
     if (!id.isEmpty()) {
         pCore->pushUndo(undo, redo, i18np("Add clip", "Add clips", list.size()));
     }

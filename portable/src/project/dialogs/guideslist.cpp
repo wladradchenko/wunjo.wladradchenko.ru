@@ -5,6 +5,8 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
 #include "guideslist.h"
+#include <QEvent>
+#include "dialogs/userprompt.h"
 #include "bin/bin.h"
 #include "bin/model/markersortmodel.h"
 #include "bin/projectclip.h"
@@ -15,22 +17,18 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "doc/wunjodoc.h"
 #include "jobs/cachetask.h"
 #include "wunjosettings.h"
-#include "mainwindow.h"
 #include "monitor/monitormanager.h"
 #include "project/projectmanager.h"
 #include "utils/thumbnailcache.hpp"
 #include "utils/timecode.h"
 
-#include <KActionCollection>
 #include <KLocalizedString>
-#include <KMessageBox>
-#include <KStandardAction>
+#include <QKeyEvent>
 
 #include <QAction>
 #include <QConcatenateTablesProxyModel>
-#include <QDialog>
 #include <QDrag>
-#include <QFileDialog>
+#include "project/dialogs/filepicker.h"
 #include <QItemSelectionModel>
 #include <QMimeData>
 #include <QQmlEngine>
@@ -103,19 +101,18 @@ QMimeData *GuidesProxyModel::mimeData(const QModelIndexList &indexes) const
     return mime;
 }
 
-GuidesList::GuidesList(QWidget *parent)
-    : QQuickWidget(Core::sharedQmlEngine(), parent)
+GuidesList::GuidesList(QObject *parent, QAction *lockAction)
+    : QuickPanel(Core::sharedQmlEngine(), parent)
     , m_proxy(new GuidesProxyModel(this))
     , m_selection(new QItemSelectionModel(m_proxy, this))
+    , m_lockAction(lockAction)
     , m_imageProvider(QStringLiteral("markers-") + QUuid::createUuid().toString(QUuid::WithoutBraces))
 {
-    setResizeMode(SizeRootObjectToView);
-    setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
-    setMouseTracking(true);
-    setFocusPolicy(Qt::StrongFocus);
     connect(pCore.get(), &Core::updateDefaultMarkerCategory, this, &GuidesList::stateChanged);
-    connect(pCore.get(), &Core::profileChanged, this, &GuidesList::refreshDar);
-    connect(pCore->bin(), &Bin::updateTabName, this, &GuidesList::renameTimeline);
+    connect(pCore.get(), &Core::updateProjectTimecode, this, &GuidesList::refreshDar);
+    if (m_lockAction) {
+        connect(m_lockAction, &QAction::changed, this, &GuidesList::stateChanged);
+    }
     connect(m_selection, &QItemSelectionModel::selectionChanged, this, &GuidesList::stateChanged);
     connect(m_selection, &QItemSelectionModel::currentChanged, this, &GuidesList::stateChanged);
     connect(m_proxy, &QAbstractItemModel::modelReset, this, &GuidesList::stateChanged);
@@ -126,10 +123,6 @@ GuidesList::GuidesList(QWidget *parent)
         m_selection->setCurrentIndex(index, QItemSelectionModel::ClearAndSelect);
         Q_EMIT revealRow(first);
     });
-
-    auto *findAction = KStandardAction::find(this, &GuidesList::focusSearch, this);
-    findAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
-    addAction(findAction);
 
     m_markerRefreshTimer.setSingleShot(true);
     m_markerRefreshTimer.setInterval(500);
@@ -191,7 +184,7 @@ QVariantMap GuidesList::state() const
 
 void GuidesList::focusSearch()
 {
-    setFocus(Qt::ShortcutFocusReason);
+    focusPanel(Qt::ShortcutFocusReason);
     if (auto *root = rootObject()) {
         QMetaObject::invokeMethod(root, "focusSearch");
     }
@@ -303,37 +296,35 @@ void GuidesList::setTimecodeOffset(int offset)
     }
 }
 
-void GuidesList::configureGuides()
+bool GuidesList::handlePanelEvent(QEvent *event)
 {
-    pCore->window()->slotEditProjectSettings(2);
+    if ((event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress)
+        && static_cast<QKeyEvent *>(event)->matches(QKeySequence::Find)) {
+        if (event->type() == QEvent::KeyPress) {
+            focusSearch();
+        }
+        event->accept();
+        return true;
+    }
+    return false;
 }
 
 void GuidesList::importGuides()
 {
     if (auto markerModel = m_model.lock()) {
-        QScopedPointer<QFileDialog> fd(
-            new QFileDialog(this, i18nc("@title:window", "Load Clip Markers"), pCore->projectManager()->current()->projectDataFolder()));
-        fd->setMimeTypeFilters({QStringLiteral("application/json"), QStringLiteral("text/plain")});
-        fd->setFileMode(QFileDialog::ExistingFile);
-        if (fd->exec() != QDialog::Accepted) {
-            return;
-        }
-        QStringList selection = fd->selectedFiles();
-        QString url;
-        if (!selection.isEmpty()) {
-            url = selection.first();
-        }
+        const auto url = FilePicker::open(i18nc("@title:window", "Load Clip Markers"), pCore->projectManager()->current()->projectDataFolder(),
+                                          i18n("Marker Files (*.json *.txt);;JSON (*.json);;Text (*.txt)"));
         if (url.isEmpty()) {
             return;
         }
         QFile file(url);
         if (file.size() > 1048576 &&
-            KMessageBox::warningContinueCancel(this, i18n("Marker file is larger than 1MB, are you sure you want to import ?")) != KMessageBox::Continue) {
+            Prompt::confirm(ownerWindow(), i18n("Marker file is larger than 1MB, are you sure you want to import ?")) != Prompt::Primary) {
             // If marker file is larger than 1MB, ask for confirmation
             return;
         }
         if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-            KMessageBox::error(this, i18n("Cannot read file %1", QUrl::fromLocalFile(url).fileName()));
+            Prompt::error(ownerWindow(), i18n("Cannot read file %1", QUrl::fromLocalFile(url).fileName()));
             return;
         }
         QString fileContent = QString::fromUtf8(file.readAll());
@@ -351,7 +342,7 @@ void GuidesList::saveGuides()
                 lastFrame = qMax(0, clip->getFramePlaytime() - 1);
             }
         }
-        ExportGuidesDialog(markerModel.get(), GenTime(lastFrame, pCore->getCurrentFps()), this).exec();
+        ExportGuidesDialog(markerModel.get(), GenTime(lastFrame, pCore->getCurrentFps()), ownerWindow()).exec();
     }
 }
 
@@ -373,7 +364,7 @@ void GuidesList::editGuides()
     }
     std::sort(timeList.begin(), timeList.end());
     if (auto markerModel = m_model.lock()) {
-        MarkerDialog::changeCategory(*markerModel, timeList, qApp->activeWindow());
+        MarkerDialog::changeCategory(*markerModel, timeList, ownerWindow());
     }
 }
 
@@ -392,7 +383,7 @@ void GuidesList::editGuide(const QModelIndex &ix)
             if (markerModel) {
                 auto clip = pCore->projectItemModel()->getClipByBinID(markerModel->ownerId());
                 if (clip) {
-                    MarkerDialog::edit(*clip->getMarkerModel(), pos, qApp->activeWindow(), false, clip);
+                    MarkerDialog::edit(*clip->getMarkerModel(), pos, ownerWindow(), false, clip);
                 }
             }
         }
@@ -402,7 +393,7 @@ void GuidesList::editGuide(const QModelIndex &ix)
         if (!binId.isEmpty()) {
             clip = pCore->projectItemModel()->getClipByBinID(binId);
         }
-        MarkerDialog::edit(*markerModel, pos, qApp->activeWindow(), false, clip);
+        MarkerDialog::edit(*markerModel, pos, ownerWindow(), false, clip);
     }
 }
 
@@ -473,7 +464,7 @@ void GuidesList::addGuide()
             if (!binId.isEmpty()) {
                 clip = pCore->projectItemModel()->getClipByBinID(binId);
             }
-            MarkerDialog::add(*markerModel, pos, this, clip);
+            MarkerDialog::add(*markerModel, pos, ownerWindow(), clip);
         }
     }
 }
@@ -499,7 +490,7 @@ void GuidesList::pick(int row, bool extend, bool toggle)
     if (restorePanelFocus) {
         QTimer::singleShot(0, this, [this, searchFocus]() {
             if (auto *root = rootObject(); isVisible() && root) {
-                setFocus(Qt::OtherFocusReason);
+                focusPanel(Qt::OtherFocusReason);
                 QMetaObject::invokeMethod(root, searchFocus ? "focusSearch" : "focusList");
             }
         });
@@ -525,7 +516,7 @@ void GuidesList::dragRow(int row)
         delete mime;
         return;
     }
-    auto *drag = new QDrag(this);
+    auto *drag = new QDrag(dragSource());
     drag->setMimeData(mime);
     drag->exec(Qt::MoveAction);
 }
@@ -602,12 +593,6 @@ void GuidesList::setModel(std::weak_ptr<MarkerListModel> model, std::shared_ptr<
     m_uuid = QUuid();
     m_model = std::move(model);
     m_sortModel = viewModel.get();
-    if (!m_lockAction) {
-        m_lockAction = pCore->window()->actionCollection()->action(QStringLiteral("lock_guides"));
-        if (m_lockAction) {
-            connect(m_lockAction, &QAction::changed, this, &GuidesList::stateChanged);
-        }
-    }
     if (auto markerModel = m_model.lock()) {
         const auto clip = pCore->projectItemModel()->getClipByBinID(markerModel->ownerId());
         if (clip) {

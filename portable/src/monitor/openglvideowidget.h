@@ -18,7 +18,7 @@ class OpenGLVideoWidget : public VideoWidget, protected QOpenGLFunctions
     Q_OBJECT
 
 public:
-    explicit OpenGLVideoWidget(int id, QObject *parent = nullptr);
+    explicit OpenGLVideoWidget(int id);
     virtual ~OpenGLVideoWidget();
     const QStringList getGPUInfo() override;
 

@@ -1475,47 +1475,6 @@ void KeyframeModel::reset()
     m_lastData = animData;
 }
 
-QList<QPoint> KeyframeModel::getRanges(const QString &animData, const std::shared_ptr<AssetParameterModel> &model)
-{
-    Mlt::Properties mlt_prop;
-    model->passProperties(mlt_prop);
-    mlt_prop.set("key", animData.toUtf8().constData());
-    // This is a fake query to force the animation to be parsed
-    (void)mlt_prop.anim_get_int("key", 0, 0);
-
-    Mlt::Animation anim = mlt_prop.get_animation("key");
-    int frame;
-    mlt_keyframe_type type;
-    anim.key_get(0, frame, type);
-    mlt_rect rect = mlt_prop.anim_get_rect("key", frame);
-    QPoint pX(int(rect.x), int(rect.x));
-    QPoint pY(int(rect.y), int(rect.y));
-    QPoint pW(int(rect.w), int(rect.w));
-    QPoint pH(int(rect.h), int(rect.h));
-    QPoint pO(int(rect.o), int(rect.o));
-    for (int i = 1; i < anim.key_count(); ++i) {
-        anim.key_get(i, frame, type);
-        if (!animData.contains(QLatin1Char('='))) {
-            // TODO: use a default user defined type
-            type = mlt_keyframe_linear;
-        }
-        rect = mlt_prop.anim_get_rect("key", frame);
-        pX.setX(qMin(int(rect.x), pX.x()));
-        pX.setY(qMax(int(rect.x), pX.y()));
-        pY.setX(qMin(int(rect.y), pY.x()));
-        pY.setY(qMax(int(rect.y), pY.y()));
-        pW.setX(qMin(int(rect.w), pW.x()));
-        pW.setY(qMax(int(rect.w), pW.y()));
-        pH.setX(qMin(int(rect.h), pH.x()));
-        pH.setY(qMax(int(rect.h), pH.y()));
-        pO.setX(qMin(int(rect.o), pO.x()));
-        pO.setY(qMax(int(rect.o), pO.y()));
-        // value = QVariant(QStringLiteral("%1 %2 %3 %4 %5").arg(rect.x).arg(rect.y).arg(rect.w).arg(rect.h).arg(locale.toString(rect.o)));
-    }
-    QList<QPoint> result{pX, pY, pW, pH, pO};
-    return result;
-}
-
 std::shared_ptr<Mlt::Properties> KeyframeModel::getAnimation(std::shared_ptr<AssetParameterModel> model, const QString &animData, int duration)
 {
     std::shared_ptr<Mlt::Properties> mlt_prop(new Mlt::Properties());

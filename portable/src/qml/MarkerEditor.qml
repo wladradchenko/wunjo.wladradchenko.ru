@@ -188,7 +188,7 @@ Window {
                     text: KI18n.i18n("Add multiple markers")
                 }
                 Label { text: KI18n.i18n("Count"); visible: repeated.checked }
-                SpinBox {
+                NumberInput {
                     id: count
                     visible: repeated.checked
                     Layout.preferredWidth: editor.fieldWidth

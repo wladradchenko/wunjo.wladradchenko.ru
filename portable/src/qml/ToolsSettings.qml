@@ -83,7 +83,6 @@ SettingsScrollView {
                 id: interval
                 Layout.preferredWidth: 84
                 implicitHeight: root.fieldHeight
-                leftPadding: 7
                 Rectangle {
                     anchors.fill: parent
                     color: "transparent"

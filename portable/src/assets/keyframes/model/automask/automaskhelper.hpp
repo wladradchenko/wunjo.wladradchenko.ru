@@ -9,7 +9,6 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "definitions.h"
 
-#include <KMessageWidget>
 
 #include <QDir>
 #include <QObject>
@@ -76,7 +75,7 @@ private Q_SLOTS:
     void sceneUpdated(SceneType::MonitorSceneType sceneType);
 
 Q_SIGNALS:
-    void showMessage(const QString &message, KMessageWidget::MessageType type = KMessageWidget::Information);
+    void showMessage(const QString &message, bool failed = false);
     void updateProgress(int progress);
     void samJobFinished();
     void processCrashed(const QString &message);

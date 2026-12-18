@@ -18,7 +18,6 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "utils/qstringutils.h"
 
 #include <KLocalizedString>
-#include <KMessageBox>
 #include <QDateTime>
 #include <QProcess>
 #include <QSize>
@@ -241,7 +240,7 @@ void AutomaskHelper::launchSam(const QDir &previewFolder, int offset, const Obje
             pCore->getMonitor(Wunjo::ClipMonitor)->abortPreviewMask();
             m_jobStatus = QProcess::NotRunning;
             if (m_killedOnRequest) {
-                Q_EMIT showMessage(QString(), KMessageWidget::Information);
+                Q_EMIT showMessage(QString());
             } else if (m_samProcess.exitStatus() == QProcess::CrashExit || m_samProcess.exitCode() != 0) {
                 Q_EMIT processCrashed(m_errorLog);
             }
@@ -271,7 +270,7 @@ void AutomaskHelper::launchSam(const QDir &previewFolder, int offset, const Obje
             Q_EMIT updateProgress(100);
         } else if (command.startsWith(QLatin1String("INFO:"))) {
             const QString msg = command.section(QLatin1Char(':'), 1);
-            Q_EMIT showMessage(msg, KMessageWidget::Information);
+            Q_EMIT showMessage(msg);
         } else {
             qDebug() << " OUTPUT READREADY : " << command;
         }
@@ -411,7 +410,7 @@ bool AutomaskHelper::generateMask(const QString &binId, const QString &maskName,
         return false;
     }
     if (!m_includePoints.contains(0) && !m_boxes.contains(0)) {
-        KMessageBox::information(pCore->getMonitor(Wunjo::ClipMonitor), i18n("You must define include points in the first video frame of the sequence."));
+        Q_EMIT showMessage(i18n("You must define include points in the first video frame of the sequence."), true);
         pCore->getMonitor(Wunjo::ClipMonitor)->requestSeek(zone.x());
         return false;
     }

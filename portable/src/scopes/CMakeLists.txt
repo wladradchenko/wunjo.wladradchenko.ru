@@ -2,10 +2,8 @@
 # SPDX-FileCopyrightText: Jean-Baptiste Mardelle <jb@kdenlive.org>
 
 add_subdirectory(colorscopes)
-add_subdirectory(audioscopes)
 set(wunjo_SRCS
   ${wunjo_SRCS}
   scopes/scopemanager.cpp
-  scopes/abstractscopewidget.cpp
   PARENT_SCOPE)
 

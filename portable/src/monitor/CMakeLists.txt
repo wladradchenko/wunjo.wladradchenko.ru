@@ -25,10 +25,12 @@ set(wunjo_SRCS
     ${wunjo_SRCS}
     monitor/abstractmonitor.cpp
     monitor/monitor.cpp
+    monitor/editortoolbar.cpp
     monitor/monitormanager.cpp
     monitor/recmanager.cpp
     monitor/qmlmanager.cpp
     monitor/monitorproxy.cpp
+    monitor/spectrogram.cpp
     monitor/view/qmliconprovider.cpp
     PARENT_SCOPE
 )

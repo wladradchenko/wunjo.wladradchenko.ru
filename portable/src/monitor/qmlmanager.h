@@ -9,7 +9,6 @@
 
 #include "definitions.h"
 
-class QQuickWidget;
 class Monitor;
 class VideoWidget;
 

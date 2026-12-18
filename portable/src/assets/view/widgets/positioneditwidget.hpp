@@ -5,49 +5,16 @@
 
 #pragma once
 
-#include "abstractparamwidget.hpp"
-#include <QWidget>
+#include "quickparamwidget.hpp"
 
-class QSlider;
-class TimecodeDisplay;
-
-/** @brief This class is used to display a parameter with time value */
-class PositionEditWidget : public AbstractParamWidget
+class PositionEditWidget final : public QuickParamWidget
 {
     Q_OBJECT
 public:
-    /** @brief Sets up the parameter's GUI.*/
-    explicit PositionEditWidget(std::shared_ptr<AssetParameterModel> model, QModelIndex index, QWidget *parent = nullptr);
-    ~PositionEditWidget() override;
-    /** @brief get current position
-     */
-    int getPosition() const;
-    /** @brief set position
-     */
-    void setPosition(int pos);
-
-    /** @brief checks that the allowed time interval is valid
-     */
-    bool isValid() const;
-
-public Q_SLOTS:
-    /** @brief Toggle the comments on or off
-     */
-    void slotShowComment(bool show) override;
-
-    /** @brief refresh the properties to reflect changes in the model
-     */
+    PositionEditWidget(std::shared_ptr<AssetParameterModel> model, const QModelIndex &index, QObject *parent);
     void slotRefresh() override;
 
 private:
-    TimecodeDisplay *m_display;
-    QSlider *m_slider;
-    bool m_inverted;
-    bool m_toTime;
-
-private Q_SLOTS:
-    void slotUpdatePosition();
-
-Q_SIGNALS:
-    void valueChanged();
+    void commitFrame(int frame);
+    const bool m_inverted;
 };

@@ -5,6 +5,7 @@
 */
 
 #include "previewmanager.h"
+#include "dialogs/userprompt.h"
 #include "bin/projectitemmodel.h"
 #include "core.h"
 #include "dialogs/wizard.h"
@@ -16,7 +17,6 @@
 #include "xml/xml.hpp"
 
 #include <KLocalizedString>
-#include <KMessageBox>
 #include <QCollator>
 #include <QCryptographicHash>
 #include <QMutexLocker>
@@ -42,8 +42,7 @@ PreviewManager::PreviewManager(Mlt::Tractor *tractor, QUuid uuid, QObject *paren
         WunjoSettings::setWunjorendererpath(QString());
         Wizard::fixWunjoRenderPath();
         if (WunjoSettings::wunjorendererpath().isEmpty()) {
-            KMessageBox::error(QApplication::activeWindow(),
-                               i18n("Could not find the wunjo_render application, something is wrong with your installation. Rendering will not work"));
+            Prompt::error(nullptr, i18n("Could not find the wunjo_render application, something is wrong with your installation. Rendering will not work"));
         }
     }
 

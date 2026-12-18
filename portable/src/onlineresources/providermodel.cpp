@@ -5,12 +5,12 @@
 */
 
 #include "providermodel.hpp"
+#include "dialogs/userprompt.h"
 #include "plugins/pluginmanager.h"
 #include "wunjo_debug.h"
 
 #include <KConfigGroup>
 #include <KLocalizedString>
-#include <KMessageBox>
 #include <KSharedConfig>
 #include <QDateTime>
 #include <QDesktopServices>
@@ -45,7 +45,7 @@ ProviderModel::ProviderModel(const QString &path, const QString &pluginId)
         if (jsonError.error != QJsonParseError::NoError) {
             m_invalid = true;
             // There was an error parsing data
-            KMessageBox::error(nullptr, jsonError.errorString(), i18nc("@title:window", "Error Loading Data"));
+            Prompt::error(nullptr, jsonError.errorString(), i18nc("@title:window", "Error Loading Data"));
             return;
         }
         validate();
@@ -127,7 +127,7 @@ void ProviderModel::initOAuth2()
         if (status == QAbstractOAuth::Status::Granted) {
             Q_EMIT authenticated(m_oauth2.token());
         } else if (status == QAbstractOAuth::Status::NotAuthenticated) {
-            KMessageBox::error(nullptr, "DEBUG: NotAuthenticated");
+            Prompt::error(nullptr, "DEBUG: NotAuthenticated");
         }
     });
     connect(&m_oauth2, &QOAuth2AuthorizationCodeFlow::granted, this, [&]() { m_replyHandler->close(); });
@@ -605,7 +605,8 @@ std::pair<QList<ResourceItemInfo>, const int> ProviderModel::parseSearchResponse
             items = objectGetValue(res.object(), "list").toArray();
         }
 
-        pageCount = objectGetValue(res.object(), "resultCount").toInt() / m_perPage;
+        const int total = objectGetValue(res.object(), "resultCount").toInt();
+        pageCount = total > 0 ? 1 + (total - 1) / m_perPage : 0;
 
         for (const auto &item : std::as_const(items)) {
             ResourceItemInfo onlineItem;

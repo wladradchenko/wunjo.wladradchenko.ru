@@ -10,7 +10,6 @@
 #include <QFileInfo>
 #include <QMap>
 #include <QObject>
-#include <QProgressDialog>
 
 #include <opentimelineio/clip.h>
 #include <opentimelineio/marker.h>
@@ -19,6 +18,7 @@
 
 #include <unordered_set>
 
+class TaskProgress;
 class GenTime;
 class MarkerListModel;
 class TimelineItemModel;
@@ -84,5 +84,5 @@ private:
 
     static QString resolveFile(const QString &, const QFileInfo &timelineFileInfo);
 
-    QProgressDialog *m_importingDialog = nullptr;
+    TaskProgress *m_importingDialog = nullptr;
 };

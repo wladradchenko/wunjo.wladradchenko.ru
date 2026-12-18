@@ -7,38 +7,24 @@
 #pragma once
 
 #include "assets/keyframes/model/keyframemodellist.hpp"
-#include <QWidget>
+#include "assets/quickgraph.hpp"
 #include <memory>
 
 class KeyframeModelList;
 
-class KeyframeView : public QWidget
+class KeyframeView : public QuickGraph
 {
     Q_OBJECT
 
 public:
-    explicit KeyframeView(std::shared_ptr<KeyframeModelList> model, int duration, bool isRelative = false, QWidget *parent = nullptr);
-    ~KeyframeView() override;
+    explicit KeyframeView(std::shared_ptr<KeyframeModelList> model, int duration, bool isRelative = false, QObject *parent = nullptr);
     void setDuration(int duration);
-    const QString getAssetId();
-    /** @brief Copy a keyframe parameter to selected keyframes. */
-    void copyCurrentValue(const QModelIndex &ix, const QString &paramName);
-    /** @brief Returns the index (position in model) of the currently selected keyframes. */
-    const QVector<int> selectedKeyframesIndexes();
-
 public Q_SLOTS:
     /** @brief moves the current position*/
     void slotSetPosition(int pos, bool isInRange);
-    /** @brief Duplicate selected keyframe at cursor position
-     */
-    void slotDuplicateKeyframe();
-    /** @brief If there is a keyframe at current position, it is removed.
-       Otherwise, we add a new one with given value.
-    */
     void slotModelChanged();
     void slotModelDisplayChanged();
     void slotOnFocus();
-    void slotLoseFocus();
     void slotEditFramesType(QList<int> frames, int type, const QPersistentModelIndex &index);
     /** @brief Emit initial info for monitor. */
     void initKeyframePos();
@@ -46,10 +32,10 @@ public Q_SLOTS:
     void slotCenterKeyframe();
 
 protected:
-    void paintEvent(QPaintEvent *event) override;
+    void paint(QPainter *painter) override;
     void mousePressEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
-    void mouseMoveEvent(QMouseEvent *event) override;
+    void pointerMove(QSinglePointEvent *event) override;
     void mouseDoubleClickEvent(QMouseEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
 
@@ -84,17 +70,11 @@ private:
     double m_clickOffset;
     int m_size;
 
-    QColor m_colSelected;
-    QColor m_colKeyframe;
-    QColor m_colKeyframeBg;
-    QMetaObject::Connection m_centerConnection;
-
 Q_SIGNALS:
     void seekToPos(int pos);
     void atKeyframe(bool isKeyframe, bool singleKeyframe);
     void modified();
     void activateEffect();
-    void updateKeyframeOriginal(int pos);
     void goToNext();
     void goToPrevious();
 };

@@ -25,10 +25,7 @@ Rectangle
     property alias kfrCanvas: keyframecanvas
     signal seek(int position)
 
-    onKfrCountChanged: {
-        parent.hasKeyframes = kfrCount > 1
-        keyframecanvas.requestPaint()
-    }
+    onKfrCountChanged: keyframecanvas.requestPaint()
 
     onInPointChanged: {
         keyframecanvas.requestPaint()

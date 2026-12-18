@@ -103,8 +103,12 @@ Control {
     component ResourceAction: Button {
         id: actionButton
         required property string iconName
-        display: AbstractButton.IconOnly
+        readonly property real captionWidth: caption.implicitWidth + 16 + 4 + leftPadding + rightPadding
+        implicitWidth: actions.iconsOnly ? root.fieldHeight : captionWidth
         Accessible.name: text
+        ToolTip.text: text
+        ToolTip.delay: 500
+        ToolTip.visible: hovered && actions.iconsOnly
         implicitHeight: root.fieldHeight
         leftPadding: 6
         rightPadding: 6
@@ -117,6 +121,8 @@ Control {
                 source: actionButton.iconName
             }
             Label {
+                id: caption
+                visible: !actions.iconsOnly
                 Layout.fillWidth: true
                 text: actionButton.text
                 elide: Text.ElideRight
@@ -341,6 +347,7 @@ Control {
                     }
                 }
                 IconButton {
+                    objectName: "searchResources"
                     iconName: root.state.library ? "view-refresh" : "edit-find"
                     label: root.state.library ? KI18n.i18n("Refresh") : KI18n.i18n("Search")
                     enabled: search.enabled
@@ -510,8 +517,13 @@ Control {
         }
 
         RowLayout {
+            id: actions
             Layout.fillWidth: true
             spacing: 2
+            // Keep room for the three tools and a usable zoom slider.
+            readonly property real toolsWidth: root.fieldHeight * 3 + 60 + spacing * (preview.visible ? 5 : 4)
+            readonly property bool iconsOnly: root.availableWidth < toolsWidth + importButton.captionWidth
+                                              + (preview.visible ? preview.captionWidth : 0)
             IconButton {
                 iconName: "zoom-out"
                 label: KI18n.i18n("Zoom Out")
@@ -552,6 +564,7 @@ Control {
                 onClicked: detailsDialog.open()
             }
             ResourceAction {
+                id: preview
                 iconName: "media-playback-start"
                 text: KI18n.i18n("Preview")
                 visible: root.state.library || root.state.canPreview
@@ -559,6 +572,8 @@ Control {
                 onClicked: root.backend.previewSelected()
             }
             ResourceAction {
+                id: importButton
+                objectName: "importResource"
                 iconName: "document-import"
                 text: KI18n.i18n("Import")
                 enabled: root.state.canImport
@@ -733,8 +748,9 @@ Control {
     }
 
     component ImportDialog: Dialog {
+        parent: Overlay.overlay
         anchors.centerIn: parent
-        width: Math.min(root.width - 10, 345)
+        width: Math.min(Math.max(220, root.width - 10), 345)
         modal: true
         focus: true
         onRejected: root.backend.cancelImport()
@@ -745,9 +761,12 @@ Control {
         title: KI18n.i18n("Login Required")
         standardButtons: Dialog.Ok | Dialog.Cancel
         onAccepted: root.backend.authorizeImport()
-        contentItem: Label {
-            text: KI18n.i18n("Login is required to download this item.\nYou will be redirected to the login page now.")
-            wrapMode: Text.Wrap
+        contentItem: ColumnLayout {
+            Label {
+                Layout.fillWidth: true
+                text: KI18n.i18n("Login is required to download this item.\nYou will be redirected to the login page now.")
+                wrapMode: Text.Wrap
+            }
         }
     }
 
@@ -814,7 +833,7 @@ Control {
     Dialog {
         id: notification
         anchors.centerIn: parent
-        width: Math.min(root.width - 10, 345)
+        width: Math.min(Math.max(220, root.width - 10), 345)
         modal: true
         standardButtons: Dialog.Ok
         contentItem: Label {

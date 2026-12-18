@@ -14,12 +14,8 @@
 
 class Monitor;
 class QAction;
-class QToolBar;
-class QComboBox;
-class QCheckBox;
-class QSlider;
-class QToolButton;
-
+class QuickPanel;
+class QQuickItem;
 namespace Mlt {
 class Producer;
 }
@@ -41,9 +37,9 @@ class RecManager : public QObject
     };
 
 public:
-    explicit RecManager(Monitor *parent = nullptr);
+    explicit RecManager(Monitor *parent, QQuickItem *surface);
     ~RecManager() override;
-    QToolBar *toolbar() const;
+    QQuickItem *toolbar() const;
     void stopCapture();
     QAction *recAction() const;
     /** @brief: stop capture and hide rec panel **/
@@ -59,13 +55,7 @@ private:
     QAction *m_recAction;
     QAction *m_playAction;
     QAction *m_showLogAction;
-    QToolBar *m_recToolbar;
-    QToolButton *m_audioCaptureButton;
-    QComboBox *m_device_selector;
-    QComboBox *m_audio_device;
-    QCheckBox *m_recVideo;
-    QCheckBox *m_recAudio;
-    QSlider *m_audioCaptureSlider;
+    QuickPanel *m_recToolbar;
     bool m_checkAudio{false};
     bool m_checkVideo{false};
     int m_screenIndex{0};
@@ -77,7 +67,7 @@ private Q_SLOTS:
     void slotReadProcessInfo();
     void showRecConfig();
     void slotVideoDeviceChanged(int ix = -1);
-    void slotAudioDeviceChanged(int ix = -1);
+    void slotAudioDeviceChanged(const QString &device);
     void slotShowLog();
     void slotSetVolume(int);
 Q_SIGNALS:

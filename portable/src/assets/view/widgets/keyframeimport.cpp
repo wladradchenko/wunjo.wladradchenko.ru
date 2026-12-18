@@ -3,1441 +3,677 @@
     SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
-#include "klocalizedstring.h"
-#include <QCheckBox>
-#include <QComboBox>
-#include <QDialogButtonBox>
-#include <QFormLayout>
-#include <QHBoxLayout>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
-#include <QPainter>
-#include <QSpinBox>
-#include <QVBoxLayout>
-#include <utility>
-
-#include "assets/keyframes/view/keyframeview.hpp"
-#include "core.h"
 #include "keyframeimport.h"
-#include "monitor/monitor.h"
-#include "profiles/profilemodel.hpp"
-#include "widgets/positionwidget.h"
-#include <macros.hpp>
-
+#include "assets/keyframes/model/keyframemodel.hpp"
+#include "assets/keyframes/model/keyframemodellist.hpp"
+#include "assets/model/assetparametermodel.hpp"
+#include "core.h"
 #include "mlt++/MltAnimation.h"
 #include "mlt++/MltProperties.h"
 
-KeyframeImport::KeyframeImport(const QString &animData, std::shared_ptr<AssetParameterModel> model, const QList<QPersistentModelIndex> &indexes, int parentIn,
-                               int parentDuration, QWidget *parent)
-    : QDialog(parent)
-    , m_model(std::move(model))
-    , m_indexes(indexes)
-    , m_supportsAnim(false)
-    , m_previewLabel(nullptr)
-    , m_sourceCombo(nullptr)
-    , m_targetCombo(nullptr)
-    , m_isReady(false)
-{
-    setAttribute(Qt::WA_DeleteOnClose);
-    auto *lay = new QVBoxLayout(this);
-    auto *l1 = new QHBoxLayout;
-    QLabel *lab = new QLabel(i18n("Data to import:"), this);
-    l1->addWidget(lab);
+#include <KLocalizedString>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QQmlComponent>
+#include <QQuickWindow>
+#include <QRegularExpression>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
 
-    m_dataCombo = new QComboBox(this);
-    l1->addWidget(m_dataCombo);
-    l1->addStretch(10);
-    lay->addLayout(l1);
-    int in = -1;
-    int out = -1;
-    std::pair<int, int> sourceInOut = {-1, -1};
-    // Set  up data
-    auto json = QJsonDocument::fromJson(animData.toUtf8());
-    if (!json.isArray()) {
-        qDebug() << "Error : Json file should be an array";
-        // Try to build data from a single value
-        QJsonArray list;
-        QJsonObject currentParam;
-        currentParam.insert(QLatin1String("name"), QStringLiteral("data"));
-        currentParam.insert(QLatin1String("value"), animData);
+namespace {
+using Index = QPersistentModelIndex;
+using Interpolation = KeyframeType::KeyframeEnum;
+enum class Kind { Scalar, Rect, Shape };
+enum class Mode { Value, Shape, Geometry, Position, Inverted, Offset, X, Y, Width, Height };
+using Channels = std::array<double, 5>;
+
+struct Target {
+    Kind kind;
+    QString label;
+    Index index;
+};
+
+struct Source {
+    QString name;
+    QString label;
+    Kind kind = Kind::Scalar;
+    QMap<int, Interpolation> keys;
+    std::shared_ptr<Mlt::Properties> animation;
+    QMap<int, QVariant> shapes;
+    double minimum = 0;
+    double maximum = 0;
+    bool opacity = false;
+    bool percent = false;
+
+    Channels sample(int frame, const QSize &size) const
+    {
+        if (kind == Kind::Scalar) {
+            return {animation->anim_get_double("key", frame)};
+        }
+        auto r = animation->anim_get_rect("key", frame);
+        if (percent) {
+            r.x *= size.width();
+            r.y *= size.height();
+            r.w *= size.width();
+            r.h *= size.height();
+        }
+        return {r.x, r.y, r.w, r.h, opacity ? r.o : 1.};
+    }
+
+    QList<int> frames(int first, int last, int limit) const
+    {
+        QList<int> result;
+        auto it = keys.lowerBound(first);
+        if (kind != Kind::Shape && it != keys.end() && it.key() > first) {
+            result << first;
+        }
+        for (; it != keys.end() && it.key() <= last; ++it) {
+            result << it.key();
+        }
+        if (kind != Kind::Shape && !result.isEmpty() && result.last() < last) {
+            result << last;
+        }
+        if (!limit || result.size() <= limit) {
+            return result;
+        }
+        if (limit == 1) {
+            return {result.first()};
+        }
+        QList<int> reduced;
+        for (int i = 0; i < limit; ++i) {
+            const double fraction = double(i) / (limit - 1);
+            reduced << (kind == Kind::Shape ? result.at(qRound(fraction * (result.size() - 1))) : first + qRound(fraction * (last - first)));
+        }
+        return reduced;
+    }
+
+    Interpolation interpolation(int frame) const
+    {
+        auto it = keys.upperBound(frame);
+        return it == keys.begin() ? KeyframeType::Linear : (--it).value();
+    }
+};
+
+bool validShape(const QJsonArray &points)
+{
+    // RotoHelper expects three control points per vertex, optionally preceded by a tracking flag.
+    const int first = !points.isEmpty() && points.first().isString() ? 1 : 0;
+    for (int i = first; i < points.size(); ++i) {
+        const auto handles = points.at(i).toArray();
+        if (handles.size() != 3) {
+            return false;
+        }
+        for (const auto &handle : handles) {
+            const auto xy = handle.toArray();
+            if (xy.size() != 2 || !xy.at(0).isDouble() || !xy.at(1).isDouble()) {
+                return false;
+            }
+        }
+    }
+    return points.size() > first;
+}
+
+bool readShapes(Source &source, const QJsonValue &value)
+{
+    const auto shapes = value.isObject() ? value.toObject() : QJsonDocument::fromJson(value.toString().toUtf8()).object();
+    for (auto it = shapes.begin(); it != shapes.end(); ++it) {
         bool ok;
-        QString firstFrame = animData.section(QLatin1Char('='), 0, 0);
-        in = firstFrame.toInt(&ok);
+        const int frame = it.key().toInt(&ok);
+        if (!ok || frame < 0 || !validShape(it.value().toArray())) {
+            return false;
+        }
+        source.shapes.insert(frame, it.value().toVariant());
+        source.keys.insert(frame, KeyframeType::Linear);
+    }
+    source.kind = Kind::Shape;
+    return !source.keys.isEmpty();
+}
+
+bool readAnimation(Source &source, const QJsonObject &entry, const std::shared_ptr<AssetParameterModel> &model)
+{
+    const auto value = entry.value("value");
+    if (value.isObject() || entry.value("type").toInt() == int(ParamType::Roto_spline)) {
+        return readShapes(source, value);
+    }
+    const QString data = value.toVariant().toString().trimmed();
+    // MLT silently converts malformed input to zero. Reject it before touching the effect.
+    static const QRegularExpression key(QStringLiteral(R"(^(-?\d+)[|!~$\-a-zA-D]?=(.+)$)"));
+    int channels = 0;
+    const auto entries = data.split(QLatin1Char(';'), Qt::SkipEmptyParts);
+    for (const auto &item : entries) {
+        const auto match = key.match(item.trimmed());
+        bool ok;
+        match.captured(1).toInt(&ok);
         if (!ok) {
-            firstFrame.chop(1);
-            in = firstFrame.toInt(&ok);
+            return false;
         }
-        if (ok && sourceInOut.first == -1) {
-            sourceInOut.first = in;
+        const auto fields = match.captured(2).simplified().split(QLatin1Char(' '));
+        if (channels == 0) {
+            channels = fields.size();
         }
-        QString lastFrame = animData.section(QLatin1Char(';'), -1);
-        lastFrame = lastFrame.section(QLatin1Char('='), 0, 0);
-        int lastPos = lastFrame.toInt(&ok);
-        if (!ok) {
-            lastFrame.chop(1);
-            lastPos = lastFrame.toInt(&ok);
+        if (channels != fields.size() || (channels != 1 && channels != 4 && channels != 5)) {
+            return false;
         }
-        if (ok && sourceInOut.second == -1) {
-            sourceInOut.second = lastPos;
-        }
-        QString first = animData.section(QLatin1Char('='), 1, 1);
-        if (!first.isEmpty()) {
-            int spaces = first.count(QLatin1Char(' '));
-            switch (spaces) {
-            case 0:
-                currentParam.insert(QLatin1String("type"), QJsonValue(int(ParamType::Hidden)));
-                break;
-            default:
-                currentParam.insert(QLatin1String("type"), QJsonValue(int(ParamType::AnimatedRect)));
-                break;
+        for (auto field : fields) {
+            if (field.endsWith(QLatin1Char('%'))) {
+                field.chop(1);
             }
-            // currentParam.insert(QLatin1String("min"), QJsonValue(min));
-            // currentParam.insert(QLatin1String("max"), QJsonValue(max));
-            list.push_back(currentParam);
-            json = QJsonDocument(list);
-        }
-    }
-    if (!json.isArray()) {
-        qDebug() << "Error : Json file should be an array";
-        close();
-        return;
-    }
-    auto list = json.array();
-    int ix = 0;
-    for (const auto &entry : std::as_const(list)) {
-        if (!entry.isObject()) {
-            qDebug() << "Warning : Skipping invalid marker data";
-            continue;
-        }
-        auto entryObj = entry.toObject();
-        if (!entryObj.contains(QLatin1String("name"))) {
-            qDebug() << "Warning : Skipping invalid marker data (does not contain name)";
-            continue;
-        }
-        QString name = entryObj[QLatin1String("name")].toString();
-        QString displayName = entryObj[QLatin1String("DisplayName")].toString();
-        if (displayName.isEmpty()) {
-            displayName = name;
-        }
-        QString value = entryObj[QLatin1String("value")].toString();
-        int type = entryObj[QLatin1String("type")].toInt(0);
-        double min = entryObj[QLatin1String("min")].toDouble(0);
-        double max = entryObj[QLatin1String("max")].toDouble(0);
-        if (sourceInOut.first == -1) {
-            sourceInOut.first = entryObj[QLatin1String("in")].toInt(0);
-        }
-        if (sourceInOut.second == -1) {
-            sourceInOut.second = entryObj[QLatin1String("out")].toInt(0);
-        }
-        if (in == -1) {
-            in = entryObj[QLatin1String("in")].toInt(0);
-        }
-        if (out == -1) {
-            out = entryObj[QLatin1String("out")].toInt(0);
-        }
-        bool opacity = entryObj[QLatin1String("opacity")].toBool(true);
-        m_dataCombo->insertItem(ix, displayName);
-        m_dataCombo->setItemData(ix, value, ValueRole);
-        m_dataCombo->setItemData(ix, type, TypeRole);
-        m_dataCombo->setItemData(ix, min, MinRole);
-        m_dataCombo->setItemData(ix, max, MaxRole);
-        m_dataCombo->setItemData(ix, opacity, OpacityRole);
-        ix++;
-    }
-    // If we have several available parameters, put the geometry first
-    if (m_dataCombo->count() > 1) {
-        for (int indx = 0; indx < m_dataCombo->count(); indx++) {
-            auto type = m_dataCombo->itemData(indx, TypeRole).value<ParamType>();
-            if (type == ParamType::AnimatedRect) {
-                m_dataCombo->setCurrentIndex(indx);
-                break;
+            const double number = field.toDouble(&ok);
+            if (!ok || !std::isfinite(number) || std::abs(number) > std::numeric_limits<int>::max()) {
+                return false;
             }
         }
     }
-    m_previewLabel = new QLabel(this);
-    m_previewLabel->setMinimumSize(100, 150);
-    m_previewLabel->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::MinimumExpanding);
-    m_previewLabel->setScaledContents(true);
+    if (!channels) {
+        return false;
+    }
+    source.kind = channels == 1 ? Kind::Scalar : Kind::Rect;
+    source.opacity = channels == 5 && entry.value("opacity").toBool(true);
+    source.percent = data.contains(QLatin1Char('%'));
+    source.animation = KeyframeModel::getAnimation(model, data, entry.value("out").toInt());
+    Mlt::Animation anim = source.animation->get_animation("key");
+    for (int i = 0; i < anim.key_count(); ++i) {
+        int frame;
+        mlt_keyframe_type type;
+        if (anim.key_get(i, frame, type) || frame < 0) {
+            return false;
+        }
+        source.keys.insert(frame, KeyframeModel::convertFromMltType(type));
+    }
+    return !source.keys.isEmpty();
+}
 
-    lay->addWidget(m_previewLabel);
-    // Zone in / out
-    in = qMax(0, in);
-    out = qMin(sourceInOut.first + parentDuration - 1, sourceInOut.second);
-    m_inPoint = new PositionWidget(i18n("In"), in, 0, out, QString(), this);
-    connect(m_inPoint, &PositionWidget::valueChanged, this, &KeyframeImport::updateDisplay);
-    lay->addWidget(m_inPoint);
-    m_outPoint = new PositionWidget(i18n("Duration"), out, in, out, QString(), this);
-    connect(m_outPoint, &PositionWidget::valueChanged, this, &KeyframeImport::updateDisplay);
-    lay->addWidget(m_outPoint);
+QList<Source> readClipboard(const QString &clipboard, const std::shared_ptr<AssetParameterModel> &model)
+{
+    const auto document = QJsonDocument::fromJson(clipboard.toUtf8());
+    auto entries = document.array();
+    if (!document.isArray()) {
+        const auto value = document.isObject() ? QJsonValue(document.object()) : QJsonValue(clipboard);
+        entries.append(document.object().contains("value") ? document.object() : QJsonObject{{"value", value}});
+    }
+    QList<Source> sources;
+    for (const auto &item : std::as_const(entries)) {
+        const auto entry = item.toObject();
+        Source source;
+        if (!readAnimation(source, entry, model)) {
+            continue;
+        }
+        source.name = entry.value("name").toString();
+        source.label = entry.value("DisplayName").toString();
+        if (source.label.isEmpty()) {
+            source.label = source.name;
+        }
+        if (source.label.isEmpty()) {
+            source.label = source.kind == Kind::Rect ? i18n("Rectangle") : source.kind == Kind::Shape ? i18n("Rotoscoping shape") : i18n("Value");
+        }
+        source.minimum = entry.value("min").toDouble();
+        source.maximum = entry.value("max").toDouble();
+        sources << source;
+    }
+    return sources;
+}
 
-    // Output offset
-    int clipIn = parentIn;
-    m_offsetPoint = new PositionWidget(i18n("Time offset:"), clipIn, 0, clipIn + parentDuration, "", this);
-    lay->addWidget(m_offsetPoint);
+struct Range {
+    double low = std::numeric_limits<double>::max();
+    double high = std::numeric_limits<double>::lowest();
+    void add(double value)
+    {
+        low = std::min(low, value);
+        high = std::max(high, value);
+    }
+    double scale(double value, double from, double to) const
+    {
+        return high == low ? value : from + (value - low) / (high - low) * (to - from);
+    }
+};
 
+struct Mapping {
+    Mode mode = Mode::Value;
+    int sourceAnchor = 0;
+    int targetAnchor = 0;
+    int dx = 0;
+    int dy = 0;
+    bool aligned() const { return mode == Mode::Position || mode == Mode::Inverted; }
+    int channel() const { return mode >= Mode::X ? int(mode) - int(Mode::X) : 0; }
+    Channels map(Channels input, const Channels &current, const Channels &first) const
+    {
+        input[0] += dx;
+        input[1] += dy;
+        if (mode == Mode::Geometry) {
+            return input;
+        }
+        auto output = current;
+        if (aligned()) {
+            const int sign = mode == Mode::Inverted ? -1 : 1;
+            output[0] = sign * (input[0] + (input[2] * (sourceAnchor % 3) - current[2] * (targetAnchor % 3)) / 2);
+            output[1] = sign * (input[1] + (input[3] * (sourceAnchor / 3) - current[3] * (targetAnchor / 3)) / 2);
+        } else if (mode == Mode::Offset) {
+            output[0] = first[0] - input[0];
+            output[1] = first[1] - input[1];
+        } else {
+            output[channel()] = input[channel()];
+        }
+        return output;
+    }
+};
+} // namespace
+
+struct KeyframeImport::Session {
+    using Snapshot = KeyframeModelList::Snapshot;
+    std::shared_ptr<KeyframeModelList> keys;
+    Snapshot original;
+    Snapshot base;
+    Snapshot preview;
+    QList<int> frames;
+    QList<Channels> samples;
+    QList<Source> sources;
+    QList<Target> targets;
+    QList<Target> choices;
+    std::array<Index, 4> components;
+    QSize size = pCore->getCurrentFrameSize();
+    Mapping mapping;
+    int start;
+    int end;
+    int first = 0;
+    int requestedDuration = 1;
+    int offset;
+    int selected = 0;
+    int target = 0;
+    bool limited = true;
+    int limit = 20;
+    bool actual = false;
+    bool remap = false;
+    double low = 0;
+    double high = 0;
+    std::array<Range, 4> bounds;
+    QVariantList plots;
     int count = 0;
-    // Check what kind of parameters are in our target
-    for (const QPersistentModelIndex &idx : indexes) {
-        auto type = m_model->data(idx, AssetParameterModel::TypeRole).value<ParamType>();
-        if (type == ParamType::KeyframeParam) {
-            m_simpleTargets.insert(m_model->data(idx, Qt::DisplayRole).toString(), idx);
-            QString name(m_model->data(idx, AssetParameterModel::NameRole).toString());
-            if (name.contains("Position X") || name.contains("Position Y") || name.contains("Size X") || name.contains("Size Y")) {
-                count++;
+    bool finished = false;
+
+    Session(const QString &clipboard, const std::shared_ptr<AssetParameterModel> &model, int startFrame, int length)
+        : keys(model->getKeyframeModel())
+        , sources(readClipboard(clipboard, model))
+        , start(startFrame)
+        , end(startFrame + length - 1)
+        , offset(startFrame)
+    {
+        if (!keys || length <= 0) {
+            sources.clear();
+        }
+        if (sources.isEmpty()) {
+            return;
+        }
+        collectTargets();
+        for (int i = 0; i < sources.size(); ++i) {
+            if (sources.at(i).kind == Kind::Rect) {
+                selected = i;
+                break;
             }
-        } else if (type == ParamType::Roto_spline) {
-            m_simpleTargets.insert(i18n("Rotoscoping shape"), idx);
-        } else if (type == ParamType::AnimatedRect) {
-            m_geometryTargets.insert(m_model->data(idx, Qt::DisplayRole).toString(), idx);
+        }
+        selectSource(selected);
+        updatePreview(true);
+    }
+
+    void collectTargets()
+    {
+        const QStringList names{"Position X", "Position Y", "Size X", "Size Y"};
+        original = keys->snapshot();
+        for (auto it = original.cbegin(); it != original.cend(); ++it) {
+            const auto &index = it.key();
+            const auto type = index.data(AssetParameterModel::TypeRole).value<ParamType>();
+            auto label = index.data().toString();
+            const auto name = index.data(AssetParameterModel::NameRole).toString();
+            if (label.isEmpty()) {
+                label = name;
+            }
+            if (type == ParamType::KeyframeParam) {
+                targets.append({Kind::Scalar, label, index});
+                for (int i = 0; i < names.size(); ++i) {
+                    if (name.contains(names.at(i))) {
+                        components[i] = index;
+                    }
+                }
+            } else if (type == ParamType::AnimatedRect || type == ParamType::AnimatedFakeRect) {
+                targets.append({Kind::Rect, label, index});
+            } else if (type == ParamType::Roto_spline) {
+                targets.append({Kind::Shape, i18n("Rotoscoping shape"), index});
+            }
+        }
+        if (std::all_of(components.begin(), components.end(), [](const Index &index) { return index.isValid(); })) {
+            targets.append({Kind::Rect, i18n("Rectangle"), {}});
         }
     }
 
-    l1 = new QHBoxLayout;
-    m_targetCombo = new QComboBox(this);
-    m_sourceCombo = new QComboBox(this);
-    /*ix = 0;
-    if (!m_geometryTargets.isEmpty()) {
-        m_sourceCombo->insertItem(ix, i18n("Geometry"));
-        m_sourceCombo->setItemData(ix, QString::number(10), Qt::UserRole);
-        ix++;
-        m_sourceCombo->insertItem(ix, i18n("Position"));
-        m_sourceCombo->setItemData(ix, QString::number(11), Qt::UserRole);
-        ix++;
-    }
-    if (!m_simpleTargets.isEmpty()) {
-        m_sourceCombo->insertItem(ix, i18n("X"));
-        m_sourceCombo->setItemData(ix, QString::number(0), Qt::UserRole);
-        ix++;
-        m_sourceCombo->insertItem(ix, i18n("Y"));
-        m_sourceCombo->setItemData(ix, QString::number(1), Qt::UserRole);
-        ix++;
-        m_sourceCombo->insertItem(ix, i18n("Width"));
-        m_sourceCombo->setItemData(ix, QString::number(2), Qt::UserRole);
-        ix++;
-        m_sourceCombo->insertItem(ix, i18n("Height"));
-        m_sourceCombo->setItemData(ix, QString::number(3), Qt::UserRole);
-        ix++;
-    }*/
-    connect(m_sourceCombo, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), this, &KeyframeImport::updateRange);
-    m_alignSourceCombo = new QComboBox(this);
-    m_alignSourceCombo->addItem(i18n("Top left"), 0);
-    m_alignSourceCombo->addItem(i18n("Top center"), 1);
-    m_alignSourceCombo->addItem(i18n("Top right"), 2);
-    m_alignSourceCombo->addItem(i18n("Left center"), 3);
-    m_alignSourceCombo->addItem(i18n("Center"), 4);
-    m_alignSourceCombo->addItem(i18n("Right center"), 5);
-    m_alignSourceCombo->addItem(i18n("Bottom left"), 6);
-    m_alignSourceCombo->addItem(i18n("Bottom center"), 7);
-    m_alignSourceCombo->addItem(i18n("Bottom right"), 8);
-    m_alignTargetCombo = new QComboBox(this);
-    m_alignTargetCombo->addItem(i18n("Top left"), 0);
-    m_alignTargetCombo->addItem(i18n("Top center"), 1);
-    m_alignTargetCombo->addItem(i18n("Top right"), 2);
-    m_alignTargetCombo->addItem(i18n("Left center"), 3);
-    m_alignTargetCombo->addItem(i18n("Center"), 4);
-    m_alignTargetCombo->addItem(i18n("Right center"), 5);
-    m_alignTargetCombo->addItem(i18n("Bottom left"), 6);
-    m_alignTargetCombo->addItem(i18n("Bottom center"), 7);
-    m_alignTargetCombo->addItem(i18n("Bottom right"), 8);
-    connect(m_alignSourceCombo, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), this, &KeyframeImport::updateView);
-    connect(m_alignTargetCombo, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), this, &KeyframeImport::updateView);
-    lab = new QLabel(i18n("Map "), this);
-    QLabel *lab2 = new QLabel(i18n(" to "), this);
-    l1->addWidget(lab);
-    l1->addWidget(m_sourceCombo);
-    l1->addWidget(m_alignSourceCombo);
-    l1->addWidget(lab2);
-    l1->addWidget(m_targetCombo);
-    l1->addWidget(m_alignTargetCombo);
-    ix = 0;
-    QMap<QString, QModelIndex>::const_iterator j = m_geometryTargets.constBegin();
-    while (j != m_geometryTargets.constEnd()) {
-        m_targetCombo->insertItem(ix, j.key());
-        m_targetCombo->setItemData(ix, j.value(), Qt::UserRole);
-        m_originalParams.insert(j.value(), m_model->data(j.value(), AssetParameterModel::ValueRole).toString());
-        ++j;
-        ix++;
-    }
-    if (count == 4) {
-        // add an option to map to a fake rectangle (pretend position params are a mlt rect)
-        m_targetCombo->insertItem(ix, i18n("Rectangle"));
-    }
-    ix = 0;
-    j = m_simpleTargets.constBegin();
-    while (j != m_simpleTargets.constEnd()) {
-        m_targetCombo->insertItem(ix, j.key());
-        m_targetCombo->setItemData(ix, j.value(), Qt::UserRole);
-        m_originalParams.insert(j.value(), m_model->data(j.value(), AssetParameterModel::ValueRole).toString());
-        ++j;
-        ix++;
-    }
-    if (m_simpleTargets.count() + m_geometryTargets.count() > 1) {
-        // Target contains several animatable parameters, propose choice
-    }
-    lay->addLayout(l1);
-    QFormLayout *fl = new QFormLayout;
+    const Source &source() const { return sources.at(selected); }
+    int maxDuration() const { return std::min(source().keys.lastKey() - first, end - offset) + 1; }
+    int duration() const { return std::min(requestedDuration, maxDuration()); }
+    bool scalar() const { return !choices.isEmpty() && choices.at(target).kind == Kind::Scalar; }
 
-    // m_offsetX = new QSpinBoxPositionWidget(i18n("Horizontal offset:"), 0, -pCore->getCurrentProfile()->width(), pCore->getCurrentProfile()->width(),
-    // QStringLiteral(), this);
-    m_offsetX = new QSpinBox(this);
-    m_offsetX->setRange(-pCore->getCurrentProfile()->width(), pCore->getCurrentProfile()->width());
-    m_offsetX->setValue(0);
-    connect(m_offsetX, &QSpinBox::valueChanged, this, &KeyframeImport::updateView);
-    QSlider *hslay = new QSlider(Qt::Horizontal, this);
-    hslay->setRange(-pCore->getCurrentProfile()->width(), pCore->getCurrentProfile()->width());
-    hslay->setValue(0);
-    connect(hslay, &QSlider::valueChanged, this, [&](int val) {
-        QSignalBlocker bk(m_offsetX);
-        m_offsetX->setValue(val);
-        updateView();
+    void selectSource(int index)
+    {
+        selected = index;
+        first = source().keys.firstKey();
+        requestedDuration = end - start + 1;
+        mapping = {};
+        if (source().kind == Kind::Rect) {
+            const bool geometry = std::any_of(targets.cbegin(), targets.cend(), [](const Target &t) { return t.kind == Kind::Rect; });
+            mapping.mode = geometry ? Mode::Geometry : Mode::X;
+        } else if (source().kind == Kind::Shape) {
+            mapping.mode = Mode::Shape;
+        }
+        selectMode(mapping.mode);
+    }
+
+    void selectMode(Mode mode)
+    {
+        mapping.mode = mode;
+        choices.clear();
+        int preferred = -1;
+        for (const auto &item : std::as_const(targets)) {
+            const bool component = mode >= Mode::X && item.kind == Kind::Scalar;
+            if (item.kind == source().kind || component) {
+                const bool sameName = !source().name.isEmpty() && item.index.data(AssetParameterModel::NameRole).toString() == source().name;
+                if (item.kind == source().kind && (preferred < 0 || sameName)) {
+                    preferred = choices.size();
+                }
+                choices.append(item);
+            }
+        }
+        selectTarget(std::max(0, preferred));
+    }
+
+    void selectTarget(int index)
+    {
+        target = index;
+        remap = false;
+        if (scalar()) {
+            const auto ix = choices.at(index).index;
+            const auto factor = ix.data(AssetParameterModel::FactorRole).toDouble();
+            low = ix.data(AssetParameterModel::MinRole).toDouble() / (factor > 0 ? factor : 1);
+            high = ix.data(AssetParameterModel::MaxRole).toDouble() / (factor > 0 ? factor : 1);
+        }
+    }
+
+    Channels rectangle(const Target &destination, const GenTime &pos) const
+    {
+        if (destination.index.isValid()) {
+            const auto fields = preview.constFind(destination.index).value().at(pos).second.toString().split(QLatin1Char(' '));
+            return {fields.value(0).toDouble(), fields.value(1).toDouble(), fields.value(2).toDouble(), fields.value(3).toDouble(), fields.value(4, "1").toDouble()};
+        }
+        const auto component = [&](int i) { return preview.constFind(components[i]).value().at(pos).second.toDouble(); };
+        const double w = component(2) * size.width() * 2;
+        const double h = component(3) * size.height() * 2;
+        return {component(0) * size.width() - w / 2, component(1) * size.height() - h / 2, w, h, 1.};
+    }
+
+    void writeRectangle(const Target &destination, const GenTime &pos, Interpolation type, const Channels &r)
+    {
+        if (!destination.index.isValid()) {
+            const Channels values{(r[0] + r[2] / 2) / size.width(), (r[1] + r[3] / 2) / size.height(), r[2] / (2 * size.width()), r[3] / (2 * size.height())};
+            for (int i = 0; i < 4; ++i) {
+                if (mapping.mode == Mode::Geometry || (mapping.mode >= Mode::X ? mapping.channel() == i : i < 2)) {
+                    preview[components[i]][pos] = {type, values[i]};
+                }
+            }
+            return;
+        }
+        const auto pixel = [](double value) {
+            return int(std::clamp(value, double(std::numeric_limits<int>::min()), double(std::numeric_limits<int>::max())));
+        };
+        auto value = QStringLiteral("%1 %2 %3 %4").arg(pixel(r[0])).arg(pixel(r[1])).arg(pixel(r[2])).arg(pixel(r[3]));
+        if (destination.index.data(AssetParameterModel::OpacityRole).toBool()) {
+            value += QLatin1Char(' ') + QString::number(r[4], 'g', 12);
+        }
+        preview[destination.index][pos] = {type, value};
+    }
+
+    void buildPlots()
+    {
+        plots.clear();
+        const QStringList labels = source().kind == Kind::Rect ? QStringList{i18n("X"), i18n("Y"), i18n("Width"), i18n("Height")} : QStringList{source().label};
+        for (int channel = 0; channel < labels.size(); ++channel) {
+            auto &limits = bounds[channel];
+            limits = {};
+            for (const auto &sample : std::as_const(samples)) {
+                limits.add(sample[channel]);
+            }
+            if (!actual && source().kind == Kind::Rect) {
+                limits.add(0);
+                limits.add(channel % 2 ? size.height() : size.width());
+            } else if (!actual && source().maximum > source().minimum) {
+                limits.add(source().minimum);
+                limits.add(source().maximum);
+            }
+            QVariantList points;
+            for (int i = 0; i < frames.size(); ++i) {
+                const double x = double(frames.at(i) - first) / std::max(1, duration() - 1);
+                const double y = limits.low == limits.high ? 0.5 : limits.scale(samples.at(i)[channel], 0, 1);
+                points << QPointF(x, y);
+            }
+            plots << QVariantMap{{"label", labels.at(channel)}, {"low", limits.low}, {"high", limits.high}, {"points", points}};
+        }
+    }
+
+    GenTime position(int frame) const
+    {
+        return GenTime(offset + (frame - first), pCore->getCurrentFps());
+    }
+
+    // Interpolate against the original animation only when the set of destination frames changes.
+    void prepareFrames()
+    {
+        if (!preview.isEmpty()) {
+            keys->restore(original);
+            preview.clear();
+        }
+        plots.clear();
+        frames = source().frames(first, first + (duration() - 1), limited ? limit : 0);
+        base = original;
+        samples.clear();
+        samples.reserve(frames.size());
+        for (int frame : std::as_const(frames)) {
+            const GenTime pos = position(frame);
+            const auto type = source().interpolation(frame);
+            for (auto it = base.begin(); it != base.end(); ++it) {
+                if (!it.value().count(pos)) {
+                    it.value()[pos] = {type, keys->getKeyModel(it.key())->getInterpolatedValue(pos)};
+                }
+            }
+            if (source().kind != Kind::Shape) {
+                samples << source().sample(frame, size);
+            }
+        }
+    }
+
+    void updatePreview(bool timingChanged)
+    {
+        if (timingChanged) {
+            prepareFrames();
+        }
+        count = choices.isEmpty() ? 0 : frames.size();
+        if (!count) {
+            plots.clear();
+            if (!preview.isEmpty()) {
+                keys->restore(original);
+                preview.clear();
+            }
+            return;
+        }
+        if (plots.isEmpty() && !samples.isEmpty()) {
+            buildPlots();
+        }
+        const auto &range = bounds[mapping.channel()];
+        const auto &destination = choices.at(target);
+        preview = base;
+        for (int i = 0; i < count; ++i) {
+            const int frame = frames.at(i);
+            const GenTime pos = position(frame);
+            const auto type = source().interpolation(frame);
+            if (destination.kind == Kind::Shape) {
+                preview[destination.index][pos] = {type, source().shapes.value(frame)};
+            } else if (destination.kind == Kind::Rect) {
+                writeRectangle(destination, pos, type, mapping.map(samples.at(i), rectangle(destination, pos), samples.first()));
+            } else {
+                double value = samples.at(i)[mapping.channel()];
+                if (mapping.mode == Mode::X) {
+                    value += mapping.dx;
+                } else if (mapping.mode == Mode::Y) {
+                    value += mapping.dy;
+                }
+                preview[destination.index][pos] = {type, remap ? range.scale(value, low, high) : value};
+            }
+        }
+        if (!keys->restore(preview)) {
+            count = 0;
+        }
+    }
+};
+
+KeyframeImport::KeyframeImport(const QString &clipboard, std::shared_ptr<AssetParameterModel> model, int start, int duration, QObject *parent)
+    : QObject(parent)
+    , m_session(std::make_unique<Session>(clipboard, model, start, duration))
+{
+}
+
+KeyframeImport::~KeyframeImport()
+{
+    cancel();
+}
+
+void KeyframeImport::show(QWindow *owner, QObject *timecode)
+{
+    QQmlComponent component(Core::sharedQmlEngine());
+    component.loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("KeyframeImportDialog"));
+    auto *object = component.createWithInitialProperties({{"backend", QVariant::fromValue(this)}, {"timecode", QVariant::fromValue(timecode)}});
+    auto *window = qobject_cast<QQuickWindow *>(object);
+    if (!window) {
+        qWarning().noquote() << component.errorString();
+        delete object;
+        deleteLater();
+        return;
+    }
+    window->QObject::setParent(this);
+    window->setTransientParent(owner);
+    window->setModality(owner ? Qt::WindowModal : Qt::ApplicationModal);
+    if (owner) {
+        window->setScreen(owner->screen());
+        window->setPosition(owner->geometry().center() - QPoint(window->width() / 2, window->height() / 2));
+    }
+    connect(window, &QWindow::visibleChanged, this, [this](bool visible) {
+        if (!visible) {
+            cancel();
+            deleteLater();
+        }
     });
-    connect(m_offsetX, &QSpinBox::valueChanged, this, [hslay](int val) {
-        QSignalBlocker bk(hslay);
-        hslay->setValue(val);
-    });
-    QHBoxLayout *hlay = new QHBoxLayout;
-    hlay->addWidget(hslay);
-    hlay->addWidget(m_offsetX);
-
-    m_offsetY = new QSpinBox(this);
-    m_offsetY->setRange(-pCore->getCurrentProfile()->height(), pCore->getCurrentProfile()->height());
-    m_offsetY->setValue(0);
-    connect(m_offsetY, &QSpinBox::valueChanged, this, &KeyframeImport::updateView);
-    QSlider *vslay = new QSlider(Qt::Horizontal, this);
-    vslay->setRange(-pCore->getCurrentProfile()->width(), pCore->getCurrentProfile()->width());
-    vslay->setValue(0);
-    connect(vslay, &QSlider::valueChanged, this, [&](int val) {
-        QSignalBlocker bk(m_offsetY);
-        m_offsetY->setValue(val);
-        updateView();
-    });
-    connect(m_offsetY, &QSpinBox::valueChanged, this, [vslay](int val) {
-        QSignalBlocker bk(vslay);
-        vslay->setValue(val);
-    });
-    QHBoxLayout *vlay = new QHBoxLayout;
-    vlay->addWidget(vslay);
-    vlay->addWidget(m_offsetY);
-
-    fl->addRow(new QLabel(i18n("Horizontal offset:")), hlay);
-    fl->addRow(new QLabel(i18n("Vertical offset:")), vlay);
-    lay->addLayout(fl);
-
-    // Source range
-    m_sourceRangeLabel = new QLabel(i18n("Source range %1 to %2", 0, 100), this);
-    lay->addWidget(m_sourceRangeLabel);
-
-    // update range info
-    connect(m_targetCombo, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), this, &KeyframeImport::updateDestinationRange);
-
-    // Destination range
-    l1 = new QHBoxLayout;
-    lab = new QLabel(i18n("Destination range:"), this);
-
-    l1->addWidget(lab);
-    l1->addWidget(&m_destMin);
-    l1->addWidget(&m_destMax);
-    lay->addLayout(l1);
-
-    l1 = new QHBoxLayout;
-    m_limitRange = new QCheckBox(i18n("Actual range only"), this);
-    connect(m_limitRange, &QAbstractButton::toggled, this, &KeyframeImport::updateRange);
-    connect(m_limitRange, &QAbstractButton::toggled, this, &KeyframeImport::updateDisplay);
-    l1->addWidget(m_limitRange);
-    l1->addStretch(10);
-    lay->addLayout(l1);
-    l1 = new QHBoxLayout;
-    m_limitKeyframes = new QCheckBox(i18n("Limit keyframe number"), this);
-    m_limitKeyframes->setChecked(true);
-    m_limitNumber = new QSpinBox(this);
-    m_limitNumber->setMinimum(1);
-    m_limitNumber->setValue(20);
-    l1->addWidget(m_limitKeyframes);
-    l1->addWidget(m_limitNumber);
-    l1->addStretch(10);
-    lay->addLayout(l1);
-    connect(m_limitKeyframes, &QCheckBox::toggled, m_limitNumber, &QSpinBox::setEnabled);
-    connect(m_limitKeyframes, &QAbstractButton::toggled, this, &KeyframeImport::updateDisplay);
-    connect(m_limitNumber, static_cast<void (QSpinBox::*)(int)>(&QSpinBox::valueChanged), this, &KeyframeImport::updateDisplay);
-    connect(m_dataCombo, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), this, &KeyframeImport::updateDataDisplay);
-    QDialogButtonBox *buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    connect(buttonBox, &QDialogButtonBox::accepted, this, &QDialog::accept);
-    connect(buttonBox, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    lay->addWidget(buttonBox);
-    m_isReady = true;
-    updateDestinationRange();
-    updateDataDisplay();
-    connect(m_sourceCombo, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), this, &KeyframeImport::updateView);
+    window->show();
 }
 
-KeyframeImport::~KeyframeImport() = default;
-
-void KeyframeImport::resizeEvent(QResizeEvent *ev)
+QVariantMap KeyframeImport::options() const
 {
-    QWidget::resizeEvent(ev);
-    updateDisplay();
+    const auto &s = *m_session;
+    if (s.sources.isEmpty()) {
+        return {{"error", i18n("No keyframe data in clipboard")}, {"count", 0}, {"sources", QStringList{}}};
+    }
+    QStringList sources, targets;
+    for (const auto &source : s.sources) {
+        sources << source.label;
+    }
+    for (const auto &target : s.choices) {
+        targets << target.label;
+    }
+    const auto &src = s.source();
+    const bool rect = src.kind == Kind::Rect;
+    const auto mode = s.mapping.mode;
+    const QStringList modes{i18n("Geometry"), i18n("Position"), i18n("Inverted Position"), i18n("Offset Position"),
+                            i18n("X"), i18n("Y"), i18n("Width"), i18n("Height")};
+    QString error;
+    if (s.choices.isEmpty()) {
+        error = i18n("No compatible parameter. Select another source or channel.");
+    } else if (!s.count) {
+        error = i18n("No keyframes in the selected range.");
+    }
+    return {{"sources", sources}, {"source", s.selected}, {"targets", targets}, {"target", s.target}, {"error", error},
+            {"multiple", src.keys.size() > 1}, {"first", src.keys.firstKey()}, {"last", src.keys.lastKey()}, {"inFrame", s.first},
+            {"duration", s.duration()}, {"maxDuration", s.maxDuration()}, {"offset", s.offset}, {"start", s.start}, {"end", s.end},
+            {"limited", s.limited}, {"limit", s.limit}, {"count", s.count}, {"plots", s.plots}, {"rectangle", rect},
+            {"modes", modes}, {"mode", rect ? int(mode) - int(Mode::Geometry) : 0}, {"aligned", s.mapping.aligned()},
+            {"sourceAnchor", s.mapping.sourceAnchor}, {"targetAnchor", s.mapping.targetAnchor},
+            {"horizontal", rect && mode <= Mode::X}, {"vertical", rect && (mode < Mode::X || mode == Mode::Y)},
+            {"dx", s.mapping.dx}, {"dy", s.mapping.dy}, {"width", s.size.width()}, {"height", s.size.height()},
+            {"scalar", s.scalar()}, {"remap", s.remap}, {"actual", s.actual}, {"low", s.low}, {"high", s.high}};
 }
 
-void KeyframeImport::updateDataDisplay()
+void KeyframeImport::setOption(const QString &name, const QVariant &value)
 {
-    QString comboData = m_dataCombo->currentData().toString();
-    auto type = m_dataCombo->currentData(TypeRole).value<ParamType>();
-    auto values = m_dataCombo->currentData(ValueRole).toString().split(QLatin1Char(';'));
-
-    // we do not need all the options if there is only one keyframe
-    bool onlyOne = values.length() == 1;
-    m_previewLabel->setVisible(!onlyOne);
-    m_limitKeyframes->setVisible(!onlyOne);
-    m_limitNumber->setVisible(!onlyOne);
-    m_inPoint->setVisible(!onlyOne);
-    m_outPoint->setVisible(!onlyOne);
-
-    m_maximas = KeyframeModel::getRanges(comboData, m_model);
-    m_sourceCombo->clear();
-    if (type == ParamType::KeyframeParam) {
-        // 1 dimensional param.
-        m_sourceCombo->addItem(m_dataCombo->currentText(), ImportRoles::SimpleValue);
-
-        // map rotation to rotation by default if possible
-        if (m_dataCombo->currentText() == QStringLiteral("rotation")) {
-            int idx = m_targetCombo->findText(i18n("Rotation"));
-            if (idx > -1) {
-                m_targetCombo->setCurrentIndex(idx);
-            }
-        }
-        updateRange();
+    auto &s = *m_session;
+    if (s.finished || s.sources.isEmpty() || !std::isfinite(value.toDouble())) {
         return;
     }
-    if (type == ParamType::Roto_spline) {
-        m_sourceCombo->addItem(i18n("Rotoscoping shape"), ImportRoles::RotoData);
-        return;
-    }
-    double wDist = m_maximas.at(2).y() - m_maximas.at(2).x();
-    double hDist = m_maximas.at(3).y() - m_maximas.at(3).x();
-    m_sourceCombo->addItem(i18n("Geometry"), ImportRoles::FullGeometry);
-    m_sourceCombo->addItem(i18n("Position"), ImportRoles::Position);
-    m_sourceCombo->addItem(i18n("Inverted Position"), ImportRoles::InvertedPosition);
-    m_sourceCombo->addItem(i18n("Offset Position"), ImportRoles::OffsetPosition);
-    m_sourceCombo->addItem(i18n("X"), ImportRoles::XOnly);
-    m_sourceCombo->addItem(i18n("Y"), ImportRoles::YOnly);
-    if (wDist > 0) {
-        m_sourceCombo->addItem(i18n("Width"), ImportRoles::WidthOnly);
-    }
-    if (hDist > 0) {
-        m_sourceCombo->addItem(i18n("Height"), ImportRoles::HeightOnly);
-    }
-
-    // if available map to Rectangle by default
-    int idx = m_targetCombo->findText(i18n("Rectangle"));
-    if (idx > -1) {
-        m_targetCombo->setCurrentIndex(idx);
-    }
-    updateRange();
-    /*if (!m_inPoint->isValid()) {
-        m_inPoint->blockSignals(true);
-        m_outPoint->blockSignals(true);
-        // m_inPoint->setRange(0, m_keyframeView->duration);
-        m_inPoint->setPosition(0);
-        m_outPoint->setPosition(m_model->data(m_targetCombo->currentData().toModelIndex(), AssetParameterModel::ParentDurationRole).toInt());
-        m_inPoint->blockSignals(false);
-        m_outPoint->blockSignals(false);
-    }*/
-}
-
-void KeyframeImport::updateRange()
-{
-    int pos = m_sourceCombo->currentData().toInt();
-    m_alignSourceCombo->setEnabled(pos == ImportRoles::Position || pos == ImportRoles::InvertedPosition);
-    m_alignTargetCombo->setEnabled(pos == ImportRoles::Position || pos == ImportRoles::InvertedPosition);
-    m_offsetX->setEnabled(pos != ImportRoles::SimpleValue && pos != ImportRoles::RotoData);
-    m_offsetY->setEnabled(pos != ImportRoles::SimpleValue && pos != ImportRoles::RotoData);
-    m_alignTargetCombo->setEnabled(pos == ImportRoles::Position || pos == ImportRoles::InvertedPosition);
-    m_limitRange->setEnabled(pos != ImportRoles::RotoData);
-    QString rangeText;
-    if (m_limitRange->isChecked()) {
-        switch (pos) {
-        case ImportRoles::SimpleValue:
-        case ImportRoles::XOnly:
-            rangeText = i18n("Source range %1 to %2", m_maximas.at(0).x(), m_maximas.at(0).y());
-            break;
-        case ImportRoles::YOnly:
-            rangeText = i18n("Source range %1 to %2", m_maximas.at(1).x(), m_maximas.at(1).y());
-            break;
-        case ImportRoles::WidthOnly:
-            rangeText = i18n("Source range %1 to %2", m_maximas.at(2).x(), m_maximas.at(2).y());
-            break;
-        case ImportRoles::HeightOnly:
-            rangeText = i18n("Source range %1 to %2", m_maximas.at(3).x(), m_maximas.at(3).y());
-            break;
-        default:
-            rangeText = i18n("Source range: (%1-%2), (%3-%4)", m_maximas.at(0).x(), m_maximas.at(0).y(), m_maximas.at(1).x(), m_maximas.at(1).y());
-            break;
-        }
+    const int n = value.toInt();
+    if (name == "source" && n >= 0 && n < s.sources.size()) {
+        s.selectSource(n);
+    } else if (name == "mode" && s.source().kind == Kind::Rect && n >= 0 && n <= int(Mode::Height) - int(Mode::Geometry)) {
+        s.selectMode(Mode(int(Mode::Geometry) + n));
+    } else if (name == "target" && n >= 0 && n < s.choices.size()) {
+        s.selectTarget(n);
+    } else if (name == "inFrame") {
+        s.first = std::clamp(n, s.source().keys.firstKey(), s.source().keys.lastKey());
+    } else if (name == "duration") {
+        s.requestedDuration = std::clamp(n, 1, s.maxDuration());
+    } else if (name == "offset") {
+        s.offset = std::clamp(n, s.start, s.end);
+    } else if (name == "limited") {
+        s.limited = value.toBool();
+    } else if (name == "limit") {
+        s.limit = std::clamp(n, 1, 99);
+    } else if (name == "sourceAnchor") {
+        s.mapping.sourceAnchor = std::clamp(n, 0, 8);
+    } else if (name == "targetAnchor") {
+        s.mapping.targetAnchor = std::clamp(n, 0, 8);
+    } else if (name == "dx") {
+        s.mapping.dx = std::clamp(n, -s.size.width(), s.size.width());
+    } else if (name == "dy") {
+        s.mapping.dy = std::clamp(n, -s.size.height(), s.size.height());
+    } else if (name == "actual") {
+        s.actual = value.toBool();
+        s.plots.clear();
+    } else if (name == "remap") {
+        s.remap = value.toBool();
+    } else if (name == "low") {
+        s.low = value.toDouble();
+    } else if (name == "high") {
+        s.high = value.toDouble();
     } else {
-        int profileWidth = pCore->getCurrentProfile()->width();
-        int profileHeight = pCore->getCurrentProfile()->height();
-        switch (pos) {
-        case ImportRoles::SimpleValue:
-            rangeText = i18n("Source range %1 to %2", qMin(0, m_maximas.at(0).x()), m_maximas.at(0).y());
-            break;
-        case ImportRoles::XOnly:
-            rangeText = i18n("Source range %1 to %2", qMin(0, m_maximas.at(0).x()), qMax(profileWidth, m_maximas.at(0).y()));
-            break;
-        case ImportRoles::YOnly:
-            rangeText = i18n("Source range %1 to %2", qMin(0, m_maximas.at(1).x()), qMax(profileHeight, m_maximas.at(1).y()));
-            break;
-        case ImportRoles::WidthOnly:
-            rangeText = i18n("Source range %1 to %2", qMin(0, m_maximas.at(2).x()), qMax(profileWidth, m_maximas.at(2).y()));
-            break;
-        case ImportRoles::HeightOnly:
-            rangeText = i18n("Source range %1 to %2", qMin(0, m_maximas.at(3).x()), qMax(profileHeight, m_maximas.at(3).y()));
-            break;
-        default:
-            rangeText = i18n("Source range: (%1-%2), (%3-%4)", qMin(0, m_maximas.at(0).x()), qMax(profileWidth, m_maximas.at(0).y()),
-                             qMin(0, m_maximas.at(1).x()), qMax(profileHeight, m_maximas.at(1).y()));
-            break;
-        }
-    }
-    m_sourceRangeLabel->setText(rangeText);
-    updateDisplay();
-}
-
-void KeyframeImport::updateDestinationRange()
-{
-    if (m_targetCombo->currentText() == i18n("Rotoscoping shape")) {
-        m_destMin.setEnabled(false);
-        m_destMax.setEnabled(false);
-        m_limitRange->setEnabled(false);
         return;
     }
-
-    if (m_simpleTargets.contains(m_targetCombo->currentText())) {
-        // 1 dimension target
-        m_destMin.setEnabled(true);
-        m_destMax.setEnabled(true);
-        m_limitRange->setEnabled(true);
-        double min = m_model->data(m_targetCombo->currentData().toModelIndex(), AssetParameterModel::MinRole).toDouble();
-        double max = m_model->data(m_targetCombo->currentData().toModelIndex(), AssetParameterModel::MaxRole).toDouble();
-        m_destMin.setRange(min, max);
-        m_destMax.setRange(min, max);
-        m_destMin.setValue(min);
-        m_destMax.setValue(max);
-    } else {
-        int profileWidth = pCore->getCurrentProfile()->width();
-        m_destMin.setRange(-2 * profileWidth, 2 * profileWidth);
-        m_destMax.setRange(-2 * profileWidth, 2 * profileWidth);
-        m_destMin.setEnabled(false);
-        m_destMax.setEnabled(false);
-        m_limitRange->setEnabled(false);
-        updateView();
-    }
+    const bool timingChanged = name == "source" || name == "inFrame" || name == "duration" || name == "offset" || name == "limit" || name == "limited";
+    s.updatePreview(timingChanged);
+    Q_EMIT optionsChanged();
 }
 
-void KeyframeImport::updateDisplay()
+bool KeyframeImport::accept()
 {
-    if (!m_isReady) {
-        // Not ready
-        return;
+    auto &s = *m_session;
+    if (s.finished || !s.count) {
+        return false;
     }
-    QPixmap pix(m_previewLabel->width(), m_previewLabel->height());
-    pix.fill(Qt::transparent);
-    QList<QPoint> maximas;
-    int selectedtarget = m_sourceCombo->currentData().toInt();
-    int profileWidth = pCore->getCurrentProfile()->width();
-    int profileHeight = pCore->getCurrentProfile()->height();
-    if (!m_maximas.isEmpty()) {
-        if (m_maximas.at(0).x() == m_maximas.at(0).y() ||
-            (selectedtarget == ImportRoles::YOnly || selectedtarget == ImportRoles::WidthOnly || selectedtarget == ImportRoles::HeightOnly)) {
-            maximas << QPoint();
-        } else {
-            if (m_limitRange->isChecked()) {
-                maximas << m_maximas.at(0);
-            } else {
-                QPoint p1;
-                if (selectedtarget == ImportRoles::SimpleValue) {
-                    p1 = QPoint(qMin(0, m_maximas.at(0).x()), m_maximas.at(0).y());
-                } else {
-                    p1 = QPoint(qMin(0, m_maximas.at(0).x()), qMax(profileWidth, m_maximas.at(0).y()));
-                }
-                maximas << p1;
-            }
-        }
+    s.finished = true;
+    if (s.preview != s.original) {
+        auto restore = [keys = s.keys, original = s.original]() { return keys->restore(original); };
+        auto repeat = [keys = s.keys, preview = s.preview]() { return keys->restore(preview); };
+        pCore->pushUndo(restore, repeat, i18n("Import keyframes from clipboard"));
     }
-    if (m_maximas.count() > 1) {
-        if (m_maximas.at(1).x() == m_maximas.at(1).y() ||
-            (selectedtarget == ImportRoles::XOnly || selectedtarget == ImportRoles::WidthOnly || selectedtarget == ImportRoles::HeightOnly)) {
-            maximas << QPoint();
-        } else {
-            if (m_limitRange->isChecked()) {
-                maximas << m_maximas.at(1);
-            } else {
-                QPoint p2(qMin(0, m_maximas.at(1).x()), qMax(profileHeight, m_maximas.at(1).y()));
-                maximas << p2;
-            }
-        }
-    }
-    if (m_maximas.count() > 2) {
-        if (m_maximas.at(2).x() == m_maximas.at(2).y() ||
-            (selectedtarget == ImportRoles::XOnly || selectedtarget == ImportRoles::YOnly || selectedtarget == ImportRoles::HeightOnly)) {
-            maximas << QPoint();
-        } else {
-            if (m_limitRange->isChecked()) {
-                maximas << m_maximas.at(2);
-            } else {
-                QPoint p3(qMin(0, m_maximas.at(2).x()), qMax(profileWidth, m_maximas.at(2).y()));
-                maximas << p3;
-            }
-        }
-    }
-    if (m_maximas.count() > 3) {
-        if (m_maximas.at(3).x() == m_maximas.at(3).y() ||
-            (selectedtarget == ImportRoles::XOnly || selectedtarget == ImportRoles::WidthOnly || selectedtarget == ImportRoles::YOnly)) {
-            maximas << QPoint();
-        } else {
-            if (m_limitRange->isChecked()) {
-                maximas << m_maximas.at(3);
-            } else {
-                QPoint p4(qMin(0, m_maximas.at(3).x()), qMax(profileHeight, m_maximas.at(3).y()));
-                maximas << p4;
-            }
-        }
-    }
-    drawKeyFrameChannels(pix, m_inPoint->getPosition(), m_outPoint->getPosition(), m_limitKeyframes->isChecked() ? m_limitNumber->value() : 0,
-                         palette().text().color());
-    m_previewLabel->setPixmap(pix);
+    return true;
 }
 
-QString KeyframeImport::selectedData() const
+void KeyframeImport::cancel()
 {
-    // return serialized keyframes
-    if (m_simpleTargets.contains(m_targetCombo->currentText())) {
-        // Exporting a 1 dimension animation
-        int ix = m_sourceCombo->currentData().toInt();
-        QPoint maximas;
-        if (m_limitRange->isChecked()) {
-            maximas = m_maximas.at(ix);
-        } else if (ix == ImportRoles::WidthOnly) {
-            // Width maximas
-            maximas = QPoint(qMin(m_maximas.at(ix).x(), 0), qMax(m_maximas.at(ix).y(), pCore->getCurrentProfile()->width()));
-        } else {
-            // Height maximas
-            maximas = QPoint(qMin(m_maximas.at(ix).x(), 0), qMax(m_maximas.at(ix).y(), pCore->getCurrentProfile()->height()));
-        }
-        if (m_dataCombo->currentData(TypeRole).value<ParamType>() == ParamType::Roto_spline) {
-            QJsonDocument doc = QJsonDocument::fromJson(m_dataCombo->currentData().toString().toUtf8());
-            return QString(doc.toJson(QJsonDocument::Compact));
-        }
-        std::shared_ptr<Mlt::Properties> animData = KeyframeModel::getAnimation(m_model, m_dataCombo->currentData().toString());
-        std::shared_ptr<Mlt::Animation> anim(new Mlt::Animation(animData->get_animation("key")));
-        animData->anim_get_double("key", m_inPoint->getPosition(), m_outPoint->getPosition());
-        int existingKeys = anim->key_count();
-        int out = m_outPoint->getPosition();
-        if (m_limitKeyframes->isChecked() && m_limitNumber->value() < existingKeys) {
-            // We need to limit keyframes, create new animation
-            int in = m_inPoint->getPosition();
-            std::shared_ptr<Mlt::Properties> animData2 = KeyframeModel::getAnimation(m_model, m_dataCombo->currentData().toString());
-            std::shared_ptr<Mlt::Animation> anim2(new Mlt::Animation(animData2->get_animation("key")));
-            anim2->interpolate();
-
-            // Remove existing kfrs
-            int firstKeyframe = -1;
-            int lastKeyframe = -1;
-            if (anim2->is_key(0)) {
-                if (in == 0) {
-                    firstKeyframe = 0;
-                }
-                anim2->remove(0);
-            }
-            int keyPos = anim2->next_key(0);
-            while (anim2->is_key(keyPos)) {
-                if (firstKeyframe == -1) {
-                    firstKeyframe = keyPos;
-                }
-                if (keyPos < out) {
-                    lastKeyframe = keyPos;
-                } else {
-                    lastKeyframe = out;
-                }
-                anim2->remove(keyPos);
-                keyPos = anim2->next_key(keyPos);
-            }
-            anim2->interpolate();
-            int length = lastKeyframe;
-            double interval = double(length) / (m_limitNumber->value() - 1);
-            for (int i = 0; i < m_limitNumber->value(); i++) {
-                int pos = firstKeyframe + in + i * interval;
-                if (pos > out) {
-                    break;
-                }
-                pos = qMin(pos, length - 1);
-                double dval = animData->anim_get_double("key", pos);
-                animData2->anim_set("key", dval, pos);
-            }
-            anim2->interpolate();
-            return anim2->serialize_cut();
-        } else {
-            // Ensure we have a keyframe at destination end
-            if (out < anim->length() && !anim->is_key(out)) {
-                double dval = animData->anim_get_double("key", out);
-                animData->anim_set("key", dval, out);
-            }
-        }
-        return anim->serialize_cut();
+    auto &s = *m_session;
+    if (!s.finished && !s.preview.isEmpty()) {
+        s.keys->restore(s.original);
     }
-    std::shared_ptr<Mlt::Properties> animData = KeyframeModel::getAnimation(m_model, m_dataCombo->currentData().toString());
-    std::shared_ptr<Mlt::Animation> anim(new Mlt::Animation(animData->get_animation("key")));
-    animData->anim_get_rect("key", m_inPoint->getPosition(), m_outPoint->getPosition());
-    // Ensure we have a keyframe at destination end
-    int out = m_outPoint->getPosition();
-    int existingKeys = anim->key_count();
-    if (m_limitKeyframes->isChecked() && m_limitNumber->value() < existingKeys) {
-        // We need to limit keyframes, create new animation
-        int in = m_inPoint->getPosition();
-        std::shared_ptr<Mlt::Properties> animData2 = KeyframeModel::getAnimation(m_model, m_dataCombo->currentData().toString());
-        std::shared_ptr<Mlt::Animation> anim2(new Mlt::Animation(animData2->get_animation("key")));
-        anim2->interpolate();
-
-        // Remove existing kfrs
-        int firstKeyframe = -1;
-        int lastKeyframe = -1;
-        if (anim2->is_key(0)) {
-            if (in == 0) {
-                firstKeyframe = 0;
-            }
-            anim2->remove(0);
-        }
-        int keyPos = anim2->next_key(0);
-        while (anim2->is_key(keyPos)) {
-            if (firstKeyframe == -1) {
-                firstKeyframe = keyPos;
-            }
-            if (keyPos < out) {
-                lastKeyframe = keyPos;
-            } else {
-                lastKeyframe = out;
-            }
-            anim2->remove(keyPos);
-            keyPos = anim2->next_key(keyPos);
-        }
-        anim2->interpolate();
-        int length = lastKeyframe - firstKeyframe;
-        double interval = double(length) / (m_limitNumber->value() - 1);
-        for (int i = 0; i < m_limitNumber->value(); i++) {
-            int pos = firstKeyframe + i * interval;
-            pos = qMin(pos, lastKeyframe);
-            if (pos > out) {
-                break;
-            }
-            mlt_rect rect = animData->anim_get_rect("key", pos);
-            animData2->anim_set("key", rect, pos);
-        }
-        anim2->interpolate();
-        return anim2->serialize_cut();
-    } else {
-        if (out < anim->length() && !anim->is_key(out)) {
-            mlt_rect rect = animData->anim_get_rect("key", out);
-            animData->anim_set("key", rect, out);
-        }
-    }
-    return anim->serialize_cut();
-}
-
-QString KeyframeImport::selectedTarget() const
-{
-    return m_targetCombo->currentData().toString();
-}
-
-void KeyframeImport::drawKeyFrameChannels(QPixmap &pix, int in, int out, int limitKeyframes, const QColor &textColor)
-{
-    std::shared_ptr<Mlt::Properties> animData = KeyframeModel::getAnimation(m_model, m_dataCombo->currentData().toString());
-    QRect br(0, 0, pix.width(), pix.height());
-    double frameFactor = double(out - in) / br.width();
-    int offset = 1;
-    if (limitKeyframes > 0) {
-        offset = int((out - in) / limitKeyframes / frameFactor);
-    }
-    double min = m_dataCombo->currentData(MinRole).toDouble();
-    double max = m_dataCombo->currentData(MaxRole).toDouble();
-    double xDist;
-    if (max > min) {
-        xDist = max - min;
-    } else {
-        xDist = m_maximas.at(0).y() - m_maximas.at(0).x();
-    }
-    double yDist = m_maximas.at(1).y() - m_maximas.at(1).x();
-    double wDist = m_maximas.at(2).y() - m_maximas.at(2).x();
-    double hDist = m_maximas.at(3).y() - m_maximas.at(3).x();
-    double xOffset = m_maximas.at(0).x();
-    double yOffset = m_maximas.at(1).x();
-    double wOffset = m_maximas.at(2).x();
-    double hOffset = m_maximas.at(3).x();
-    QColor cX(255, 0, 0, 100);
-    QColor cY(0, 255, 0, 100);
-    QColor cW(0, 0, 255, 100);
-    QColor cH(255, 255, 0, 100);
-    // Draw curves labels
-    QPainter painter;
-    painter.begin(&pix);
-    QRectF txtRect = painter.boundingRect(br, QStringLiteral("t"));
-    txtRect.setX(2);
-    txtRect.setWidth(br.width() - 4);
-    txtRect.moveTop(br.height() - txtRect.height());
-    QRectF drawnText;
-    int maxHeight = int(br.height() - txtRect.height() - 2);
-    painter.setPen(textColor);
-    int rectSize = int(txtRect.height() / 2);
-    if (xDist > 0) {
-        painter.fillRect(int(txtRect.x()), int(txtRect.top() + rectSize / 2), rectSize, rectSize, cX);
-        txtRect.setX(txtRect.x() + rectSize * 2);
-        painter.drawText(txtRect, 0, i18nc("X as in x coordinate", "X") + QStringLiteral(" (%1-%2)").arg(m_maximas.at(0).x()).arg(m_maximas.at(0).y()),
-                         &drawnText);
-    }
-    if (yDist > 0) {
-        if (drawnText.isValid()) {
-            txtRect.setX(drawnText.right() + rectSize);
-        }
-        painter.fillRect(int(txtRect.x()), int(txtRect.top() + rectSize / 2), rectSize, rectSize, cY);
-        txtRect.setX(txtRect.x() + rectSize * 2);
-        painter.drawText(txtRect, 0, i18nc("Y as in y coordinate", "Y") + QStringLiteral(" (%1-%2)").arg(m_maximas.at(1).x()).arg(m_maximas.at(1).y()),
-                         &drawnText);
-    }
-    if (wDist > 0) {
-        if (drawnText.isValid()) {
-            txtRect.setX(drawnText.right() + rectSize);
-        }
-        painter.fillRect(int(txtRect.x()), int(txtRect.top() + rectSize / 2), rectSize, rectSize, cW);
-        txtRect.setX(txtRect.x() + rectSize * 2);
-        painter.drawText(txtRect, 0, i18n("Width") + QStringLiteral(" (%1-%2)").arg(m_maximas.at(2).x()).arg(m_maximas.at(2).y()), &drawnText);
-    }
-    if (hDist > 0) {
-        if (drawnText.isValid()) {
-            txtRect.setX(drawnText.right() + rectSize);
-        }
-        painter.fillRect(int(txtRect.x()), int(txtRect.top() + rectSize / 2), rectSize, rectSize, cH);
-        txtRect.setX(txtRect.x() + rectSize * 2);
-        painter.drawText(txtRect, 0, i18n("Height") + QStringLiteral(" (%1-%2)").arg(m_maximas.at(3).x()).arg(m_maximas.at(3).y()), &drawnText);
-    }
-
-    // Draw curves
-    for (int i = 0; i < br.width(); i++) {
-        mlt_rect rect = animData->anim_get_rect("key", int(i * frameFactor) + in);
-        if (xDist > 0) {
-            painter.setPen(cX);
-            int val = int((rect.x - xOffset) * maxHeight / xDist);
-            painter.drawLine(i, maxHeight - val, i, maxHeight);
-        }
-        if (yDist > 0) {
-            painter.setPen(cY);
-            int val = int((rect.y - yOffset) * maxHeight / yDist);
-            painter.drawLine(i, maxHeight - val, i, maxHeight);
-        }
-        if (wDist > 0) {
-            painter.setPen(cW);
-            int val = int((rect.w - wOffset) * maxHeight / wDist);
-            painter.drawLine(i, maxHeight - val, i, maxHeight);
-        }
-        if (hDist > 0) {
-            painter.setPen(cH);
-            int val = int((rect.h - hOffset) * maxHeight / hDist);
-            painter.drawLine(i, maxHeight - val, i, maxHeight);
-        }
-    }
-    if (offset > 1) {
-        // Overlay limited keyframes curve
-        cX.setAlpha(255);
-        cY.setAlpha(255);
-        cW.setAlpha(255);
-        cH.setAlpha(255);
-        mlt_rect rect1 = animData->anim_get_rect("key", in);
-        int prevPos = 0;
-        for (int i = offset; i < br.width(); i += offset) {
-            mlt_rect rect2 = animData->anim_get_rect("key", int(i * frameFactor) + in);
-            if (xDist > 0) {
-                painter.setPen(cX);
-                int val1 = int((rect1.x - xOffset) * maxHeight / xDist);
-                int val2 = int((rect2.x - xOffset) * maxHeight / xDist);
-                painter.drawLine(prevPos, maxHeight - val1, i, maxHeight - val2);
-            }
-            if (yDist > 0) {
-                painter.setPen(cY);
-                int val1 = int((rect1.y - yOffset) * maxHeight / yDist);
-                int val2 = int((rect2.y - yOffset) * maxHeight / yDist);
-                painter.drawLine(prevPos, maxHeight - val1, i, maxHeight - val2);
-            }
-            if (wDist > 0) {
-                painter.setPen(cW);
-                int val1 = int((rect1.w - wOffset) * maxHeight / wDist);
-                int val2 = int((rect2.w - wOffset) * maxHeight / wDist);
-                painter.drawLine(prevPos, maxHeight - val1, i, maxHeight - val2);
-            }
-            if (hDist > 0) {
-                painter.setPen(cH);
-                int val1 = int((rect1.h - hOffset) * maxHeight / hDist);
-                int val2 = int((rect2.h - hOffset) * maxHeight / hDist);
-                painter.drawLine(prevPos, maxHeight - val1, i, maxHeight - val2);
-            }
-            rect1 = rect2;
-            prevPos = i;
-        }
-    }
-}
-
-void KeyframeImport::importSelectedData()
-{
-    // First, restore original keyframes
-    for (int i = 0; i < m_targetCombo->count(); i++) {
-        QPersistentModelIndex ix = m_targetCombo->itemData(i).toModelIndex();
-        if (m_originalParams.contains(ix)) {
-            QString paramName = m_model->data(ix, AssetParameterModel::NameRole).toString();
-            m_model->getAsset()->set(paramName.toUtf8().constData(), m_originalParams.value(ix).toUtf8().constData());
-            Q_EMIT updateQmlView(ix, m_originalParams.value(ix).toUtf8().constData());
-        }
-    }
-    // Simple double value
-    std::shared_ptr<Mlt::Properties> animData = KeyframeModel::getAnimation(m_model, selectedData());
-    std::shared_ptr<Mlt::Animation> anim(new Mlt::Animation(animData->get_animation("key")));
-    std::shared_ptr<KeyframeModelList> kfrModel = m_model->getKeyframeModel();
-    Fun undo = []() { return true; };
-    Fun redo = []() { return true; };
-    // Geometry target
-    int sourceAlign = m_alignSourceCombo->currentData().toInt();
-    int targetAlign = m_alignTargetCombo->currentData().toInt();
-    QLocale locale; // Import from clipboard – OK to use locale here?
-    locale.setNumberOptions(QLocale::OmitGroupSeparator);
-    // whether we are mapping to a fake rectangle
-    bool fakeRect = !m_targetCombo->currentData().toModelIndex().isValid() && m_targetCombo->currentText() == i18n("Rectangle");
-    bool useOpacity = m_dataCombo->currentData(OpacityRole).toBool();
-    for (const auto &ix : std::as_const(m_indexes)) {
-        // update keyframes in other indexes
-        KeyframeModel *km = kfrModel->getKeyModel(ix);
-        qDebug() << "== " << ix << " = " << m_targetCombo->currentData().toModelIndex();
-        if (ix == m_targetCombo->currentData().toModelIndex() || fakeRect) {
-            // Import our keyframes
-            KeyframeImport::ImportRoles convertMode = static_cast<KeyframeImport::ImportRoles>(m_sourceCombo->currentData().toInt());
-            if (convertMode == ImportRoles::RotoData && m_targetCombo->currentText() == i18n("Rotoscoping shape")) {
-                QJsonObject json = QJsonDocument::fromJson(selectedData().toUtf8()).object();
-                for (int i = 0; i < json.count(); i++) {
-                    int frame = json.keys().at(i).toInt();
-                    if (frame > m_outPoint->getPosition()) {
-                        break;
-                    }
-                    km->addKeyframe(GenTime(frame - m_inPoint->getPosition() + m_offsetPoint->getPosition(), pCore->getCurrentFps()), KeyframeType::Linear,
-                                    json.value(json.keys().at(i)), true, undo, redo);
-                }
-                continue;
-            }
-            mlt_keyframe_type type;
-            mlt_rect firstRect = animData->anim_get_rect("key", anim->key_get_frame(0));
-            for (int i = 0; i < anim->key_count(); i++) {
-                int frame = 0;
-                int error = anim->key_get(i, frame, type);
-                if (frame > m_outPoint->getPosition()) {
-                    break;
-                }
-                if (error) {
-                    continue;
-                }
-                QVariant current = km->getInterpolatedValue(frame);
-                if (convertMode == ImportRoles::SimpleValue) {
-                    double dval = animData->anim_get_double("key", frame);
-                    km->addKeyframe(GenTime(frame - m_inPoint->getPosition() + m_offsetPoint->getPosition(), pCore->getCurrentFps()),
-                                    KeyframeType::KeyframeEnum(type), dval, true, undo, redo);
-                    continue;
-                }
-                QStringList kfrData = current.toString().split(QLatin1Char(' '));
-                // Safety check
-                if (fakeRect) {
-                    while (kfrData.size() < 4) {
-                        kfrData.append("0");
-                    }
-                }
-                int size = kfrData.size();
-                switch (convertMode) {
-                case ImportRoles::FullGeometry:
-                case ImportRoles::HeightOnly:
-                case ImportRoles::WidthOnly:
-                    if (size < 4) {
-                        continue;
-                    }
-                    break;
-                case ImportRoles::Position:
-                case ImportRoles::InvertedPosition:
-                case ImportRoles::OffsetPosition:
-                case ImportRoles::YOnly:
-                    if (size < 2) {
-                        continue;
-                    }
-                    break;
-                default:
-                    if (size == 0) {
-                        continue;
-                    }
-                    break;
-                }
-                mlt_rect rect = animData->anim_get_rect("key", frame);
-                if (!useOpacity) {
-                    rect.o = 1;
-                }
-                if (convertMode == ImportRoles::Position || convertMode == ImportRoles::InvertedPosition) {
-                    switch (sourceAlign) {
-                    case 1:
-                        // Align top center
-                        rect.x += rect.w / 2;
-                        break;
-                    case 2:
-                        // Align top right
-                        rect.x += rect.w;
-                        break;
-                    case 3:
-                        // Align left center
-                        rect.y += rect.h / 2;
-                        break;
-                    case 4:
-                        // Align center
-                        rect.x += rect.w / 2;
-                        rect.y += rect.h / 2;
-                        break;
-                    case 5:
-                        // Align right center
-                        rect.x += rect.w;
-                        rect.y += rect.h / 2;
-                        break;
-                    case 6:
-                        // Align bottom left
-                        rect.y += rect.h;
-                        break;
-                    case 7:
-                        // Align bottom center
-                        rect.x += rect.w / 2;
-                        rect.y += rect.h;
-                        break;
-                    case 8:
-                        // Align bottom right
-                        rect.x += rect.w;
-                        rect.y += rect.h;
-                        break;
-                    default:
-                        break;
-                    }
-                    switch (targetAlign) {
-                    case 1:
-                        // Align top center
-                        rect.x -= kfrData[2].toInt() / 2;
-                        break;
-                    case 2:
-                        // Align top right
-                        rect.x -= kfrData[2].toInt();
-                        break;
-                    case 3:
-                        // Align left center
-                        rect.y -= kfrData[3].toInt() / 2;
-                        break;
-                    case 4:
-                        // Align center
-                        rect.x -= kfrData[2].toInt() / 2;
-                        rect.y -= kfrData[3].toInt() / 2;
-                        break;
-                    case 5:
-                        // Align right center
-                        rect.x -= kfrData[2].toInt();
-                        rect.y -= kfrData[3].toInt() / 2;
-                        break;
-                    case 6:
-                        // Align bottom left
-                        rect.y -= kfrData[3].toInt();
-                        break;
-                    case 7:
-                        // Align bottom center
-                        rect.x -= kfrData[2].toInt() / 2;
-                        rect.y -= kfrData[3].toInt();
-                        break;
-                    case 8:
-                        // Align bottom right
-                        rect.x -= kfrData[2].toInt();
-                        rect.y -= kfrData[3].toInt();
-                        break;
-                    default:
-                        break;
-                    }
-                }
-                rect.x += m_offsetX->value();
-                rect.y += m_offsetY->value();
-                switch (convertMode) {
-                case ImportRoles::RotoData:
-                    break;
-                case ImportRoles::FullGeometry:
-                    kfrData[0] = locale.toString(int(rect.x));
-                    kfrData[1] = locale.toString(int(rect.y));
-                    kfrData[2] = locale.toString(int(rect.w));
-                    kfrData[3] = locale.toString(int(rect.h));
-                    if (size > 4) {
-                        kfrData[4] = QString::number(rect.o);
-                    }
-                    break;
-                case ImportRoles::Position:
-                    kfrData[0] = locale.toString(int(rect.x));
-                    kfrData[1] = locale.toString(int(rect.y));
-                    break;
-                case ImportRoles::InvertedPosition:
-                    kfrData[0] = locale.toString(int(-rect.x));
-                    kfrData[1] = locale.toString(int(-rect.y));
-                    break;
-                case ImportRoles::OffsetPosition:
-                    kfrData[0] = locale.toString(int(firstRect.x - rect.x));
-                    kfrData[1] = locale.toString(int(firstRect.y - rect.y));
-                    break;
-                case ImportRoles::SimpleValue:
-                case ImportRoles::XOnly:
-                    kfrData[0] = locale.toString(int(rect.x));
-                    break;
-                case ImportRoles::YOnly:
-                    kfrData[1] = locale.toString(int(rect.y));
-                    break;
-                case ImportRoles::WidthOnly:
-                    kfrData[2] = locale.toString(int(rect.w));
-                    break;
-                case ImportRoles::HeightOnly:
-                    kfrData[3] = locale.toString(int(rect.h));
-                    break;
-                }
-                // map the fake rectangle internally to the right params
-                QString name = ix.data(AssetParameterModel::NameRole).toString();
-                QSize frameSize = pCore->getCurrentFrameSize();
-                if (name.contains("Position X") &&
-                    !(convertMode == ImportRoles::WidthOnly || convertMode == ImportRoles::HeightOnly || convertMode == ImportRoles::YOnly)) {
-                    current = kfrData[0].toDouble() / frameSize.width();
-                    if (convertMode == ImportRoles::FullGeometry) {
-                        current = current.toDouble() + rect.w / frameSize.width() / 2;
-                    }
-                } else if (name.contains("Position Y") &&
-                           !(convertMode == ImportRoles::WidthOnly || convertMode == ImportRoles::HeightOnly || convertMode == ImportRoles::XOnly)) {
-                    current = kfrData[1].toDouble() / frameSize.height();
-                    if (convertMode == ImportRoles::FullGeometry) {
-                        current = current.toDouble() + rect.h / frameSize.height() / 2;
-                    }
-                } else if (name.contains("Size X") && (convertMode == ImportRoles::FullGeometry || convertMode == ImportRoles::InvertedPosition ||
-                                                       convertMode == ImportRoles::OffsetPosition || convertMode == ImportRoles::WidthOnly)) {
-                    current = kfrData[2].toDouble() / frameSize.width() / 2;
-                } else if (name.contains("Size Y") && (convertMode == ImportRoles::FullGeometry || convertMode == ImportRoles::InvertedPosition ||
-                                                       convertMode == ImportRoles::OffsetPosition || convertMode == ImportRoles::HeightOnly)) {
-                    current = kfrData[3].toDouble() / frameSize.height() / 2;
-                } else if (fakeRect) {
-                    current = km->getInterpolatedValue(frame).toDouble();
-                } else {
-                    current = kfrData.join(QLatin1Char(' '));
-                }
-                km->addKeyframe(GenTime(frame - m_inPoint->getPosition() + m_offsetPoint->getPosition(), pCore->getCurrentFps()),
-                                KeyframeType::KeyframeEnum(type), current, true, undo, redo);
-            }
-        } else {
-            int frame = 0;
-            mlt_keyframe_type type;
-            for (int i = 0; i < anim->key_count(); i++) {
-                int error = anim->key_get(i, frame, type);
-                if (frame > m_outPoint->getPosition()) {
-                    break;
-                }
-                if (error) {
-                    continue;
-                }
-                // frame += (m_inPoint->getPosition() - m_offsetPoint->getPosition());
-                QVariant current = km->getInterpolatedValue(frame);
-                km->addKeyframe(GenTime(frame - m_inPoint->getPosition() + m_offsetPoint->getPosition(), pCore->getCurrentFps()),
-                                KeyframeType::KeyframeEnum(type), current, true, undo, redo);
-            }
-        }
-    }
-    pCore->pushUndo(undo, redo, i18n("Import keyframes from clipboard"));
-}
-
-int KeyframeImport::getImportType() const
-{
-    if (m_simpleTargets.contains(m_targetCombo->currentText())) {
-        return -1;
-    }
-    return m_sourceCombo->currentData().toInt();
-}
-
-void KeyframeImport::updateView()
-{
-    if (m_targetCombo == nullptr) {
-        // Invalid data
-        return;
-    }
-    QPersistentModelIndex ix = m_targetCombo->currentData().toModelIndex();
-    QString paramName = m_model->data(ix, AssetParameterModel::NameRole).toString();
-
-    // Calculate updated keyframes
-    std::shared_ptr<Mlt::Properties> animData = KeyframeModel::getAnimation(m_model, selectedData());
-    std::shared_ptr<Mlt::Animation> anim(new Mlt::Animation(animData->get_animation("key")));
-    // Geometry target
-    int sourceAlign = m_alignSourceCombo->currentData().toInt();
-    int targetAlign = m_alignTargetCombo->currentData().toInt();
-    QLocale locale; // Import from clipboard – OK to use locale here?
-    locale.setNumberOptions(QLocale::OmitGroupSeparator);
-    // update keyframes in other indexes
-    if (!m_originalParams.contains(ix)) {
-        qDebug() << "=== Original parameter not found";
-        return;
-    }
-    animData->set("original", m_originalParams.value(ix).toUtf8().constData());
-    std::shared_ptr<Mlt::Animation> animo(new Mlt::Animation(animData->get_animation("original")));
-    animo->interpolate();
-    // whether we are mapping to a fake rectangle
-    bool fakeRect = !m_targetCombo->currentData().toModelIndex().isValid() && m_targetCombo->currentText() == i18n("Rectangle");
-    // Import our keyframes
-    int frame = 0;
-    KeyframeImport::ImportRoles convertMode = static_cast<KeyframeImport::ImportRoles>(m_sourceCombo->currentData().toInt());
-    mlt_keyframe_type type;
-    mlt_rect firstRect = animData->anim_get_rect("key", anim->key_get_frame(0));
-    bool useOpacity = m_dataCombo->currentData(OpacityRole).toBool();
-    for (int i = 0; i < anim->key_count(); i++) {
-        int error = anim->key_get(i, frame, type);
-        if (error) {
-            continue;
-        }
-        mlt_rect sourceRect = animData->anim_get_rect("original", frame);
-        if (!useOpacity) {
-            sourceRect.o = 1;
-        }
-        QStringList kfrData = {QString::number(sourceRect.x), QString::number(sourceRect.y), QString::number(sourceRect.w), QString::number(sourceRect.h),
-                               QString::number(sourceRect.o)};
-        // Safety check
-        if (fakeRect) {
-            while (kfrData.size() < 4) {
-                kfrData.append("0");
-            }
-        }
-        int size = kfrData.size();
-        switch (convertMode) {
-        case ImportRoles::FullGeometry:
-        case ImportRoles::HeightOnly:
-        case ImportRoles::WidthOnly:
-            if (size < 4) {
-                continue;
-            }
-            break;
-        case ImportRoles::Position:
-        case ImportRoles::InvertedPosition:
-        case ImportRoles::OffsetPosition:
-        case ImportRoles::YOnly:
-            if (size < 2) {
-                continue;
-            }
-            break;
-        default:
-            if (size == 0) {
-                continue;
-            }
-            break;
-        }
-        mlt_rect rect = animData->anim_get_rect("key", frame);
-        mlt_keyframe_type kfrType = anim->keyframe_type(frame);
-        if (!useOpacity) {
-            rect.o = 1;
-        }
-        if (convertMode == ImportRoles::Position || convertMode == ImportRoles::InvertedPosition) {
-            switch (sourceAlign) {
-            case 1:
-                // Align top center
-                rect.x += rect.w / 2;
-                break;
-            case 2:
-                // Align top right
-                rect.x += rect.w;
-                break;
-            case 3:
-                // Align left center
-                rect.y += rect.h / 2;
-                break;
-            case 4:
-                // Align center
-                rect.x += rect.w / 2;
-                rect.y += rect.h / 2;
-                break;
-            case 5:
-                // Align right center
-                rect.x += rect.w;
-                rect.y += rect.h / 2;
-                break;
-            case 6:
-                // Align bottom left
-                rect.y += rect.h;
-                break;
-            case 7:
-                // Align bottom center
-                rect.x += rect.w / 2;
-                rect.y += rect.h;
-                break;
-            case 8:
-                // Align bottom right
-                rect.x += rect.w;
-                rect.y += rect.h;
-                break;
-            default:
-                break;
-            }
-            switch (targetAlign) {
-            case 1:
-                // Align top center
-                rect.x -= kfrData[2].toInt() / 2;
-                break;
-            case 2:
-                // Align top right
-                rect.x -= kfrData[2].toInt();
-                break;
-            case 3:
-                // Align left center
-                rect.y -= kfrData[3].toInt() / 2;
-                break;
-            case 4:
-                // Align center
-                rect.x -= kfrData[2].toInt() / 2;
-                rect.y -= kfrData[3].toInt() / 2;
-                break;
-            case 5:
-                // Align right center
-                rect.x -= kfrData[2].toInt();
-                rect.y -= kfrData[3].toInt() / 2;
-                break;
-            case 6:
-                // Align bottom left
-                rect.y -= kfrData[3].toInt();
-                break;
-            case 7:
-                // Align bottom center
-                rect.x -= kfrData[2].toInt() / 2;
-                rect.y -= kfrData[3].toInt();
-                break;
-            case 8:
-                // Align bottom right
-                rect.x -= kfrData[2].toInt();
-                rect.y -= kfrData[3].toInt();
-                break;
-            default:
-                break;
-            }
-        }
-        rect.x += m_offsetX->value();
-        rect.y += m_offsetY->value();
-        switch (convertMode) {
-        case ImportRoles::RotoData:
-            break;
-        case ImportRoles::FullGeometry:
-            kfrData[0] = locale.toString(int(rect.x));
-            kfrData[1] = locale.toString(int(rect.y));
-            kfrData[2] = locale.toString(int(rect.w));
-            kfrData[3] = locale.toString(int(rect.h));
-            kfrData[4] = QString::number(rect.o);
-            break;
-        case ImportRoles::Position:
-            kfrData[0] = locale.toString(int(rect.x));
-            kfrData[1] = locale.toString(int(rect.y));
-            break;
-        case ImportRoles::InvertedPosition:
-            kfrData[0] = locale.toString(int(-rect.x));
-            kfrData[1] = locale.toString(int(-rect.y));
-            break;
-        case ImportRoles::OffsetPosition:
-            kfrData[0] = locale.toString(int(firstRect.x - rect.x));
-            kfrData[1] = locale.toString(int(firstRect.y - rect.y));
-            break;
-        case ImportRoles::SimpleValue:
-        case ImportRoles::XOnly:
-            kfrData[0] = locale.toString(int(rect.x));
-            break;
-        case ImportRoles::YOnly:
-            kfrData[1] = locale.toString(int(rect.y));
-            break;
-        case ImportRoles::WidthOnly:
-            kfrData[2] = locale.toString(int(rect.w));
-            break;
-        case ImportRoles::HeightOnly:
-            kfrData[3] = locale.toString(int(rect.h));
-            break;
-        }
-        // map the fake rectangle internally to the right params
-        QString name = ix.data(AssetParameterModel::NameRole).toString();
-        QSize frameSize = pCore->getCurrentFrameSize();
-        bool doubleParameter = false;
-        double val;
-        if (name.contains("Position X") &&
-            !(convertMode == ImportRoles::WidthOnly || convertMode == ImportRoles::HeightOnly || convertMode == ImportRoles::YOnly)) {
-            val = kfrData[0].toDouble() / frameSize.width();
-            if (convertMode == ImportRoles::FullGeometry) {
-                val += rect.w / frameSize.width() / 2;
-            }
-            doubleParameter = true;
-        } else if (name.contains("Position Y") &&
-                   !(convertMode == ImportRoles::WidthOnly || convertMode == ImportRoles::HeightOnly || convertMode == ImportRoles::XOnly)) {
-            val = kfrData[1].toDouble() / frameSize.height();
-            if (convertMode == ImportRoles::FullGeometry) {
-                val += rect.h / frameSize.height() / 2;
-            }
-            doubleParameter = true;
-        } else if (name.contains("Size X") && (convertMode == ImportRoles::FullGeometry || convertMode == ImportRoles::InvertedPosition ||
-                                               convertMode == ImportRoles::OffsetPosition || convertMode == ImportRoles::WidthOnly)) {
-            val = kfrData[2].toDouble() / frameSize.width() / 2;
-            doubleParameter = true;
-        } else if (name.contains("Size Y") && (convertMode == ImportRoles::FullGeometry || convertMode == ImportRoles::InvertedPosition ||
-                                               convertMode == ImportRoles::OffsetPosition || convertMode == ImportRoles::HeightOnly)) {
-            val = kfrData[3].toDouble() / frameSize.height() / 2;
-            doubleParameter = true;
-        } else if (fakeRect) {
-            val = animData->anim_get_double("original", frame);
-            doubleParameter = true;
-        } else {
-            mlt_rect resultRect;
-            resultRect.x = kfrData.at(0).toInt();
-            resultRect.y = kfrData.at(1).toInt();
-            resultRect.w = kfrData.at(2).toInt();
-            resultRect.h = kfrData.at(3).toInt();
-            resultRect.o = kfrData.at(4).toDouble();
-            animData->anim_set("key2", resultRect, frame - m_inPoint->getPosition() + m_offsetPoint->getPosition(),
-                               m_outPoint->getPosition() - m_inPoint->getPosition(), kfrType);
-        }
-        if (doubleParameter) {
-            animData->anim_set("key2", val, frame - m_inPoint->getPosition() + m_offsetPoint->getPosition(),
-                               m_outPoint->getPosition() - m_inPoint->getPosition(), kfrType);
-        }
-    }
-    std::shared_ptr<Mlt::Animation> anim2(new Mlt::Animation(animData->get_animation("key2")));
-    anim2->interpolate();
-    m_model->getAsset()->set(paramName.toUtf8().constData(), anim2->serialize_cut());
-    Q_EMIT updateQmlView(ix, anim2->serialize_cut());
-    if (m_model->getOwnerId().type == WunjoObjectType::BinClip) {
-        pCore->getMonitor(Wunjo::ClipMonitor)->refreshMonitor();
-    } else {
-        pCore->getMonitor(Wunjo::ProjectMonitor)->refreshMonitor();
-    }
-}
-
-void KeyframeImport::reject()
-{
-    if (m_targetCombo == nullptr) {
-        // no data to import, close
-        QDialog::reject();
-        return;
-    }
-    for (int i = 0; i < m_targetCombo->count(); i++) {
-        QPersistentModelIndex ix = m_targetCombo->itemData(i).toModelIndex();
-        if (m_originalParams.contains(ix)) {
-            QString paramName = m_model->data(ix, AssetParameterModel::NameRole).toString();
-            m_model->getAsset()->set(paramName.toUtf8().constData(), m_originalParams.value(ix).toUtf8().constData());
-            Q_EMIT updateQmlView(ix, m_originalParams.value(ix).toUtf8().constData());
-        }
-    }
-    if (m_model->getOwnerId().type == WunjoObjectType::BinClip) {
-        pCore->getMonitor(Wunjo::ClipMonitor)->refreshMonitor();
-    } else {
-        pCore->getMonitor(Wunjo::ProjectMonitor)->refreshMonitor();
-    }
-    QDialog::reject();
-}
-
-void KeyframeImport::accept()
-{
-    importSelectedData();
-    QDialog::accept();
+    s.finished = true;
 }

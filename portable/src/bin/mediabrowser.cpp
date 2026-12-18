@@ -5,15 +5,19 @@ This file is part of Wunjo. See www.wunjo.online.
 SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
+#include "layouts/editorcommands.h"
 #include "mediabrowser.h"
+#include <QEvent>
+#include <QQuickItem>
+#include <QKeyEvent>
 #include "bin.h"
-#include "clipcreator.hpp"
+#include "dialogs/clipcreationdialog.h"
 #include "core.h"
 #include "filefilter.h"
 #include "mainwindow.h"
 #include "mediabrowsermodel.h"
+#include "mediafiledialog.h"
 #include "previewpanel.h"
-#include "project/dialogs/slideshowclip.h"
 #include "wunjosettings.h"
 
 #include <KActionCollection>
@@ -23,16 +27,9 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <KDirSortFilterProxyModel>
 #include <KFile>
 #include <KFilePlacesModel>
-#include <KIO/CopyJob>
-#include <KIO/FileUndoManager>
 #include <KIO/Global>
 #include <KIO/PreviewJob>
-#include <KIO/RenameFileDialog>
-#include <KIO/WidgetsAskUserActionHandler>
-#include <KJobWidgets>
 #include <KLocalizedString>
-#include <KNewFileMenu>
-#include <KPropertiesDialog>
 #include <KRecentDirs>
 #include <KSharedConfig>
 #include <KUrlCompletion>
@@ -42,7 +39,8 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QDir>
 #include <QDrag>
 #include <QFileInfo>
-#include <QMenu>
+#include "widgets/menumodel.h"
+#include "widgets/quickmenu.h"
 #include <QMimeData>
 #include <QMimeDatabase>
 #include <QProcess>
@@ -115,20 +113,16 @@ private:
 };
 } // namespace
 
-MediaBrowser::MediaBrowser(QWidget *parent)
-    : QQuickWidget(Core::sharedQmlEngine(), parent)
+MediaBrowser::MediaBrowser(QObject *parent)
+    : QuickPanel(Core::sharedQmlEngine(), parent)
     , m_model(new MediaBrowserModel(this))
     , m_preview(new PreviewPanel(this))
     , m_places(new KFilePlacesModel(this))
-    , m_newFileMenu(new KNewFileMenu(this))
     , m_folderCompletion(new KUrlCompletion(KUrlCompletion::DirCompletion))
     , m_fileCompletion(new KUrlCompletion(KUrlCompletion::FileCompletion))
     , m_filters(FileFilter::Builder().defaultCategories().toKFilter())
     , m_imageProvider(QStringLiteral("mediabrowser-") + QUuid::createUuid().toString(QUuid::WithoutBraces))
 {
-    setResizeMode(SizeRootObjectToView);
-    setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
-    setFocusPolicy(Qt::StrongFocus);
 
     const auto config = browserConfig();
     const auto legacyView = config.readEntry("View Style", QStringLiteral("DetailTree"));
@@ -143,14 +137,12 @@ MediaBrowser::MediaBrowser(QWidget *parent)
 
     auto *lister = m_model->directory()->dirLister();
     lister->setAutoUpdate(false);
-    lister->setMainWindow(this);
     lister->setShowHiddenFiles(config.readEntry("Show hidden files", false));
     auto *sort = m_model->sorting();
     sort->setSortFoldersFirst(config.readEntry("Sort folders first", true));
     sort->setSortHiddenFilesLast(config.readEntry("Sort hidden files last", false));
     sort->sort(config.readEntry("QuickSortColumn", int(KDirModel::Name)), config.readEntry("Sort reversed", false) ? Qt::DescendingOrder : Qt::AscendingOrder);
     m_model->setTreeMode(isTreeMode(m_viewMode));
-    m_newFileMenu->setParentWidget(this);
     m_folderCompletion->setParent(this);
     m_fileCompletion->setParent(this);
     connect(m_folderCompletion, &KCompletion::match, this, [this](const QString &match) {
@@ -201,7 +193,6 @@ MediaBrowser::MediaBrowser(QWidget *parent)
         action->setShortcut(key);
         action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
         connect(action, &QAction::triggered, this, callback);
-        addAction(action);
         m_shortcuts.append(action);
     };
     shortcut(QKeySequence(Qt::ALT | Qt::Key_Left), &MediaBrowser::back);
@@ -226,6 +217,16 @@ MediaBrowser::MediaBrowser(QWidget *parent)
 
     engine()->addImageProvider(m_imageProvider, new MediaBrowserImages(this));
     setInitialProperties({{QStringLiteral("browser"), QVariant::fromValue(this)}});
+    connect(this, &QuickPanel::panelVisibilityChanged, this, [this](bool visible) {
+        m_model->directory()->dirLister()->setAutoUpdate(visible);
+        if (visible) {
+            m_model->refreshIcons();
+            updateSelection();
+        } else {
+            stopThumbnails();
+            m_preview->reset();
+        }
+    });
     loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("MediaBrowser"));
 }
 
@@ -636,7 +637,7 @@ void MediaBrowser::startDrag(int row)
     if (urls.isEmpty()) {
         return;
     }
-    auto *drag = new QDrag(this);
+    auto *drag = new QDrag(dragSource());
     auto *mime = new QMimeData;
     mime->setUrls(urls);
     drag->setMimeData(mime);
@@ -648,21 +649,19 @@ void MediaBrowser::showContextMenu(int row, const QPointF &position)
 {
     m_model->select(row, Qt::NoModifier, true);
     const auto files = selectedFiles();
-    QMenu menu(this);
-    auto *import = menu.addAction(QIcon::fromTheme(QStringLiteral("document-open")), i18n("Import Selection"), this, &MediaBrowser::importSelection);
+    auto *menu = new MenuModel(this);
+    auto *import = menu->addAction(QIcon::fromTheme(QStringLiteral("document-open")), i18n("Import Selection"), this, &MediaBrowser::importSelection);
     import->setEnabled(!files.isEmpty());
 
-    m_newFileMenu->setWorkingDirectory(url());
-    m_newFileMenu->checkUpToDate();
-    menu.addAction(m_newFileMenu);
-    menu.addAction(QIcon::fromTheme(QStringLiteral("edit-rename")), i18n("Rename…"), this, &MediaBrowser::renamingDialog)->setEnabled(!files.isEmpty());
-    menu.addAction(QIcon::fromTheme(QStringLiteral("user-trash")), i18n("Move to Trash"), this, &MediaBrowser::trashSelection)->setEnabled(!files.isEmpty());
-    menu.addSeparator();
+    MediaFiles::addCreateMenu(menu, url(), this);
+    menu->addAction(QIcon::fromTheme(QStringLiteral("edit-entry")), i18n("Rename…"), this, &MediaBrowser::renamingDialog)->setEnabled(!files.isEmpty());
+    menu->addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), i18n("Move to Trash"), this, &MediaBrowser::trashSelection)->setEnabled(!files.isEmpty());
+    menu->addSeparator();
 
-    auto *sortMenu = menu.addMenu(i18n("Sorting"));
+    auto *sortMenu = menu->addMenu(i18n("Sorting"));
     const auto names = sortNames();
     for (int i = 0; i < names.size(); ++i) {
-        auto *action = sortMenu->addAction(names.at(i), this, [this, i] { setSorting(i, m_model->sorting()->sortOrder() == Qt::DescendingOrder); });
+        auto *action = sortMenu->addAction({}, names.at(i), this, [this, i] { setSorting(i, m_model->sorting()->sortOrder() == Qt::DescendingOrder); });
         action->setCheckable(true);
         action->setChecked(m_model->sorting()->sortColumn() == sortColumns.at(i));
     }
@@ -680,10 +679,10 @@ void MediaBrowser::showContextMenu(int row, const QPointF &position)
     hidden->setChecked(m_model->sorting()->sortHiddenFilesLast());
     connect(hidden, &QAction::toggled, this, [this](bool checked) { setOption(QStringLiteral("hiddenLast"), checked); });
 
-    auto *viewMenu = menu.addMenu(i18n("View Mode"));
+    auto *viewMenu = menu->addMenu(i18n("View Mode"));
     const auto views = viewModeNames();
     for (int i = 0; i < views.size(); ++i) {
-        auto *action = viewMenu->addAction(views.at(i), this, [this, i] { setViewMode(i); });
+        auto *action = viewMenu->addAction({}, views.at(i), this, [this, i] { setViewMode(i); });
         action->setCheckable(true);
         action->setChecked(m_viewMode == viewModes.at(i));
     }
@@ -693,54 +692,34 @@ void MediaBrowser::showContextMenu(int row, const QPointF &position)
     showHidden->setChecked(m_model->directory()->dirLister()->showHiddenFiles());
     connect(showHidden, &QAction::toggled, this, [this](bool checked) { setOption(QStringLiteral("hidden"), checked); });
 
-    menu.addAction(QIcon::fromTheme(QStringLiteral("view-refresh")), i18n("Reload"), this, &MediaBrowser::reload);
-    menu.addSeparator();
-    menu.addAction(QIcon::fromTheme(QStringLiteral("folder-open")), i18n("Open Containing Folder"), this, [this, files] {
+    menu->addAction(QIcon::fromTheme(QStringLiteral("view-refresh")), i18n("Reload"), this, &MediaBrowser::reload);
+    menu->addSeparator();
+    menu->addAction(QIcon::fromTheme(QStringLiteral("folder-open")), i18n("Open Containing Folder"), this, [this, files] {
         if (files.isEmpty()) {
             QDesktopServices::openUrl(url());
         } else {
             pCore->highlightFileInExplorer(files.urlList());
         }
     });
-    menu.addAction(QIcon::fromTheme(QStringLiteral("document-properties")), i18n("Properties"), this, &MediaBrowser::itemProperties);
+    menu->addAction(QIcon::fromTheme(QStringLiteral("dialog-information")), i18n("Properties"), this, &MediaBrowser::itemProperties);
 
-    menu.exec(mapToGlobal(position.toPoint()));
+    QuickMenu::popupTemporary(menu, rootObject(), rootObject()->mapToGlobal(position));
 }
 
 void MediaBrowser::renamingDialog()
 {
-    const auto files = selectedFiles();
-    if (!files.isEmpty()) {
-        auto *dialog = new KIO::RenameFileDialog(files, this);
-        dialog->setAttribute(Qt::WA_DeleteOnClose);
-        dialog->show();
-    }
+    MediaFiles::rename(selectedFiles(), this);
 }
 
 void MediaBrowser::itemProperties()
 {
     const auto files = selectedFiles();
-    auto *dialog = files.isEmpty() ? new KPropertiesDialog(url(), this) : new KPropertiesDialog(files, this);
-    dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->show();
+    MediaFiles::properties(files.isEmpty() ? KFileItemList{KFileItem(url())} : files, this);
 }
 
 void MediaBrowser::trashSelection()
 {
-    const auto urls = selectedFiles().urlList();
-    if (urls.isEmpty()) {
-        return;
-    }
-    auto *handler = new KIO::WidgetsAskUserActionHandler(this);
-    connect(handler, &KIO::AskUserActionInterface::askUserDeleteResult, this, [handler, this](bool approved, const QList<QUrl> &items) {
-        handler->deleteLater();
-        if (approved) {
-            auto *job = KIO::trash(items);
-            KJobWidgets::setWindow(job, this);
-            KIO::FileUndoManager::self()->recordJob(KIO::FileUndoManager::Trash, items, QUrl(QStringLiteral("trash:/")), job);
-        }
-    });
-    handler->askUserDelete(urls, KIO::AskUserActionInterface::Trash, KIO::AskUserActionInterface::DefaultConfirmation, this);
+    MediaFiles::trash(selectedFiles(), this);
 }
 
 void MediaBrowser::importSelection()
@@ -755,23 +734,7 @@ void MediaBrowser::importSelection()
         QMimeType type = db.mimeTypeForUrl(url);
 
         if (type.name().startsWith(QLatin1String("image/")) && !type.name().contains(QLatin1String("image/gif"))) {
-            Timecode tc = pCore->timecode();
-            QScopedPointer<SlideshowClip> dia(new SlideshowClip(tc, url.toLocalFile(), nullptr, this));
-            if (dia->exec() == QDialog::Accepted) {
-                const QString parentFolder = QStringLiteral("-1");
-                std::unordered_map<QString, QString> properties;
-                properties[QStringLiteral("ttl")] = QString::number(tc.getFrameCount(dia->clipDuration()));
-                properties[QStringLiteral("loop")] = QString::number(static_cast<int>(dia->loop()));
-                properties[QStringLiteral("crop")] = QString::number(static_cast<int>(dia->crop()));
-                properties[QStringLiteral("fade")] = QString::number(static_cast<int>(dia->fade()));
-                properties[QStringLiteral("luma_duration")] = QString::number(tc.getFrameCount(dia->lumaDuration()));
-                properties[QStringLiteral("luma_file")] = dia->lumaFile();
-                properties[QStringLiteral("softness")] = QString::number(dia->softness());
-                properties[QStringLiteral("animation")] = dia->animation();
-                properties[QStringLiteral("low-pass")] = QString::number(dia->lowPass());
-                int duration = tc.getFrameCount(dia->clipDuration()) * dia->imageCount();
-                ClipCreator::createSlideshowClip(dia->selectedPath(), duration, dia->clipName(), parentFolder, properties, pCore->projectItemModel());
-            }
+            ClipCreationDialog::createSlideshowClip(pCore->timecode(), QStringLiteral("-1"), pCore->projectItemModel(), url.toLocalFile());
             return;
         }
     }
@@ -837,7 +800,7 @@ void MediaBrowser::detectShortcutConflicts()
 {
     updateShortcuts(false);
     m_conflicts.clear();
-    for (auto *action : pCore->window()->actionCollection()->actions()) {
+    for (auto *action : pCore->commands().actionCollection()->actions()) {
         const auto keys = action->shortcuts();
         if (std::any_of(m_shortcuts.cbegin(), m_shortcuts.cend(), [&keys](QAction *shortcut) {
                 return keys.contains(shortcut->shortcut());
@@ -845,7 +808,7 @@ void MediaBrowser::detectShortcutConflicts()
             m_conflicts.append(action);
         }
     }
-    if (hasFocus()) {
+    if (rootObject() && rootObject()->hasActiveFocus()) {
         updateShortcuts(true);
     }
 }
@@ -869,42 +832,47 @@ void MediaBrowser::updateShortcuts(bool focused)
     }
 }
 
-void MediaBrowser::focusInEvent(QFocusEvent *event)
+void MediaBrowser::focusInEvent(QFocusEvent *)
 {
-    QQuickWidget::focusInEvent(event);
     updateShortcuts(true);
 }
 
-void MediaBrowser::focusOutEvent(QFocusEvent *event)
+void MediaBrowser::focusOutEvent(QFocusEvent *)
 {
     updateShortcuts(false);
-    QQuickWidget::focusOutEvent(event);
 }
 
-void MediaBrowser::showEvent(QShowEvent *event)
+bool MediaBrowser::handlePanelEvent(QEvent *event)
 {
-    QQuickWidget::showEvent(event);
-    m_model->directory()->dirLister()->setAutoUpdate(true);
-    m_model->refreshIcons();
-    updateSelection();
-}
-
-void MediaBrowser::hideEvent(QHideEvent *event)
-{
-    stopThumbnails();
-    m_model->directory()->dirLister()->setAutoUpdate(false);
-    m_preview->reset();
-    QQuickWidget::hideEvent(event);
-}
-
-bool MediaBrowser::event(QEvent *event)
-{
+    // Quick forwards unhandled key events from the focused child to the panel.
+    if (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress) {
+        const auto key = static_cast<QKeyEvent *>(event)->keyCombination();
+        for (auto *action : std::as_const(m_shortcuts)) {
+            if (action->isEnabled() && action->shortcut() == QKeySequence(key)) {
+                event->accept();
+                if (event->type() == QEvent::KeyPress) {
+                    action->trigger();
+                }
+                return true;
+            }
+        }
+    }
     if (event->type() == QEvent::WindowDeactivate) {
         m_preview->reset();
     } else if (event->type() == QEvent::WindowActivate && isVisible()) {
         updateSelection();
     }
-    return QQuickWidget::event(event);
+    switch (event->type()) {
+    case QEvent::FocusIn:
+        focusInEvent(static_cast<QFocusEvent *>(event));
+        return false;
+    case QEvent::FocusOut:
+        focusOutEvent(static_cast<QFocusEvent *>(event));
+        return false;
+    default:
+        break;
+    }
+    return false;
 }
 
 QPixmap MediaBrowser::filePixmap(const QString &key, const QSize &size)

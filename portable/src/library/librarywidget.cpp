@@ -6,6 +6,7 @@
 */
 
 #include "librarywidget.h"
+#include <QEvent>
 #include "bin/mediabrowsermodel.h"
 #include "core.h"
 #include "project/projectmanager.h"
@@ -17,7 +18,7 @@
 #include <KDirSortFilterProxyModel>
 #include <KIO/CopyJob>
 #include <KIO/PreviewJob>
-#include <KJobWidgets>
+#include <KJobWindows>
 #include <KLocalizedString>
 
 #include <QAction>
@@ -92,17 +93,12 @@ QIcon libraryIcon(const KFileItem &file)
 }
 } // namespace
 
-LibraryWidget::LibraryWidget(ProjectManager *manager, QWidget *parent)
-    : QQuickWidget(Core::sharedQmlEngine(), parent)
+LibraryWidget::LibraryWidget(ProjectManager *manager, QObject *parent)
+    : QuickPanel(Core::sharedQmlEngine(), parent)
     , m_manager(manager)
     , m_model(new MediaBrowserModel(this))
     , m_imageProvider(QStringLiteral("library-") + QUuid::createUuid().toString(QUuid::WithoutBraces))
 {
-    setResizeMode(SizeRootObjectToView);
-    setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
-    setAcceptDrops(true);
-    setMouseTracking(true);
-    setFocusPolicy(Qt::StrongFocus);
 
     m_model->setTreeMode(true);
     m_model->sorting()->setSortFoldersFirst(false);
@@ -137,6 +133,14 @@ LibraryWidget::LibraryWidget(ProjectManager *manager, QWidget *parent)
     engine()->addImageProvider(m_imageProvider, new LibraryImages(this));
     setInitialProperties({{QStringLiteral("library"), QVariant::fromValue(this)}});
     loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("LibraryPanel"));
+    if (rootObject()) {
+        rootObject()->setFlag(QQuickItem::ItemAcceptsDrops);
+    }
+    connect(this, &QuickPanel::panelVisibilityChanged, this, [this](bool visible) {
+        if (visible) {
+            m_model->refreshIcons();
+        }
+    });
 }
 
 LibraryWidget::~LibraryWidget()
@@ -451,7 +455,7 @@ void LibraryWidget::transferFiles(const QList<QUrl> &urls, const QDir &destinati
     }
 
     auto *job = KIO::copy(copies, QUrl::fromLocalFile(destination.absolutePath()));
-    KJobWidgets::setWindow(job, this);
+    KJobWindows::setWindow(job, ownerWindow());
     m_transfers.insert(job, 0);
     connect(job, &KJob::percentChanged, this, [this](KJob *job, unsigned long percent) {
         m_transfers[job] = int(percent);
@@ -476,7 +480,7 @@ void LibraryWidget::startDrag(int row)
     m_model->select(row);
     auto *mime = new QMimeData;
     mime->setUrls({file.url()});
-    auto *drag = new QDrag(this);
+    auto *drag = new QDrag(dragSource());
     drag->setMimeData(mime);
     drag->setPixmap(libraryIcon(file).pixmap(32, 32));
     drag->exec(Qt::CopyAction | Qt::MoveAction, Qt::CopyAction);
@@ -490,7 +494,7 @@ bool LibraryWidget::acceptDrop(QDropEvent *event) const
     const auto *mime = event->mimeData();
     Qt::DropAction action = Qt::IgnoreAction;
     if (mime->hasUrls()) {
-        const bool internalMove = event->source() == this && !(event->modifiers() & Qt::ControlModifier)
+        const bool internalMove = event->source() && event->source() == dragSource() && !(event->modifiers() & Qt::ControlModifier)
             && (event->possibleActions() & Qt::MoveAction);
         if (internalMove) {
             action = Qt::MoveAction;
@@ -586,12 +590,6 @@ void LibraryWidget::dropEvent(QDropEvent *event)
     }
 }
 
-void LibraryWidget::showEvent(QShowEvent *event)
-{
-    QQuickWidget::showEvent(event);
-    m_model->refreshIcons();
-}
-
 QPixmap LibraryWidget::itemPixmap(const QString &key, const QSize &size)
 {
     const auto url = QUrl::fromEncoded(QByteArray::fromBase64(key.section(QLatin1Char('/'), 0, 0).toLatin1(), QByteArray::Base64UrlEncoding));
@@ -660,4 +658,25 @@ void LibraryWidget::stopThumbnails()
     if (job) {
         job->kill();
     }
+}
+
+bool LibraryWidget::handlePanelEvent(QEvent *event)
+{
+    switch (event->type()) {
+    case QEvent::DragEnter:
+        dragEnterEvent(static_cast<QDragEnterEvent *>(event));
+        return true;
+    case QEvent::DragMove:
+        dragMoveEvent(static_cast<QDragMoveEvent *>(event));
+        return true;
+    case QEvent::DragLeave:
+        dragLeaveEvent(static_cast<QDragLeaveEvent *>(event));
+        return true;
+    case QEvent::Drop:
+        dropEvent(static_cast<QDropEvent *>(event));
+        return true;
+    default:
+        break;
+    }
+    return false;
 }

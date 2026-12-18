@@ -11,10 +11,8 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 /** @class PluginPythonEnv
     @brief The Python environment of one installed plugin.
 
-    A thin AbstractPythonInterface driven by the plugin's manifest, so a plugin
-    reuses the exact venv machinery the built-in Speech/SAM tabs use: the
-    PythonDependencyMessage banner, venv size, install and delete. The venv is
-    always private (`venv-<id>`); plugins cannot install into another's.
+    Uses the same dependency checks, size calculation and installation code as
+    Speech and SAM. Each plugin installs into its own environment (`venv-<id>`).
  */
 class PluginPythonEnv : public AbstractPythonInterface
 {

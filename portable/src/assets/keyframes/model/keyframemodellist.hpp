@@ -34,6 +34,11 @@ public:
      */
     explicit KeyframeModelList(std::weak_ptr<AssetParameterModel> model, const QModelIndex &index, std::weak_ptr<DocUndoStack> undo_stack, int in, int out);
 
+    /** @brief Save or replace the synchronized channels for a reversible bulk edit. */
+    using Snapshot = QMap<QPersistentModelIndex, KeyframeModel::Keyframes>;
+    Snapshot snapshot() const;
+    bool restore(const Snapshot &values);
+
     /** @brief Add a keyframable parameter to be managed by this model */
     void addParameter(const QModelIndex &index, int in, int out);
 

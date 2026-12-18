@@ -8,63 +8,25 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "chatmessagemodel.h"
 
 #include <QHash>
-#include <QJsonArray>
-#include <QJsonObject>
-#include <QMap>
-#include <QPlainTextEdit>
 #include <QPointer>
-#include <QWidget>
+#include "widgets/quickpanel.h"
+#include <QUrl>
 
 class AbstractChatBackend;
-class GeneratorCard;
 class ChatHistoryStore;
+class ChatPanelData;
 class ChatVoiceInput;
-class QLabel;
-class QPushButton;
-class QListWidget;
-class QListWidgetItem;
-class QProgressBar;
-class QScrollArea;
-class QStackedWidget;
-class KMessageWidget;
 class SpendGuard;
-class QMenu;
-class QLineEdit;
-class QToolButton;
-class QHBoxLayout;
+class QMediaPlayer;
 class QTimer;
-class QVBoxLayout;
 
-/** @brief Input field: Enter sends, Shift+Enter inserts a newline,
-    height grows with (wrapped) content up to five lines, then scrolls. */
-class ChatInputEdit : public QPlainTextEdit
+/** Dock host and controller for ChatPanel. All controls live in Qt Quick. */
+class ChatWidget : public QuickPanel
 {
     Q_OBJECT
 public:
-    explicit ChatInputEdit(QWidget *parent = nullptr);
-
-Q_SIGNALS:
-    void sendRequested();
-
-protected:
-    void keyPressEvent(QKeyEvent *event) override;
-    void resizeEvent(QResizeEvent *event) override;
-
-private:
-    void adjustHeight();
-};
-
-/** @class ChatWidget
-    @brief The Chat dock: per-project assistant chat (UI skeleton).
-    A backend (Claude via MCP) plugs in through setBackend(); with no backend
-    the widget renders conversations and stores them per project, replying
-    with a "not connected yet" note.
- */
-class ChatWidget : public QWidget
-{
-    Q_OBJECT
-public:
-    explicit ChatWidget(QWidget *parent = nullptr);
+    explicit ChatWidget(QObject *parent = nullptr);
+    ~ChatWidget() override;
 
     /** @brief Attach an assistant backend (may be nullptr). Not owned. */
     void setBackend(AbstractChatBackend *backend);
@@ -90,7 +52,7 @@ public:
     QString addGeneratorCard(const QString &pluginId, const QString &generatorId, const QJsonObject &values = {}, bool byAssistant = false);
     /** @brief Change fields of a card, as an assistant does. */
     bool setGeneratorValues(const QString &cardId, const QJsonObject &values, bool byAssistant = true);
-    bool foldGeneratorCard(const QString &cardId, bool collapsed);
+    Q_INVOKABLE bool foldGeneratorCard(const QString &cardId, bool collapsed);
     /** @brief Press Generate on a card. @p extra goes into the job's input
      *  (who started it: "started_by", "confirmed_by"); the price the user
      *  agreed to is added here. @return The id of the run's own card, empty
@@ -110,7 +72,7 @@ public:
     /** @brief Press an action button of a card (Price, Credits). The answer
      *  comes back on the card and through @ref generatorCardAnswer.
      *  @return A number that the answer will carry, 0 when there is no such card. */
-    int askGeneratorCard(const QString &cardId, const QString &action);
+    Q_INVOKABLE int askGeneratorCard(const QString &cardId, const QString &action);
     /** @brief The last answer an action of @p cardId gave: {seq, action, ok,
      *  message, price, asked}, empty while there is none. */
     QJsonObject generatorCardAnswer(const QString &cardId) const { return m_cardAnswers.value(cardId); }
@@ -130,39 +92,44 @@ public Q_SLOTS:
         (called after MCP-side edits so the UI mirrors them live). */
     void refreshGuidance();
 
+    void submit(const QString &text);
+    void stop();
+    void toggleVoice();
+    void attachFiles(const QList<QUrl> &files);
+    void removeFile(const QString &path);
+    void deleteSession(const QString &id);
+    void openSession(const QString &id);
+    void showPlugins();
+    void externalMcp();
+    void refreshRegistry();
+    void chooseModel(const QString &id, const QString &name, bool installed);
+    void refreshModes();
+    void changeMode(const QString &id);
+    void revoke();
+    void answerQuestion(const QString &id, const QString &option, const QString &label);
+    void editCard(const QString &cardId, const QString &key, const QVariant &value);
+    void dropPrice(const QString &cardId);
+    void generate(const QString &cardId);
+    void chooseMedia(const QString &cardId, const QString &key, const QString &entry, const QString &source, const QUrl &file);
+    void uploadVoice(const QString &cardId, const QString &key, const QUrl &file);
+    void playVoice(const QString &path);
+    void deleteVoice(const QString &plugin, const QString &file);
+
 Q_SIGNALS:
     /** @brief Emitted for every user message (also passed to the backend). */
     void messageSent(const QString &text);
     /** @brief Mic button pressed; a Whisper-based voice input hooks in here. */
     void voiceInputRequested();
 
-private Q_SLOTS:
-    void submitInput();
-    void showHistory();
-    void openSession(QListWidgetItem *item);
-    void onRowsInserted(const QModelIndex &parent, int first, int last);
-    void onDataChanged(const QModelIndex &topLeft, const QModelIndex &bottomRight);
-
 private:
-    QWidget *buildBubble(const ChatMessage &message);
-    /** @brief The slash menu: settings, model, and the commands by name. */
-    QMenu *buildSlashMenu();
-    /** @brief Put the line for the open tab on the strip, unless it was closed. */
-    void updateHintBar();
-    QWidget *buildToolCard(const ChatMessage &message);
-    QWidget *buildGeneratorCard(const ChatMessage &message);
-    /** @brief A question from the assistant with a button per answer. */
-    QWidget *buildQuestionCard(const ChatMessage &message);
-    void refreshQuestionCard(const QModelIndex &index);
-    /** @brief Who answers in the chat: the models on this computer and every
-     *  agent of the ACP registry, in one list with a search field. */
-    void showModelPicker();
-    void refreshToolCard(const QModelIndex &index);
-    void rebuildMessageArea();
-    void refreshHistoryList();
-    /** @brief Ask for files to hand to the assistant with the next message. */
-    void attachFiles();
-    /** @brief Redraw the strip of attached files from @ref m_attachments. */
+    void showConversation();
+    void applyBrain();
+    void noteSessionChanged();
+    void prepareSessionChange(const QString &nextId);
+    void updateAllowanceBar();
+    void setBusy(bool busy);
+    void updateAnswers();
+    void refreshVoices(const QString &plugin);
     void refreshAttachments();
     /** @brief End the cards an agent opened and never closed. The editor's own
      *  cards — the ones it opens for a plugin run — are left alone: they end
@@ -189,99 +156,22 @@ private:
     /** @brief The last thing sent, so stopping can put it back in the field to
      *  be corrected rather than retyped. */
     QString m_lastSentText;
-    void scrollToBottom();
-
-    /** @brief Builds the Skills or Loops page (list + toolbar). */
-    QWidget *buildGuidancePage(bool loops);
-    /** @brief Builds the page that asks who should answer here. Shown by itself
-     *  the first time, and reachable from the header afterwards. */
-    QWidget *buildBrainPage();
-    void refreshBrainPage();
-    /** @brief Take up a way of talking: remember it, wire the backend, and lead
-     *  the user to whatever still has to be set up. */
-    void chooseBrain(const QString &id);
-    /** @brief Bring the panel in line with the chosen way of talking. */
-    void applyBrain();
-    /** @brief Match what is being typed against the editor's own actions and
-     *  offer up to five of them above the field. Never intercepts Enter. */
-    void refreshSuggestions();
-    /** @brief Tell an assistant plugin which conversation it is now in. */
-    void noteSessionChanged();
-    /** @brief End an ACP turn while its original history is still open. */
-    void prepareAcpSessionChange(const QString &nextId);
-    /** @brief Opens the create/edit dialog for a guidance document. */
-    void editGuidanceDocument(bool loops, const QString &existingName);
-    /** @brief Stores the checked items as the project selection. */
-    void applyGuidanceSelection(bool loops);
-    void switchTab(int page);
 
     ChatMessageModel m_model;
     ChatHistoryStore *m_store;
-    AbstractChatBackend *m_backend{nullptr};
-    /** @brief The backend this widget made for the chosen assistant plugin.
-     *  setBackend() also accepts one from outside, which this must not delete. */
+    ChatPanelData *m_data;
+    ChatVoiceInput *m_voice;
+    QMediaPlayer *m_player{nullptr};
+    QPointer<SpendGuard> m_spendGuard;
+    QPointer<AbstractChatBackend> m_backend;
     AbstractChatBackend *m_ownedBackend{nullptr};
-    /** @brief The mode @ref m_ownedBackend was made for, so switching from one
-     *  assistant to another replaces it. */
     QString m_ownedMode;
     QString m_sessionId;
     QString m_sessionTitle;
     QHash<QString, JobChat> m_jobChats;
-
-    QLabel *m_titleLabel;
-    QStackedWidget *m_stack;
-    QScrollArea *m_scrollArea;
-    QVBoxLayout *m_messagesLayout;
-    QListWidget *m_historyList;
-    QListWidget *m_skillsList{nullptr};
-    QListWidget *m_loopsList{nullptr};
-    QToolButton *m_tabChat{nullptr};
-    QToolButton *m_tabSkills{nullptr};
-    QToolButton *m_tabLoops{nullptr};
-    /** @brief Looks like a tab, behaves like a button: opens the plugins page
-     *  in Settings and leaves the panel where it was. */
-    QToolButton *m_tabPlugins{nullptr};
-    /** @brief The one square beside the field: commands, model, who answers. */
-    QToolButton *m_slashButton{nullptr};
-    /** @brief Filter over the saved chats, shown with the history list. */
-    QLineEdit *m_historySearch{nullptr};
-    /** @brief The dismissible line above the input explaining the open tab. */
-    KMessageWidget *m_hintBar{nullptr};
-    /** @brief "The assistant spends without asking", with a way to take it back. */
-    KMessageWidget *m_allowanceBar{nullptr};
-    QPointer<SpendGuard> m_spendGuard;
-    void updateAllowanceBar();
-    /** @brief Closed once, gone for the rest of the session. */
-    bool m_hintDismissed{false};
-    QVBoxLayout *m_brainLayout{nullptr};  ///< the cards, rebuilt on refresh
-    QWidget *m_externalCard{nullptr};     ///< shown instead of the input field
-                                          ///< while an outside agent is driving
-    QWidget *m_inputShell{nullptr};
-    /** @brief The strip of matching editor actions above the input, hidden
-     *  whenever nothing matches. */
-    QWidget *m_suggestions{nullptr};
-    QVBoxLayout *m_suggestionLayout{nullptr};
-    bool m_updatingGuidance{false};
-    ChatInputEdit *m_input;
-    QToolButton *m_sendButton{nullptr};
-    QToolButton *m_micButton{nullptr};
-    /** @brief The paperclip, and the strip of chips it fills. */
-    QToolButton *m_attachButton{nullptr};
-    QScrollArea *m_attachmentBar{nullptr};
-    QHBoxLayout *m_attachmentLayout{nullptr};
-    ChatVoiceInput *m_voice{nullptr};
-    QLabel *m_thinkingLabel{nullptr}; // "assistant is thinking…" (external agent)
-    QMap<QString, QProgressBar *> m_toolBars;
-    QMap<QString, QLabel *> m_toolStatusLabels;
-    QMap<QString, QLabel *> m_toolIcons;
-    QMap<QString, GeneratorCard *> m_generatorCards;
-    QMap<QString, QList<QPushButton *>> m_questionButtons;
-    QMap<QString, QLabel *> m_questionAnswers;
-    /** @brief The last answer to an action of each card, for an assistant that
-     *  pressed it and has to read what it said. Not saved: prices change. */
     QHash<QString, QJsonObject> m_cardAnswers;
-    int m_answerSeq = 0;
-    /** @brief Typing in a card saves the session a moment after the last key,
-     *  not on every one. */
-    QTimer *m_persistTimer{nullptr};
+    QHash<QString, int> m_pendingAnswers;
+    QHash<QString, QHash<QString, QString>> m_pendingVoices;
+    int m_answerSeq{0};
+    QTimer *m_persistTimer;
 };

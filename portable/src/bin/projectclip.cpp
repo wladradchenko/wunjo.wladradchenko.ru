@@ -6,7 +6,10 @@ This file is part of Wunjo. See www.wunjo.online.
 SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
+#include "project/dialogs/filepicker.h"
 #include "projectclip.h"
+#include "dialogs/userprompt.h"
+#include "titler/textclip.h"
 #include "audio/audioInfo.h"
 #include "bin.h"
 #include "clipcreator.hpp"
@@ -34,10 +37,8 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "utils/thumbnailcache.hpp"
 #include "utils/timecode.h"
 
-#include <KIO/RenameDialog>
 #include <KImageCache>
 #include <KLocalizedString>
-#include <KMessageBox>
 #include <QApplication>
 #include <QCryptographicHash>
 #include <QDir>
@@ -209,7 +210,8 @@ std::shared_ptr<ProjectClip> ProjectClip::construct(const QString &id, const QDo
 
 ProjectClip::~ProjectClip()
 {
-    if (pCore->closing || pCore->currentDoc()->closing) {
+    const auto *project = pCore->closing ? nullptr : pCore->currentDoc();
+    if (!project || project->closing) {
         for (auto &p : m_audioProducers) {
             m_effectStack->removeService(p.second);
         }
@@ -631,8 +633,7 @@ bool ProjectClip::setProducer(std::shared_ptr<Mlt::Producer> producer, bool gene
         m_thumbnail = QIcon::fromTheme(QStringLiteral("audio-x-generic"));
     } else if (m_clipType == ClipType::Image) {
         if (m_masterProducer->get_int("meta.media.width") < 8 || m_masterProducer->get_int("meta.media.height") < 8) {
-            KMessageBox::information(QApplication::activeWindow(),
-                                     i18n("Image dimension smaller than 8 pixels.\nThis is not correctly supported by our video framework."));
+            Prompt::information(nullptr, i18n("Image dimension smaller than 8 pixels.\nThis is not correctly supported by our video framework."));
         }
     }
     m_duration = getStringDuration();
@@ -862,6 +863,9 @@ std::unique_ptr<Mlt::Producer> ProjectClip::getThumbProducer(const QUuid &)
         Mlt::Properties original(m_masterProducer->get_properties());
         Mlt::Properties cloneProps(thumbProd->get_properties());
         cloneProps.pass_list(original, ClipController::getPassPropertiesList());
+        if (m_clipType == ClipType::QText) {
+            cloneProps.pass_list(original, TextClip::properties.join(',').toUtf8().constData());
+        }
         thumbProd->set("audio_index", -1);
         thumbProd->set("astream", -1);
         // Required to make get_playtime() return > 1
@@ -1411,17 +1415,9 @@ void ProjectClip::saveZone(QPoint zone, const QDir &dir)
 {
     QString path = QString(clipName() + QLatin1Char('_') + QString::number(zone.x()) + QStringLiteral(".mlt"));
     QString fullPath = dir.absoluteFilePath(path);
-    if (dir.exists(path)) {
-        QUrl url = QUrl::fromLocalFile(fullPath);
-        KIO::RenameDialog renameDialog(QApplication::activeWindow(), i18n("File already exists"), url, url, KIO::RenameDialog_Option::RenameDialog_Overwrite);
-        if (renameDialog.exec() != QDialog::Rejected) {
-            url = renameDialog.newDestUrl();
-            if (url.isValid()) {
-                fullPath = url.toLocalFile();
-            }
-        } else {
-            return;
-        }
+    fullPath = FilePicker::resolveConflict(fullPath);
+    if (fullPath.isEmpty()) {
+        return;
     }
     QReadLocker lock(&m_producerLock);
     QReadLocker xmlLock(&pCore->xmlMutex);
@@ -1669,7 +1665,10 @@ const QString ProjectClip::getFileHash()
         fileHash = QCryptographicHash::hash(fileData, QCryptographicHash::Md5);
         break;
     case ClipType::QText:
-        fileData = getProducerProperty(QStringLiteral("text")).toUtf8();
+        for (const auto &key : TextClip::properties) {
+            fileData.append(getProducerProperty(key).toUtf8());
+            fileData.append('\0');
+        }
         fileHash = QCryptographicHash::hash(fileData, QCryptographicHash::Md5);
         break;
     case ClipType::Color:
@@ -1767,7 +1766,10 @@ void ProjectClip::setProperties(const QMap<QString, QString> &properties, bool r
             passProperties.insert(i.key(), i.value());
         }
     }
-    if (m_clipType == ClipType::QText && properties.contains(QStringLiteral("text"))) {
+    if (m_clipType == ClipType::QText && std::any_of(TextClip::properties.cbegin(), TextClip::properties.cend(),
+                                                    [&properties](const QString &key) { return properties.contains(key); })) {
+        ThumbnailCache::get()->invalidateThumbsForClip(m_binId);
+        resetProducerProperty(QStringLiteral("wunjo:file_hash"));
         reload = true;
         refreshOnly = false;
     }
@@ -1987,7 +1989,7 @@ void ProjectClip::refreshTracksState(int tracksCount)
     }
 }
 
-ClipPropertiesController *ProjectClip::buildProperties(QWidget *parent)
+ClipPropertiesController *ProjectClip::buildProperties(QObject *parent)
 {
     auto ptr = m_model.lock();
     Q_ASSERT(ptr);
@@ -2200,25 +2202,6 @@ QStringList ProjectClip::updatedAnalysisData(const QString &name, const QString 
     }
     QString current = getProducerProperty("wunjo:clipanalysis." + name);
     if (!current.isEmpty()) {
-        // TODO
-        /*if (KMessageBox::questionTwoActions(QApplication::activeWindow(), i18n("Clip already contains analysis data %1", name), QString(),
-                                            KGuiItem(i18n("Merge")), KStandardGuiItem::add()) == KMessageBox::PrimaryAction) {
-            // Merge data
-            // TODO MLT7: convert to Mlt::Animation
-            auto &profile = pCore->getCurrentProfile();
-            Mlt::Geometry geometry(current.toUtf8().data(), duration().frames(profile->fps()), profile->width(), profile->height());
-            Mlt::Geometry newGeometry(data.toUtf8().data(), duration().frames(profile->fps()), profile->width(), profile->height());
-            Mlt::GeometryItem item;
-            int pos = 0;
-            while (newGeometry.next_key(&item, pos) == 0) {
-                pos = item.frame();
-                item.frame(pos + offset);
-                pos++;
-                geometry.insert(item);
-            }
-            return QStringList() << QStringLiteral("wunjo:clipanalysis.%1").arg(name) << geometry.serialise();
-            // m_controller->setProperty("wunjo:clipanalysis." + name, geometry.serialise());
-        }*/
         // Add data with another name
         int i = 1;
         QString previous = getProducerProperty("wunjo:clipanalysis." + name + QString::number(i));

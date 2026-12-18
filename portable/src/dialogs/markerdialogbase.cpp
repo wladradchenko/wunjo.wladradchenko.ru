@@ -12,11 +12,11 @@
 #include <QQuickWindow>
 #include <QScopedPointer>
 #include <QSet>
-#include <QWidget>
+#include <QWindow>
 #include <algorithm>
 #include <limits>
 
-MarkerDialogBase::MarkerDialogBase(QWidget *parent)
+MarkerDialogBase::MarkerDialogBase(QWindow *parent)
     : m_parent(parent)
 {
 }
@@ -75,7 +75,7 @@ void MarkerDialogBase::openWindow(const QString &name, QVariantMap properties)
         return;
     }
 
-    auto *owner = m_parent ? m_parent->window()->windowHandle() : nullptr;
+    auto *owner = m_parent.data();
     window->setTransientParent(owner);
     window->setModality(owner ? Qt::WindowModal : Qt::ApplicationModal);
     if (owner) {

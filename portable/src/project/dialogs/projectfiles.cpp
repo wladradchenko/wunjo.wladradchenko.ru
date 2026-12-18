@@ -8,7 +8,7 @@
 #include "core.h"
 #include "doc/wunjodoc.h"
 #include "mainwindow.h"
-#include "titler/titlewidget.h"
+#include "titler/titledocument.h"
 #include "xml/xml.hpp"
 
 #include <KIO/Global>
@@ -22,7 +22,7 @@ namespace
 {
 QStringList slideshowFiles(const QString &url);
 
-QStringList playlistFiles(const QString &path, QSet<QString> &visited)
+QStringList playlistFiles(const QString &path, QSet<QString> &visited, QStringList *slideshows)
 {
     const QString canonical = QFileInfo(path).canonicalFilePath();
     if (canonical.isEmpty() || visited.contains(canonical)) {
@@ -58,14 +58,17 @@ QStringList playlistFiles(const QString &path, QSet<QString> &visited)
                 if (QFileInfo(url).isRelative()) {
                     url.prepend(root);
                 }
-                if (url.section(QLatin1Char('.'), 0, -2).endsWith(QLatin1String("/.all"))) {
-                    // slideshow clip, extract image urls
+                const bool allImages = url.section(QLatin1Char('.'), 0, -2).endsWith(QLatin1String("/.all"));
+                static const QRegularExpression sequencePattern(u"%[.0-9]*d[.]"_s);
+                if (slideshows && (allImages || sequencePattern.match(url).hasMatch())) {
+                    slideshows->append(url);
+                } else if (allImages) {
                     urls << slideshowFiles(url);
                 } else {
                     urls << url;
                 }
                 if (url.endsWith(QLatin1String(".mlt")) || url.endsWith(QLatin1String(".wmproj"))) {
-                    urls << playlistFiles(url, visited);
+                    urls << playlistFiles(url, visited, slideshows);
                 }
             }
         }
@@ -143,10 +146,10 @@ QStringList slideshowFiles(const QString &url)
 
 }
 
-QStringList ProjectFiles::extractPlaylistUrls(const QString &path)
+QStringList ProjectFiles::extractPlaylistUrls(const QString &path, QStringList *slideshows)
 {
     QSet<QString> visited;
-    return playlistFiles(path, visited);
+    return playlistFiles(path, visited, slideshows);
 }
 
 ProjectFiles::ProjectFiles(WunjoDoc *doc, QObject *parent)
@@ -176,8 +179,8 @@ void ProjectFiles::refresh()
                 titles << path;
             }
             const auto data = clip->getProducerProperty(u"xmldata"_s);
-            images << TitleWidget::extractImageList(data, m_doc->documentRoot());
-            fonts << TitleWidget::extractFontList(data);
+            images << TitleDocument::extractImageList(data, m_doc->documentRoot());
+            fonts << TitleDocument::extractFontList(data);
             break;
         }
         case ClipType::Audio: audio << path; break;

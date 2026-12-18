@@ -1,3 +1,5 @@
+#include "layouts/editorcommands.h"
+#include "editortoolbar.h"
 /*
     SPDX-FileCopyrightText: 2007 Jean-Baptiste Mardelle <jb@kdenlive.org>
 
@@ -38,7 +40,7 @@ MonitorManager::MonitorManager(QObject *parent)
     });
 
     connect(pCore.get(), &Core::monitorProfileUpdated, this, [&]() {
-        QAction *prog = pCore->window()->actionCollection()->action(QStringLiteral("mlt_progressive"));
+        QAction *prog = pCore->commands().action(QStringLiteral("mlt_progressive"));
         if (prog) {
             prog->setEnabled(!pCore->getProjectProfile().progressive());
             slotProgressivePlay(prog->isChecked());
@@ -48,7 +50,7 @@ MonitorManager::MonitorManager(QObject *parent)
 
 QAction *MonitorManager::getAction(const QString &name)
 {
-    return pCore->window()->action(name.toUtf8().constData());
+    return pCore->commands().action(name);
 }
 
 void MonitorManager::initMonitors(Monitor *clipMonitor, Monitor *projectMonitor)
@@ -140,12 +142,12 @@ void MonitorManager::forceProjectMonitorRefresh()
 
 bool MonitorManager::projectMonitorVisible() const
 {
-    return (m_projectMonitor->monitorIsFullScreen() || (m_projectMonitor->isVisible() && !m_projectMonitor->visibleRegion().isEmpty()));
+    return (m_projectMonitor->monitorIsFullScreen() || m_projectMonitor->monitorVisible());
 }
 
 bool MonitorManager::clipMonitorVisible() const
 {
-    return (m_clipMonitor->monitorIsFullScreen() || (m_clipMonitor->isVisible() && !m_clipMonitor->visibleRegion().isEmpty()));
+    return (m_clipMonitor->monitorIsFullScreen() || m_clipMonitor->monitorVisible());
 }
 
 void MonitorManager::refreshMonitors()
@@ -208,7 +210,7 @@ bool MonitorManager::activateMonitor(Wunjo::MonitorId name, bool raiseMonitor, b
             if (!quickSwitch) {
                 // Set guides list to show guides
                 m_clipMonitor->updateGuidesList();
-                if (pCore->window()->isVisible() && !clipMonitorVisible()) {
+                if (pCore->window()->editorWindow() && pCore->window()->editorWindow()->isVisible() && !clipMonitorVisible()) {
                     pCore->displayMessage(i18n("Do you want to <a href=\"#clipmonitor\">show the clip monitor</a> to view timeline?"),
                                           MessageType::InformationMessage);
                     m_activeMonitor = m_projectMonitor;
@@ -240,7 +242,7 @@ bool MonitorManager::activateMonitor(Wunjo::MonitorId name, bool raiseMonitor, b
                 m_projectMonitor->fixFocus();
             }
             if (!quickSwitch) {
-                if (pCore->window()->isVisible() && !projectMonitorVisible()) {
+                if (pCore->window()->editorWindow() && pCore->window()->editorWindow()->isVisible() && !projectMonitorVisible()) {
                     pCore->displayMessage(i18n("Do you want to <a href=\"#projectmonitor\">show the project monitor</a> to view timeline?"),
                                           MessageType::InformationMessage);
                     m_activeMonitor = m_clipMonitor;
@@ -540,64 +542,64 @@ void MonitorManager::setupActions()
     playAction->setInactiveIcon(QIcon::fromTheme(QStringLiteral("media-playback-start")));
     playAction->setActiveIcon(QIcon::fromTheme(QStringLiteral("media-playback-pause")));
     connect(playAction, &KDualAction::activeChangedByUser, this, &MonitorManager::slotPlay);
-    pCore->window()->addAction(QStringLiteral("monitor_play"), playAction, Qt::Key_Space, QStringLiteral("navandplayback"));
+    pCore->commands().add(QStringLiteral("monitor_play"), playAction, Qt::Key_Space, QStringLiteral("navandplayback"));
 
     QAction *monitorPause = new QAction(QIcon::fromTheme(QStringLiteral("media-playback-stop")), i18n("Pause"), this);
     connect(monitorPause, &QAction::triggered, this, &MonitorManager::slotPause);
-    pCore->window()->addAction(QStringLiteral("monitor_pause"), monitorPause, Qt::Key_K, QStringLiteral("navandplayback"));
+    pCore->commands().add(QStringLiteral("monitor_pause"), monitorPause, Qt::Key_K, QStringLiteral("navandplayback"));
 
     QAction *fullMonitor = new QAction(i18n("Switch Monitor Fullscreen"), this);
     fullMonitor->setIcon(QIcon::fromTheme(QStringLiteral("view-fullscreen")));
     connect(fullMonitor, &QAction::triggered, this, &MonitorManager::slotSwitchFullscreen);
-    pCore->window()->addAction(QStringLiteral("monitor_fullscreen"), fullMonitor, Qt::Key_F11, QStringLiteral("monitor"));
+    pCore->commands().add(QStringLiteral("monitor_fullscreen"), fullMonitor, Qt::Key_F11, QStringLiteral("monitor"));
 
     QAction *monitorZoomIn = new QAction(i18n("Zoom In Monitor"), this);
     monitorZoomIn->setIcon(QIcon::fromTheme(QStringLiteral("zoom-in")));
     connect(monitorZoomIn, &QAction::triggered, this, &MonitorManager::slotZoomIn);
-    pCore->window()->addAction(QStringLiteral("monitor_zoomin"), monitorZoomIn, {}, QStringLiteral("monitor"));
+    pCore->commands().add(QStringLiteral("monitor_zoomin"), monitorZoomIn, {}, QStringLiteral("monitor"));
 
     QAction *monitorZoomOut = new QAction(i18n("Zoom Out Monitor"), this);
     monitorZoomOut->setIcon(QIcon::fromTheme(QStringLiteral("zoom-out")));
     connect(monitorZoomOut, &QAction::triggered, this, &MonitorManager::slotZoomOut);
-    pCore->window()->addAction(QStringLiteral("monitor_zoomout"), monitorZoomOut, {}, QStringLiteral("monitor"));
+    pCore->commands().add(QStringLiteral("monitor_zoomout"), monitorZoomOut, {}, QStringLiteral("monitor"));
 
     QAction *monitorZoomReset = new QAction(i18n("Reset Monitor Zoom"), this);
     monitorZoomReset->setIcon(QIcon::fromTheme(QStringLiteral("zoom-original")));
     connect(monitorZoomReset, &QAction::triggered, this, &MonitorManager::slotZoomReset);
-    pCore->window()->addAction(QStringLiteral("monitor_zoomreset"), monitorZoomReset, {}, QStringLiteral("monitor"));
+    pCore->commands().add(QStringLiteral("monitor_zoomreset"), monitorZoomReset, {}, QStringLiteral("monitor"));
 
     QAction *monitorSeekBackward = new QAction(QIcon::fromTheme(QStringLiteral("media-seek-backward")), i18n("Rewind"), this);
     connect(monitorSeekBackward, &QAction::triggered, this, [&](bool) { MonitorManager::slotRewind(); });
-    pCore->window()->addAction(QStringLiteral("monitor_seek_backward"), monitorSeekBackward, Qt::Key_J, QStringLiteral("navandplayback"));
+    pCore->commands().add(QStringLiteral("monitor_seek_backward"), monitorSeekBackward, Qt::Key_J, QStringLiteral("navandplayback"));
 
     QAction *monitorSeekBackwardOneFrame = new QAction(QIcon::fromTheme(QStringLiteral("media-skip-backward")), i18n("Rewind 1 Frame"), this);
     connect(monitorSeekBackwardOneFrame, &QAction::triggered, this, &MonitorManager::slotRewindOneFrame);
-    pCore->window()->addAction(QStringLiteral("monitor_seek_backward-one-frame"), monitorSeekBackwardOneFrame, Qt::Key_Left, QStringLiteral("navandplayback"));
+    pCore->commands().add(QStringLiteral("monitor_seek_backward-one-frame"), monitorSeekBackwardOneFrame, Qt::Key_Left, QStringLiteral("navandplayback"));
 
     QAction *monitorSeekBackwardOneSecond = new QAction(QIcon::fromTheme(QStringLiteral("media-skip-backward")), i18n("Rewind 1 Second"), this);
     connect(monitorSeekBackwardOneSecond, &QAction::triggered, this, &MonitorManager::slotRewindOneSecond);
-    pCore->window()->addAction(QStringLiteral("monitor_seek_backward-one-second"), monitorSeekBackwardOneSecond, Qt::SHIFT | Qt::Key_Left,
+    pCore->commands().add(QStringLiteral("monitor_seek_backward-one-second"), monitorSeekBackwardOneSecond, Qt::SHIFT | Qt::Key_Left,
                                QStringLiteral("navandplayback"));
 
     QAction *monitorSeekForward = new QAction(QIcon::fromTheme(QStringLiteral("media-seek-forward")), i18n("Forward"), this);
     connect(monitorSeekForward, &QAction::triggered, this, [&](bool) { MonitorManager::slotForward(); });
-    pCore->window()->addAction(QStringLiteral("monitor_seek_forward"), monitorSeekForward, Qt::Key_L, QStringLiteral("navandplayback"));
+    pCore->commands().add(QStringLiteral("monitor_seek_forward"), monitorSeekForward, Qt::Key_L, QStringLiteral("navandplayback"));
 
     QAction *projectStart = new QAction(QIcon::fromTheme(QStringLiteral("go-first")), i18n("Go to Project Start"), this);
     connect(projectStart, &QAction::triggered, this, &MonitorManager::slotStart);
-    pCore->window()->addAction(QStringLiteral("seek_start"), projectStart, Qt::CTRL | Qt::Key_Home, QStringLiteral("navandplayback"));
+    pCore->commands().add(QStringLiteral("seek_start"), projectStart, Qt::CTRL | Qt::Key_Home, QStringLiteral("navandplayback"));
 
     QAction *projectEnd = new QAction(QIcon::fromTheme(QStringLiteral("go-last")), i18n("Go to Project End"), this);
     connect(projectEnd, &QAction::triggered, this, &MonitorManager::slotEnd);
-    pCore->window()->addAction(QStringLiteral("seek_end"), projectEnd, Qt::CTRL | Qt::Key_End, QStringLiteral("navandplayback"));
+    pCore->commands().add(QStringLiteral("seek_end"), projectEnd, Qt::CTRL | Qt::Key_End, QStringLiteral("navandplayback"));
 
     QAction *monitorSeekForwardOneFrame = new QAction(QIcon::fromTheme(QStringLiteral("media-skip-forward")), i18n("Forward 1 Frame"), this);
     connect(monitorSeekForwardOneFrame, &QAction::triggered, this, &MonitorManager::slotForwardOneFrame);
-    pCore->window()->addAction(QStringLiteral("monitor_seek_forward-one-frame"), monitorSeekForwardOneFrame, Qt::Key_Right, QStringLiteral("navandplayback"));
+    pCore->commands().add(QStringLiteral("monitor_seek_forward-one-frame"), monitorSeekForwardOneFrame, Qt::Key_Right, QStringLiteral("navandplayback"));
 
     QAction *monitorSeekForwardOneSecond = new QAction(QIcon::fromTheme(QStringLiteral("media-skip-forward")), i18n("Forward 1 Second"), this);
     connect(monitorSeekForwardOneSecond, &QAction::triggered, this, &MonitorManager::slotForwardOneSecond);
-    pCore->window()->addAction(QStringLiteral("monitor_seek_forward-one-second"), monitorSeekForwardOneSecond, Qt::SHIFT | Qt::Key_Right,
+    pCore->commands().add(QStringLiteral("monitor_seek_forward-one-second"), monitorSeekForwardOneSecond, Qt::SHIFT | Qt::Key_Right,
                                QStringLiteral("navandplayback"));
 
     m_multiTrack = new QAction(QIcon::fromTheme(QStringLiteral("view-split-left-right")), i18n("Multitrack View"), this);
@@ -607,18 +609,18 @@ void MonitorManager::setupActions()
             Q_EMIT m_projectMonitor->multitrackView(checked, true);
         }
     });
-    pCore->window()->addAction(QStringLiteral("monitor_multitrack"), m_multiTrack, Qt::Key_F12, QStringLiteral("monitor"));
+    pCore->commands().add(QStringLiteral("monitor_multitrack"), m_multiTrack, Qt::Key_F12, QStringLiteral("monitor"));
 
     QAction *performMultiTrackOperation = new QAction(QIcon::fromTheme(QStringLiteral("media-playback-pause")), i18n("Perform Multitrack Operation"), this);
     connect(performMultiTrackOperation, &QAction::triggered, this, &MonitorManager::slotPerformMultiTrackMode);
-    pCore->window()->addAction(QStringLiteral("perform_multitrack_mode"), performMultiTrackOperation);
+    pCore->commands().add(QStringLiteral("perform_multitrack_mode"), performMultiTrackOperation);
 
     QAction *enableEditmode = new QAction(QIcon::fromTheme(QStringLiteral("transform-crop")), i18n("Show/Hide edit mode"), this);
     enableEditmode->setWhatsThis(xi18nc("@info:whatsthis", "Toggles edit mode (and the display of the object handles)."));
     enableEditmode->setCheckable(true);
     enableEditmode->setChecked(WunjoSettings::showOnMonitorScene());
     connect(enableEditmode, &QAction::triggered, this, &MonitorManager::slotToggleEffectScene);
-    pCore->window()->addAction(QStringLiteral("monitor_editmode"), enableEditmode, {}, QStringLiteral("monitor"));
+    pCore->commands().add(QStringLiteral("monitor_editmode"), enableEditmode, {}, QStringLiteral("monitor"));
 
     KSelectAction *interlace = new KSelectAction(i18n("Deinterlacer"), this);
     interlace->addAction(i18n("One Field (fast)"));
@@ -635,8 +637,8 @@ void MonitorManager::setupActions()
         interlace->setCurrentItem(0);
     }
     connect(interlace, &KSelectAction::indexTriggered, this, &MonitorManager::slotSetDeinterlacer);
-    pCore->window()->addAction(QStringLiteral("mlt_interlace"), interlace);
-    pCore->window()->actionCollection()->setShortcutsConfigurable(interlace, false);
+    pCore->commands().add(QStringLiteral("mlt_interlace"), interlace);
+    pCore->commands().actionCollection()->setShortcutsConfigurable(interlace, false);
 
     KSelectAction *interpol = new KSelectAction(i18n("Interpolation"), this);
     interpol->addAction(i18n("Nearest Neighbor (fast)"));
@@ -653,18 +655,18 @@ void MonitorManager::setupActions()
         interpol->setCurrentItem(0);
     }
     connect(interpol, &KSelectAction::indexTriggered, this, &MonitorManager::slotSetInterpolation);
-    pCore->window()->addAction(QStringLiteral("mlt_interpolation"), interpol);
-    pCore->window()->actionCollection()->setShortcutsConfigurable(interpol, false);
+    pCore->commands().add(QStringLiteral("mlt_interpolation"), interpol);
+    pCore->commands().actionCollection()->setShortcutsConfigurable(interpol, false);
 
     QAction *progressive = new QAction(i18n("Progressive playback"), this);
     connect(progressive, &QAction::triggered, this, &MonitorManager::slotProgressivePlay);
-    pCore->window()->addAction(QStringLiteral("mlt_progressive"), progressive);
+    pCore->commands().add(QStringLiteral("mlt_progressive"), progressive);
     progressive->setCheckable(true);
     progressive->setChecked(WunjoSettings::monitor_progressive());
 
     QAction *audioScrub = new QAction(i18n("Audio Scrubbing"), this);
     connect(audioScrub, &QAction::triggered, this, [&](bool enable) { WunjoSettings::setAudio_scrub(enable); });
-    pCore->window()->addAction(QStringLiteral("mlt_scrub"), audioScrub);
+    pCore->commands().add(QStringLiteral("mlt_scrub"), audioScrub);
     audioScrub->setCheckable(true);
     audioScrub->setChecked(WunjoSettings::audio_scrub());
 
@@ -672,23 +674,23 @@ void MonitorManager::setupActions()
     m_muteAction->setActiveIcon(QIcon::fromTheme(QStringLiteral("audio-volume-medium")));
     m_muteAction->setInactiveIcon(QIcon::fromTheme(QStringLiteral("audio-volume-muted")));
     connect(m_muteAction, &KDualAction::activeChangedByUser, this, &MonitorManager::slotMuteCurrentMonitor);
-    pCore->window()->addAction(QStringLiteral("mlt_mute"), m_muteAction, {}, QStringLiteral("monitor"));
+    pCore->commands().add(QStringLiteral("mlt_mute"), m_muteAction, {}, QStringLiteral("monitor"));
 
     QAction *zoneStart = new QAction(QIcon::fromTheme(QStringLiteral("media-seek-backward")), i18n("Go to Zone Start"), this);
     connect(zoneStart, &QAction::triggered, this, &MonitorManager::slotZoneStart);
-    pCore->window()->addAction(QStringLiteral("seek_zone_start"), zoneStart, Qt::SHIFT | Qt::Key_I, QStringLiteral("navandplayback"));
+    pCore->commands().add(QStringLiteral("seek_zone_start"), zoneStart, Qt::SHIFT | Qt::Key_I, QStringLiteral("navandplayback"));
 
     QAction *zoneEnd = new QAction(QIcon::fromTheme(QStringLiteral("media-seek-forward")), i18n("Go to Zone End"), this);
     connect(zoneEnd, &QAction::triggered, this, &MonitorManager::slotZoneEnd);
-    pCore->window()->addAction(QStringLiteral("seek_zone_end"), zoneEnd, Qt::SHIFT | Qt::Key_O, QStringLiteral("navandplayback"));
+    pCore->commands().add(QStringLiteral("seek_zone_end"), zoneEnd, Qt::SHIFT | Qt::Key_O, QStringLiteral("navandplayback"));
 
     QAction *markIn = new QAction(QIcon::fromTheme(QStringLiteral("zone-in")), i18n("Set Zone In"), this);
     connect(markIn, &QAction::triggered, this, &MonitorManager::slotSetInPoint);
-    pCore->window()->addAction(QStringLiteral("mark_in"), markIn, Qt::Key_I);
+    pCore->commands().add(QStringLiteral("mark_in"), markIn, Qt::Key_I);
 
     QAction *markOut = new QAction(QIcon::fromTheme(QStringLiteral("zone-out")), i18n("Set Zone Out"), this);
     connect(markOut, &QAction::triggered, this, &MonitorManager::slotSetOutPoint);
-    pCore->window()->addAction(QStringLiteral("mark_out"), markOut, Qt::Key_O);
+    pCore->commands().add(QStringLiteral("mark_out"), markOut, Qt::Key_O);
 }
 
 void MonitorManager::refreshIcons()

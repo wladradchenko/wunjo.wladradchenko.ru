@@ -11,7 +11,7 @@
 #include <QElapsedTimer>
 #include <QPersistentModelIndex>
 #include <QPointer>
-#include <QQuickWidget>
+#include "widgets/quickpanel.h"
 #include <QSet>
 #include <QTimer>
 #include <QVariantMap>
@@ -27,7 +27,7 @@ class WunjoDoc;
 class ResourceResultsModel;
 class ResourceResultsFilter;
 
-class ResourceWidget : public QQuickWidget
+class ResourceWidget : public QuickPanel
 {
     Q_OBJECT
     Q_PROPERTY(QAbstractItemModel *results READ results CONSTANT)
@@ -35,7 +35,7 @@ class ResourceWidget : public QQuickWidget
     Q_PROPERTY(QString imagePrefix READ imagePrefix CONSTANT)
 
 public:
-    explicit ResourceWidget(QWidget *parent = nullptr);
+    explicit ResourceWidget(QObject *parent = nullptr);
     ~ResourceWidget() override;
     void started();
     void setService(ResourceService *service);
@@ -79,9 +79,6 @@ Q_SIGNALS:
     void saveRequested(const QUrl &destination, const QStringList &filters);
     void notificationRequested(const QString &title, const QString &message);
 
-protected:
-    void showEvent(QShowEvent *event) override;
-
 private:
     struct ImportRequest {
         ResourceItemInfo item;
@@ -96,6 +93,7 @@ private:
     void rebuildProviders();
     void changeProvider(int index);
     void loadIfEmpty();
+    void scheduleLibraryLoad();
     void saveConfig() const;
     bool isLibrary() const;
     const ResourceItemInfo *selected() const;

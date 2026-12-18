@@ -12,7 +12,9 @@ set(wunjo_SRCS
     chat/chatmessagemodel.cpp
     chat/chathistorystore.cpp
     chat/chatvoiceinput.cpp
+    chat/chatgeneratorrules.cpp
+    chat/chatpaneldata.cpp
     chat/chatwidget.cpp
-    chat/generatorcard.cpp
+    chat/chatmedia.cpp
     chat/mcppythonenv.cpp
   PARENT_SCOPE)

@@ -637,6 +637,10 @@
                 {
                     "type": "patch",
                     "path": "mlt-render-titles-with-qt-gui.patch"
+                },
+                {
+                    "type": "patch",
+                    "path": "mlt-qt-gui-modules.patch"
                 }
             ]
         },
@@ -676,13 +680,19 @@
             "name": "kddockwidgets",
             "buildsystem": "cmake-ninja",
             "config-opts": [
-                "-DKDDockWidgets_FRONTENDS=qtwidgets"
+                "-DKDDockWidgets_FRONTENDS=qtquick",
+                "-DKDDockWidgets_NO_SPDLOG=ON",
+                "-DKDDockWidgets_EXAMPLES=OFF"
             ],
             "sources": [
                 {
                     "type": "archive",
-                    "url": "https://github.com/KDAB/KDDockWidgets/releases/download/v2.4.0/kddockwidgets-2.4.0.tar.gz",
-                    "sha256": "51dbf24fe72e43dd7cb9a289d3cab47112010f1a2ed69b6fc8ac0dff31991ed2"
+                    "url": "https://github.com/KDAB/KDDockWidgets/releases/download/v2.4.1/kddockwidgets-2.4.1.tar.gz",
+                    "sha256": "5cd9495d9316cf6cc937bb328a7fd491c3248ef2469cfa42511f1039f6148aca"
+                },
+                {
+                    "type": "patch",
+                    "path": "../../tests/quickworkspace/kddockwidgets-2.4.patch"
                 }
             ]
         }

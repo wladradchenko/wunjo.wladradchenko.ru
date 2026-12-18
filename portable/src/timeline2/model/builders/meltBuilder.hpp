@@ -14,7 +14,6 @@
 
 class TimelineItemModel;
 class ProjectItemModel;
-class QProgressDialog;
 
 /** @brief This function can be used to construct a TimelineModel object from a Mlt object hierarchy
  */

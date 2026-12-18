@@ -4,6 +4,7 @@
 */
 
 #include "textbasededit.h"
+#include "theme.h"
 #include "bin/bin.h"
 #include "bin/projectclip.h"
 #include "bin/projectitemmodel.h"
@@ -264,13 +265,9 @@ public:
     int anchorRow{-1};
 };
 
-TextBasedEdit::TextBasedEdit(QWidget *parent)
-    : QQuickWidget(Core::sharedQmlEngine(), parent)
+TextBasedEdit::TextBasedEdit(QObject *parent)
+    : QuickPanel(Core::sharedQmlEngine(), parent)
 {
-    setResizeMode(SizeRootObjectToView);
-    setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
-    setMinimumWidth(250);
-    setFocusPolicy(Qt::StrongFocus);
 
     const auto defaultSize = QFontInfo(QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont)).pointSizeF();
     m_transcriptFontSize = WunjoSettings::subtitleEditFontSize() > 0 ? WunjoSettings::subtitleEditFontSize() : defaultSize;
@@ -278,6 +275,7 @@ TextBasedEdit::TextBasedEdit(QWidget *parent)
     loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("SpeechEditor"));
     auto *textDocument = rootObject() ? rootObject()->property("transcriptDocument").value<QQuickTextDocument *>() : nullptr;
     m_transcript = std::make_unique<SpeechTranscript>(textDocument ? textDocument->textDocument() : new QTextDocument(this));
+    connect(WunjoTheme::instance(), &WunjoTheme::themeChanged, &m_transcript->formatting, &QSyntaxHighlighter::rehighlight);
     m_transcript->formatting.pointSize = m_transcriptFontSize;
 
     m_hideTimer.setSingleShot(true);
@@ -317,7 +315,7 @@ TextBasedEdit::~TextBasedEdit()
     }
 }
 
-bool TextBasedEdit::event(QEvent *event)
+bool TextBasedEdit::handlePanelEvent(QEvent *event)
 {
     // Claim the search keys here before the main window handles its Project Bin shortcut.
     if (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress) {
@@ -338,21 +336,12 @@ bool TextBasedEdit::event(QEvent *event)
             return true;
         }
     }
-    return QQuickWidget::event(event);
-}
-
-void TextBasedEdit::mousePressEvent(QMouseEvent *event)
-{
-    setFocus(Qt::MouseFocusReason);
-    QQuickWidget::mousePressEvent(event);
-}
-
-void TextBasedEdit::changeEvent(QEvent *event)
-{
-    QQuickWidget::changeEvent(event);
-    if (event->type() == QEvent::PaletteChange && m_transcript) {
+    if (event->type() == QEvent::MouseButtonPress) {
+        focusPanel(Qt::MouseFocusReason);
+    } else if (event->type() == QEvent::PaletteChange && m_transcript) {
         m_transcript->formatting.rehighlight();
     }
+    return false;
 }
 
 QString TextBasedEdit::clipName() const

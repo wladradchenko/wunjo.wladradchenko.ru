@@ -108,8 +108,7 @@ QImage RGBParadeGenerator::calculateRGBParade(const QSize &paradeSize, qreal sca
     const int offset1 = int(partW + offset);
     const int offset2 = int(2 * partW + 2 * offset);
 
-    // Fill background of the parade with "dark2" color from AbstractScopeWidget instead of themes base color.
-    // Otherwise, on a light theme contrast is not great and other drawing options depend on this assumption like white paint mode.
+    // Keep the scope dark in both themes so white traces remain visible.
     QColor darkParadeBackground(25, 25, 23, 255);
     // Fill color for the border around the scope as well as the area between the individual color channels
     QColor paradeBorderColor = darkParadeBackground.lighter(120);

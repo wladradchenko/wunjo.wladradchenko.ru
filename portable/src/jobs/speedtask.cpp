@@ -4,7 +4,10 @@
 SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
+#include "project/dialogs/filepicker.h"
 #include "speedtask.h"
+#include "project/dialogs/clipjobdialog.h"
+#include "project/dialogs/projectdialog.h"
 #include "bin/bin.h"
 #include "bin/projectclip.h"
 #include "bin/projectitemmodel.h"
@@ -12,17 +15,10 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "wunjosettings.h"
 #include "mainwindow.h"
 
-#include <KIO/RenameDialog>
-#include <KLineEdit>
 #include <KLocalizedString>
-#include <KUrlRequester>
 #include <QApplication>
-#include <QCheckBox>
-#include <QDialogButtonBox>
-#include <QDoubleSpinBox>
 #include <QProcess>
 #include <QThread>
-#include <QVBoxLayout>
 
 SpeedTask::SpeedTask(const ObjectId &owner, const QString &destination, int in, int out, std::unordered_map<QString, QVariant> filterParams, QObject *object)
     : AbstractTask(owner, AbstractTask::SPEEDJOB, object)
@@ -39,61 +35,28 @@ void SpeedTask::start(QObject *object, bool force)
 {
     Q_UNUSED(object)
     std::vector<QString> binIds = pCore->activeBin()->selectedClipsIds(true);
-    // Show config dialog
-    QDialog d(qApp->activeWindow());
-    d.setWindowTitle(i18nc("@title:window", "Clip Speed"));
-    QDialogButtonBox buttonBox(QDialogButtonBox::Cancel | QDialogButtonBox::Save);
-    auto *l = new QVBoxLayout;
-    auto *l2 = new QHBoxLayout;
-    d.setLayout(l);
-    QLabel labUrl(&d);
-    KUrlRequester fileUrl(&d);
+    if (binIds.empty()) {
+        return;
+    }
     auto binClip = pCore->projectItemModel()->getClipByBinID(binIds.front().section(QLatin1Char('/'), 0, 0));
+    if (!binClip) {
+        return;
+    }
     QDir folder = QFileInfo(binClip->url()).absoluteDir();
     folder.mkpath(i18n("Speed Change"));
     folder.cd(i18n("Speed Change"));
-    if (binIds.size() > 1) {
-        labUrl.setText(i18n("Destination Folder"));
-        fileUrl.setMode(KFile::Directory);
-        fileUrl.setUrl(QUrl::fromLocalFile(folder.absolutePath()));
-    } else {
-        labUrl.setText(i18n("Destination File"));
-        fileUrl.setMode(KFile::File);
-        QString filePath = QFileInfo(binClip->url()).fileName().section(QLatin1Char('.'), 0, -2);
-        filePath.append(QStringLiteral(".mlt"));
-        fileUrl.setUrl(QUrl::fromLocalFile(folder.absoluteFilePath(filePath)));
-    }
-    QFontMetrics fm = fileUrl.lineEdit()->fontMetrics();
-    fileUrl.setMinimumWidth(int(fm.boundingRect(fileUrl.text().left(50)).width() * 1.4));
-    QLabel lab(&d);
-    lab.setText(i18n("Percentage"));
-    QDoubleSpinBox speedInput(&d);
-    speedInput.setRange(-100000, 100000);
-    speedInput.setValue(100);
-    speedInput.setSuffix(QLatin1String("%"));
-    speedInput.setFocus();
-    speedInput.selectAll();
-    QCheckBox cb(i18n("Pitch compensation"), &d);
-    cb.setChecked(true);
-    QToolButton tb(&d);
-    tb.setIcon(QIcon::fromTheme(QStringLiteral("configure")));
-    connect(&tb, &QToolButton::clicked, &d, [&]() { pCore->window()->manageClipJobs(AbstractTask::SPEEDJOB, &d); });
-    l->addWidget(&labUrl);
-    l->addWidget(&fileUrl);
-    l->addWidget(&lab);
-    l->addWidget(&speedInput);
-    l->addWidget(&cb);
-    l2->addWidget(&tb);
-    l2->addStretch(10);
-    l2->addWidget(&buttonBox);
-    l->addLayout(l2);
-    d.connect(&buttonBox, &QDialogButtonBox::rejected, &d, &QDialog::reject);
-    d.connect(&buttonBox, &QDialogButtonBox::accepted, &d, &QDialog::accept);
-    if (d.exec() != QDialog::Accepted) {
+    const bool multiple = binIds.size() > 1;
+    const QString path = multiple ? folder.absolutePath() : folder.absoluteFilePath(QFileInfo(binClip->url()).completeBaseName() + QStringLiteral(".mlt"));
+    ClipJobDialog draft({{QStringLiteral("path"), path}, {QStringLiteral("multiple"), multiple}});
+    connect(&draft, &ClipJobDialog::configureRequested, &draft,
+            []() { pCore->window()->manageClipJobs(AbstractTask::SPEEDJOB, QGuiApplication::focusWindow()); });
+    ProjectDialog::exec(Core::sharedQmlEngine(), QGuiApplication::focusWindow(), QStringLiteral("SpeedJobWindow"), &draft);
+    if (!draft.result()) {
         return;
     }
-    double speed = speedInput.value();
-    bool warp_pitch = cb.isChecked();
+    const QString output = draft.result()->value(QStringLiteral("path")).toString();
+    const double speed = draft.result()->value(QStringLiteral("speed")).toDouble();
+    const bool warp_pitch = draft.result()->value(QStringLiteral("pitch")).toBool();
     std::unordered_map<QString, QString> destinations; // keys are binIds, values are path to target files
     std::unordered_map<QString, QVariant> filterParams;
     filterParams[QStringLiteral("warp_speed")] = speed / 100.0;
@@ -104,26 +67,18 @@ void SpeedTask::start(QObject *object, bool force)
         QString mltfile;
         if (binIds.size() == 1) {
             // converting only 1 clip
-            mltfile = fileUrl.url().toLocalFile();
+            mltfile = output;
         } else {
-            QDir dir(fileUrl.url().toLocalFile());
+            QDir dir(output);
             binClip = pCore->projectItemModel()->getClipByBinID(binId.section(QLatin1Char('/'), 0, 0));
             mltfile = QFileInfo(binClip->url()).fileName().section(QLatin1Char('.'), 0, -2);
             mltfile.append(QStringLiteral("-%1.mlt").arg(QString::number(int(speed))));
             mltfile = dir.absoluteFilePath(mltfile);
         }
         // Filter several clips, destination points to a folder
-        if (QFile::exists(mltfile)) {
-            KIO::RenameDialog renameDialog(qApp->activeWindow(), i18n("File already exists"), QUrl::fromLocalFile(mltfile), QUrl::fromLocalFile(mltfile),
-                                           KIO::RenameDialog_Option::RenameDialog_Overwrite);
-            if (renameDialog.exec() != QDialog::Rejected) {
-                QUrl final = renameDialog.newDestUrl();
-                if (final.isValid()) {
-                    mltfile = final.toLocalFile();
-                }
-            } else {
-                return;
-            }
+        mltfile = FilePicker::resolveConflict(mltfile);
+        if (mltfile.isEmpty()) {
+            return;
         }
         destinations[binId] = mltfile;
     }

@@ -7,17 +7,19 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #pragma once
 
+class QAction;
+
 #include <KFileFilter>
 #include <KFileItem>
 #include <QAbstractItemModel>
 #include <QCache>
 #include <QPointer>
-#include <QQuickWidget>
+#include "widgets/quickpanel.h"
+class QFocusEvent;
 #include <QSet>
 #include <QVariantList>
 
 class KFilePlacesModel;
-class KNewFileMenu;
 class KUrlCompletion;
 class MediaBrowserModel;
 class PreviewPanel;
@@ -25,7 +27,7 @@ namespace KIO {
 class PreviewJob;
 }
 
-class MediaBrowser : public QQuickWidget
+class MediaBrowser : public QuickPanel
 {
     Q_OBJECT
     Q_PROPERTY(QAbstractItemModel *entries READ entries CONSTANT)
@@ -41,7 +43,7 @@ class MediaBrowser : public QQuickWidget
     Q_PROPERTY(bool folderSelected READ folderSelected NOTIFY selectionChanged)
 
 public:
-    explicit MediaBrowser(QWidget *parent = nullptr);
+    explicit MediaBrowser(QObject *parent = nullptr);
     ~MediaBrowser() override;
 
     const QUrl url() const;
@@ -97,11 +99,9 @@ Q_SIGNALS:
     void completionReady(const QString &input, const QString &completion, bool directory);
 
 protected:
-    void showEvent(QShowEvent *event) override;
-    void hideEvent(QHideEvent *event) override;
-    void focusInEvent(QFocusEvent *event) override;
-    void focusOutEvent(QFocusEvent *event) override;
-    bool event(QEvent *event) override;
+    bool handlePanelEvent(QEvent *event) override;
+    void focusInEvent(QFocusEvent *event);
+    void focusOutEvent(QFocusEvent *event);
 
 private:
     void openLocation();
@@ -119,7 +119,6 @@ private:
     MediaBrowserModel *const m_model;
     PreviewPanel *const m_preview;
     KFilePlacesModel *const m_places;
-    KNewFileMenu *const m_newFileMenu;
     KUrlCompletion *const m_folderCompletion;
     KUrlCompletion *const m_fileCompletion;
     QString m_folderInput;

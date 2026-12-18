@@ -17,6 +17,7 @@
 #include <QDirIterator>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QSaveFile>
 #include <QRegularExpression>
 #include <QString>
 #define DEBUG_LOCALE false
@@ -187,6 +188,7 @@ AssetParameterModel::AssetParameterModel(std::unique_ptr<Mlt::Properties> asset,
                 break;
             case ParamType::Roto_spline: // Not sure because cannot test
             case ParamType::Filterjob:
+            case ParamType::PluginJob:
                 // Not sure if fine
                 converted = false;
                 break;
@@ -874,8 +876,6 @@ QVariant AssetParameterModel::data(const QModelIndex &index, int role) const
         }
         return QVariant();
     }
-    case NewStuffRole:
-        return element.attribute(QStringLiteral("newstuff"));
     case CompactRole:
         return element.hasAttribute(QStringLiteral("compact"));
     case ModeRole:
@@ -1626,178 +1626,122 @@ QJsonDocument AssetParameterModel::valueAsJson(int pos, bool includeFixed) const
     return QJsonDocument(list);
 }
 
+namespace {
+// Older files store a single object of named presets. Newer files use an ordered array.
+bool readPresets(const QString &path, QJsonArray &presets)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    const auto doc = QJsonDocument::fromJson(file.readAll());
+    if (file.error() != QFileDevice::NoError || doc.isNull()) {
+        return false;
+    }
+    presets = doc.isObject() ? QJsonArray{doc.object()} : doc.array();
+    return true;
+}
+
+bool updatePresetFile(const QString &path, const QString &name, const QJsonValue &replacement)
+{
+    QJsonArray presets;
+    if (QFile::exists(path) && !readPresets(path, presets)) {
+        return false;
+    }
+    bool found = false;
+    for (auto i = presets.size(); i > 0; --i) {
+        auto entry = presets.at(i - 1).toObject();
+        if (!entry.contains(name)) {
+            continue;
+        }
+        found = true;
+        entry.remove(name);
+        if (entry.isEmpty()) {
+            presets.removeAt(i - 1);
+        } else {
+            presets.replace(i - 1, entry);
+        }
+    }
+    if (!replacement.isUndefined()) {
+        presets.append(QJsonObject{{name, replacement}});
+    } else if (!found) {
+        return true;
+    }
+    if (presets.isEmpty()) {
+        return QFile::remove(path);
+    }
+    const auto data = QJsonDocument(presets).toJson();
+    QSaveFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(data) == data.size() && file.commit();
+}
+}
+
 void AssetParameterModel::deletePreset(const QString &presetFile, const QString &presetName)
 {
-    QJsonArray array;
-    QFile loadFile(presetFile);
-    if (loadFile.exists()) {
-        if (loadFile.open(QIODevice::ReadOnly)) {
-            QByteArray saveData = loadFile.readAll();
-            QJsonDocument loadDoc(QJsonDocument::fromJson(saveData));
-            if (loadDoc.isArray()) {
-                array = loadDoc.array();
-                QList<int> toDelete;
-                for (int i = 0; i < array.size(); i++) {
-                    QJsonValue val = array.at(i);
-                    if (val.isObject() && val.toObject().keys().contains(presetName)) {
-                        toDelete << i;
-                    }
-                }
-                for (int i : std::as_const(toDelete)) {
-                    array.removeAt(i);
-                }
-            } else if (loadDoc.isObject()) {
-                QJsonObject obj = loadDoc.object();
-                qDebug() << " * * ** JSON IS AN OBJECT, DELETING: " << presetName;
-                if (obj.keys().contains(presetName)) {
-                    obj.remove(presetName);
-                } else {
-                    qDebug() << " * * ** JSON DOES NOT CONTAIN: " << obj.keys();
-                }
-                array.append(obj);
-            }
-            loadFile.close();
-        }
-    }
-    if (!loadFile.open(QIODevice::WriteOnly)) {
-        pCore->displayMessage(i18n("Cannot open preset file %1", presetFile), ErrorMessage);
-        return;
-    }
-    if (array.isEmpty()) {
-        QDir dir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/effects/presets/"));
-        if (dir.exists(presetFile)) {
-            // Ensure we don't delete an unwanted file
-            loadFile.remove();
-        }
-    } else {
-        loadFile.write(QJsonDocument(array).toJson());
+    if (!updatePresetFile(presetFile, presetName, QJsonValue::Undefined)) {
+        pCore->displayMessage(i18n("Cannot update preset file %1", presetFile), ErrorMessage);
     }
 }
 
 void AssetParameterModel::savePreset(const QString &presetFile, const QString &presetName)
 {
-    QJsonObject object;
-    QJsonArray array;
-    QJsonDocument doc = toJson({}, true, true);
-    QFile loadFile(presetFile);
-    if (loadFile.exists()) {
-        if (loadFile.open(QIODevice::ReadOnly)) {
-            QByteArray saveData = loadFile.readAll();
-            QJsonDocument loadDoc(QJsonDocument::fromJson(saveData));
-            if (loadDoc.isArray()) {
-                array = loadDoc.array();
-                QList<int> toDelete;
-                for (int i = 0; i < array.size(); i++) {
-                    QJsonValue val = array.at(i);
-                    if (val.isObject() && val.toObject().keys().contains(presetName)) {
-                        toDelete << i;
-                    }
-                }
-                for (int i : std::as_const(toDelete)) {
-                    array.removeAt(i);
-                }
-            } else if (loadDoc.isObject()) {
-                QJsonObject obj = loadDoc.object();
-                if (obj.keys().contains(presetName)) {
-                    obj.remove(presetName);
-                }
-                array.append(obj);
-            }
-            loadFile.close();
-        }
+    if (!updatePresetFile(presetFile, presetName, toJson({}, true, true).array())) {
+        pCore->displayMessage(i18n("Cannot update preset file %1", presetFile), ErrorMessage);
     }
-    if (!loadFile.open(QIODevice::WriteOnly)) {
-        pCore->displayMessage(i18n("Cannot open preset file %1", presetFile), ErrorMessage);
-        return;
-    }
-    object[presetName] = doc.array();
-    array.append(object);
-    loadFile.write(QJsonDocument(array).toJson());
 }
 
 const QStringList AssetParameterModel::getPresetList(const QString &presetFile) const
 {
-    QFile loadFile(presetFile);
-    if (!(loadFile.exists() && loadFile.open(QIODevice::ReadOnly))) {
-        // could not open file
-        return QStringList();
+    QJsonArray presets;
+    if (!readPresets(presetFile, presets)) {
+        return {};
     }
-    QByteArray saveData = loadFile.readAll();
-    QJsonDocument loadDoc(QJsonDocument::fromJson(saveData));
-    if (loadDoc.isObject()) {
-        qDebug() << "// PRESET LIST IS AN OBJECT!!!";
-        return loadDoc.object().keys();
-    }
-
     QStringList result;
-    if (loadDoc.isArray()) {
-        qDebug() << "// PRESET LIST IS AN ARRAY!!!";
-
-        QJsonArray array = loadDoc.array();
-        for (auto &&i : array) {
-            QJsonValue val = i;
-            if (val.isObject()) {
-                result << val.toObject().keys();
-            }
-        }
+    for (const auto &entry : std::as_const(presets)) {
+        result.append(entry.toObject().keys());
     }
     return result;
 }
 
 const QVector<QPair<QString, QVariant>> AssetParameterModel::loadPreset(const QString &presetFile, const QString &presetName)
 {
-    QFile loadFile(presetFile);
-    QVector<QPair<QString, QVariant>> params;
-    if (loadFile.exists() && loadFile.open(QIODevice::ReadOnly)) {
-        QByteArray saveData = loadFile.readAll();
-        QJsonDocument loadDoc(QJsonDocument::fromJson(saveData));
-        if (loadDoc.isObject() && loadDoc.object().contains(presetName)) {
-            QJsonValue val = loadDoc.object().value(presetName);
-            if (val.isObject()) {
-                QVariantMap map = val.toObject().toVariantMap();
-                QMap<QString, QVariant>::const_iterator i = map.constBegin();
-                while (i != map.constEnd()) {
-                    params.append({i.key(), i.value()});
-                    ++i;
-                }
-            }
-        } else if (loadDoc.isArray()) {
-            QJsonArray array = loadDoc.array();
-            for (auto &&i : array) {
-                QJsonValue val = i;
-                if (val.isObject() && val.toObject().contains(presetName)) {
-                    QJsonValue preset = val.toObject().value(presetName);
-                    if (preset.isArray()) {
-                        QJsonArray paramArray = preset.toArray();
-                        for (auto &&j : paramArray) {
-                            QJsonValue v1 = j;
-                            if (v1.isObject()) {
-                                QJsonObject ob = v1.toObject();
-                                const QString name = ob.value("name").toString();
-                                QVariant val = ob.value("value").toVariant();
-                                if ((m_assetId == QLatin1String("fade_to_black") || m_assetId == QLatin1String("fadeout"))) {
-                                    // Fade out duration is expressed from the end of the clip
-                                    if (name == QLatin1String("in")) {
-                                        int filterDuration = ob.value("out").toInt();
-                                        if (filterDuration > 0) {
-                                            filterDuration = filterDuration - 1 - val.toInt();
-                                            val = m_asset->get_int("out") - filterDuration;
-                                        }
-                                    } else if (name == QLatin1String("out")) {
-                                        val = m_asset->get_int("out");
-                                    }
-                                }
-                                params.append({name, val});
-                            }
-                        }
-                    }
-                    qDebug() << "// LOADED PRESET: " << presetName << "\n" << params;
-                    break;
-                }
-            }
-        }
-    } else {
+    QJsonArray presets;
+    if (!readPresets(presetFile, presets)) {
         pCore->displayMessage(i18nc("@info:status", "Failed to load preset %1", presetFile), ErrorMessage);
+        return {};
+    }
+    QVector<QPair<QString, QVariant>> params;
+    for (const auto &entry : std::as_const(presets)) {
+        const auto preset = entry.toObject().value(presetName);
+        if (preset.isUndefined()) {
+            continue;
+        }
+        if (preset.isObject()) {
+            const auto values = preset.toObject();
+            for (auto it = values.constBegin(); it != values.constEnd(); ++it) {
+                params.append({it.key(), it.value().toVariant()});
+            }
+            break;
+        }
+        const bool fadeOut = m_assetId == QLatin1String("fade_to_black") || m_assetId == QLatin1String("fadeout");
+        const auto fields = preset.toArray();
+        for (const auto &field : fields) {
+            if (!field.isObject()) {
+                continue;
+            }
+            const auto object = field.toObject();
+            const auto name = object.value("name").toString();
+            auto value = object.value("value").toVariant();
+            // Fade out duration is expressed from the end of the clip.
+            if (fadeOut && name == QLatin1String("in") && object.value("out").toInt() > 0) {
+                const int duration = object.value("out").toInt() - 1 - value.toInt();
+                value = m_asset->get_int("out") - duration;
+            } else if (fadeOut && name == QLatin1String("out")) {
+                value = m_asset->get_int("out");
+            }
+            params.append({name, value});
+        }
+        break;
     }
     return params;
 }

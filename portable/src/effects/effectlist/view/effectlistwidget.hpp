@@ -6,40 +6,26 @@
 #pragma once
 
 #include "assets/assetlist/view/assetlistwidget.hpp"
-#include "wunjosettings.h"
 
-class EffectFilter;
-class EffectTreeModel;
-class EffectListWidgetProxy;
-class KActionCategory;
-class QMenu;
-
-/** @class EffectListWidget
-    @brief This class is a widget that display the list of available effects
- */
 class EffectListWidget : public AssetListWidget
 {
     Q_OBJECT
 
 public:
-    EffectListWidget(QAction *includeList, QAction *tenBit, QWidget *parent = Q_NULLPTR);
-    ~EffectListWidget() override;
-    bool isEffect() const override { return true; }
+    EffectListWidget(QAction *includeList, QAction *tenBit, QObject *parent = nullptr);
     void setFilterType(const QString &type) override;
-    bool isAudio(const QString &assetId) const override;
-    /** @brief Return mime type used for drag and drop. It will be wunjo/effect*/
-    QString getMimeType(const QString &assetId) const override;
-    void reloadEffectMenu(QMenu *effectsMenu, KActionCategory *effectActions);
-    void reloadCustomEffectIx(const QModelIndex &index) override;
-    void reloadTemplates() override;
-    void editCustomAsset(const QModelIndex &index) override;
-    void exportCustomEffect(const QModelIndex &index) override;
+    const AssetTreeModel &effectTree() const { return *m_model; }
     bool isMasterOnly(const QString &assetId) const;
-    void switchTenBitFilter() override;
+    Q_INVOKABLE void deleteCustomEffect();
+    Q_INVOKABLE void reloadSelectedEffect();
+    Q_INVOKABLE QString editCustomAsset(const QString &name, const QString &comments);
+    Q_INVOKABLE QUrl suggestedExportFile() const;
+    Q_INVOKABLE void exportCustomEffect(const QUrl &target);
 
 public Q_SLOTS:
-    void reloadCustomEffect(const QString &path) override;
-    /** @brief Take an effect off the list, its plugin was uninstalled */
+    void reloadCustomEffect(const QString &path);
     void removePluginEffect(const QString &id);
-    void switchSplitter(bool enable) override;
+
+private:
+    bool isAudio(const QString &assetId) const override;
 };

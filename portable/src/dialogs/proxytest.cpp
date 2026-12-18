@@ -1,214 +1,195 @@
-/*
-    SPDX-FileCopyrightText: 2008 Jean-Baptiste Mardelle <jb@kdenlive.org>
-
-SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
-*/
-
+// SPDX-FileCopyrightText: 2008 Jean-Baptiste Mardelle <jb@kdenlive.org>
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "proxytest.h"
 
-#include "core.h"
-#include "doc/wunjodoc.h"
+#include "encodingprofilesmanager.h"
 #include "wunjosettings.h"
 
-#include <QDialogButtonBox>
-#include <QElapsedTimer>
-#include <QFontDatabase>
-#include <QPushButton>
-#include <QTemporaryFile>
-#include <QTreeWidget>
-#include <QWheelEvent>
-#include <QtConcurrent/QtConcurrentRun>
-
-#include "klocalizedstring.h"
 #include <KIO/Global>
+#include <KLocalizedString>
+#include <QFile>
+#include <QFileInfo>
+#include <QRegularExpression>
+#include <utility>
 
-ProxyTest::ProxyTest(QWidget *parent)
-    : QDialog(parent)
-    , m_closing(false)
+using namespace Qt::StringLiterals;
+
+namespace
 {
-    setFont(QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont));
-    setupUi(this);
-    setWindowTitle(i18nc("@title:window", "Compare Proxy Profile"));
-    buttonBox->button(QDialogButtonBox::Apply)->setText(i18n("Test Proxy Profiles"));
-    infoWidget->hide();
-    paramBox->setVisible(false);
-    m_failedProfiles = new MyTreeWidgetItem(resultList, {i18n("Failing profiles")});
-    resultList->addTopLevelItem(m_failedProfiles);
-    m_failedProfiles->setExpanded(false);
-    m_failedProfiles->setHidden(true);
-    connect(resultList, &QTreeWidget::itemSelectionChanged, resultList, [&]() {
-        QTreeWidgetItem *item = resultList->currentItem();
-        if (item) {
-            paramBox->setPlainText(item->data(0, Qt::UserRole).toString());
-            paramBox->setVisible(true);
-        } else {
-            paramBox->clear();
-            paramBox->setVisible(false);
+QStringList profileArguments(const QString &params, const QString &source, const QString &output)
+{
+    QStringList arguments{u"-hide_banner"_s, u"-nostdin"_s, u"-y"_s, u"-v"_s, u"error"_s};
+    auto options = QProcess::splitCommand(params);
+    if (options.removeAll(u"-noautorotate"_s)) {
+        arguments << u"-noautorotate"_s;
+    }
+    if (!options.contains(u"-i"_s)) {
+        arguments << u"-i"_s << source;
+    }
+    for (const auto &option : std::as_const(options)) {
+        arguments << option;
+        if (option == u"-i") {
+            arguments << source;
+        }
+    }
+    arguments << output;
+    return arguments;
+}
+
+QString durationText(qint64 milliseconds)
+{
+    return u"%1:%2:%3"_s.arg(milliseconds / 60000, 2, 10, u'0').arg(milliseconds / 1000 % 60, 2, 10, u'0').arg(milliseconds % 1000, 3, 10, u'0');
+}
+}
+
+ProxyTest::ProxyTest(int width, QObject *parent)
+    : QObject(parent)
+    , m_width(width)
+{
+    m_process.setStandardOutputFile(QProcess::nullDevice());
+    connect(&m_process, &QProcess::started, this, [this] {
+        m_timer.start();
+        if (m_stage == Stage::Stopping) {
+            m_process.kill();
         }
     });
-    connect(buttonBox->button(QDialogButtonBox::Apply), &QPushButton::clicked, this, [this]() {
-        infoWidget->setText(i18n("Starting process"));
-        infoWidget->animatedShow();
-        resultList->setCursor(Qt::BusyCursor);
-        buttonBox->button(QDialogButtonBox::Apply)->setEnabled(false);
-        (void)QtConcurrent::run(&ProxyTest::startTest, this);
+    connect(&m_process, &QProcess::finished, this, &ProxyTest::processFinished);
+    connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        // FailedToStart is the only startup failure without a finished signal.
+        if (error == QProcess::FailedToStart) {
+            finish(i18n("Cannot start FFmpeg. Check the path in Settings.") + u' ' + m_process.errorString(), true);
+        }
     });
-}
-
-void ProxyTest::addAnalysis(const QStringList &data)
-{
-    QStringList itemData = data;
-    QString params = itemData.takeFirst();
-    if (itemData.size() == 1) {
-        // This proxy profile failed
-        MyTreeWidgetItem *item = new MyTreeWidgetItem(m_failedProfiles, itemData);
-        item->setData(0, Qt::UserRole, params);
-        item->setIcon(0, QIcon::fromTheme(QStringLiteral("window-close")));
-        m_failedProfiles->setHidden(false);
-        // m_failedProfiles->addChild(item);
-    } else {
-        MyTreeWidgetItem *item = new MyTreeWidgetItem(resultList, itemData);
-        qDebug() << "=== ADDING ANALYSIS: " << itemData;
-        item->setData(0, Qt::UserRole, params);
-        item->setData(1, Qt::UserRole, itemData.at(1).toInt());
-        QTime t = QTime(0, 0).addMSecs(itemData.at(1).toInt());
-        qDebug() << "TIME: " << itemData.at(1).toInt() << " = " << t.toString(QStringLiteral("mm:ss:z"));
-        item->setText(1, t.toString(QStringLiteral("mm:ss:z")));
-        item->setText(2, KIO::convertSize(itemData.at(2).toInt()));
-        item->setData(2, Qt::UserRole, itemData.at(2).toInt());
-        // resultList->addTopLevelItem(item);
-    }
-}
-
-void ProxyTest::showMessage(const QString &message)
-{
-    infoWidget->setText(message);
-    if (!message.isEmpty()) {
-        infoWidget->animatedShow();
-    } else {
-        // Tests finished
-        infoWidget->animatedHide();
-        resultList->setCursor(Qt::ArrowCursor);
-    }
 }
 
 ProxyTest::~ProxyTest()
 {
-    m_closing = true;
-    Q_EMIT jobCanceled();
-    // Wait until concurrent thread is finished
-    QMutexLocker lk(&m_locker);
+    m_process.disconnect(this);
+    if (m_process.state() != QProcess::NotRunning) {
+        m_process.kill();
+        m_process.waitForFinished();
+    }
 }
 
-void ProxyTest::startTest()
+bool ProxyTest::running() const
 {
-    // load proxy profiles
-    KConfig conf(QStringLiteral("encodingprofiles.rc"), KConfig::CascadeConfig, QStandardPaths::AppDataLocation);
-    KConfigGroup group(&conf, "proxy");
-    QMap<QString, QString> values = group.entryMap();
-    QMapIterator<QString, QString> k(values);
-    int proxyResize = pCore->currentDoc()->getDocumentProperty(QStringLiteral("proxyresize")).toInt();
-    QElapsedTimer timer;
-    QTemporaryFile src(QDir::temp().absoluteFilePath(QStringLiteral("XXXXXX.mov")));
-    if (!src.open()) {
-        // Something went wrong
-        QMetaObject::invokeMethod(this, "showMessage", Qt::QueuedConnection, Q_ARG(QString, i18n("Cannot create temporary files")));
-        return;
-    }
-    QMutexLocker lk1(&m_locker);
-    m_process.reset(new QProcess());
-    connect(this, &ProxyTest::jobCanceled, m_process.get(), &QProcess::kill, Qt::DirectConnection);
-    QMetaObject::invokeMethod(this, "showMessage", Qt::QueuedConnection, Q_ARG(QString, i18n("Generating a 60 seconds test video %1", src.fileName())));
-    QStringList source = {QStringLiteral("-y"),
-                          QStringLiteral("-f"),
-                          QStringLiteral("lavfi"),
-                          QStringLiteral("-i"),
-                          QStringLiteral("testsrc=duration=60:size=1920x1080:rate=25"),
-                          QStringLiteral("-c:v"),
-                          QStringLiteral("libx264"),
-                          QStringLiteral("-pix_fmt"),
-                          QStringLiteral("yuv420p"),
-                          src.fileName()};
-    m_process->start(WunjoSettings::ffmpegpath(), source);
-    m_process->waitForStarted();
-    if (m_closing) {
-        return;
-    }
-    m_process->waitForFinished(-1);
-    if (m_closing) {
-        return;
-    }
+    return m_stage != Stage::Idle;
+}
 
-    while (k.hasNext() && !m_closing) {
-        k.next();
-        if (!k.key().isEmpty()) {
-            QMetaObject::invokeMethod(this, "showMessage", Qt::QueuedConnection, Q_ARG(QString, i18n("Processing %1", k.key())));
-            QString params = k.value().section(QLatin1Char(';'), 0, 0);
-            QString extension = k.value().section(QLatin1Char(';'), 1, 1);
-            // Testing vaapi support
-            QTemporaryFile tmp(QDir::temp().absoluteFilePath(QStringLiteral("XXXXXX.%1").arg(extension)));
-            if (!tmp.open()) {
-                // Something went wrong
-                QMetaObject::invokeMethod(this, "showMessage", Qt::QueuedConnection, Q_ARG(QString, i18n("Cannot create temporary files")));
-                return;
-            }
-            tmp.close();
-            params.replace(QStringLiteral("%width"), QString::number(proxyResize));
-            if (params.contains(QStringLiteral("%frameSize"))) {
-                int w = proxyResize;
-                int h = w * 1080 / 1920;
-                params.replace(QStringLiteral("%frameSize"), QStringLiteral("%1x%2").arg(w).arg(h));
-            }
-            params.replace(QStringLiteral("%nvcodec"), QStringLiteral("h264_cuvid"));
-            m_process.reset(new QProcess());
-            connect(this, &ProxyTest::jobCanceled, m_process.get(), &QProcess::kill, Qt::DirectConnection);
-            QStringList parameters = {QStringLiteral("-hide_banner"), QStringLiteral("-y"), QStringLiteral("-stats"), QStringLiteral("-v"),
-                                      QStringLiteral("error")};
-            if (params.contains(QLatin1String("-i "))) {
-                // we have some pre-filename parameters, filename will be inserted later
-            } else {
-                parameters << QStringLiteral("-i") << src.fileName();
-            }
-            QStringList paramList = params.split(QLatin1Char(' '), Qt::SkipEmptyParts);
-            for (const QString &s : std::as_const(paramList)) {
-                QString t = s.simplified();
-                if (t != QLatin1String("-noautorotate")) {
-                    parameters << t;
-                    if (t == QLatin1String("-i")) {
-                        parameters << src.fileName();
-                    }
-                }
-            }
-            parameters << tmp.fileName();
-            qDebug() << "==== STARTING TEST PROFILE : " << k.key() << " = " << parameters;
-            m_process->start(WunjoSettings::ffmpegpath(), parameters);
-            m_process->waitForStarted();
-            timer.start();
-            bool success = false;
-            QStringList results = {params};
-            if (m_process->waitForFinished(-1)) {
-                if (m_closing) {
-                    return;
-                }
-                qint64 elapsed = timer.elapsed();
-                qint64 size = tmp.size();
-                if (size > 0) {
-                    success = true;
-                    results << QStringList({k.key(), QString::number(elapsed), QString::number(size)});
-                }
-            }
-            if (!success) {
-                if (m_closing) {
-                    return;
-                }
-                qDebug() << "==== PROFILE FAILED: " << k.key() << " !!!!!!!!!!!!";
-                results << QStringList({k.key()});
-            }
-            QMetaObject::invokeMethod(this, "addAnalysis", Qt::QueuedConnection, Q_ARG(QStringList, results));
-        }
-    }
-    if (m_closing) {
+void ProxyTest::start()
+{
+    if (running()) {
         return;
     }
-    QMetaObject::invokeMethod(this, "showMessage", Qt::QueuedConnection, Q_ARG(QString, QString()));
+    m_results.clear();
+    m_failed = 0;
+    m_pending = EncodingProfilesManager::profiles(EncodingProfilesManager::ProxyClips);
+    m_pending.remove(QString());
+    m_total = m_pending.size();
+    if (m_pending.isEmpty()) {
+        finish(i18n("No proxy profiles found."), true);
+        return;
+    }
+    m_directory = std::make_unique<QTemporaryDir>();
+    if (!m_directory->isValid()) {
+        finish(i18n("Cannot create temporary files"), true);
+        return;
+    }
+    m_stage = Stage::Source;
+    m_warning = false;
+    m_message = i18n("Generating a 60-second test video…");
+    Q_EMIT changed();
+    m_process.start(WunjoSettings::ffmpegpath(),
+                    {u"-nostdin"_s, u"-v"_s, u"error"_s, u"-f"_s, u"lavfi"_s, u"-i"_s, u"testsrc=duration=60:size=1920x1080:rate=25"_s,
+                     u"-c:v"_s, u"libx264"_s, u"-pix_fmt"_s, u"yuv420p"_s, m_directory->filePath(u"source.mov"_s)});
+}
+
+void ProxyTest::startNextProfile()
+{
+    if (m_stage == Stage::Stopping) {
+        finish(i18n("Test canceled."));
+        return;
+    }
+    if (m_pending.isEmpty()) {
+        if (m_failed) {
+            finish(i18n("Test completed. Successful profiles: %1. Failed: %2.", m_total - m_failed, m_failed), true);
+        } else {
+            finish(i18n("Test completed."));
+        }
+        return;
+    }
+    m_stage = Stage::Profile;
+    const auto entry = m_pending.cbegin();
+    m_name = entry.key();
+    m_params = entry.value().section(u';', 0, 0);
+    const QString extension = entry.value().section(u';', 1, 1).trimmed();
+    m_pending.erase(entry);
+
+    m_params.replace(u"%width"_s, QString::number(m_width));
+    m_params.replace(u"%frameSize"_s, u"%1x%2"_s.arg(m_width).arg(m_width * 1080LL / 1920));
+    m_params.replace(u"%nvcodec"_s, u"h264_cuvid"_s);
+    static const QRegularExpression validSuffix(u"^[a-zA-Z0-9_-]+$"_s);
+    if (m_params.trimmed().isEmpty() || !validSuffix.match(extension).hasMatch()) {
+        recordResult(0, i18n("Invalid encoding parameters or file extension."));
+        return;
+    }
+    m_output = m_directory->filePath(u"proxy-%1.%2"_s.arg(m_results.size()).arg(extension));
+    m_message = i18n("Processing %1", m_name);
+    Q_EMIT changed();
+    m_process.start(WunjoSettings::ffmpegpath(), profileArguments(m_params, m_directory->filePath(u"source.mov"_s), m_output));
+}
+
+void ProxyTest::processFinished(int code, QProcess::ExitStatus status)
+{
+    const auto details = QString::fromLocal8Bit(m_process.readAllStandardError().right(4096)).trimmed();
+    if (m_stage == Stage::Stopping) {
+        finish(i18n("Test canceled."));
+        return;
+    }
+    const bool success = status == QProcess::NormalExit && code == 0;
+    if (m_stage == Stage::Source) {
+        if (!success || QFileInfo(m_directory->filePath(u"source.mov"_s)).size() == 0) {
+            finish(i18n("Could not generate the test video.") + u' ' + details.left(240), true);
+            return;
+        }
+        startNextProfile();
+        return;
+    }
+    const auto size = QFileInfo(m_output).size();
+    if (success && size > 0) {
+        recordResult(size, {});
+    } else {
+        recordResult(0, details.isEmpty() ? i18n("FFmpeg did not produce a valid proxy file.") : details);
+    }
+    QFile::remove(m_output);
+}
+
+void ProxyTest::recordResult(qint64 bytes, const QString &error)
+{
+    if (!error.isEmpty()) {
+        ++m_failed;
+    }
+    const qint64 elapsed = error.isEmpty() ? m_timer.elapsed() : 0;
+    m_results.append(QVariantMap{{u"name"_s, m_name}, {u"params"_s, m_params}, {u"error"_s, error},
+                                 {u"milliseconds"_s, elapsed}, {u"duration"_s, durationText(elapsed)},
+                                 {u"bytes"_s, bytes}, {u"size"_s, KIO::convertSize(bytes)}});
+    QMetaObject::invokeMethod(this, &ProxyTest::startNextProfile, Qt::QueuedConnection);
+}
+
+void ProxyTest::cancel()
+{
+    if (!running()) {
+        return;
+    }
+    m_stage = Stage::Stopping;
+    m_process.kill();
+}
+
+void ProxyTest::finish(const QString &message, bool warning)
+{
+    m_stage = Stage::Idle;
+    m_directory.reset();
+    m_message = message;
+    m_warning = warning;
+    Q_EMIT changed();
 }

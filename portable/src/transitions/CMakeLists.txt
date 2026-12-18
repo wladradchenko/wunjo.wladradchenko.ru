@@ -5,7 +5,6 @@ set(wunjo_SRCS
   ${wunjo_SRCS}
   transitions/transitionsrepository.cpp
   transitions/transitionlist/view/transitionlistwidget.cpp
-  transitions/transitionlist/view/transitionicondelegate.cpp
   transitions/transitionlist/model/transitiontreemodel.cpp
   transitions/transitionlist/model/transitionfilter.cpp
   transitions/view/transitionstackview.cpp

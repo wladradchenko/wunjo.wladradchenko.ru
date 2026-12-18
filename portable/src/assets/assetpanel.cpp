@@ -4,6 +4,8 @@
 */
 
 #include "assetpanel.hpp"
+#include "stackitem.hpp"
+#include "effects/effectstack/view/stackdialog.hpp"
 #include "core.h"
 #include "definitions.h"
 #include "effects/effectsrepository.hpp"
@@ -21,84 +23,53 @@
 
 #include "view/assetparameterview.hpp"
 
-#include <KColorScheme>
-#include <KColorUtils>
 #include <KDualAction>
 #include <KLocalizedString>
-#include <KMessageBox>
-#include <KMessageWidget>
-#include <KSqueezedTextLabel>
-#include <QApplication>
-#include <QComboBox>
-#include <QFontDatabase>
-#include <QFormLayout>
-#include <QMenu>
-#include <QScrollArea>
-#include <QScrollBar>
-#include <QToolBar>
-#include <QToolButton>
-#include <QVBoxLayout>
 
-AssetPanel::AssetPanel(QWidget *parent)
-    : QWidget(parent)
-    , m_lay(new QVBoxLayout(this))
-    , m_assetTitle(new KSqueezedTextLabel(this))
-    , m_container(new QWidget(this))
+AssetPanel::AssetPanel(QObject *parent)
+    : StackItem(parent)
+    , m_toolbar(new StackItem(this))
     , m_transitionWidget(new TransitionStackView(this))
     , m_mixWidget(new MixStackView(this))
     , m_effectStackWidget(new EffectStackView(this))
     , m_maskManager(new MaskManager(this))
     , m_pluginSetPanel(new PluginSetPanel(this))
 {
-    auto *buttonToolbar = new QToolBar(this);
-    m_titleAction = buttonToolbar->addWidget(m_assetTitle);
-    int size = style()->pixelMetric(QStyle::PM_SmallIconSize);
-    QSize iconSize(size, size);
-    buttonToolbar->setIconSize(iconSize);
-    // Edit composition button
-    m_switchCompoButton = new QComboBox(this);
-    m_switchCompoButton->setFrame(false);
-    auto allTransitions = TransitionsRepository::get()->getNames();
-    for (const auto &transition : std::as_const(allTransitions)) {
+    QVariantList transitions;
+    const auto allTransitions = TransitionsRepository::get()->getNames();
+    for (const auto &transition : allTransitions) {
         if (transition.first != QLatin1String("mix")) {
-            m_switchCompoButton->addItem(transition.second, transition.first);
+            transitions.append(QVariantMap{{QStringLiteral("label"), transition.second}, {QStringLiteral("id"), transition.first}});
         }
     }
-    connect(m_switchCompoButton, static_cast<void (QComboBox::*)(int)>(&QComboBox::activated), this, [&]() {
-        if (m_transitionWidget->stackOwner().type == WunjoObjectType::TimelineComposition) {
-            Q_EMIT switchCurrentComposition(m_transitionWidget->stackOwner().itemId, m_switchCompoButton->currentData().toString());
-        } else if (m_mixWidget->isVisible()) {
-            Q_EMIT switchCurrentComposition(m_mixWidget->stackOwner().itemId, m_switchCompoButton->currentData().toString());
+    connect(m_toolbar, &StackItem::command, this, [this](const QString &action, const QVariant &data) {
+        if (action == QLatin1String("log")) {
+            StackDialog::notify(ownerWindow(), data.toString(), i18n("Detailed log"));
+        } else if (action == QLatin1String("transition")) {
+            if (m_transitionWidget->stackOwner().type == WunjoObjectType::TimelineComposition) {
+                Q_EMIT switchCurrentComposition(m_transitionWidget->stackOwner().itemId, data.toString());
+            } else if (m_mixWidget->isVisible()) {
+                Q_EMIT switchCurrentComposition(m_mixWidget->stackOwner().itemId, data.toString());
+            }
         }
     });
-    m_switchCompoButton->setToolTip(i18n("Change composition type"));
-    m_switchAction = buttonToolbar->addWidget(m_switchCompoButton);
-    m_switchAction->setVisible(false);
 
-    // spacer
-    QWidget *empty = new QWidget();
-    empty->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Maximum);
-    buttonToolbar->addWidget(empty);
-
-    m_applyEffectGroups = new QMenu(this);
-    m_applyEffectGroups->setIcon(QIcon::fromTheme(QStringLiteral("link")));
+    m_applyEffectGroups = new QAction(this);
     QAction *applyToSameOnly = new QAction(i18n("Apply only to effects with same value"), this);
     applyToSameOnly->setCheckable(true);
     applyToSameOnly->setChecked(WunjoSettings::applyEffectParamsToGroupWithSameValue());
     connect(applyToSameOnly, &QAction::toggled, this, [](bool enabled) { WunjoSettings::setApplyEffectParamsToGroupWithSameValue(enabled); });
-    m_applyEffectGroups->addAction(applyToSameOnly);
-    m_applyEffectGroups->menuAction()->setCheckable(true);
-    m_applyEffectGroups->menuAction()->setToolTip(i18n("Apply effect change to all clips in the group…"));
-    m_applyEffectGroups->menuAction()->setWhatsThis(
+    m_applyEffectGroups->setCheckable(true);
+    m_applyEffectGroups->setToolTip(i18n("Apply effect change to all clips in the group…"));
+    m_applyEffectGroups->setWhatsThis(
         xi18nc("@info:whatsthis", "When enabled and the clip is in a group, all clips in this group that have the same effect will see the parameters adjusted "
                                   "as well. Deleting an effect will delete it in all clips in the group."));
-    buttonToolbar->addAction(m_applyEffectGroups->menuAction());
-    m_applyEffectGroups->menuAction()->setChecked(WunjoSettings::applyEffectParamsToGroup());
-    connect(m_applyEffectGroups->menuAction(), &QAction::triggered, this, [this]() {
-        WunjoSettings::setApplyEffectParamsToGroup(m_applyEffectGroups->menuAction()->isChecked());
+    m_applyEffectGroups->setChecked(WunjoSettings::applyEffectParamsToGroup());
+    connect(m_applyEffectGroups, &QAction::triggered, this, [this]() {
+        WunjoSettings::setApplyEffectParamsToGroup(m_applyEffectGroups->isChecked());
         Q_EMIT m_effectStackWidget->updateEffectsGroupesInstances();
     });
-    m_applyEffectGroups->menuAction()->setVisible(false);
+    m_applyEffectGroups->setVisible(false);
 
     m_showMaskPanel = new QAction(QIcon::fromTheme(QStringLiteral("path-mask-edit")), QString(), this);
     m_showMaskPanel->setToolTip(i18n("Create an object mask"));
@@ -110,14 +81,12 @@ AssetPanel::AssetPanel(QWidget *parent)
     m_showMaskPanel->setWhatsThis(
         xi18nc("@info:whatsthis", "This shows the mask creation panel. Masks can be used for example to remove the background in a video."));
     connect(m_showMaskPanel, &QAction::triggered, this, &AssetPanel::slotShowMaskPanel);
-    buttonToolbar->addAction(m_showMaskPanel);
     m_showMaskPanel->setVisible(false);
 
     m_saveEffectStack = new QAction(QIcon::fromTheme(QStringLiteral("document-save-all")), QString(), this);
     m_saveEffectStack->setToolTip(i18n("Save Effect Stack…"));
     m_saveEffectStack->setWhatsThis(xi18nc("@info:whatsthis", "Saves the entire effect stack as an XML file for use in other projects."));
     connect(m_saveEffectStack, &QAction::triggered, this, &AssetPanel::slotSaveStack);
-    buttonToolbar->addAction(m_saveEffectStack);
     m_saveEffectStack->setVisible(false);
 
     m_splitButton = new KDualAction(i18n("Normal view"), i18n("Compare effect"), this);
@@ -130,7 +99,6 @@ AssetPanel::AssetPanel(QWidget *parent)
         "Turns on or off the split view in the project and/or clip monitor: on the left the clip with effect is shown, on the right the clip without effect."));
     m_splitButton->setVisible(false);
     connect(m_splitButton, &KDualAction::activeChangedByUser, this, &AssetPanel::processSplitEffect);
-    buttonToolbar->addAction(m_splitButton);
 
     m_enableStackButton = new KDualAction(i18n("Effects disabled"), i18n("Effects enabled"), this);
     m_enableStackButton->setWhatsThis(
@@ -140,10 +108,8 @@ AssetPanel::AssetPanel(QWidget *parent)
     m_enableStackButton->setActiveIcon(QIcon::fromTheme(QStringLiteral("visibility")));
     connect(m_enableStackButton, &KDualAction::activeChangedByUser, this, &AssetPanel::enableStack);
     m_enableStackButton->setVisible(false);
-    buttonToolbar->addAction(m_enableStackButton);
     m_compositionHelpLink = new QAction(QIcon::fromTheme(QStringLiteral("help-about")), QString(), this);
     m_compositionHelpLink->setToolTip(i18n("Open composition documentation in browser"));
-    buttonToolbar->addAction(m_compositionHelpLink);
     connect(m_compositionHelpLink, &QAction::triggered, this, [this]() { m_transitionWidget->openCompositionHelp(); });
     m_compositionHelpLink->setVisible(false);
     m_timelineButton = new KDualAction(i18n("Display keyframes in timeline"), i18n("Hide keyframes in timeline"), this);
@@ -152,35 +118,32 @@ AssetPanel::AssetPanel(QWidget *parent)
     m_timelineButton->setActiveIcon(QIcon::fromTheme(QStringLiteral("keyframe")));
     m_timelineButton->setVisible(false);
     connect(m_timelineButton, &KDualAction::activeChangedByUser, this, &AssetPanel::showKeyframes);
-    buttonToolbar->addAction(m_timelineButton);
-    m_lay->addWidget(buttonToolbar);
-    m_lay->setContentsMargins(0, 0, 0, 0);
-    m_lay->setSpacing(0);
-    auto *lay = new QVBoxLayout(m_container);
-    lay->setContentsMargins(0, 0, 0, 0);
-    lay->addWidget(m_transitionWidget);
-    lay->addWidget(m_mixWidget);
-    lay->addWidget(m_effectStackWidget);
-    lay->addWidget(m_maskManager);
-    lay->addWidget(m_pluginSetPanel);
-    m_sc = new QScrollArea;
-    m_sc->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    m_sc->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    m_sc->setFrameStyle(QFrame::NoFrame);
-    m_sc->setSizePolicy(QSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred));
-    m_container->setSizePolicy(QSizePolicy(QSizePolicy::Expanding, QSizePolicy::MinimumExpanding));
-    m_sc->setWidgetResizable(true);
-
-    m_lay->addWidget(m_sc);
-    m_infoMessage = new KMessageWidget(this);
-    m_lay->addWidget(m_infoMessage);
-    m_infoMessage->hide();
-    m_sc->setWidget(m_container);
+    m_toolbar->load(QStringLiteral("StackToolbar"), {
+        {QStringLiteral("transitions"), transitions},
+        {QStringLiteral("groups"), QVariant::fromValue(m_applyEffectGroups)},
+        {QStringLiteral("sameOnly"), QVariant::fromValue(applyToSameOnly)},
+        {QStringLiteral("mask"), QVariant::fromValue(m_showMaskPanel)},
+        {QStringLiteral("save"), QVariant::fromValue(m_saveEffectStack)},
+        {QStringLiteral("split"), QVariant::fromValue(m_splitButton)},
+        {QStringLiteral("stack"), QVariant::fromValue(m_enableStackButton)},
+        {QStringLiteral("timeline"), QVariant::fromValue(m_timelineButton)},
+        {QStringLiteral("help"), QVariant::fromValue(m_compositionHelpLink)},
+    });
+    auto bindToggle = [this](KDualAction *action, const char *field) {
+        m_toolbar->setField(field, action->isActive());
+        connect(action, &KDualAction::activeChanged, m_toolbar, [this, field](bool active) { m_toolbar->setField(field, active); });
+    };
+    bindToggle(m_splitButton, "splitActive");
+    bindToggle(m_enableStackButton, "stackActive");
+    bindToggle(m_timelineButton, "timelineActive");
     m_transitionWidget->setVisible(false);
     m_mixWidget->setVisible(false);
     m_effectStackWidget->setVisible(false);
     m_maskManager->setVisible(false);
     m_pluginSetPanel->setVisible(false);
+    load(QStringLiteral("StackPanel"), {{"toolbar", QVariant::fromValue(m_toolbar)}, {"transition", QVariant::fromValue(m_transitionWidget)},
+                                        {"mix", QVariant::fromValue(m_mixWidget)}, {"stack", QVariant::fromValue(m_effectStackWidget)},
+                                        {"masks", QVariant::fromValue(m_maskManager)}, {"pluginSets", QVariant::fromValue(m_pluginSetPanel)}});
     // The pen next to a plugin effect's set list swaps the stack for the panel
     // that records those sets, and going back restores the stack.
     connect(pCore.get(), &Core::switchPluginSetPanel, this, [this](const QString &pluginId, const QString &kind, bool show) {
@@ -193,9 +156,6 @@ AssetPanel::AssetPanel(QWidget *parent)
     });
     connect(m_pluginSetPanel, &PluginSetPanel::closeRequested, this, [this]() { Q_EMIT pCore->switchPluginSetPanel(QString(), QString(), false); });
     connect(this, &AssetPanel::slotSwitchCollapseAll, m_effectStackWidget, &EffectStackView::slotSwitchCollapseAll);
-    connect(m_effectStackWidget, &EffectStackView::checkScrollBar, this, &AssetPanel::slotCheckWheelEventFilter);
-    connect(m_effectStackWidget, &EffectStackView::scrollView, this, &AssetPanel::scrollTo);
-    connect(m_effectStackWidget, &EffectStackView::checkDragScrolling, this, &AssetPanel::checkDragScroll);
     connect(m_effectStackWidget, &EffectStackView::seekToPos, this, &AssetPanel::seekToPos);
     connect(m_effectStackWidget, &EffectStackView::reloadEffect, this, &AssetPanel::reloadEffect);
     connect(m_effectStackWidget, &EffectStackView::abortSam, m_maskManager, &MaskManager::abortPreviewByMonitor);
@@ -212,9 +172,6 @@ AssetPanel::AssetPanel(QWidget *parent)
             [this]() { m_enableStackButton->setActive(m_effectStackWidget->isStackEnabled()); });
 
     connect(this, &AssetPanel::slotSaveStack, m_effectStackWidget, &EffectStackView::slotSaveStack);
-    m_dragScrollTimer.setSingleShot(true);
-    m_dragScrollTimer.setInterval(200);
-    connect(&m_dragScrollTimer, &QTimer::timeout, this, &AssetPanel::checkDragScroll);
 }
 
 void AssetPanel::showTransition(int tid, const std::shared_ptr<AssetParameterModel> &transitionModel)
@@ -226,13 +183,13 @@ void AssetPanel::showTransition(int tid, const std::shared_ptr<AssetParameterMod
         return;
     }
     clear();
-    m_switchCompoButton->setCurrentIndex(m_switchCompoButton->findData(transitionModel->getAssetId()));
-    m_switchAction->setVisible(true);
+    m_toolbar->setField("compositionId", transitionModel->getAssetId());
+    m_toolbar->setField("switchVisible", true);
     m_transitionWidget->setVisible(true);
     m_compositionHelpLink->setVisible(true);
     m_timelineButton->setVisible(true);
     QSize s = pCore->getCompositionSizeOnTrack(id);
-    m_transitionWidget->setModel(transitionModel, s, true);
+    m_transitionWidget->setModel(transitionModel, s);
 }
 
 void AssetPanel::showMix(int cid, const std::shared_ptr<AssetParameterModel> &transitionModel, bool refreshOnly)
@@ -255,10 +212,10 @@ void AssetPanel::showMix(int cid, const std::shared_ptr<AssetParameterModel> &tr
     }
     clear();
     // There is only 1 audio composition, so hide switch combobox
-    m_switchAction->setVisible(transitionModel->getAssetId() != QLatin1String("mix"));
+    m_toolbar->setField("switchVisible", transitionModel->getAssetId() != QLatin1String("mix"));
     m_mixWidget->setVisible(true);
-    m_switchCompoButton->setCurrentIndex(m_switchCompoButton->findData(transitionModel->getAssetId()));
-    m_mixWidget->setModel(transitionModel, QSize(), true);
+    m_toolbar->setField("compositionId", transitionModel->getAssetId());
+    m_mixWidget->setModel(transitionModel, QSize());
 }
 
 void AssetPanel::showEffectStack(const QString &itemName, const std::shared_ptr<EffectStackModel> &effectsModel, QSize frameSize, bool showKeyframes)
@@ -308,9 +265,8 @@ void AssetPanel::showEffectStack(const QString &itemName, const std::shared_ptr<
         title = itemName;
         break;
     }
-    m_assetTitle->setText(title);
-    m_titleAction->setVisible(true);
-    m_applyEffectGroups->menuAction()->setVisible(true);
+    m_toolbar->setField("title", title);
+    m_applyEffectGroups->setVisible(true);
     m_splitButton->setVisible(showSplit);
     m_saveEffectStack->setVisible(true);
     auto avStack = pCore->assetHasAV(id);
@@ -367,13 +323,13 @@ void AssetPanel::clear()
         m_splitButton->setActive(false);
         processSplitEffect(false);
     }
-    m_titleAction->setVisible(false);
-    m_switchAction->setVisible(false);
+    m_toolbar->setField("switchVisible", false);
     m_transitionWidget->setVisible(false);
     m_transitionWidget->unsetModel();
     m_mixWidget->setVisible(false);
     m_mixWidget->unsetModel();
     m_maskManager->setVisible(false);
+    m_pluginSetPanel->setVisible(false);
     m_effectStackWidget->setVisible(false);
     m_splitButton->setVisible(false);
     m_saveEffectStack->setVisible(false);
@@ -381,10 +337,10 @@ void AssetPanel::clear()
     m_compositionHelpLink->setVisible(false);
     m_timelineButton->setVisible(false);
     m_enableStackButton->setVisible(false);
-    m_applyEffectGroups->menuAction()->setVisible(false);
+    m_applyEffectGroups->setVisible(false);
     m_effectStackWidget->unsetModel();
     m_maskManager->setOwner(ObjectId(WunjoObjectType::NoItem, {}));
-    m_assetTitle->clear();
+    m_toolbar->setField("title", QString());
 }
 
 void AssetPanel::processSplitEffect(bool enable)
@@ -450,50 +406,6 @@ void AssetPanel::collapseCurrentEffect()
     }
 }
 
-void AssetPanel::scrollTo(QRect rect)
-{
-    // Ensure the scrollview widget adapted its height to the effectstackview height change
-    m_sc->widget()->adjustSize();
-    if (rect.y() < m_sc->verticalScrollBar()->value()) {
-        m_sc->ensureVisible(0, rect.y(), 0, 0);
-    } else {
-        m_sc->ensureVisible(0, rect.y() + qMin(m_sc->height(), rect.height()), 0, 0);
-    }
-}
-
-void AssetPanel::checkDragScroll()
-{
-    if (m_effectStackWidget->dragPos.isNull()) {
-        return;
-    }
-    int dragYPos = m_effectStackWidget->dragPos.y();
-    int mousePos = m_effectStackWidget->mapTo(m_sc, m_effectStackWidget->dragPos).y();
-    int viewPos = m_sc->verticalScrollBar()->value();
-    if (viewPos > 0 && mousePos < 15) {
-        m_sc->verticalScrollBar()->setValue(qMax(0, viewPos - m_sc->verticalScrollBar()->singleStep()));
-        viewPos -= m_sc->verticalScrollBar()->value();
-        m_effectStackWidget->dragPos.setY(dragYPos - viewPos);
-        m_dragScrollTimer.start();
-    } else if (m_sc->height() - mousePos < 15) {
-        m_sc->verticalScrollBar()->setValue(viewPos + m_sc->verticalScrollBar()->singleStep());
-        viewPos -= m_sc->verticalScrollBar()->value();
-        m_effectStackWidget->dragPos.setY(dragYPos - viewPos);
-        m_dragScrollTimer.start();
-    }
-}
-
-void AssetPanel::slotCheckWheelEventFilter()
-{
-    // If the effect stack widget has no scrollbar, we will not filter the
-    // mouse wheel events, so that user can easily adjust effect params
-    bool blockWheel = false;
-    if (m_sc->verticalScrollBar() && m_sc->verticalScrollBar()->isVisible()) {
-        // widget has scroll bar,
-        blockWheel = true;
-    }
-    Q_EMIT m_effectStackWidget->blockWheelEvent(blockWheel);
-}
-
 void AssetPanel::assetPanelWarning(const QString &service, const QString &message, const QString &log)
 {
     QString finalMessage;
@@ -503,18 +415,8 @@ void AssetPanel::assetPanelWarning(const QString &service, const QString &messag
             finalMessage = QStringLiteral("<b>") + effectName + QStringLiteral("</b><br />");
         }
     }
-    m_infoMessage->clearActions();
-    if (!log.isEmpty()) {
-        QAction *showLog = new QAction(i18n("Show log"), m_infoMessage);
-        m_infoMessage->addAction(showLog);
-        connect(showLog, &QAction::triggered, showLog, [log]() { KMessageBox::detailedError(QApplication::activeWindow(), i18n("Detailed log"), log); });
-    }
-    finalMessage.append(message);
-    m_infoMessage->setText(finalMessage);
-    m_infoMessage->setWordWrap(message.length() > 35);
-    m_infoMessage->setCloseButtonVisible(true);
-    m_infoMessage->setMessageType(KMessageWidget::Warning);
-    m_infoMessage->animatedShow();
+    m_toolbar->setField("logText", log);
+    m_toolbar->setField("warning", finalMessage.append(message));
 }
 
 void AssetPanel::slotAddRemoveKeyframe()
@@ -592,8 +494,7 @@ void AssetPanel::slotShowMaskPanel()
 bool AssetPanel::hasRunningTask() const
 {
     if (m_maskManager->jobRunning()) {
-        if (KMessageBox::questionTwoActions(QApplication::activeWindow(), i18n("You have a mask job running. Abort the task ?"), {},
-                                            KGuiItem(i18nc("@action:button", "Abort Mask Task")), KStandardGuiItem::cancel()) != KMessageBox::PrimaryAction) {
+        if (!StackDialog::confirm(ownerWindow(), i18n("You have a mask job running. Abort the task?"), i18nc("@action:button", "Abort Mask Task"))) {
             return true;
         }
         // Abort mask mode

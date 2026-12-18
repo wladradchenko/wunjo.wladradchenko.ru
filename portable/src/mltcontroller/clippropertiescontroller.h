@@ -11,7 +11,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "definitions.h"
 
 #include <QFutureWatcher>
-#include <QQuickWidget>
+#include "widgets/quickpanel.h"
 #include <QVariantList>
 
 #include <mlt++/Mlt.h>
@@ -20,7 +20,7 @@ class ClipController;
 class QUrl;
 
 /** Presents a clip's producer properties and editing commands to the Clip Properties QML panel. */
-class ClipPropertiesController : public QQuickWidget
+class ClipPropertiesController : public QuickPanel
 {
     Q_OBJECT
     Q_PROPERTY(int page READ page NOTIFY pageChanged)
@@ -33,7 +33,7 @@ class ClipPropertiesController : public QQuickWidget
     Q_PROPERTY(QVariantMap audioControls READ audioControls NOTIFY audioChanged)
 
 public:
-    explicit ClipPropertiesController(const QString &clipName, ClipController *controller, QWidget *parent);
+    explicit ClipPropertiesController(const QString &clipName, ClipController *controller, QObject *parent);
     Q_INVOKABLE void activatePage(int page);
 
     int page() const { return m_page; }

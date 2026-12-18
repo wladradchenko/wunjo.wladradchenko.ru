@@ -10,13 +10,41 @@
 #include "renderpresetmodel.hpp"
 #include "xml/xml.hpp"
 #include <KLocalizedString>
-#include <KMessageBox>
+#include <QSaveFile>
 #include <QDir>
-#include <QInputDialog>
 #include <QStandardPaths>
 #include <algorithm>
 #include <mlt++/MltConsumer.h>
 #include <mlt++/MltProfile.h>
+
+namespace {
+bool writeProfiles(const QString &path, const QDomDocument &doc, QString &error)
+{
+    QSaveFile file(path);
+    const QByteArray xml = doc.toByteArray();
+    if (!file.open(QIODevice::WriteOnly) || file.write(xml) != xml.size() || !file.commit()) {
+        error = i18n("Cannot write to file %1", path);
+        return false;
+    }
+    return true;
+}
+
+QString customProfilesPath()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + QStringLiteral("/export/customprofiles.xml");
+}
+
+bool removeProfile(QDomElement root, const QString &name)
+{
+    for (auto node = root.firstChildElement("profile"); !node.isNull(); node = node.nextSiblingElement("profile")) {
+        if (node.attribute("name") == name) {
+            root.removeChild(node);
+            return true;
+        }
+    }
+    return false;
+}
+}
 
 std::unique_ptr<RenderPresetRepository> RenderPresetRepository::instance;
 std::once_flag RenderPresetRepository::m_onceFlag;
@@ -88,6 +116,7 @@ void RenderPresetRepository::checkCodecs(bool forceRefresh)
 
 void RenderPresetRepository::refresh(bool fullRefresh)
 {
+    m_loadError.clear();
     QWriteLocker locker(&m_mutex);
     if (fullRefresh) {
         // Reset all profiles
@@ -99,7 +128,7 @@ void RenderPresetRepository::refresh(bool fullRefresh)
                            {QStringLiteral("10bit"), i18nc("10 Bit color depth category", "10 Bit")},
                            {QStringLiteral("lossless"), i18nc("Lossless rendering category", "Lossless/HQ")}};
 
-    // Profiles downloaded by KNewStuff
+    // Local render presets
     QString exportFolder = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + QStringLiteral("/export/");
     QDir directory(exportFolder);
     QStringList fileList = directory.entryList({QStringLiteral("*.xml")}, QDir::Files);
@@ -114,7 +143,7 @@ void RenderPresetRepository::refresh(bool fullRefresh)
     // customprofiles needs to be read last
     fileList.removeAll(QStringLiteral("customprofiles.xml"));
 
-    // Parse files downloaded with KNewStuff
+    // Parse imported presets
     for (const QString &filename : std::as_const(fileList)) {
         parseFile(directory.absoluteFilePath(filename), true);
     }
@@ -165,14 +194,9 @@ void RenderPresetRepository::parseFile(const QString &exportFile, bool editable)
                 QDomNode n = profilelist.at(i).cloneNode();
                 newprofiles.appendChild(newdoc.importNode(n, true));
             }
-            QFile file(exportFile);
-            if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-                KMessageBox::error(nullptr, i18n("Unable to write to file %1", exportFile));
+            if (!writeProfiles(exportFile, newdoc, m_loadError)) {
                 return;
             }
-            QTextStream out(&file);
-            out << newdoc.toString();
-            file.close();
             // now that we fixed the file, run this function again
             parseFile(exportFile, editable);
             return;
@@ -345,150 +369,47 @@ bool RenderPresetRepository::presetExists(const QString &name) const
     return m_profiles.count(name) > 0;
 }
 
-const QString RenderPresetRepository::savePreset(RenderPresetModel *preset, bool editMode, const QString &oldName)
+QString RenderPresetRepository::savePreset(RenderPresetModel *preset, const QString &oldName, QString &error)
 {
-
-    QDomElement newPreset = preset->toXml();
-
+    const auto path = customProfilesPath();
     QDomDocument doc;
-
-    QDir dir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + QStringLiteral("/export/"));
-    if (!dir.exists()) {
-        dir.mkpath(QStringLiteral("."));
-    }
-    QString fileName(dir.absoluteFilePath(QStringLiteral("customprofiles.xml")));
-    if (dir.exists(QStringLiteral("customprofiles.xml")) && !Xml::docContentFromFile(doc, fileName, false)) {
-        KMessageBox::error(nullptr, i18n("Cannot read file %1", fileName));
+    if (QFileInfo::exists(path) && !Xml::docContentFromFile(doc, path, false)) {
+        error = i18n("Cannot read file %1", path);
         return {};
     }
-
-    QDomElement documentElement;
-    QDomElement profiles = doc.documentElement();
-    if (profiles.isNull() || profiles.tagName() != QLatin1String("profiles")) {
-        doc.clear();
-        profiles = doc.createElement(QStringLiteral("profiles"));
-        profiles.setAttribute(QStringLiteral("version"), 1);
-        doc.appendChild(profiles);
+    auto root = doc.documentElement();
+    if (root.isNull()) {
+        root = doc.createElement("profiles");
+        root.setAttribute("version", 1);
+        doc.appendChild(root);
     }
-    int version = profiles.attribute(QStringLiteral("version"), nullptr).toInt();
-    if (version < 1) {
-        doc.clear();
-        profiles = doc.createElement(QStringLiteral("profiles"));
-        profiles.setAttribute(QStringLiteral("version"), 1);
-        doc.appendChild(profiles);
+    // A rename and replacement must reach disk in a single commit.
+    if (!oldName.isEmpty() && oldName != preset->name()) {
+        removeProfile(root, oldName);
     }
-
-    QDomNodeList profilelist = doc.elementsByTagName(QStringLiteral("profile"));
-    // Check existing profiles
-    QStringList existingProfileNames;
-    int i = 0;
-    while (!profilelist.item(i).isNull()) {
-        documentElement = profilelist.item(i).toElement();
-        QString profileName = documentElement.attribute(QStringLiteral("name"));
-        existingProfileNames << profileName;
-        i++;
-    }
-
-    QString newPresetName = preset->name();
-    while (existingProfileNames.contains(newPresetName)) {
-        QString updatedPresetName = newPresetName;
-        if (!editMode) {
-            bool ok;
-            updatedPresetName = QInputDialog::getText(nullptr, i18n("Preset already exists"),
-                                                      i18n("This preset name already exists. Change the name if you do not want to overwrite it."),
-                                                      QLineEdit::Normal, newPresetName, &ok);
-            if (!ok) {
-                return {};
-            }
-        }
-
-        if (updatedPresetName == newPresetName) {
-            // remove previous profile
-            int ix = existingProfileNames.indexOf(newPresetName);
-            profiles.removeChild(profilelist.item(ix));
-            existingProfileNames.removeAt(ix);
-            break;
-        }
-        newPresetName = updatedPresetName;
-        newPreset.setAttribute(QStringLiteral("name"), newPresetName);
-    }
-    if (editMode && !oldName.isEmpty() && existingProfileNames.contains(oldName)) {
-        profiles.removeChild(profilelist.item(existingProfileNames.indexOf(oldName)));
-    }
-
-    profiles.appendChild(newPreset);
-    QFile file(fileName);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        KMessageBox::error(nullptr, i18n("Cannot open file %1", file.fileName()));
+    const QString name = preset->name();
+    removeProfile(root, name);
+    root.appendChild(doc.importNode(preset->toXml(), true));
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    if (!writeProfiles(path, doc, error)) {
         return {};
     }
-    QTextStream out(&file);
-    out << doc.toString();
-    if (file.error() != QFile::NoError) {
-        KMessageBox::error(nullptr, i18n("Cannot write to file %1", file.fileName()));
-        file.close();
-        return {};
-    }
-    file.close();
     refresh(true);
-    return newPresetName;
+    return name;
 }
 
-bool RenderPresetRepository::deletePreset(const QString &name, bool dontRefresh)
+bool RenderPresetRepository::deletePreset(const QString &name, QString &error)
 {
-    // TODO: delete a profile installed by KNewStuff the easy way
-    /*
-    QString edit = m_view.formats->currentItem()->data(EditableRole).toString();
-    if (!edit.endsWith(QLatin1String("customprofiles.xml"))) {
-        // This is a KNewStuff installed file, process through KNS
-        KNS::Engine engine(0);
-        if (engine.init("wunjo_render.knsrc")) {
-            KNS::Entry::List entries;
-        }
-        return;
-    }*/
-
-    if (!getPreset(name)->editable()) {
-        return false;
-    }
-
-    QString exportFile = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + QStringLiteral("/export/customprofiles.xml");
+    const auto path = customProfilesPath();
     QDomDocument doc;
-    QFile file(exportFile);
-    doc.setContent(&file);
-    file.close();
-
-    QDomElement documentElement;
-    QDomNodeList profiles = doc.elementsByTagName(QStringLiteral("profile"));
-    if (profiles.isEmpty()) {
+    if (!presetExists(name) || !getPreset(name)->editable() || !Xml::docContentFromFile(doc, path, false)
+        || !removeProfile(doc.documentElement(), name)) {
+        error = i18n("Cannot remove preset %1", name);
         return false;
     }
-    int i = 0;
-    QString profileName;
-    while (!profiles.item(i).isNull()) {
-        documentElement = profiles.item(i).toElement();
-        profileName = documentElement.attribute(QStringLiteral("name"));
-        if (profileName == name) {
-            doc.documentElement().removeChild(profiles.item(i));
-            break;
-        }
-        ++i;
-    }
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        KMessageBox::error(nullptr, i18n("Unable to write to file %1", exportFile));
+    if (!writeProfiles(path, doc, error)) {
         return false;
     }
-    QTextStream out(&file);
-    out << doc.toString();
-    if (file.error() != QFile::NoError) {
-        KMessageBox::error(nullptr, i18n("Cannot write to file %1", exportFile));
-        file.close();
-        return false;
-    }
-    file.close();
-
-    if (!dontRefresh) {
-        refresh(true);
-    }
+    refresh(true);
     return true;
 }

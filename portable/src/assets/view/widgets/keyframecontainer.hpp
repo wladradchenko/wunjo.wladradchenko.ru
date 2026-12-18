@@ -7,38 +7,27 @@
 #pragma once
 
 #include "abstractparamwidget.hpp"
-#include "curves/keyframe/keyframecurveeditor.h"
 #include "definitions.h"
 #include <QPersistentModelIndex>
 #include <memory>
 #include <unordered_map>
 
 class AssetParameterModel;
-class DoubleWidget;
 class KeyframeView;
 class KeyframeCurveEditor;
 class KeyframeModelList;
-class QVBoxLayout;
-class QToolButton;
-class QToolBar;
-class TimecodeDisplay;
-class KSelectAction;
 class KeyframeMonitorHelper;
-class RotatedRectHelper;
-class KDualAction;
-class GeometryWidget;
-class QStackedWidget;
-class QTabWidget;
+class GeometryEditWidget;
 
 class KeyframeContainer : public QObject
 {
     Q_OBJECT
 
 public:
-    explicit KeyframeContainer(std::shared_ptr<AssetParameterModel> model, QModelIndex index, QSize frameSize, QWidget *parent, QFormLayout *layout);
+    explicit KeyframeContainer(std::shared_ptr<AssetParameterModel> model, QModelIndex index, QSize frameSize, QObject *parent);
     ~KeyframeContainer() override;
 
-    /** @brief Add a new parameter to be managed using the same keyframe viewer. Also handles creation of KeyframeCurveEditor objects */
+    /** @brief Add a new parameter to be managed using the same keyframe viewer. Registers its graph channels and copy options */
     void addParameter(const QPersistentModelIndex &index);
     int getPosition() const;
     /** @brief Returns the monitor scene required for this asset
@@ -51,8 +40,7 @@ public:
      */
     bool keyframesVisible() const;
     void resetKeyframes();
-    int getCurrentView();
-    int minimumHeight() const;
+    const QVariantList &rows() const { return m_rows; }
     /** @brief Initialize the needed scene and monitor helper for the effect/asset. Should be called before addParameter when setting up the widget. */
     void initNeededSceneAndHelper();
 
@@ -81,7 +69,7 @@ private Q_SLOTS:
     /** @brief Update the value of the widgets to reflect keyframe change */
     void slotRefreshParams();
     void slotAtKeyframe(bool atKeyframe, bool singleKeyframe);
-    void slotEditKeyframeType(QAction *action);
+    void slotEditKeyframeType(int type);
     void slotUpdateKeyframesFromMonitor(const QPersistentModelIndex &index, const QVariant &res);
     /** @brief Paste a keyframe from clipboard */
     void slotPasteKeyframeFromClipBoard();
@@ -96,32 +84,28 @@ private Q_SLOTS:
      */
     void slotSeekToKeyframe(int ix, int offset);
     void slotSeekToPos(int pos);
-    void slotToggleView();
     void monitorSeek(int pos);
 
 private:
     std::shared_ptr<AssetParameterModel> m_model;
     QModelIndex m_index;
-    QWidget *m_parent;
-    QToolBar *m_toolbar;
-    QToolButton *m_viewswitch;
+    StackItem *m_panel;
     std::shared_ptr<KeyframeModelList> m_keyframes;
     KeyframeView *m_keyframeview;
     KeyframeMonitorHelper *m_monitorHelper;
-    QTabWidget *m_curveeditorcontainer;
+    KeyframeCurveEditor *m_curve;
     int m_lastKeyframePos{-1};
-    QVector<KeyframeCurveEditor *> m_curveeditorview;
-    QStackedWidget *m_editorviewcontainer;
-    KDualAction *m_addDeleteAction;
-    KDualAction *m_toggleViewAction;
-    QAction *m_centerAction;
-    QAction *m_copyAction;
-    QAction *m_pasteAction;
-    QAction *m_previousKFAction;
-    QAction *m_nextKFAction;
-    QAction *m_applyAction;
-    KSelectAction *m_selectType;
-    TimecodeDisplay *m_time;
+    int m_frame{0};
+    int m_lastFrame{0};
+    QStringList m_channels;
+    QStringList m_parameterNames;
+    struct CopyField {
+        QPersistentModelIndex index;
+        int component;
+    };
+    QList<CopyField> m_copyFields;
+    void handleCommand(const QString &action, const QVariant &data);
+    void applyParameters(const QVariantList &fields);
     SceneType::MonitorSceneType m_neededScene;
     bool m_monitorActive{false};
     bool m_isRelative{false};
@@ -129,13 +113,9 @@ private:
     void connectMonitor(bool active);
     void setDuration(int duration);
     void addCurveEditor(const QPersistentModelIndex &index, QString name = "", int rectindex = -1);
-    std::unordered_map<QPersistentModelIndex, QWidget *> m_parameters;
-    int m_baseHeight;
-    int m_addedHeight;
-    QFormLayout *m_layout;
-    std::unique_ptr<GeometryWidget> m_geom;
-    int m_curveContainerHeight{0};
-    int m_fixedHeight{0};
+    std::unordered_map<QPersistentModelIndex, StackItem *> m_parameters;
+    QVariantList m_rows;
+    GeometryEditWidget *m_geom{nullptr};
 
 Q_SIGNALS:
     void addIndex(QPersistentModelIndex ix);
@@ -144,10 +124,7 @@ Q_SIGNALS:
     void goToNext();
     void goToPrevious();
     void addRemove(bool addOnly = false);
-    void onCurveEditorView();
-    void onKeyframeView();
     void seekToPos(int);
     void activateEffect();
-    void updateHeight();
     void disableCurrentFilter(bool);
 };

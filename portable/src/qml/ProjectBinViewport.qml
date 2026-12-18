@@ -384,6 +384,17 @@ FocusScope {
                                   : entry.index % 2 === 0 ? colors.base : colors.alternateBase
         }
 
+        TapHandler {
+            id: selectionTap
+            enabled: !entry.editing
+            onTapped: {
+                if (disclosure.visible && disclosure.contains(entry.mapToItem(disclosure, selectionTap.point.position)))
+                    return
+                root.entries.select(entry.index, selectionTap.point.modifiers)
+                root.activeView.forceActiveFocus(Qt.MouseFocusReason)
+            }
+        }
+
         ToolButton {
             id: disclosure
             visible: !entry.gridLayout && entry.hasChildren
@@ -413,7 +424,7 @@ FocusScope {
 
             Image {
                 anchors.fill: parent
-                source: entry.thumbnail
+                source: thumb.width > 0 && thumb.height > 0 ? entry.thumbnail : ""
                 fillMode: Image.PreserveAspectFit
                 sourceSize: Qt.size(thumb.width, thumb.height)
                 smooth: true

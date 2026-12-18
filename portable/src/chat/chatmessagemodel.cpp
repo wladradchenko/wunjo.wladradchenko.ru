@@ -134,33 +134,24 @@ void ChatMessageModel::appendGenerator(const QString &id, const QString &name, c
     m.payload = payload;
     m.timestamp = QDateTime::currentDateTime();
     beginInsertRows(QModelIndex(), m_messages.size(), m_messages.size());
+    m_generatorRows.insert(id, m_messages.size());
     m_messages.append(m);
     endInsertRows();
 }
 
-void ChatMessageModel::updatePayload(const QString &id, const QJsonObject &payload, bool notify)
+void ChatMessageModel::updatePayload(const QString &id, const QJsonObject &payload)
 {
-    for (int row = m_messages.size() - 1; row >= 0; --row) {
-        ChatMessage &m = m_messages[row];
-        if (m.kind == ChatMessage::Kind::Generator && m.toolId == id) {
-            m.payload = payload;
-            if (notify) {
-                const QModelIndex ix = index(row);
-                Q_EMIT dataChanged(ix, ix, {PayloadRole});
-            }
-            return;
-        }
+    const int row = m_generatorRows.value(id, -1);
+    if (row >= 0 && m_messages.at(row).payload != payload) {
+        m_messages[row].payload = payload;
+        Q_EMIT dataChanged(index(row), index(row), {PayloadRole});
     }
 }
 
 QJsonObject ChatMessageModel::payload(const QString &id) const
 {
-    for (const ChatMessage &m : m_messages) {
-        if (m.kind == ChatMessage::Kind::Generator && m.toolId == id) {
-            return m.payload;
-        }
-    }
-    return {};
+    const int row = m_generatorRows.value(id, -1);
+    return row >= 0 ? m_messages.at(row).payload : QJsonObject();
 }
 
 QJsonArray ChatMessageModel::generators() const
@@ -219,6 +210,7 @@ void ChatMessageModel::clear()
 {
     beginResetModel();
     m_messages.clear();
+    m_generatorRows.clear();
     endResetModel();
 }
 
@@ -251,6 +243,7 @@ void ChatMessageModel::loadJson(const QJsonArray &array, const QSet<QString> &ru
 {
     beginResetModel();
     m_messages.clear();
+    m_generatorRows.clear();
     for (const QJsonValue &value : array) {
         const QJsonObject o = value.toObject();
         ChatMessage m;
@@ -272,6 +265,9 @@ void ChatMessageModel::loadJson(const QJsonArray &array, const QSet<QString> &ru
         // Nobody is waiting for an answer to a question from a previous run.
         if (m.kind == ChatMessage::Kind::Question && !m.payload.contains(QStringLiteral("answer"))) {
             m.payload.insert(QStringLiteral("answer"), QString());
+        }
+        if (m.kind == ChatMessage::Kind::Generator) {
+            m_generatorRows.insert(m.toolId, m_messages.size());
         }
         m_messages.append(m);
     }

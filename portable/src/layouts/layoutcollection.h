@@ -26,6 +26,7 @@ public:
      * @param layout The layout to add
      */
     void addLayout(const LayoutInfo &layout);
+    void renameLayout(const QString &id, const QString &name);
 
     /**
      * @brief Remove a layout by ID

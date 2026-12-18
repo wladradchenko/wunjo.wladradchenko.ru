@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+import QtQuick
+import QtQuick.Controls
+
+Item {
+    id: workspace
+    required property var video
+    property bool fullscreen: false
+    property bool allowZoom: true
+    property real zoom: 1
+    property bool scrollable: zoom > 1 && allowZoom
+    signal scrolled(real horizontal, real vertical, int gutter)
+    function updateOffsets() {
+        scrolled(horizontal.position / Math.max(0.001, 1 - horizontal.size),
+                 vertical.position / Math.max(0.001, 1 - vertical.size), vertical.width)
+    }
+    function pan(dx: real, dy: real) {
+        if (!scrollable) return
+        horizontal.position = Math.max(0, Math.min(1 - horizontal.size, horizontal.position + dx * (1 - horizontal.size) / (width * zoom)))
+        vertical.position = Math.max(0, Math.min(1 - vertical.size, vertical.position + dy * (1 - vertical.size) / (surface.height * zoom)))
+    }
+    function setZoom(value: real) {
+        const centered = zoom <= 1 || value <= 1
+        changeZoom(value, centered ? 0.5 : horizontal.position / (1 - horizontal.size),
+                   centered ? 0.5 : vertical.position / (1 - vertical.size))
+    }
+    function changeZoom(value: real, x: real, y: real) {
+        zoom = value
+        horizontal.position = x * (1 - horizontal.size)
+        vertical.position = y * (1 - vertical.size)
+        updateOffsets()
+    }
+    // A native video window always stacks above Quick items. Keep its viewport
+    // inside the uncovered part of the monitor while a sidebar is open.
+    readonly property Item overlay: Window.window?.overlayGroup ?? null
+    readonly property int edge: Window.window?.overlayEdge ?? 0
+    readonly property rect covered: {
+        if (!overlay || !overlay.visible) return Qt.rect(0, 0, 0, 0)
+        for (let item = workspace; item; item = item.parent) {
+            if (item === overlay) return Qt.rect(0, 0, 0, 0)
+        }
+        const r = mapFromItem(overlay.parent, overlay.x, overlay.y, overlay.width, overlay.height)
+        if (r.x >= width || r.y >= controls.y || r.x + r.width <= 0 || r.y + r.height <= 0)
+            return Qt.rect(0, 0, 0, 0)
+        return r
+    }
+    WindowContainer {
+        id: surface
+        readonly property rect overlap: workspace.covered
+        visible: width > 0 && height > 0
+        anchors.leftMargin: workspace.edge === Qt.LeftEdge ? Math.min(vertical.x, overlap.x + overlap.width) : 0
+        anchors.topMargin: workspace.edge === Qt.TopEdge ? Math.min(horizontal.y, overlap.y + overlap.height) : 0
+        anchors.rightMargin: workspace.edge === Qt.RightEdge && overlap.width ? Math.max(0, vertical.x - Math.max(0, overlap.x)) : 0
+        anchors.bottomMargin: workspace.edge === Qt.BottomEdge && overlap.height ? Math.max(0, horizontal.y - Math.max(0, overlap.y)) : 0
+        window: workspace.fullscreen ? null : workspace.video
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: vertical.left
+        anchors.bottom: horizontal.top
+    }
+    ScrollBar {
+        id: vertical
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.bottom: horizontal.top
+        orientation: Qt.Vertical
+        policy: ScrollBar.AlwaysOn
+        width: workspace.scrollable ? implicitWidth : 0
+        visible: workspace.scrollable
+        size: 1 / (1 + workspace.zoom)
+        onPositionChanged: workspace.updateOffsets()
+    }
+    ScrollBar {
+        id: horizontal
+        anchors.left: parent.left
+        anchors.right: vertical.left
+        anchors.bottom: controls.top
+        orientation: Qt.Horizontal
+        policy: ScrollBar.AlwaysOn
+        height: workspace.scrollable ? implicitHeight : 0
+        visible: workspace.scrollable
+        size: 1 / (1 + workspace.zoom)
+        onPositionChanged: workspace.updateOffsets()
+    }
+    Item {
+        id: controls
+        objectName: "controlsHost"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        height: children.length ? children[0].implicitHeight : 38
+    }
+}

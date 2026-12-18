@@ -79,9 +79,12 @@ list(APPEND wunjo_SRCS
     theme.cpp
     mainwindow.cpp
     mainwindowscripting.cpp
-    kddocksetup.cpp
     mltconnection.cpp
-    statusbarmessagelabel.cpp
+    statusmessages.cpp
+    dialogs/userprompt.cpp
+    dialogs/localresources.cpp
+    bin/mediafiledialog.cpp
+    dialogs/taskprogress.cpp
     undohelper.cpp
     undohistorymodel.cpp
     undohistorymodel.h
@@ -103,11 +106,7 @@ ecm_qt_declare_logging_category(wunjo_SRCS
     EXPORT WUNJO
 )
 
-## UI's
-file(GLOB wunjo_UIS "ui/*.ui")
-ki18n_wrap_ui(wunjo_UIS ${wunjo_UIS})
-
-add_library(wunjoLib STATIC ${wunjo_SRCS} ${wunjo_UIS} definitions.h lib/localeHandling.cpp lib/localeHandling.h)
+add_library(wunjoLib STATIC ${wunjo_SRCS} definitions.h lib/localeHandling.cpp lib/localeHandling.h)
 
 kconfig_target_kcfg_file(wunjoLib
     FILE wunjosettings.kcfg
@@ -130,7 +129,75 @@ ecm_add_qml_module(wunjoLib
 
 ecm_target_qml_sources(wunjoLib
     SOURCES
+    qml/SetupWizardWindow.qml
+    qml/InvalidClipsWindow.qml
+    qml/AnimationClipWindow.qml
+    qml/GeneratorWindow.qml
+    qml/FormWindow.qml
+    qml/TaskProgressWindow.qml
+    qml/LayoutManagerWindow.qml
+    qml/LayoutBar.qml
+    qml/TagManagerWindow.qml
+    qml/ReplaceInstancesWindow.qml
+    qml/StreamSelectionWindow.qml
+    qml/SpeedJobWindow.qml
+    qml/TimelineWorkspace.qml
+    qml/MonitorVolume.qml
+    qml/ProjectBinWorkspace.qml
+    qml/PanelNotice.qml
+    qml/MonitorControls.qml
+    qml/MonitorWorkspace.qml
+    qml/EditorHeader.qml
+    qml/CommandMenu.qml
+    qml/CommandSearch.qml
+    qml/FavoriteEffectsPopup.qml
+    qml/EditorFooter.qml
+    qml/ClipPropertiesHost.qml
+    qml/FilePicker.qml
+    qml/MediaPickerWindow.qml
+    qml/BinZoom.qml
+    qml/StatusStrip.qml
+    qml/RenderTaskButton.qml
+    qml/JobLogWindow.qml
+    qml/UserPromptWindow.qml
+    qml/LocalResourcesWindow.qml
+    qml/NotificationWindow.qml
+    qml/EditorAboutWindow.qml
+    qml/MediaFileWindow.qml
     qml/ZoomBar.qml
+    qml/ChatPanel.qml
+    qml/ChatMessages.qml
+    qml/ChatComposer.qml
+    qml/ChatCommands.qml
+    qml/ChatCard.qml
+    qml/ChatGuidance.qml
+    qml/ChatPicker.qml
+    qml/ChatGenerator.qml
+    qml/ChatField.qml
+    qml/ChatMedia.qml
+    qml/ChatVoice.qml
+    qml/ChatTextArea.qml
+    qml/VideoScopePanel.qml
+    qml/TimelineTrackWindow.qml
+    qml/MissingTracksWindow.qml
+    qml/TimelineSpaceWindow.qml
+    qml/ClipSpeedWindow.qml
+    qml/ClipDurationWindow.qml
+    qml/SpeedField.qml
+    qml/TimeRemapPanel.qml
+    qml/RemapGraph.qml
+    qml/EditorToolBar.qml
+    qml/CommandSettings.qml
+    qml/ShortcutEditor.qml
+    qml/ToolbarEditor.qml
+    qml/ScreenGrabPanel.qml
+    qml/MonitorRecording.qml
+    qml/ScopeSlider.qml
+    qml/AudioSpectrumPanel.qml
+    qml/SpectrogramPanel.qml
+    qml/AudioMixerPanel.qml
+    qml/MixerMeter.qml
+    qml/ColorPlaneWindow.qml
     qml/UndoHistory.qml
     qml/ProjectBinToolbar.qml
     qml/ProjectBinTags.qml
@@ -157,6 +224,46 @@ ecm_target_qml_sources(wunjoLib
     qml/ProjectProfileEditor.qml
     qml/EncodingProfileManager.qml
     qml/ProxySettings.qml
+    qml/AssetBrowser.qml
+    qml/EffectParameter.qml
+    qml/EffectNumber.qml
+    qml/EffectGeometry.qml
+    qml/EffectValue.qml
+    qml/EffectWheels.qml
+    qml/EffectHeader.qml
+    qml/CompositionControls.qml
+    qml/EffectChoice.qml
+    qml/EffectToggleButton.qml
+    qml/FavoriteEffects.qml
+    qml/BuiltInEffects.qml
+    qml/StackDialog.qml
+    qml/EffectPresetButton.qml
+    qml/PluginSets.qml
+    qml/TitleEditor.qml
+    qml/TitleCanvas.qml
+    qml/TitleProperties.qml
+    qml/TitleGradient.qml
+    qml/TitleUnicode.qml
+    qml/TitleClips.qml
+    qml/TitleColor.qml
+    qml/TitleComponents.qml
+    qml/RenderWindow.qml
+    qml/RenderPresetTree.qml
+    qml/RenderOptions.qml
+    qml/RenderJobs.qml
+    qml/RenderPresetEditor.qml
+    qml/StackSlot.qml
+    qml/StackForm.qml
+    qml/StackEffects.qml
+    qml/StackPanel.qml
+    qml/StackToolbar.qml
+    qml/MaskPanel.qml
+    qml/CurveControls.qml
+    qml/GraphViewport.qml
+    qml/KeyframeGraph.qml
+    qml/KeyframePanel.qml
+    qml/KeyframeImportDialog.qml
+    qml/ProxyTestWindow.qml
     qml/TimelineSettings.qml
     qml/ToolsSettings.qml
     qml/SettingsWindow.qml
@@ -165,9 +272,33 @@ ecm_target_qml_sources(wunjoLib
     qml/ProjectFiles.qml
     qml/ProjectMetadata.qml
     qml/ProjectCache.qml
+    qml/ManageCache.qml
+    qml/ArchiveWindow.qml
+    qml/BackupWindow.qml
+    qml/MissingClipsWindow.qml
+    qml/MissingClipsTable.qml
+    qml/MissingStorageWindow.qml
+    qml/ProxyWarningWindow.qml
+    qml/ColorClipWindow.qml
+    qml/ClipTimeField.qml
+    qml/SlideshowWindow.qml
+    qml/StabilizeWindow.qml
+    qml/ClipJobWindow.qml
+    qml/JobFileList.qml
+    qml/JobPathField.qml
+    qml/JobTextArea.qml
+    qml/ClipJobManagerWindow.qml
+    qml/CutClipWindow.qml
+    qml/SceneDetectionWindow.qml
+    qml/CustomJobWindow.qml
+    qml/TranscodeWindow.qml
+    qml/TranscodeSeekWindow.qml
+    qml/SequencePreview.qml
+    qml/CacheFolders.qml
     qml/SettingsIconButton.qml
     qml/SettingsField.qml
     qml/SettingsChoice.qml
+    qml/NumberInput.qml
     qml/SettingsSpinBox.qml
     qml/SettingsNumber.qml
     qml/SettingsOption.qml
@@ -346,8 +477,6 @@ target_link_libraries(wunjoLib PUBLIC
     KF${KF_MAJOR}::Codecs
     KF${KF_MAJOR}::KIOFileWidgets
     KF${KF_MAJOR}::KIOWidgets
-    KF${KF_MAJOR}::NewStuffWidgets
-    KF${KF_MAJOR}::NotifyConfig
     KF${KF_MAJOR}::XmlGui
     KF${KF_MAJOR}::GuiAddons
     KF${KF_MAJOR}::Notifications
@@ -356,7 +485,6 @@ target_link_libraries(wunjoLib PUBLIC
     KF${KF_MAJOR}::Solid
     KF${KF_MAJOR}::FileMetaData
     KF${KF_MAJOR}::Purpose
-    KF${KF_MAJOR}::PurposeWidgets
     ${OPENGL_LIBRARIES}
     ${OPENGLES_LIBRARIES}
     Mlt7::mlt++
@@ -375,13 +503,10 @@ target_link_libraries(wunjoLib PUBLIC
     Qt${QT_MAJOR_VERSION}::Svg
     Qt${QT_MAJOR_VERSION}::Quick
     Qt${QT_MAJOR_VERSION}::QuickControls2
-    Qt${QT_MAJOR_VERSION}::QuickWidgets
     Qt${QT_MAJOR_VERSION}::Concurrent
     Qt${QT_MAJOR_VERSION}::Multimedia
-    Qt${QT_MAJOR_VERSION}::MultimediaWidgets
     Qt${QT_MAJOR_VERSION}::Network
     Qt${QT_MAJOR_VERSION}::NetworkAuth
-    Qt${QT_MAJOR_VERSION}::SvgWidgets
     # Qt${QT_MAJOR_VERSION}::Test
 )
 

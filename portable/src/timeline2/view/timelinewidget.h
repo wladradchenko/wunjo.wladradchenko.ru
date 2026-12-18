@@ -8,21 +8,23 @@
 #include "timeline2/model/timelineitemmodel.hpp"
 #include "timelinecontroller.h"
 #include <QJsonObject>
-#include <QQuickWidget>
+#include "widgets/quickpanel.h"
+class QMouseEvent;
 
 class ThumbnailProvider;
 class QSortFilterProxyModel;
 class MonitorProxy;
 class MediaCapture;
-class QMenu;
+class MenuModel;
 class QActionGroup;
 
-class TimelineWidget : public QQuickWidget
+class TimelineWidget : public QuickPanel
 {
     Q_OBJECT
 
 public:
-    TimelineWidget(const QUuid uuid, QWidget *parent = Q_NULLPTR);
+    TimelineWidget(const QUuid uuid, QQuickItem *viewport);
+    void trackMouse(QMouseEvent *event);
     ~TimelineWidget() override;
     /** @brief Sets the model shown by this widget */
     void setModel(const std::shared_ptr<TimelineItemModel> &model, MonitorProxy *proxy);
@@ -40,8 +42,9 @@ public:
     /** @brief Give keyboard focus to timeline qml */
     void focusTimeline();
     /** @brief Initiate timeline clip context menu */
-    void setTimelineMenu(QMenu *clipMenu, QMenu *compositionMenu, QMenu *timelineMenu, QMenu *guideMenu, QMenu *timelineRulerMenu, QAction *editGuideAction,
-                         QMenu *headerMenu, QMenu *thumbsMenu, QMenu *subtitleClipMenu, QMenu *addClipMenu);
+    void refreshClipMenu(MenuModel *source);
+    void setTimelineMenu(MenuModel *clipMenu, MenuModel *compositionMenu, MenuModel *timelineMenu, MenuModel *guideMenu, MenuModel *timelineRulerMenu, QAction *editGuideAction,
+                         MenuModel *headerMenu, MenuModel *thumbsMenu, MenuModel *subtitleClipMenu, MenuModel *addClipMenu);
     void updateAddClipMenuStatus();
     bool loading;
     void connectSubtitleModel(bool firstConnect);
@@ -49,8 +52,6 @@ public:
     bool hasSubtitles() const;
 
 protected:
-    void mousePressEvent(QMouseEvent *event) override;
-    void mouseMoveEvent(QMouseEvent *event) override;
 
 public Q_SLOTS:
     void slotChangeZoom(int value, bool zoomOnMouse);
@@ -87,28 +88,29 @@ private Q_SLOTS:
 
 private:
     TimelineController timelineController;
-    QMenu *m_timelineClipMenu;
-    QMenu *m_timelineMixMenu;
-    QMenu *m_timelineCompositionMenu;
-    QMenu *m_timelineMenu;
-    QMenu *m_timelineRulerMenu;
-    QMenu *m_guideMenu;
-    QMenu *m_headerMenu;
-    QMenu *m_targetsMenu;
+    MenuModel *m_timelineClipMenu;
+    MenuModel *m_timelineMixMenu;
+    MenuModel *m_timelineCompositionMenu;
+    MenuModel *m_timelineMenu;
+    MenuModel *m_timelineRulerMenu;
+    MenuModel *m_guideMenu;
+    MenuModel *m_headerMenu;
+    MenuModel *m_targetsMenu;
     QActionGroup *m_targetsGroup{nullptr};
-    QMenu *m_thumbsMenu;
-    QMenu *m_addClipMenu;
+    MenuModel *m_thumbsMenu;
+    MenuModel *m_addClipMenu;
     /** @brief "Artificial Intelligence" on an empty spot: the generators, each
      *  opening its card in the chat. Rebuilt on every show, hidden when no
      *  generator is installed. */
-    QMenu *m_generateMenu{nullptr};
+    MenuModel *m_generateMenu{nullptr};
     /** @brief Fill @p menu with an entry per installed generator: its card,
      *  or a submenu of its cards. */
-    void addGeneratorEntries(QMenu *menu);
-    QMenu *m_favEffects;
-    QMenu *m_favCompositions;
-    QAction *m_editGuideAcion;
-    QMenu *m_timelineSubtitleClipMenu;
+    void refreshMarkerMenu();
+    void addGeneratorEntries(MenuModel *menu);
+    MenuModel *m_favEffects;
+    MenuModel *m_favCompositions;
+    QAction *m_editGuideAction;
+    MenuModel *m_timelineSubtitleClipMenu;
     static const int comboScale[];
     std::unique_ptr<QSortFilterProxyModel> m_sortModel;
     /** @brief Keep last scale before fit to restore it on second click */

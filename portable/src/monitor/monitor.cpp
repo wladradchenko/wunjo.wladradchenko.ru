@@ -4,7 +4,11 @@
 SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
+#include "layouts/editorcommands.h"
+#include "widgets/quickmenu.h"
 #include "monitor.h"
+#include "dialogs/userprompt.h"
+#include "editortoolbar.h"
 #include "bin/bin.h"
 #include "bin/projectclip.h"
 #include "bin/projectitemmodel.h"
@@ -13,7 +17,6 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "plugins/plugineffects.h"
 #include "plugins/pluginmanager.h"
 #include "dialogs/markerdialog.h"
-#include "dialogs/profilesdialog.h"
 #include "doc/wunjodoc.h"
 #include "doc/kthumb.h"
 #include "jobs/cuttask.h"
@@ -52,82 +55,53 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "transitions/transitionsrepository.hpp"
 
 #include "KLocalizedString"
-#include <KActionMenu>
 #include <KColorScheme>
 #include <KDualAction>
-#include <KFileWidget>
-#include <KMessageBox>
-#include <KMessageWidget>
+#include "project/dialogs/mediapicker.h"
+#include "widgets/quickpanel.h"
 #include <KRecentDirs>
 #include <KSelectAction>
-#include <KWindowConfig>
 
 #include "wunjo_debug.h"
 #include <QApplication>
-#include <QCheckBox>
 #include <QClipboard>
 #include <QDrag>
-#include <QFontDatabase>
 #include <QJsonArray>
 #include <QJsonObject>
-#include <QMenu>
+#include "widgets/menumodel.h"
+#include "widgets/kdemenus.h"
 #include <QMimeData>
-#include <QMouseEvent>
 #include <QQuickItem>
 #include <QScreen>
-#include <QScrollBar>
-#include <QSlider>
-#include <QToolButton>
-#include <QVBoxLayout>
+#include <QStyle>
+#include "layouts/editordock.h"
+#include <QQuickWindow>
 #include <QtConcurrent/QtConcurrentRun>
 #include <utility>
 
 #define SEEK_INACTIVE (-1)
 
-VolumeAction::VolumeAction(QObject *parent)
-    : QWidgetAction(parent)
+static VideoWidget *createVideoView(Wunjo::MonitorId id)
 {
+#if defined(Q_OS_WIN)
+    if (QQuickWindow::graphicsApi() == QSGRendererInterface::Direct3D11) {
+        return new D3DVideoWidget(id);
+    }
+#endif
+#if defined(Q_OS_MACOS)
+    return new MetalVideoWidget(id);
+#else
+    return new OpenGLVideoWidget(id);
+#endif
 }
 
-QWidget *VolumeAction::createWidget(QWidget *parent)
-{
-    auto *hlay = new QHBoxLayout(parent);
-    auto *iconLabel = new QLabel();
-    iconLabel->setToolTip(i18n("Audio volume"));
-    auto *slider = new QSlider(Qt::Horizontal, parent);
-    slider->setRange(0, 100);
-    auto *percentLabel = new QLabel(parent);
-    connect(slider, &QSlider::valueChanged, this, [percentLabel, iconLabel](int value) {
-        percentLabel->setText(i18n("%1%", value));
-        int h = 16;
-        QString iconName(QStringLiteral("audio-volume-high"));
-        if (value == 0) {
-            iconName = QStringLiteral("audio-volume-muted");
-        } else if (value < 33) {
-            iconName = QStringLiteral("audio-volume-low");
-        } else if (value < 66) {
-            iconName = QStringLiteral("audio-volume-medium");
-        }
-        iconLabel->setPixmap(QIcon::fromTheme(iconName).pixmap(h, h));
-    });
-    slider->setValue(WunjoSettings::volume());
-    connect(slider, &QSlider::valueChanged, this, &VolumeAction::volumeChanged);
-    hlay->addWidget(iconLabel);
-    hlay->addWidget(slider);
-    hlay->addWidget(percentLabel);
-    auto w = new QWidget(parent);
-    w->setLayout(hlay);
-    return w;
-}
-
-Monitor::Monitor(Wunjo::MonitorId id, MonitorManager *manager, QWidget *parent)
+Monitor::Monitor(Wunjo::MonitorId id, MonitorManager *manager, QObject *parent)
     : AbstractMonitor(id, manager, parent)
     , m_controller(nullptr)
     , m_glMonitor(nullptr)
     , m_snaps(new SnapModel())
     , m_splitEffect(nullptr)
     , m_splitProducer(nullptr)
-    , m_dragStarted(false)
     , m_recManager(nullptr)
     , m_loopClipAction(nullptr)
     , m_contextMenu(nullptr)
@@ -138,65 +112,8 @@ Monitor::Monitor(Wunjo::MonitorId id, MonitorManager *manager, QWidget *parent)
     , m_forceSizeFactor(0)
     , m_lastMonitorSceneType(SceneType::MonitorSceneDefault)
 {
-    auto *layout = new QVBoxLayout;
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(0);
-    // Create container widget
-    m_glWidget = new QWidget(this);
-    m_glWidget->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::MinimumExpanding);
-    auto *glayout = new QGridLayout(m_glWidget);
-    glayout->setSpacing(0);
-    glayout->setContentsMargins(0, 0, 0, 0);
-    // Create QML OpenGL widget
-#if defined(Q_OS_WIN)
-    if (QSGRendererInterface::Direct3D11 == QQuickWindow::graphicsApi())
-        m_glMonitor = new D3DVideoWidget(id, this);
-    else
-        m_glMonitor = new OpenGLVideoWidget(id, this);
-#elif defined(Q_OS_MACOS)
-    m_glMonitor = new MetalVideoWidget(id, this);
-#else
-    m_glMonitor = new OpenGLVideoWidget(id, this);
-#endif
-    //  The m_glMonitor quickWindow() can be destroyed on undock with some graphics interface (Windows/Mac), so reconnect on destroy
-    auto rebuildViewConnection = [this](bool restoreVars) {
-        connect(m_glMonitor->quickWindow(), &QQuickWindow::sceneGraphInitialized, m_glMonitor, &VideoWidget::initialize, Qt::DirectConnection);
-        connect(m_glMonitor->quickWindow(), &QQuickWindow::beforeRendering, m_glMonitor, &VideoWidget::beforeRendering, Qt::DirectConnection);
-        connect(m_glMonitor->quickWindow(), &QQuickWindow::beforeRenderPassRecording, m_glMonitor, &VideoWidget::renderVideo, Qt::DirectConnection);
-        m_glMonitor->setClearColor(WunjoSettings::window_background());
-        // Enforce geometry recalculation
-        m_glMonitor->refreshZoom = true;
-        if (restoreVars) {
-            // Restore root object properties
-            if (m_id == Wunjo::ClipMonitor) {
-                if (m_controller && m_controller->statusReady()) {
-                    m_glMonitor->setRulerInfo(int(m_controller->frameDuration() - 1));
-                }
-                if (m_glMonitor->rootObject()) {
-                    updateQmlDisplay(WunjoSettings::displayClipMonitorInfo());
-                }
-            } else if (pCore->window()) {
-                if (pCore->window()->getCurrentTimeline() && pCore->window()->getCurrentTimeline()->model()) {
-                    adjustRulerSize(pCore->window()->getCurrentTimeline()->model()->duration() - 1);
-                }
-                if (m_glMonitor->rootObject()) {
-                    updateQmlDisplay(WunjoSettings::displayProjectMonitorInfo());
-                }
-            }
-        }
-        Q_EMIT m_glMonitor->reconnectWindow();
-    };
-
-    connect(m_glMonitor, &VideoWidget::reconnectWindow, this, [this, rebuildViewConnection]() {
-        connect(m_glMonitor->quickWindow(), &QQuickWindow::destroyed, [rebuildViewConnection]() {
-            if (!pCore->closing) {
-                rebuildViewConnection(true);
-            }
-        });
-    });
-
-    rebuildViewConnection(false);
-
+    m_glMonitor = createVideoView(id);
+    m_glMonitor->refreshZoom = true;
     connect(m_glMonitor, &VideoWidget::passKeyEvent, this, &Monitor::doKeyPressEvent);
     connect(m_glMonitor, &VideoWidget::panView, this, &Monitor::panView);
     connect(m_glMonitor->getControllerProxy(), &MonitorProxy::requestSeek, this, &Monitor::processSeek, Qt::DirectConnection);
@@ -209,16 +126,8 @@ Monitor::Monitor(Wunjo::MonitorId id, MonitorManager *manager, QWidget *parent)
     connect(m_qmlManager, &QmlManager::effectPointsChanged, this, &Monitor::effectPointsChanged, Qt::QueuedConnection);
     connect(m_qmlManager, &QmlManager::activateTrack, this, [&](int ix) { Q_EMIT activateTrack(ix, false); });
 
-    glayout->addWidget(m_glMonitor, 0, 0);
-    m_verticalScroll = new QScrollBar(Qt::Vertical);
-    glayout->addWidget(m_verticalScroll, 0, 1);
-    m_verticalScroll->hide();
-    m_horizontalScroll = new QScrollBar(Qt::Horizontal);
-    glayout->addWidget(m_horizontalScroll, 1, 0);
-    m_horizontalScroll->hide();
-    connect(m_horizontalScroll, &QAbstractSlider::valueChanged, this, &Monitor::setOffsetX);
-    connect(m_verticalScroll, &QAbstractSlider::valueChanged, this, &Monitor::setOffsetY);
     connect(m_glMonitor, &VideoWidget::frameDisplayed, this, &Monitor::onFrameDisplayed, Qt::DirectConnection);
+    connect(m_glMonitor, &VideoWidget::pressed, this, &Monitor::slotActivateMonitor);
     connect(m_glMonitor, &VideoWidget::mouseSeek, this, &Monitor::slotMouseSeek);
     connect(m_glMonitor, &VideoWidget::switchFullScreen, this, &Monitor::slotSwitchFullScreen);
     connect(m_glMonitor, &VideoWidget::zoomChanged, this, &Monitor::setZoom);
@@ -226,80 +135,40 @@ Monitor::Monitor(Wunjo::MonitorId id, MonitorManager *manager, QWidget *parent)
     connect(m_glMonitor, &VideoWidget::showContextMenu, this, &Monitor::slotShowMenu);
     connect(m_glMonitor, &VideoWidget::gpuNotSupported, this, &Monitor::gpuError);
 
-    m_glWidget->setMinimumSize(QSize(320, 180));
-    layout->addWidget(m_glWidget, 10);
-    layout->addStretch();
-
-    // Tool bar buttons
-    m_toolbar = new QToolBar(this);
-    int size = style()->pixelMetric(QStyle::PM_SmallIconSize);
-    QSize iconSize(size, size);
-    m_toolbar->setIconSize(iconSize);
-
-    auto *scalingAction = new QComboBox(this);
-    scalingAction->setToolTip(i18n("Preview resolution - lower resolution means faster preview"));
-    scalingAction->setWhatsThis(xi18nc("@info:whatsthis",
-                                       "Sets the preview resolution of the project/clip monitor. One can select between 1:1, 1080p, 720p, 540p, "
-                                       "360p, 270p (the lower the resolution the faster the preview)."));
-    // Combobox padding is bad, so manually add a space before text
-    scalingAction->addItems({QStringLiteral(" ") + i18n("1:1"), QStringLiteral(" ") + i18n("1080p"), QStringLiteral(" ") + i18n("720p"),
-                             QStringLiteral(" ") + i18n("540p"), QStringLiteral(" ") + i18n("360p"), QStringLiteral(" ") + i18n("270p")});
-    connect(scalingAction, QOverload<int>::of(&QComboBox::activated), this, [this](int index) {
-        switch (index) {
-        case 1:
-            WunjoSettings::setPreviewScaling(1);
-            break;
-        case 2:
-            WunjoSettings::setPreviewScaling(2);
-            break;
-        case 3:
-            WunjoSettings::setPreviewScaling(4);
-            break;
-        case 4:
-            WunjoSettings::setPreviewScaling(8);
-            break;
-        case 5:
-            WunjoSettings::setPreviewScaling(16);
-            break;
-        default:
-            WunjoSettings::setPreviewScaling(0);
-        }
+    auto *viewport = EditorWorkspace::panelParent(parent);
+    m_workspace = new QuickPanel(Core::sharedQmlEngine(), viewport);
+    m_workspace->setInitialProperties({{QStringLiteral("video"), QVariant::fromValue<QQuickWindow *>(m_glMonitor)}});
+    m_workspace->loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("MonitorWorkspace"));
+    auto *workspace = m_workspace->rootObject();
+    connect(workspace, SIGNAL(scrolled(double,double,int)), this, SLOT(updateOffsets(double,double,int)));
+    connect(m_glMonitor, &QWindow::widthChanged, this, [this]() { m_glMonitor->updateImagePosition(); });
+    connect(m_glMonitor, &QWindow::heightChanged, this, [this]() { m_glMonitor->updateImagePosition(); });
+    m_controls = new QuickPanel(Core::sharedQmlEngine(), workspace->findChild<QQuickItem *>(QStringLiteral("controlsHost")));
+    m_controls->loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("MonitorControls"));
+    auto *controls = m_controls->rootObject();
+    auto *toolbarSlot = controls->findChild<QQuickItem *>(QStringLiteral("monitorToolbar"));
+    m_toolbar = new EditorToolBar(toolbarSlot, true);
+    m_toolbar->addControl(QStringLiteral("resolution"));
+    m_toolbar->addControl(QStringLiteral("separator"));
+    static const QList<int> scales{0, 1, 2, 4, 8, 16};
+    const auto syncResolution = [this]() {
+        m_toolbar->setOption("resolution", qMax(0, int(scales.indexOf(WunjoSettings::previewScaling()))));
+    };
+    syncResolution();
+    connect(m_toolbar, &EditorToolBar::resolutionChanged, this, [this](int index) {
+        WunjoSettings::setPreviewScaling(scales.value(index));
         Q_EMIT m_monitorManager->scalingChanged();
         Q_EMIT m_monitorManager->updatePreviewScaling();
         m_monitorManager->refreshMonitors();
     });
-
-    connect(manager, &MonitorManager::updatePreviewScaling, this, [this, scalingAction]() {
+    connect(manager, &MonitorManager::updatePreviewScaling, this, [this, syncResolution]() {
         m_glMonitor->updateScaling();
-        switch (WunjoSettings::previewScaling()) {
-        case 1:
-            scalingAction->setCurrentIndex(1);
-            break;
-        case 2:
-            scalingAction->setCurrentIndex(2);
-            break;
-        case 4:
-            scalingAction->setCurrentIndex(3);
-            break;
-        case 8:
-            scalingAction->setCurrentIndex(4);
-            break;
-        case 16:
-            scalingAction->setCurrentIndex(5);
-            break;
-        default:
-            scalingAction->setCurrentIndex(0);
-            break;
-        }
+        syncResolution();
     });
-    scalingAction->setFrame(false);
-    scalingAction->setFont(QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont));
-    m_toolbar->addWidget(scalingAction);
-    m_toolbar->addSeparator();
 
     if (id == Wunjo::ClipMonitor) {
         // Add options for recording
-        m_recManager = new RecManager(this);
+        m_recManager = new RecManager(this, toolbarSlot);
         connect(m_recManager, &RecManager::warningMessage, this, &Monitor::warningMessage);
         connect(m_recManager, &RecManager::addClipToProject, this, &Monitor::addClipToProject);
         connect(m_glMonitor, &VideoWidget::startDrag, this, &Monitor::slotStartDrag);
@@ -311,21 +180,18 @@ Monitor::Monitor(Wunjo::MonitorId id, MonitorManager *manager, QWidget *parent)
             }
         });
 
-        m_toolbar->addAction(manager->getAction(QStringLiteral("insert_project_tree")));
-        m_toolbar->addSeparator();
-        m_streamsButton = new QToolButton(this);
-        m_streamsButton->setPopupMode(QToolButton::InstantPopup);
-        m_streamsButton->setIcon(QIcon::fromTheme(QStringLiteral("speaker")));
-        m_streamsButton->setToolTip(i18n("Audio streams"));
-        m_streamAction = m_toolbar->addWidget(m_streamsButton);
-        m_audioChannels = new QMenu(this);
-        m_streamsButton->setMenu(m_audioChannels);
+        m_toolbar->addCommand(manager->getAction(QStringLiteral("insert_project_tree")));
+        m_toolbar->addControl(QStringLiteral("separator"));
+        m_audioChannels = new MenuModel(i18n("Audio streams"), this);
+        m_streamAction = m_audioChannels->menuAction();
+        m_streamAction->setIcon(QIcon::fromTheme(QStringLiteral("speaker")));
+        m_toolbar->addCommand(m_streamAction);
         m_streamAction->setVisible(false);
 
         // Connect job data
         connect(&pCore->taskManager, &TaskManager::detailedProgress, m_glMonitor->getControllerProxy(), &MonitorProxy::setJobsProgress);
 
-        connect(m_audioChannels, &QMenu::triggered, this, [this](QAction *ac) {
+        connect(m_audioChannels, &MenuModel::triggered, this, [this](QAction *ac) {
             // m_audioChannels->show();
             QList<QAction *> actions = m_audioChannels->actions();
             QMap<int, QString> enabledStreams;
@@ -388,8 +254,8 @@ Monitor::Monitor(Wunjo::MonitorId id, MonitorManager *manager, QWidget *parent)
 
     m_markIn = new QAction(QIcon::fromTheme(QStringLiteral("zone-in")), i18n("Set Zone In"), this);
     m_markOut = new QAction(QIcon::fromTheme(QStringLiteral("zone-out")), i18n("Set Zone Out"), this);
-    m_toolbar->addAction(m_markIn);
-    m_toolbar->addAction(m_markOut);
+    m_toolbar->addCommand(m_markIn);
+    m_toolbar->addCommand(m_markOut);
     connect(m_markIn, &QAction::triggered, this, [&, manager]() {
         m_monitorManager->activateMonitor(m_id);
         manager->getAction(QStringLiteral("mark_in"))->trigger();
@@ -400,12 +266,11 @@ Monitor::Monitor(Wunjo::MonitorId id, MonitorManager *manager, QWidget *parent)
     });
     // Per monitor rewind action
     QAction *rewind = new QAction(QIcon::fromTheme(QStringLiteral("media-seek-backward")), i18n("Rewind"), this);
-    m_toolbar->addAction(rewind);
+    m_toolbar->addCommand(rewind);
     connect(rewind, &QAction::triggered, this, [&]() { Monitor::slotRewind(); });
 
-    auto *playButton = new QToolButton(m_toolbar);
-    m_playMenu = new QMenu(i18n("Play"), this);
-    connect(m_playMenu, &QMenu::aboutToShow, this, &Monitor::slotActivateMonitor);
+    m_playMenu = new MenuModel(i18n("Play"), this);
+    connect(m_playMenu, &MenuModel::aboutToShow, this, &Monitor::slotActivateMonitor);
     QAction *originalPlayAction = static_cast<KDualAction *>(manager->getAction(QStringLiteral("monitor_play")));
     m_playAction = new KDualAction(i18n("Play"), i18n("Pause"), this);
     m_playAction->setInactiveIcon(QIcon::fromTheme(QStringLiteral("media-playback-start")));
@@ -422,29 +287,30 @@ Monitor::Monitor(Wunjo::MonitorId id, MonitorManager *manager, QWidget *parent)
     m_playMenu->addAction(m_playAction);
     connect(m_playAction, &QAction::triggered, this, &Monitor::slotSwitchPlay);
 
-    playButton->setMenu(m_playMenu);
-    playButton->setPopupMode(QToolButton::MenuButtonPopup);
-    m_toolbar->addWidget(playButton);
+    m_toolbar->addCommand(m_playAction, m_playMenu);
 
     // Per monitor forward action
     QAction *forward = new QAction(QIcon::fromTheme(QStringLiteral("media-seek-forward")), i18n("Forward"), this);
-    m_toolbar->addAction(forward);
+    m_toolbar->addCommand(forward);
     connect(forward, &QAction::triggered, this, [this]() { Monitor::slotForward(); });
 
-    m_configMenuAction = new KActionMenu(QIcon::fromTheme(QStringLiteral("application-menu")), i18n("More Options…"), m_toolbar);
-    m_configMenuAction->setWhatsThis(xi18nc("@info:whatsthis", "Opens the list of project/clip monitor options (e.g. audio volume, monitor size)."));
-    m_configMenuAction->setPopupMode(QToolButton::InstantPopup);
-    connect(m_configMenuAction->menu(), &QMenu::aboutToShow, this, &Monitor::updateMarkers);
+    m_configMenu = new MenuModel(i18n("More Options…"), this);
+    auto *options = m_configMenu->menuAction();
+    options->setIcon(QIcon::fromTheme(QStringLiteral("application-menu")));
+    options->setWhatsThis(xi18nc("@info:whatsthis", "Opens the list of project/clip monitor options (e.g. audio volume, monitor size)."));
+    connect(m_configMenu, &MenuModel::aboutToShow, this, &Monitor::updateMarkers);
 
-    playButton->setDefaultAction(m_playAction);
-    auto *volumeAction = new VolumeAction(this);
-    connect(volumeAction, &VolumeAction::volumeChanged, this, &Monitor::slotSetVolume);
-    m_configMenuAction->addAction(volumeAction);
+    new QuickMenu(m_configMenu, [this](QQuickItem *slot) {
+        auto *volume = new QuickPanel(Core::sharedQmlEngine(), slot);
+        volume->setInitialProperties({{QStringLiteral("level"), WunjoSettings::volume()}});
+        volume->loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("MonitorVolume"));
+        connect(volume->rootObject(), SIGNAL(edited(int)), this, SLOT(slotSetVolume(int)));
+    });
 
-    m_markerMenu = new KActionMenu(id == Wunjo::ClipMonitor ? i18n("Go to Clip Marker…") : i18n("Go to Timeline Marker…"), this);
+    m_markerMenu = new MenuModel(id == Wunjo::ClipMonitor ? i18n("Go to Clip Marker…") : i18n("Go to Timeline Marker…"), this);
     m_markerMenu->setEnabled(false);
-    m_configMenuAction->addAction(m_markerMenu);
-    connect(m_markerMenu->menu(), &QMenu::triggered, this, &Monitor::slotGoToMarker);
+    m_configMenu->addMenu(m_markerMenu);
+    connect(m_markerMenu, &MenuModel::triggered, this, &Monitor::slotGoToMarker);
     m_forceSize = new KSelectAction(QIcon::fromTheme(QStringLiteral("transform-scale")), i18n("Force Monitor Size"), this);
     QAction *fullAction = m_forceSize->addAction(QIcon(), i18n("Force 100%"));
     fullAction->setData(100);
@@ -452,7 +318,7 @@ Monitor::Monitor(Wunjo::MonitorId id, MonitorManager *manager, QWidget *parent)
     halfAction->setData(50);
     QAction *freeAction = m_forceSize->addAction(QIcon(), i18n("Free Resize"));
     freeAction->setData(0);
-    m_configMenuAction->addAction(m_forceSize);
+    m_configMenu->addMenu(KdeMenus::forAction(m_forceSize));
     m_forceSize->setCurrentAction(freeAction);
     connect(m_forceSize, &KSelectAction::actionTriggered, this, &Monitor::slotForceSize);
 
@@ -467,7 +333,7 @@ Monitor::Monitor(Wunjo::MonitorId id, MonitorManager *manager, QWidget *parent)
         QAction *checkerboardAction = m_background->addAction(QIcon(), i18n("Checkerboard"));
         checkerboardAction->setData("checkerboard");
 
-        m_configMenuAction->addAction(m_background);
+        m_configMenu->addMenu(KdeMenus::forAction(m_background));
         if (WunjoSettings::monitor_background() == whiteAction->data().toString()) {
             m_background->setCurrentAction(whiteAction);
         } else if (WunjoSettings::monitor_background() == pinkAction->data().toString()) {
@@ -483,17 +349,12 @@ Monitor::Monitor(Wunjo::MonitorId id, MonitorManager *manager, QWidget *parent)
         });
     }
 
-    setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
-    setLayout(layout);
-    setMinimumHeight(200);
-
     connect(this, &Monitor::scopesClear, m_glMonitor, &VideoWidget::releaseAnalyse, Qt::DirectConnection);
     connect(m_glMonitor, &VideoWidget::analyseFrame, this, &Monitor::frameUpdated);
     connect(m_glMonitor->getControllerProxy(), &MonitorProxy::positionChanged, this, &Monitor::updateFaceOverlay);
     connect(m_glMonitor->getControllerProxy(), &MonitorProxy::faceMenuRequested, this, &Monitor::showFaceMenu);
     // an analysis that just finished must show up without seeking first
     connect(pCore.get(), &Core::faceDataChanged, this, [this](const QString &) { updateFaceOverlay(); });
-    m_timePos = new TimecodeDisplay(this);
     if (id == Wunjo::ProjectMonitor) {
         connect(m_glMonitor->getControllerProxy(), &MonitorProxy::saveZone, this, &Monitor::zoneUpdated);
         connect(m_glMonitor->getControllerProxy(), &MonitorProxy::saveZoneWithUndo, this, &Monitor::zoneUpdatedWithUndo);
@@ -507,67 +368,61 @@ Monitor::Monitor(Wunjo::MonitorId id, MonitorManager *manager, QWidget *parent)
     } else if (id == Wunjo::ClipMonitor) {
         connect(m_glMonitor->getControllerProxy(), &MonitorProxy::saveZone, this, &Monitor::updateClipZone);
     }
-    m_glMonitor->getControllerProxy()->setTimeCode(m_timePos);
+    connect(m_toolbar, &EditorToolBar::displayChanged, m_glMonitor->getControllerProxy(), &MonitorProxy::setTimeCode);
+    connect(m_toolbar, &EditorToolBar::seekRequested, this, qOverload<int>(&Monitor::slotSeek));
+    m_glMonitor->getControllerProxy()->setTimeCode(m_toolbar->displayText());
     connect(m_glMonitor->getControllerProxy(), &MonitorProxy::addRemoveKeyframe, this, &Monitor::addRemoveKeyframe);
     connect(m_glMonitor->getControllerProxy(), &MonitorProxy::seekToKeyframe, this, &Monitor::seekToKeyframe);
 
-    m_toolbar->addAction(manager->getAction(QStringLiteral("monitor_editmode")));
+    m_toolbar->addCommand(manager->getAction(QStringLiteral("monitor_editmode")));
 
-    m_toolbar->addSeparator();
-    m_toolbar->addWidget(m_timePos);
-    m_toolbar->addAction(m_configMenuAction);
-    m_toolbar->addSeparator();
-    m_audioMeterWidget = new MonitorAudioLevel(this);
-    m_toolbar->addWidget(m_audioMeterWidget);
-    if (!m_audioMeterWidget->isValid) {
-        WunjoSettings::setMonitoraudio(0x01);
-        m_audioMeterWidget->setVisibility(false);
-    } else {
-        m_audioMeterWidget->setVisibility((WunjoSettings::monitoraudio() & m_id) != 0);
-        if (id == Wunjo::ProjectMonitor) {
-            connect(m_audioMeterWidget, &MonitorAudioLevel::audioLevelsAvailable, pCore.get(), &Core::audioLevelsAvailable);
-        }
+    m_toolbar->addControl(QStringLiteral("separator"));
+    m_toolbar->addControl(QStringLiteral("time"));
+    m_toolbar->addCommand(options);
+    m_toolbar->addControl(QStringLiteral("separator"));
+    m_toolbar->addControl(QStringLiteral("meter"));
+    m_toolbar->setOption("showMeter", (WunjoSettings::monitoraudio() & m_id) != 0);
+    m_toolbar->publish();
+    m_audioLevels = new MonitorAudioLevel(this);
+    connect(m_audioLevels, &MonitorAudioLevel::audioLevelsAvailable, m_toolbar, [this](const QVector<double> &levels) {
+        m_toolbar->setOption("channels", int(levels.size()));
+        m_toolbar->setOption("levels", QVariant::fromValue(levels));
+    });
+    if (id == Wunjo::ProjectMonitor) {
+        connect(m_audioLevels, &MonitorAudioLevel::audioLevelsAvailable, pCore.get(), &Core::audioLevelsAvailable);
     }
 
-    // Trimming tool bar buttons
-    m_trimmingbar = new QToolBar(this);
-    m_trimmingbar->setIconSize(iconSize);
-
-    m_trimmingOffset = new QLabel();
-    m_trimmingbar->addWidget(m_trimmingOffset);
+    m_trimmingbar = new EditorToolBar(toolbarSlot);
+    m_trimmingOffset = new QAction(this);
+    m_trimmingbar->addControl(QStringLiteral("label"), m_trimmingOffset);
 
     m_fiveLess = new QAction(i18n("-5"), this);
-    m_trimmingbar->addAction(m_fiveLess);
+    m_trimmingbar->addControl(QStringLiteral("text"), m_fiveLess);
     connect(m_fiveLess, &QAction::triggered, this, [&]() {
         slotTrimmingPos(-5);
         pCore->window()->getCurrentTimeline()->model()->requestSlipSelection(-5, true);
     });
     m_oneLess = new QAction(i18n("-1"), this);
-    m_trimmingbar->addAction(m_oneLess);
+    m_trimmingbar->addControl(QStringLiteral("text"), m_oneLess);
     connect(m_oneLess, &QAction::triggered, this, [&]() {
         slotTrimmingPos(-1);
         pCore->window()->getCurrentTimeline()->model()->requestSlipSelection(-1, true);
     });
     m_oneMore = new QAction(i18n("+1"), this);
-    m_trimmingbar->addAction(m_oneMore);
+    m_trimmingbar->addControl(QStringLiteral("text"), m_oneMore);
     connect(m_oneMore, &QAction::triggered, this, [&]() {
         slotTrimmingPos(1);
         pCore->window()->getCurrentTimeline()->model()->requestSlipSelection(1, true);
     });
     m_fiveMore = new QAction(i18n("+5"), this);
-    m_trimmingbar->addAction(m_fiveMore);
+    m_trimmingbar->addControl(QStringLiteral("text"), m_fiveMore);
     connect(m_fiveMore, &QAction::triggered, this, [&]() {
         slotTrimmingPos(5);
         pCore->window()->getCurrentTimeline()->model()->requestSlipSelection(5, true);
     });
 
-    connect(m_timePos, SIGNAL(timeCodeEditingFinished()), this, SLOT(slotSeek()));
-    layout->addWidget(m_toolbar);
-    if (m_recManager) {
-        layout->addWidget(m_recManager->toolbar());
-    }
-    layout->addWidget(m_trimmingbar);
-    m_trimmingbar->setVisible(false);
+    m_trimmingbar->publish();
+    m_trimmingbar->rootObject()->setVisible(false);
 
     // Load monitor overlay qml
     loadQmlScene(SceneType::MonitorSceneDefault);
@@ -576,11 +431,6 @@ Monitor::Monitor(Wunjo::MonitorId id, MonitorManager *manager, QWidget *parent)
     m_droppedTimer.setInterval(1000);
     m_droppedTimer.setSingleShot(false);
     connect(&m_droppedTimer, &QTimer::timeout, this, &Monitor::checkDrops);
-
-    // Info message widget
-    m_infoMessage = new KMessageWidget(this);
-    layout->addWidget(m_infoMessage);
-    m_infoMessage->hide();
 
     // Restore fullscreen state
     if (m_id == Wunjo::ProjectMonitor) {
@@ -608,20 +458,16 @@ Monitor::~Monitor()
 {
     destroyFullscreenMirror();
     m_markerModel.reset();
-    delete m_audioMeterWidget;
+    m_workspace->unload();
     delete m_glMonitor;
-    delete m_glWidget;
-    delete m_timePos;
 }
 
-void Monitor::setOffsetX(int x)
+void Monitor::updateOffsets(double horizontal, double vertical, int gutter)
 {
-    m_glMonitor->setOffsetX(x, m_horizontalScroll->maximum(), m_verticalScroll->sizeHint().width());
-}
-
-void Monitor::setOffsetY(int y)
-{
-    m_glMonitor->setOffsetY(y, m_verticalScroll->maximum(), m_horizontalScroll->sizeHint().height());
+    const int width = qMax(1, qRound(m_glMonitor->width() * m_glMonitor->zoom()));
+    const int height = qMax(1, qRound(m_glMonitor->height() * m_glMonitor->zoom()));
+    m_glMonitor->setOffsetX(qRound(width * horizontal), width, gutter);
+    m_glMonitor->setOffsetY(qRound(height * vertical), height, gutter);
 }
 
 void Monitor::slotGetCurrentImage(bool request)
@@ -721,14 +567,14 @@ void Monitor::showFaceMenu(int index)
     }
     // The menu is the mount point for face-based tools: modules plug in here
     // and receive the face rect (normalized) + position from FaceDataStore
-    QMenu menu(this);
+    auto *menu = new MenuModel(this);
     // one entry — it lands as a single Motion Tracker effect where the blur
     // type (blur / pixelate / opaque fill) and strength are switched anytime
-    QAction *hideAction = menu.addAction(QIcon::fromTheme(QStringLiteral("view-hidden")), i18n("Hide Face"));
+    QAction *hideAction = menu->addAction(QIcon::fromTheme(QStringLiteral("view-hidden")), i18n("Hide Face"));
     connect(hideAction, &QAction::triggered, this, [this, index]() { applyFaceEffect(index); });
-    QAction *maskAction = menu.addAction(QIcon::fromTheme(QStringLiteral("path-mask-edit")), i18n("Create Object Mask here…"));
+    QAction *maskAction = menu->addAction(QIcon::fromTheme(QStringLiteral("path-mask-edit")), i18n("Create Object Mask here…"));
     connect(maskAction, &QAction::triggered, this, []() {
-        if (QAction *aiMask = pCore->window()->actionCollection()->action(QStringLiteral("ai_object_mask"))) {
+        if (QAction *aiMask = pCore->commands().action(QStringLiteral("ai_object_mask"))) {
             aiMask->trigger();
         }
     });
@@ -737,7 +583,7 @@ void Monitor::showFaceMenu(int index)
     // source frame position; the detection and Hide Face code stay untouched.
     const QList<PluginManifest> facePlugins = PluginManager::instance().pluginsForTarget(QStringLiteral("face"));
     if (!facePlugins.isEmpty() && !m_faceOverlayBinId.isEmpty()) {
-        menu.addSeparator();
+        menu->addSeparator();
         const QRectF rect = faces.at(index).toRectF();
         const int position = m_faceOverlaySourcePos;
         const QString binId = m_faceOverlayBinId;
@@ -773,10 +619,10 @@ void Monitor::showFaceMenu(int index)
                                     PluginManager::instance().runPlugin(pluginId, input);
                                 }});
             }
-            PluginEffects::addToMenu(&menu, plugin, entries);
+            PluginEffects::addToMenu(menu, plugin, entries);
         }
     }
-    menu.exec(QCursor::pos());
+    QuickMenu::popupTemporary(menu, m_glMonitor->isTopLevel() ? m_glMonitor->contentItem() : m_workspace->rootObject(), QCursor::pos());
 }
 
 std::shared_ptr<EffectStackModel> Monitor::faceEffectStack()
@@ -897,25 +743,27 @@ void Monitor::slotLockMonitor(bool lock)
     m_monitorManager->lockMonitor(m_id, lock);
 }
 
-void Monitor::setupMenu(QMenu *goMenu, QMenu *overlayMenu, QAction *playZone, QAction *playZoneFromCursor, QAction *loopZone, QMenu *markerMenu,
+void Monitor::setupMenu(MenuModel *goMenu, MenuModel *overlayMenu, QAction *playZone, QAction *playZoneFromCursor, QAction *loopZone, MenuModel *markerMenu,
                         QAction *loopClip)
 {
-    delete m_contextMenu;
-    m_contextMenu = new QMenu(this);
-    m_contextMenu->addMenu(m_playMenu);
-    if (goMenu) {
-        m_contextMenu->addMenu(goMenu);
+    // XMLGUI recreates its own branches when toolbars are saved. Keep our
+    // actions and their shortcut assignments alive across that operation.
+    const bool initialSetup = !m_contextMenu;
+    if (initialSetup) {
+        m_contextMenu = new MenuModel(this);
+        m_contextMenu->addMenu(m_playMenu);
+        m_contextMenu->addMenu(m_markerMenu);
     }
-
+    if (goMenu) {
+        m_contextMenu->insertAction(m_markerMenu->menuAction(), goMenu->menuAction());
+    }
     if (markerMenu) {
-        m_contextMenu->addMenu(markerMenu);
-        QList<QAction *> list = markerMenu->actions();
-        for (int i = 0; i < list.count(); ++i) {
-            if (list.at(i)->objectName() == QLatin1String("edit_marker")) {
-                m_editMarker = list.at(i);
-                break;
-            }
-        }
+        m_contextMenu->insertAction(m_markerMenu->menuAction(), markerMenu->menuAction());
+        m_editMarker = pCore->commands().action(QStringLiteral("edit_marker"));
+    }
+    if (!initialSetup) {
+        m_contextMenu->addMenu(overlayMenu);
+        return;
     }
 
     m_playMenu->addAction(playZone);
@@ -926,24 +774,22 @@ void Monitor::setupMenu(QMenu *goMenu, QMenu *overlayMenu, QAction *playZone, QA
         m_playMenu->addAction(loopClip);
     }
 
-    m_contextMenu->addAction(m_markerMenu);
     if (m_id == Wunjo::ClipMonitor) {
-        // m_contextMenu->addAction(QIcon::fromTheme(QStringLiteral("document-save")), i18n("Save zone"), this, SLOT(slotSaveZone()));
         auto *extractZone = new QAction(QIcon::fromTheme(QStringLiteral("document-new")), i18n("Extract Zone"), this);
         connect(extractZone, &QAction::triggered, this, &Monitor::slotExtractCurrentZone);
         // Ensure the action can have a shortcut
-        pCore->window()->addAction(QStringLiteral("extract_zone"), extractZone, {}, QStringLiteral("monitor"));
-        m_configMenuAction->addAction(extractZone);
+        pCore->commands().add(QStringLiteral("extract_zone"), extractZone, {}, QStringLiteral("monitor"));
+        m_configMenu->addAction(extractZone);
         m_contextMenu->addAction(extractZone);
 
         auto *createZoneMarker = new QAction(QIcon::fromTheme(QStringLiteral("bookmark-new")), i18n("Create Marker from Zone"), this);
         connect(createZoneMarker, &QAction::triggered, this, &Monitor::slotCreateRangeMarkerFromZone);
-        m_configMenuAction->addAction(createZoneMarker);
+        m_configMenu->addAction(createZoneMarker);
         m_contextMenu->addAction(createZoneMarker);
 
         auto *createZoneMarkerQuick = new QAction(QIcon::fromTheme(QStringLiteral("bookmark-new")), i18n("Create Marker from Zone Quickly"), this);
         connect(createZoneMarkerQuick, &QAction::triggered, this, &Monitor::slotCreateRangeMarkerFromZoneQuick);
-        m_configMenuAction->addAction(createZoneMarkerQuick);
+        m_configMenu->addAction(createZoneMarkerQuick);
         m_contextMenu->addAction(createZoneMarkerQuick);
 
         m_contextMenu->addAction(m_monitorManager->getAction(QStringLiteral("insert_project_tree")));
@@ -956,19 +802,20 @@ void Monitor::setupMenu(QMenu *goMenu, QMenu *overlayMenu, QAction *playZone, QA
     m_contextMenu->addAction(m_markIn);
     m_contextMenu->addAction(m_markOut);
     QAction *setThumbFrame =
-        m_contextMenu->addAction(QIcon::fromTheme(QStringLiteral("document-new")), i18n("Set current image as thumbnail"), this, SLOT(slotSetThumbFrame()));
-    m_configMenuAction->addAction(setThumbFrame);
+        m_contextMenu->addAction(QIcon::fromTheme(QStringLiteral("document-new")), i18n("Set current image as thumbnail"));
+    connect(setThumbFrame, &QAction::triggered, this, &Monitor::slotSetThumbFrame);
+    m_configMenu->addAction(setThumbFrame);
     if (m_id == Wunjo::ProjectMonitor) {
         m_contextMenu->addAction(m_monitorManager->getAction(QStringLiteral("monitor_multitrack")));
 
         auto *createZoneMarker = new QAction(QIcon::fromTheme(QStringLiteral("bookmark-new")), i18n("Create Marker from Zone..."), this);
         connect(createZoneMarker, &QAction::triggered, this, &Monitor::slotCreateRangeMarkerFromZone);
-        m_configMenuAction->addAction(createZoneMarker);
+        m_configMenu->addAction(createZoneMarker);
         m_contextMenu->addAction(createZoneMarker);
 
         auto *createZoneMarkerQuick = new QAction(QIcon::fromTheme(QStringLiteral("bookmark-new")), i18n("Create Marker from Zone Quickly"), this);
         connect(createZoneMarkerQuick, &QAction::triggered, this, &Monitor::slotCreateRangeMarkerFromZoneQuick);
-        m_configMenuAction->addAction(createZoneMarkerQuick);
+        m_configMenu->addAction(createZoneMarkerQuick);
         m_contextMenu->addAction(createZoneMarkerQuick);
     } else if (m_id == Wunjo::ClipMonitor) {
         // TODO: remove icon check ones we require KF > 6.1
@@ -978,18 +825,18 @@ void Monitor::setupMenu(QMenu *goMenu, QMenu *overlayMenu, QAction *playZone, QA
         connect(alwaysShowAudio, &QAction::triggered, this, &WunjoSettings::setAlwaysShowMonitorAudio);
         alwaysShowAudio->setChecked(WunjoSettings::alwaysShowMonitorAudio());
         m_contextMenu->addAction(alwaysShowAudio);
-        m_configMenuAction->addAction(alwaysShowAudio);
+        m_configMenu->addAction(alwaysShowAudio);
     }
 
     if (overlayMenu) {
         m_contextMenu->addMenu(overlayMenu);
     }
 
-    m_configMenuAction->addAction(m_monitorManager->getAction("mlt_scrub"));
+    m_configMenu->addAction(m_monitorManager->getAction("mlt_scrub"));
 
     QAction *switchAudioMonitor = new QAction(i18n("Show Audio Levels"), this);
     connect(switchAudioMonitor, &QAction::triggered, this, &Monitor::slotSwitchAudioMonitor);
-    m_configMenuAction->addAction(switchAudioMonitor);
+    m_configMenu->addAction(switchAudioMonitor);
     switchAudioMonitor->setCheckable(true);
     switchAudioMonitor->setChecked((WunjoSettings::monitoraudio() & m_id) != 0);
 
@@ -998,12 +845,9 @@ void Monitor::setupMenu(QMenu *goMenu, QMenu *overlayMenu, QAction *playZone, QA
         recordTimecode->setCheckable(true);
         connect(recordTimecode, &QAction::triggered, this, &Monitor::slotSwitchRecTimecode);
         recordTimecode->setChecked(WunjoSettings::rectimecode());
-        m_configMenuAction->addAction(recordTimecode);
+        m_configMenu->addAction(recordTimecode);
     }
 
-    // For some reason, the frame in QAbstracSpinBox (base class of TimeCodeDisplay) needs to be displayed once, then hidden
-    // or it will never appear (supposed to appear on hover).
-    m_timePos->setFrame(false);
 }
 
 void Monitor::slotGoToMarker(QAction *action)
@@ -1039,21 +883,25 @@ void Monitor::slotForceSize(QAction *a)
     case 100:
     case 50:
         // resize full size
-        setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::MinimumExpanding);
         m_glMonitor->setFixedImageSize(QSize(profileWidth, profileHeight));
         profileHeight += m_glMonitor->m_displayRulerHeight;
-        profileHeight += m_toolbar->height();
-        setMinimumSize(QSize(profileWidth, profileHeight));
+        profileHeight += qCeil(m_controls->rootObject()->height());
+        setWorkspaceMinimum(QSize(profileWidth, profileHeight));
         break;
     default:
         // Free resize
         m_glMonitor->setFixedImageSize(QSize());
-        setMinimumSize(QSize(profileWidth, profileHeight + m_toolbar->height() + m_glMonitor->getControllerProxy()->rulerHeight()));
-        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
+        setWorkspaceMinimum(QSize(profileWidth, profileHeight + qCeil(m_controls->rootObject()->height()) + m_glMonitor->getControllerProxy()->rulerHeight()));
         break;
     }
     m_forceSizeFactor = resizeType;
-    updateGeometry();
+}
+
+void Monitor::setWorkspaceMinimum(const QSize &size)
+{
+    if (auto *dock = EditorWorkspace::dock(m_workspace)) {
+        dock->setMinimumSize(size);
+    }
 }
 
 void Monitor::buildBackgroundedProducer(int pos)
@@ -1068,7 +916,7 @@ void Monitor::buildBackgroundedProducer(int pos)
     } else {
         maxDuration = int(m_controller->sequenceFrameDuration(m_activeSequence) - 1);
     }
-    m_timePos->setRange(0, maxDuration);
+    m_toolbar->setMaximum(maxDuration);
     m_glMonitor->setRulerInfo(maxDuration, m_controller->getFilteredMarkerModel());
     QPoint oldZone = m_glMonitor->getControllerProxy()->zone();
     if (oldZone.y() > maxDuration + 1) {
@@ -1107,7 +955,7 @@ void Monitor::updateMarkers()
 {
     if (m_markerMenu) {
         // Fill guide menu
-        m_markerMenu->menu()->clear();
+        m_markerMenu->clear();
         std::shared_ptr<MarkerListModel> model;
         if (m_id == Wunjo::ClipMonitor && m_controller) {
             model = m_controller->getMarkerModel();
@@ -1118,12 +966,12 @@ void Monitor::updateMarkers()
             QList<CommentedTime> markersList = model->getAllMarkers();
             for (const CommentedTime &mkr : std::as_const(markersList)) {
                 QString label = pCore->timecode().getTimecode(mkr.time()) + QLatin1Char(' ') + mkr.comment();
-                QAction *a = new QAction(label);
+                QAction *a = new QAction(label, m_markerMenu);
                 a->setData(mkr.time().frames(pCore->getCurrentFps()));
                 m_markerMenu->addAction(a);
             }
         }
-        m_markerMenu->setEnabled(!m_markerMenu->menu()->isEmpty());
+        m_markerMenu->setEnabled(!m_markerMenu->isEmpty());
     }
 }
 
@@ -1246,86 +1094,30 @@ void Monitor::slotSetZone(const QPoint zone)
     m_glMonitor->getControllerProxy()->setZone(zone.x(), zone.y(), true);
 }
 
-// virtual
-void Monitor::mousePressEvent(QMouseEvent *event)
-{
-    m_monitorManager->activateMonitor(m_id);
-    if ((event->button() & Qt::RightButton) == 0u) {
-        if (m_glWidget->geometry().contains(event->pos())) {
-            event->accept();
-        }
-    } else if (m_contextMenu) {
-        slotActivateMonitor();
-        m_contextMenu->popup(event->globalPosition().toPoint());
-        event->accept();
-    }
-    QWidget::mousePressEvent(event);
-}
-
 void Monitor::slotShowMenu(const QPoint pos)
 {
     slotActivateMonitor();
     if (m_contextMenu) {
         updateMarkers();
-        m_contextMenu->popup(pos);
+        QuickMenu::popup(m_contextMenu, m_glMonitor->isTopLevel() ? m_glMonitor->contentItem() : m_workspace->rootObject(), pos);
     }
-}
-
-void Monitor::resizeEvent(QResizeEvent *event)
-{
-    Q_UNUSED(event)
-    if (m_glMonitor->zoom() > 0.0f) {
-        float horizontal = float(m_horizontalScroll->value()) / float(m_horizontalScroll->maximum());
-        float vertical = float(m_verticalScroll->value()) / float(m_verticalScroll->maximum());
-        adjustScrollBars(horizontal, vertical);
-    } else {
-        m_horizontalScroll->hide();
-        m_verticalScroll->hide();
-    }
-    m_glMonitor->updateImagePosition();
 }
 
 void Monitor::adjustScrollBars(float horizontal, float vertical)
 {
-    if (m_glMonitor->zoom() > 1.0f) {
-        m_horizontalScroll->setPageStep(m_glWidget->width());
-        m_horizontalScroll->setMaximum(int(m_glWidget->width() * m_glMonitor->zoom()));
-        m_horizontalScroll->setValue(qRound(horizontal * float(m_horizontalScroll->maximum())));
-        Q_EMIT m_horizontalScroll->valueChanged(m_horizontalScroll->value());
-        m_horizontalScroll->show();
-    } else {
-        Q_EMIT m_horizontalScroll->valueChanged(int(0.5f * m_glWidget->width() * m_glMonitor->zoom()));
-        m_horizontalScroll->hide();
-    }
-
-    if (m_glMonitor->zoom() > 1.0f) {
-        m_verticalScroll->setPageStep(m_glWidget->height());
-        m_verticalScroll->setMaximum(int(m_glWidget->height() * m_glMonitor->zoom()));
-        m_verticalScroll->setValue(int(m_verticalScroll->maximum() * vertical));
-        Q_EMIT m_verticalScroll->valueChanged(m_verticalScroll->value());
-        m_verticalScroll->show();
-    } else {
-        Q_EMIT m_verticalScroll->valueChanged(int(0.5f * m_glWidget->height() * m_glMonitor->zoom()));
-        m_verticalScroll->hide();
-    }
+    QMetaObject::invokeMethod(m_workspace->rootObject(), "changeZoom", Q_ARG(double, double(m_glMonitor->zoom())),
+                              Q_ARG(double, double(horizontal)), Q_ARG(double, double(vertical)));
 }
 
 void Monitor::setZoom(float zoomRatio)
 {
-    if (qFuzzyCompare(m_glMonitor->zoom(), 1.0f)) {
-        adjustScrollBars(1., 1.);
-    } else if (qFuzzyCompare(m_glMonitor->zoom() / zoomRatio, 1.0f)) {
-        adjustScrollBars(0.5f, 0.5f);
-    } else {
-        float horizontal = float(m_horizontalScroll->value()) / float(m_horizontalScroll->maximum());
-        float vertical = float(m_verticalScroll->value()) / float(m_verticalScroll->maximum());
-        adjustScrollBars(horizontal, vertical);
-    }
+    Q_UNUSED(zoomRatio)
+    QMetaObject::invokeMethod(m_workspace->rootObject(), "setZoom", Q_ARG(double, double(m_glMonitor->zoom())));
 }
 
 bool Monitor::monitorIsFullScreen(bool considerMirror) const
 {
-    return m_glWidget->isFullScreen() || (considerMirror && (m_monitorMirror || m_fullscreenWindow));
+    return (m_glMonitor->visibility() == QWindow::FullScreen) || (considerMirror && m_monitorMirror);
 }
 
 const QScreen *Monitor::getScreenForFullscreen(bool *multipleScreens)
@@ -1372,7 +1164,7 @@ const QScreen *Monitor::getScreenForFullscreen(bool *multipleScreens)
     for (auto screen : screens) {
         // Autodetect second monitor
         QRect screenRect = screen->geometry();
-        if (screenRect.contains(pCore->window()->geometry().center())) {
+        if (screenRect.contains(pCore->window()->editorWindow()->geometry().center())) {
             // This is our current monitor, but we have at least 2 and want to find a different one
             ix++;
             continue;
@@ -1413,117 +1205,33 @@ const QScreen *Monitor::getScreenForFullscreen(bool *multipleScreens)
 
 void Monitor::destroyFullscreenMirror()
 {
-    if (!m_monitorMirror && !m_fullscreenWindow) {
-        return;
-    }
-    if (m_monitorMirror) {
-        disconnect(m_monitorMirror, &VideoWidget::reconnectWindow, this, nullptr);
-        disconnect(m_monitorManager, &MonitorManager::frameDisplayed, m_monitorMirror, &VideoWidget::onFrameDisplayed);
-        disconnect(this, &Monitor::profileUpdated, m_monitorMirror, &VideoWidget::resetAspect);
-        if (m_monitorMirror->quickWindow()) {
-            QObject::disconnect(m_monitorMirror->quickWindow(), nullptr, m_monitorMirror, nullptr);
-            QObject::disconnect(m_monitorMirror->quickWindow(), &QQuickWindow::destroyed, this, nullptr);
-        }
-        delete m_monitorMirror;
-        m_monitorMirror = nullptr;
-    }
-    if (m_fullscreenWindow) {
-        m_fullscreenWindow->close();
-        delete m_fullscreenWindow;
-        m_fullscreenWindow = nullptr;
-    }
+    delete m_monitorMirror;
+    m_monitorMirror = nullptr;
 }
 
 void Monitor::createFullscreenMirror()
 {
-    if (m_monitorMirror || m_fullscreenWindow) {
+    if (m_monitorMirror) {
         return;
     }
-    bool ok;
-    const QScreen *screen = getScreenForFullscreen(&ok);
-    if (!ok) {
-        // Don't mirror screen when there is only one monitor
-        qWarning() << "Cannot enable screen mirroring with only 1 monitor";
+    bool multipleScreens = false;
+    const QScreen *screen = getScreenForFullscreen(&multipleScreens);
+    if (!multipleScreens || !screen) {
         return;
     }
-    // Create top-level window
-    m_fullscreenWindow = new QWidget(this);
-    m_fullscreenWindow->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::MinimumExpanding);
-    m_fullscreenWindow->setContentsMargins(0, 0, 0, 0);
-
-    auto *lay = new QVBoxLayout(m_fullscreenWindow);
-    lay->setContentsMargins(0, 0, 0, 0);
-    lay->setSpacing(0);
-
-    m_fullscreenWindow->setMinimumSize(QSize(320, 180));
-
-    // Create the same concrete VideoWidget type as the embedded one
-#if defined(Q_OS_WIN)
-    if (QSGRendererInterface::Direct3D11 == QQuickWindow::graphicsApi()) {
-        m_monitorMirror = new D3DVideoWidget(m_id, m_fullscreenWindow);
-    } else {
-        m_monitorMirror = new OpenGLVideoWidget(m_id, m_fullscreenWindow);
-    }
-#elif defined(Q_OS_MACOS)
-    m_monitorMirror = new MetalVideoWidget(m_id, m_fullscreenWindow);
-#else
-    m_monitorMirror = new OpenGLVideoWidget(m_id, nullptr);
-#endif
-
+    m_monitorMirror = createVideoView(m_id);
+    m_monitorMirror->setGeometry(screen->geometry());
+    m_monitorMirror->refreshZoom = true;
+    m_monitorMirror->resetAspect();
+    m_monitorMirror->switchRuler(false);
+    m_monitorMirror->enableMouseTimer(true);
     connect(m_monitorMirror, &VideoWidget::switchFullScreen, this, &Monitor::slotSwitchFullScreen);
     connect(m_monitorMirror, &VideoWidget::monitorPlay, m_playAction, &QAction::trigger);
     connect(this, &Monitor::profileUpdated, m_monitorMirror, &VideoWidget::resetAspect, Qt::QueuedConnection);
-
-    connect(m_monitorMirror, &VideoWidget::passKeyEvent, this, [this](QKeyEvent *event) {
-        if (m_fullscreenWindow) {
-            event->ignore();
-            Q_EMIT passKeyPress(event);
-            return;
-        }
-        QWidget::keyPressEvent(event);
-    });
-
-    auto rebuildViewConnection = [this]() {
-        connect(m_monitorMirror->quickWindow(), &QQuickWindow::sceneGraphInitialized, m_monitorMirror, &VideoWidget::initialize, Qt::DirectConnection);
-        connect(m_monitorMirror->quickWindow(), &QQuickWindow::beforeRendering, m_monitorMirror, &VideoWidget::beforeRendering, Qt::DirectConnection);
-        connect(m_monitorMirror->quickWindow(), &QQuickWindow::beforeRenderPassRecording, m_monitorMirror, &VideoWidget::renderVideo, Qt::DirectConnection);
-        m_monitorMirror->setClearColor(WunjoSettings::window_background());
-        // Enforce geometry recalculation
-        m_monitorMirror->refreshZoom = true;
-        m_monitorMirror->resetAspect();
-        m_glMonitor->requestRefresh();
-        Q_EMIT m_monitorMirror->reconnectWindow();
-    };
-
-    connect(m_monitorMirror, &VideoWidget::reconnectWindow, this, [this, rebuildViewConnection]() {
-        connect(m_monitorMirror->quickWindow(), &QQuickWindow::destroyed, this, [rebuildViewConnection]() {
-            if (!pCore->closing) {
-                rebuildViewConnection();
-            }
-        });
-    });
-
-    rebuildViewConnection();
-
-    // Ensure the view fills the window
-    QWidget *widget = qobject_cast<QWidget *>(m_monitorMirror);
-    widget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    lay->addWidget(m_monitorMirror);
-    m_fullscreenWindow->setLayout(lay);
-
-    // Match clear color and zoom refresh behaviour
-
-    // Mirror frames: listen to VideoWidget::frameDisplayed and forward to the fullscreen widget
+    connect(m_monitorMirror, &VideoWidget::passKeyEvent, this, &Monitor::passKeyPress);
     connect(m_glMonitor, &VideoWidget::frameDisplayed, m_monitorMirror, &VideoWidget::onFrameDisplayed, Qt::QueuedConnection);
-
-    // Now show it full screen
-    m_fullscreenWindow->setParent(nullptr);
-    qDebug() << "Got screen" << screen;
-    m_fullscreenWindow->move(screen->geometry().topLeft());
-    m_fullscreenWindow->resize(screen->geometry().size());
-    m_monitorMirror->switchRuler(false);
-    m_monitorMirror->enableMouseTimer(true);
-    m_fullscreenWindow->showFullScreen();
+    m_monitorMirror->showFullScreen();
+    m_glMonitor->requestRefresh();
 }
 
 void Monitor::slotSwitchFullScreen(bool minimizeOnly)
@@ -1536,23 +1244,19 @@ void Monitor::slotSwitchFullScreen(bool minimizeOnly)
         if (WunjoSettings::mirrorMonitorOnFullscreen() && multipleScreen) {
             createFullscreenMirror();
         } else {
-            m_glWidget->setParent(nullptr);
-            m_glWidget->move(screen->geometry().topLeft());
-            m_glWidget->resize(screen->geometry().size());
-            m_glWidget->showFullScreen();
+            m_workspace->rootObject()->setProperty("fullscreen", true);
+            m_glMonitor->setGeometry(screen->geometry());
+            m_glMonitor->showFullScreen();
             m_glMonitor->enableMouseTimer(true);
         }
-        setFocus();
+        fixFocus();
     } else {
         // Restore normal size
-        if (m_glWidget->isFullScreen()) {
-            m_glWidget->showNormal();
+        if ((m_glMonitor->visibility() == QWindow::FullScreen)) {
+            m_glMonitor->hide();
+            m_glMonitor->setWindowState(Qt::WindowNoState);
             m_glMonitor->enableMouseTimer(false);
-            auto *lay = static_cast<QVBoxLayout *>(layout());
-            lay->insertWidget(0, m_glWidget, 10);
-            // With some Qt versions, focus was lost after switching back from fullscreen,
-            // QApplication::setActiveWindow restores focus to the correct window
-            activateWindow(); // TODO is this still needed?
+            m_workspace->rootObject()->setProperty("fullscreen", false);
         }
         destroyFullscreenMirror();
         if (m_id == Wunjo::ProjectMonitor) {
@@ -1560,35 +1264,17 @@ void Monitor::slotSwitchFullScreen(bool minimizeOnly)
         } else {
             WunjoSettings::setClip_monitor_fullscreen(QString());
         }
-        setFocus();
+        fixFocus();
     }
 }
 
 void Monitor::fixFocus()
 {
-    setFocus();
-}
-
-// virtual
-void Monitor::mouseReleaseEvent(QMouseEvent *event)
-{
-    if (m_dragStarted) {
-        event->ignore();
-        QWidget::mouseReleaseEvent(event);
-        return;
+    if (m_glMonitor->visibility() == QWindow::FullScreen) {
+        m_glMonitor->requestActivate();
+    } else {
+        m_workspace->focusPanel();
     }
-    if (event->button() != Qt::RightButton) {
-        if (m_glMonitor->geometry().contains(event->pos())) {
-            if (isActive() && WunjoSettings::play_monitor_on_click()) {
-                slotPlay();
-            } else {
-                slotActivateMonitor();
-            }
-        } // else event->ignore(); //QWidget::mouseReleaseEvent(event);
-    }
-    m_dragStarted = false;
-    event->accept();
-    QWidget::mouseReleaseEvent(event);
 }
 
 void Monitor::slotStartDrag()
@@ -1615,7 +1301,7 @@ void Monitor::slotStartDrag()
     mimeData->setData(QStringLiteral("text/dragid"), QUuid::createUuid().toByteArray());
     drag->setMimeData(mimeData);
     if (dragType.isEmpty()) {
-        int size = style()->pixelMetric(QStyle::PM_SmallIconSize) * 4;
+        int size = QApplication::style()->pixelMetric(QStyle::PM_SmallIconSize) * 4;
         drag->setPixmap(m_controller->thumbnail(size, size));
     } else {
         if (dragType == QLatin1String("A")) {
@@ -1626,34 +1312,6 @@ void Monitor::slotStartDrag()
     }
     drag->exec(Qt::CopyAction);
     Q_EMIT pCore->processDragEnd();
-}
-
-// virtual
-void Monitor::wheelEvent(QWheelEvent *event)
-{
-    slotMouseSeek(event->angleDelta().y(), event->modifiers());
-    event->accept();
-}
-
-void Monitor::mouseDoubleClickEvent(QMouseEvent *event)
-{
-    event->accept();
-    slotSwitchFullScreen();
-}
-
-void Monitor::keyPressEvent(QKeyEvent *event)
-{
-    if (event->key() == Qt::Key_Escape) {
-        slotSwitchFullScreen();
-        event->accept();
-        return;
-    }
-    if (m_glWidget->isFullScreen()) {
-        event->ignore();
-        Q_EMIT passKeyPress(event);
-        return;
-    }
-    QWidget::keyPressEvent(event);
 }
 
 void Monitor::slotMouseSeek(int eventDelta, uint modifiers)
@@ -1788,46 +1446,17 @@ void Monitor::slotExtractCurrentFrame(QString frameName, bool addToProject, bool
     if (framesFolder.isEmpty()) {
         framesFolder = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
     }
-    QScopedPointer<QDialog> dlg(new QDialog(this));
-    QScopedPointer<KFileWidget> fileWidget(new KFileWidget(QUrl::fromLocalFile(framesFolder), dlg.data()));
-    dlg->setWindowTitle(addToProject ? i18nc("@title:window", "Save Image to Project") : i18nc("@title:window", "Save Image"));
-    auto *layout = new QVBoxLayout;
-    layout->addWidget(fileWidget.data());
-    QCheckBox *b = nullptr;
-    if (m_id == Wunjo::ClipMonitor && m_controller && m_controller->clipType() != ClipType::Text) {
-        QSize fSize = m_controller->getFrameSize();
-        if (fSize != pCore->getCurrentFrameSize()) {
-            b = new QCheckBox(i18n("Export image using source resolution"), dlg.data());
-            b->setChecked(WunjoSettings::exportframe_usingsourceres());
-            fileWidget->setCustomWidget(b);
-        }
-    }
-    fileWidget->setConfirmOverwrite(true);
-    fileWidget->okButton()->show();
-    fileWidget->cancelButton()->show();
-    QObject::connect(fileWidget->okButton(), &QPushButton::clicked, fileWidget.data(), &KFileWidget::slotOk);
-    QObject::connect(fileWidget.data(), &KFileWidget::accepted, fileWidget.data(), &KFileWidget::accept);
-    QObject::connect(fileWidget.data(), &KFileWidget::accepted, dlg.data(), &QDialog::accept);
-    QObject::connect(fileWidget->cancelButton(), &QPushButton::clicked, dlg.data(), &QDialog::reject);
-    dlg->setLayout(layout);
-    fileWidget->setFilters({KFileFilter::fromMimeType(QStringLiteral("image/png"))});
-    fileWidget->setMode(KFile::File | KFile::LocalOnly);
-    fileWidget->setOperationMode(KFileWidget::Saving);
-    QUrl relativeUrl;
-    relativeUrl.setPath(frameName);
-    fileWidget->setSelectedUrl(relativeUrl);
-    KSharedConfig::Ptr conf = KSharedConfig::openConfig();
-    dlg->winId(); // Make sure window gets created before getting the handle
-    QWindow *handle = dlg->windowHandle();
-    if ((handle != nullptr) && conf->hasGroup("FileDialogSize")) {
-        KWindowConfig::restoreWindowSize(handle, conf->group("FileDialogSize"));
-        dlg->resize(handle->size());
-    }
-    if (dlg->exec() == QDialog::Accepted) {
-        QString selectedFile = fileWidget->selectedFile();
-        bool useSourceResolution = b != nullptr && b->isChecked();
+    const bool showSource = m_id == Wunjo::ClipMonitor && m_controller && m_controller->clipType() != ClipType::Text
+        && m_controller->getFrameSize() != pCore->getCurrentFrameSize();
+    const auto title = addToProject ? i18nc("@title:window", "Save Image to Project") : i18nc("@title:window", "Save Image");
+    MediaPicker picker({{QStringLiteral("title"), title}, {QStringLiteral("folder"), framesFolder}, {QStringLiteral("name"), frameName}, {QStringLiteral("extensions"), QStringList{QStringLiteral("png")}},
+                        {QStringLiteral("filters"), QStringList{i18n("PNG Image (*.png)")}}, {QStringLiteral("saving"), true},
+                        {QStringLiteral("showSource"), showSource}, {QStringLiteral("source"), WunjoSettings::exportframe_usingsourceres()}});
+    if (picker.run(m_workspace->ownerWindow())) {
+        const QString selectedFile = picker.result()->value(QStringLiteral("path")).toString();
+        const bool useSourceResolution = showSource && picker.result()->value(QStringLiteral("source")).toBool();
         if (!selectedFile.isEmpty()) {
-            if (b != nullptr) {
+            if (showSource) {
                 WunjoSettings::setExportframe_usingsourceres(useSourceResolution);
             }
             KRecentDirs::add(QStringLiteral(":WunjoFramesFolder"), QUrl::fromLocalFile(selectedFile).adjusted(QUrl::RemoveFilename).toLocalFile());
@@ -1925,13 +1554,12 @@ void Monitor::slotExtractCurrentFrame(QString frameName, bool addToProject, bool
 
 void Monitor::setTimePos(const QString &pos)
 {
-    m_timePos->setValue(pos);
-    slotSeek();
+    slotSeek(pCore->timecode().getFrameCount(pos));
 }
 
 void Monitor::slotSeek()
 {
-    slotSeek(m_timePos->getValue());
+    slotSeek(m_toolbar->frame());
 }
 
 void Monitor::slotSeek(int pos)
@@ -1952,7 +1580,7 @@ void Monitor::checkOverlay(int pos)
     QString overlayText;
     QColor color;
     if (pos == -1) {
-        pos = m_timePos->getValue();
+        pos = m_toolbar->frame();
     }
 
     if (m_markerModel) {
@@ -1994,7 +1622,7 @@ void Monitor::slotZoneEnd()
 
 void Monitor::slotRewind(double speed)
 {
-    if (!slotActivateMonitor() || m_trimmingbar->isVisible()) {
+    if (!slotActivateMonitor() || m_trimmingbar->rootObject()->isVisible()) {
         return;
     }
     if (qFuzzyIsNull(speed)) {
@@ -2017,7 +1645,7 @@ void Monitor::slotRewind(double speed)
 
 void Monitor::slotForward(double speed, bool allowNormalPlay)
 {
-    if (!slotActivateMonitor() || m_trimmingbar->isVisible()) {
+    if (!slotActivateMonitor() || m_trimmingbar->rootObject()->isVisible()) {
         return;
     }
     if (qFuzzyIsNull(speed)) {
@@ -2069,7 +1697,7 @@ void Monitor::adjustRulerSize(int length, const std::shared_ptr<MarkerSortModel>
     } else {
         m_glMonitor->setRulerInfo(length, markerModel);
     }
-    m_timePos->setRange(0, INT_MAX);
+    m_toolbar->setMaximum(INT_MAX);
 
     if (markerModel) {
         QAbstractItemModel *sourceModel = markerModel->sourceModel();
@@ -2098,7 +1726,7 @@ void Monitor::mute(bool mute)
 
 void Monitor::start()
 {
-    if (!isVisible() || !isActive()) {
+    if (!monitorVisible() || !isActive()) {
         return;
     }
     m_glMonitor->startConsumer();
@@ -2150,7 +1778,7 @@ void Monitor::refreshMonitor(bool directUpdate, bool slowRefresh)
 
 bool Monitor::monitorVisible() const
 {
-    return m_glWidget->isFullScreen() || !m_glWidget->visibleRegion().isEmpty();
+    return (m_glMonitor->visibility() == QWindow::FullScreen) || m_workspace->isVisible() && m_glMonitor->isVisible();
 }
 
 void Monitor::refreshMonitorIfActive(bool directUpdate)
@@ -2175,7 +1803,7 @@ void Monitor::pause()
 
 void Monitor::switchPlay(bool play)
 {
-    if (m_trimmingbar->isVisible()) {
+    if (m_trimmingbar->rootObject()->isVisible()) {
         return;
     }
     m_speedIndex = 0;
@@ -2204,7 +1832,7 @@ void Monitor::updatePlayAction(bool play)
 
 void Monitor::slotSwitchPlay()
 {
-    if (!slotActivateMonitor() || m_trimmingbar->isVisible()) {
+    if (!slotActivateMonitor() || m_trimmingbar->rootObject()->isVisible()) {
         return;
     }
     if (!WunjoSettings::autoscroll()) {
@@ -2348,7 +1976,7 @@ bool Monitor::slotOpenClip(const std::shared_ptr<ProjectClip> &controller, int i
         return false;
     }
     if (m_qmlManager->sceneType() == SceneType::MonitorSceneAutoMask && maskMode() != MaskModeType::MaskNone) {
-        if (KMessageBox::warningContinueCancel(this, i18n("Exit Mask Mode ?")) != KMessageBox::Continue) {
+        if (Prompt::confirm(m_workspace->ownerWindow(), i18n("Exit Mask Mode ?")) != Prompt::Primary) {
             return false;
         }
         abortPreviewMask(false);
@@ -2387,18 +2015,8 @@ bool Monitor::slotOpenClip(const std::shared_ptr<ProjectClip> &controller, int i
     disconnect(this, &Monitor::seekPosition, this, &Monitor::seekRemap);
     m_controller = controller;
     // Ensure no frame stays in the scope's queue
-    m_audioMeterWidget->clear();
-    // Check if the view had a monitor zoom that is not relevant (e.g. for audio clips)
-    if (m_glMonitor->zoom() > 1.0f) {
-        if (!m_controller || m_controller->clipType() == ClipType::Audio) {
-            // Hide scroll bar when no clip or an audio clip is selected
-            m_horizontalScroll->hide();
-            m_verticalScroll->hide();
-        } else {
-            m_horizontalScroll->show();
-            m_verticalScroll->show();
-        }
-    }
+    m_toolbar->setOption("levels", QVariantList{});
+    m_workspace->rootObject()->setProperty("allowZoom", m_controller && m_controller->clipType() != ClipType::Audio);
     m_glMonitor->getControllerProxy()->setAudioStream(QString());
     m_snaps.reset(new SnapModel());
     m_glMonitor->getControllerProxy()->resetZone();
@@ -2411,8 +2029,8 @@ bool Monitor::slotOpenClip(const std::shared_ptr<ProjectClip> &controller, int i
         m_glMonitor->setProducer(nullptr, isActive(), -1);
         m_glMonitor->getControllerProxy()->setAudioThumb();
         m_glMonitor->getControllerProxy()->resetTimeZoom();
-        m_audioMeterWidget->audioChannels = 0;
-        m_timePos->setRange(0, 0);
+        m_audioLevels->audioChannels = 0;
+        m_toolbar->setMaximum(0);
         m_glMonitor->setRulerInfo(0, nullptr);
         m_glMonitor->getControllerProxy()->setClipProperties(-1, ClipType::Unknown, false, QString(), true);
     refreshFaceDetection();
@@ -2501,7 +2119,7 @@ bool Monitor::slotOpenClip(const std::shared_ptr<ProjectClip> &controller, int i
             return false;
         }
         if (WunjoSettings::rectimecode()) {
-            m_timePos->setFrameOffset(qMax(0, m_controller->getStartTimecode()));
+            m_toolbar->setOffset(qMax(0, m_controller->getStartTimecode()));
         }
         if (m_controller->statusReady()) {
             int seekPos = in;
@@ -2539,13 +2157,13 @@ bool Monitor::slotOpenClip(const std::shared_ptr<ProjectClip> &controller, int i
             if (m_playAction->isActive()) {
                 updatePlayAction(false);
             }
-            m_audioMeterWidget->audioChannels = m_controller->audioInfo() ? m_controller->audioInfo()->channels() : 0;
+            m_audioLevels->audioChannels = m_controller->audioInfo() ? m_controller->audioInfo()->channels() : 0;
             m_controller->getMarkerModel()->registerSnapModel(m_snaps);
             m_glMonitor->getControllerProxy()->setClipProperties(m_controller->clipId().toInt(), m_controller->clipType(), m_controller->hasAudioAndVideo(),
                                                                  m_controller->clipName(), m_controller->audioSynced());
             refreshFaceDetection();
             if (!m_controller->hasVideo() || WunjoSettings::displayClipMonitorInfo() & Monitor::AudioWaveformOverlay) {
-                if (m_audioMeterWidget->audioChannels == 0 || !m_controller->hasAudio()) {
+                if (m_audioLevels->audioChannels == 0 || !m_controller->hasAudio()) {
                     qDebug() << "=======\n\nSETTING AUDIO DATA IN MONITOR EMPTY!!!";
                     m_glMonitor->getControllerProxy()->setAudioThumb();
                 } else {
@@ -2636,7 +2254,7 @@ void Monitor::slotPreviewResource(const QString &path, const QString &title)
     // TODO: direct loading of the producer blocks UI, we should use a task to load the producer
     m_markerModel = nullptr;
     m_glMonitor->setProducer(path);
-    m_timePos->setRange(0, m_glMonitor->producer()->get_length() - 1);
+    m_toolbar->setMaximum(m_glMonitor->producer()->get_length() - 1);
     m_glMonitor->getControllerProxy()->setClipProperties(-1, ClipType::Unknown, false, title, true);
     refreshFaceDetection();
     m_glMonitor->setRulerInfo(m_glMonitor->producer()->get_length() - 1);
@@ -2702,7 +2320,7 @@ void Monitor::slotEditMarker()
 
 void Monitor::updateTimecodeFormat()
 {
-    m_glMonitor->rootObject()->setProperty("timecode", m_timePos->displayText());
+    m_glMonitor->rootObject()->setProperty("timecode", m_toolbar->displayText());
 }
 
 QPoint Monitor::getZoneInfo() const
@@ -2725,7 +2343,7 @@ void Monitor::enableEffectScene(bool enable)
 
 void Monitor::slotShowEffectScene(SceneType::MonitorSceneType sceneType, bool temporary, const QVariant &sceneData)
 {
-    if (m_trimmingbar->isVisible()) {
+    if (m_trimmingbar->rootObject()->isVisible()) {
         return;
     }
     if (sceneType == SceneType::MonitorSceneNone) {
@@ -2792,11 +2410,11 @@ void Monitor::setEffectKeyframe(bool enable, bool outside)
     if (m_nextSceneType != SceneType::MonitorSceneNone) {
         // The scene is still loading, postpone
         // If another keyframe call is pending, discard it to only keep the last one
-        QObject::disconnect(m_glMonitor, &QQuickWidget::statusChanged, this, nullptr);
-        connect(m_glMonitor, &QQuickWidget::statusChanged, this, [this, enable, outside]() {
+        QObject::disconnect(m_glMonitor, &QQuickView::statusChanged, this, nullptr);
+        connect(m_glMonitor, &QQuickView::statusChanged, this, [this, enable, outside]() {
             m_glMonitor->getControllerProxy()->setIsKeyframe(enable);
             m_glMonitor->getControllerProxy()->setCursorOutsideEffect(outside);
-            QObject::disconnect(m_glMonitor, &QQuickWidget::statusChanged, this, nullptr);
+            QObject::disconnect(m_glMonitor, &QQuickView::statusChanged, this, nullptr);
         });
         return;
     }
@@ -2812,17 +2430,7 @@ bool Monitor::effectSceneDisplayed(SceneType::MonitorSceneType effectType)
 void Monitor::slotSetVolume(int volume)
 {
     WunjoSettings::setVolume(volume);
-    double renderVolume = m_glMonitor->volume();
     m_glMonitor->setVolume(volume / 100.0);
-    if (renderVolume > 0 && volume > 0) {
-        return;
-    }
-    /*QIcon icon;
-    if (volume == 0) {
-        icon = QIcon::fromTheme(QStringLiteral("audio-volume-muted"));
-    } else {
-        icon = QIcon::fromTheme(QStringLiteral("audio-volume-medium"));
-    }*/
 }
 
 void Monitor::sendFrameForAnalysis(bool analyse)
@@ -2895,24 +2503,12 @@ QString Monitor::getMarkerThumb(GenTime pos)
     return QString();
 }
 
-void Monitor::setPalette(const QPalette &p)
+void Monitor::refreshPalette()
 {
-    QWidget::setPalette(p);
-    QList<QToolButton *> allButtons = this->findChildren<QToolButton *>();
-    for (int i = 0; i < allButtons.count(); i++) {
-        QToolButton *m = allButtons.at(i);
-        QIcon ic = m->icon();
-        if (ic.isNull() || ic.name().isEmpty()) {
-            continue;
-        }
-        QIcon newIcon = QIcon::fromTheme(ic.name());
-        m->setIcon(newIcon);
-    }
     QQuickItem *root = m_glMonitor->rootObject();
     if (root) {
         QMetaObject::invokeMethod(root, "updatePalette");
     }
-    m_audioMeterWidget->refreshPixmap();
 }
 
 void Monitor::gpuError()
@@ -2923,16 +2519,15 @@ void Monitor::gpuError()
 
 void Monitor::warningMessage(const QString &text, int timeout, const QList<QAction *> &actions)
 {
-    m_infoMessage->setMessageType(KMessageWidget::Warning);
-    m_infoMessage->setText(text);
-    for (QAction *action : actions) {
-        m_infoMessage->addAction(action);
+    QVariantList options;
+    for (auto *action : actions) {
+        options.append(QVariant::fromValue(action));
     }
-    m_infoMessage->setCloseButtonVisible(true);
-    m_infoMessage->animatedShow();
-    if (timeout > 0) {
-        QTimer::singleShot(timeout, m_infoMessage, &KMessageWidget::animatedHide);
-    }
+    m_controls->rootObject()->setProperty("notice", QVariantMap{{QStringLiteral("text"), text},
+                                                                {QStringLiteral("actions"), options},
+                                                                {QStringLiteral("timeout"), timeout},
+                                                                {QStringLiteral("closable"), true},
+                                                                {QStringLiteral("warning"), true}});
 }
 
 void Monitor::activateSplit()
@@ -3123,7 +2718,7 @@ void Monitor::loadQmlScene(SceneType::MonitorSceneType type, const QVariant &sce
         break;
     case SceneType::MonitorSceneDefault:
         QObject::connect(root, SIGNAL(editCurrentMarker()), this, SLOT(slotEditInlineMarker()), Qt::UniqueConnection);
-        m_qmlManager->setProperty(QStringLiteral("timecode"), m_timePos->displayText());
+        m_qmlManager->setProperty(QStringLiteral("timecode"), m_toolbar->displayText());
         if (m_id == Wunjo::ClipMonitor) {
             qDebug() << ":::: UPDATING MONITOR DISPLAY INFO!!!!!!!!!!!!!!\nXXXXXXXXXXXXXXXXXXX\n";
             updateQmlDisplay(WunjoSettings::displayClipMonitorInfo());
@@ -3168,11 +2763,11 @@ void Monitor::slotSwitchRec(bool enable)
         return;
     }
     if (enable) {
-        m_toolbar->setVisible(false);
+        m_toolbar->rootObject()->setVisible(false);
         m_recManager->toolbar()->setVisible(true);
     } else if (m_recManager->toolbar()->isVisible()) {
         m_recManager->stop();
-        m_toolbar->setVisible(true);
+        m_toolbar->rootObject()->setVisible(true);
         Q_EMIT refreshCurrentClip();
     }
 }
@@ -3184,8 +2779,8 @@ void Monitor::slotSwitchTrimming(bool enable)
     }
     if (enable) {
         loadQmlScene(SceneType::MonitorSceneTrimming);
-        m_toolbar->setVisible(false);
-        m_trimmingbar->setVisible(true);
+        m_toolbar->rootObject()->setVisible(false);
+        m_trimmingbar->rootObject()->setVisible(true);
         if (pCore->activeTool() == ToolType::RippleTool) {
             m_oneLess->setVisible(false);
             m_oneMore->setVisible(false);
@@ -3198,18 +2793,22 @@ void Monitor::slotSwitchTrimming(bool enable)
             m_fiveMore->setVisible(true);
         }
         m_glMonitor->switchRuler(false);
-    } else if (m_trimmingbar->isVisible()) {
+    } else if (m_trimmingbar->rootObject()->isVisible()) {
         loadQmlScene(SceneType::MonitorSceneDefault);
-        m_trimmingbar->setVisible(false);
-        m_toolbar->setVisible(true);
+        m_trimmingbar->rootObject()->setVisible(false);
+        m_toolbar->rootObject()->setVisible(true);
         m_glMonitor->switchRuler(WunjoSettings::displayClipMonitorInfo() & Monitor::InfoOverlay);
     }
 }
 
 void Monitor::doKeyPressEvent(QKeyEvent *ev)
 {
-    qDebug() << "/// PASSING KEY EVENT: " << ev->key();
-    keyPressEvent(ev);
+    if (ev->key() == Qt::Key_Escape && monitorIsFullScreen(true)) {
+        slotSwitchFullScreen();
+        ev->accept();
+    } else if (m_glMonitor->visibility() == QWindow::FullScreen) {
+        Q_EMIT passKeyPress(ev);
+    }
 }
 
 void Monitor::slotEditInlineMarker()
@@ -3225,7 +2824,7 @@ void Monitor::slotEditInlineMarker()
         }
         QString newComment = root->property("markerText").toString();
         bool found = false;
-        CommentedTime oldMarker = model->getMarker(m_timePos->getValue(), &found);
+        CommentedTime oldMarker = model->getMarker(m_toolbar->frame(), &found);
         if (!found || newComment == oldMarker.comment()) {
             // No change
             return;
@@ -3251,11 +2850,6 @@ void Monitor::prepareAudioThumb()
 
 void Monitor::slotSwitchAudioMonitor()
 {
-    if (!m_audioMeterWidget->isValid) {
-        WunjoSettings::setMonitoraudio(0x01);
-        m_audioMeterWidget->setVisibility(false);
-        return;
-    }
     int currentOverlay = WunjoSettings::monitoraudio();
     currentOverlay ^= m_id;
     WunjoSettings::setMonitoraudio(currentOverlay);
@@ -3284,16 +2878,15 @@ void Monitor::displayAudioMonitor(bool isActive)
 {
     bool enable = isActive && ((WunjoSettings::monitoraudio() & m_id) != 0 || (m_id == Wunjo::ProjectMonitor && pCore->audioMixerVisible));
     if (enable) {
-        connect(m_monitorManager, &MonitorManager::frameDisplayed, m_audioMeterWidget, &ScopeWidget::onNewFrame, Qt::UniqueConnection);
+        connect(m_monitorManager, &MonitorManager::frameDisplayed, m_audioLevels, &MonitorAudioLevel::onNewFrame, Qt::UniqueConnection);
     } else {
-        disconnect(m_monitorManager, &MonitorManager::frameDisplayed, m_audioMeterWidget, &ScopeWidget::onNewFrame);
+        disconnect(m_monitorManager, &MonitorManager::frameDisplayed, m_audioLevels, &MonitorAudioLevel::onNewFrame);
     }
-    m_audioMeterWidget->setVisibility((WunjoSettings::monitoraudio() & m_id) != 0);
-    if (isActive && m_glWidget->isFullScreen()) {
+    m_toolbar->setOption("showMeter", (WunjoSettings::monitoraudio() & m_id) != 0);
+    if (isActive && (m_glMonitor->visibility() == QWindow::FullScreen)) {
         // If both monitors are fullscreen, this is necessary to do the switch
-        m_glWidget->showFullScreen();
-        pCore->window()->activateWindow();
-        pCore->window()->setFocus();
+        m_glMonitor->showFullScreen();
+        m_glMonitor->requestActivate();
     }
 }
 
@@ -3328,13 +2921,7 @@ void Monitor::clearDisplay()
 
 void Monitor::panView(QPoint diff)
 {
-    // Only pan if scrollbars are visible
-    if (m_horizontalScroll->isVisible()) {
-        m_horizontalScroll->setValue(m_horizontalScroll->value() + diff.x());
-    }
-    if (m_verticalScroll->isVisible()) {
-        m_verticalScroll->setValue(m_verticalScroll->value() + diff.y());
-    }
+    QMetaObject::invokeMethod(m_workspace->rootObject(), "pan", Q_ARG(double, double(diff.x())), Q_ARG(double, double(diff.y())));
 }
 
 void Monitor::processSeek(int pos, bool noAudioScrub)
@@ -3384,7 +2971,7 @@ void Monitor::setProducer(const QUuid uuid, std::shared_ptr<Mlt::Producer> produ
         }
         return;
     }
-    m_audioMeterWidget->audioChannels = pCore->audioChannels();
+    m_audioLevels->audioChannels = pCore->audioChannels();
     if (producer) {
         m_markerModel = pCore->currentDoc()->getGuideModel(pCore->currentTimelineId());
     } else {
@@ -3405,7 +2992,7 @@ void Monitor::reconfigure()
 void Monitor::slotSeekPosition(int pos)
 {
     Q_EMIT seekPosition(pos);
-    m_timePos->setValue(pos);
+    m_toolbar->setFrame(pos);
     checkOverlay();
 }
 
@@ -3497,7 +3084,7 @@ void Monitor::purgeCache()
 
 void Monitor::updateBgColor()
 {
-    m_glMonitor->setClearColor(WunjoSettings::window_background());
+    m_glMonitor->setColor(WunjoSettings::window_background());
 }
 
 MonitorProxy *Monitor::getControllerProxy()
@@ -3517,23 +3104,22 @@ void Monitor::slotSwitchRecTimecode(bool enable)
 {
     WunjoSettings::setRectimecode(enable);
     if (!enable) {
-        m_timePos->setFrameOffset(0);
+        m_toolbar->setOffset(0);
         return;
     }
     if (m_controller) {
-        m_timePos->setFrameOffset(qMax(0, m_controller->getStartTimecode()));
+        m_toolbar->setOffset(qMax(0, m_controller->getStartTimecode()));
     }
 }
 
 void Monitor::setTimecodeOffset(int offset)
 {
-    m_timePos->setFrameOffset(offset);
+    m_toolbar->setOffset(offset);
 }
 
 void Monitor::focusTimecode()
 {
-    m_timePos->setFocus();
-    m_timePos->selectAll();
+    m_toolbar->focusTimecode();
 }
 
 void Monitor::startCountDown()
@@ -3692,12 +3278,7 @@ void Monitor::updatePreviewMask()
 void Monitor::applyTimecodeDisplayStyling()
 {
     bool isActive = m_monitorManager->isActive(m_id);
-    QPalette pal = m_timePos->palette();
-    KColorScheme scheme(QApplication::palette().currentColorGroup());
-    QColor bg = isActive ? scheme.decoration(KColorScheme::FocusColor).color() : scheme.foreground(KColorScheme::NormalText).color();
-    pal.setColor(QPalette::Text, bg);
-    m_timePos->setPalette(pal);
-    m_timePos->setBold(isActive);
+    m_toolbar->setOption("activeMonitor", isActive);
     Q_EMIT getControllerProxy() -> activeMonitorChanged();
 }
 
@@ -3728,7 +3309,7 @@ void Monitor::slotCreateRangeMarkerFromZone()
     CommentedTime tempMarker(startPos, QString(), WunjoSettings::default_marker_type(), duration);
 
     // Show marker dialog to get user input
-    MarkerDialog dialog(nullptr, tempMarker, i18n("Create Range Marker from Zone"), MarkerDialog::Mode::Zone, this);
+    MarkerDialog dialog(nullptr, tempMarker, i18n("Create Range Marker from Zone"), MarkerDialog::Mode::Zone, m_workspace->ownerWindow());
 
     if (dialog.exec()) {
         const auto &newMarker = dialog.marker();

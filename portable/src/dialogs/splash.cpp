@@ -151,7 +151,7 @@ void Splash::setReady()
 void Splash::switchPalette(bool dark)
 {
     // Honor the requested palette: dark = "Wunjo", light = "WunjoLight".
-    // WunjoTheme persists the choice and re-applies the stylesheet + accent.
+    // WunjoTheme persists the choice and updates the palette and accent.
     WunjoTheme::instance()->setDark(dark);
 }
 

@@ -12,7 +12,7 @@
 #include <QOffscreenSurface>
 #include <QOpenGLContext>
 
-#include <QQuickWidget>
+#include <QQuickView>
 #include <QRect>
 #include <QSemaphore>
 #include <QThread>
@@ -46,7 +46,7 @@ typedef void *(*thread_function_t)(void *);
  *    C. RGB gl texture multithreaded w/ GPU filter acceleration and no sync
  *    D. RGB gl texture multithreaded w/ GPU filter acceleration and sync
  */
-class VideoWidget : public QQuickWidget
+class VideoWidget : public QQuickView
 {
     Q_OBJECT
     Q_PROPERTY(float zoom READ zoom NOTIFY zoomChanged)
@@ -56,7 +56,7 @@ public:
     friend class Monitor;
     friend class MonitorProxy;
 
-    VideoWidget(int id, QObject *parent = nullptr);
+    explicit VideoWidget(int id);
     virtual ~VideoWidget();
 
     int requestedSeekPosition;
@@ -175,6 +175,7 @@ Q_SIGNALS:
     void zoomChanged(float zoomRatio);
     void monitorPlay();
     void switchFullScreen(bool minimizeOnly = false);
+    void pressed();
     void mouseSeek(int eventDelta, uint modifiers);
     void startDrag();
     void analyseFrame(const QImage &);
@@ -182,7 +183,6 @@ Q_SIGNALS:
     void lockMonitor(bool);
     void passKeyEvent(QKeyEvent *);
     void panView(const QPoint &diff);
-    void reconnectWindow();
 
 protected:
     // TODO: MTL has lock/unlock of individual nodes. Use those.
@@ -278,6 +278,7 @@ private Q_SLOTS:
 
 protected:
     void resizeEvent(QResizeEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
     void mousePressEvent(QMouseEvent *) override;
     void mouseMoveEvent(QMouseEvent *) override;
     void keyPressEvent(QKeyEvent *event) override;

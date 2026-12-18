@@ -21,7 +21,8 @@ Control {
     readonly property int controlHeight: Math.max(30, Math.ceil(metrics.height) + 10)
     readonly property bool showLanguage: backend.whisper
     readonly property bool compactHeader: width < 315
-    readonly property bool languageOnNextRow: width < 420
+    readonly property bool languageOnNextRow: availableWidth < settingsButton.implicitWidth + zoneBox.implicitWidth
+                                              + transcribeButton.implicitWidth + languageBox.implicitWidth + 3 * header.columnSpacing
     property bool searchOpen: false
     property bool searchFound: true
 
@@ -123,12 +124,14 @@ Control {
         spacing: 6
 
         GridLayout {
+            id: header
             Layout.fillWidth: true
             columns: 4
             columnSpacing: 4
             rowSpacing: 5
 
             SpeechTool {
+                id: settingsButton
                 Layout.row: 0
                 Layout.column: 0
                 symbol: "application-menu"
@@ -174,6 +177,7 @@ Control {
             }
 
             CheckBox {
+                id: zoneBox
                 Layout.row: 0
                 Layout.column: 2
                 Layout.fillWidth: !root.showLanguage || root.languageOnNextRow
@@ -186,6 +190,7 @@ Control {
             }
 
             Button {
+                id: transcribeButton
                 Layout.row: 0
                 Layout.column: 3
                 text: KI18n.i18n("Transcribe")
@@ -194,6 +199,7 @@ Control {
                 onClicked: root.backend.startRecognition()
             }
             ComboBox {
+                id: languageBox
                 Layout.row: root.languageOnNextRow ? 1 : 0
                 Layout.column: root.languageOnNextRow ? 0 : 1
                 Layout.columnSpan: root.languageOnNextRow ? 4 : 1
@@ -655,6 +661,7 @@ Control {
 
     Dialog {
         id: replacePlaylist
+        objectName: "replacePlaylist"
         property url output
         parent: Overlay.overlay
         anchors.centerIn: parent
@@ -665,7 +672,7 @@ Control {
         onAccepted: root.backend.savePlaylist(output)
 
         contentItem: Label {
-            text: KI18n.i18n("A playlist already exists at this location.")
+            text: replacePlaylist.visible ? KI18n.i18n("A playlist already exists at this location.") : ""
             wrapMode: Text.WordWrap
         }
     }

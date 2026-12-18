@@ -7,23 +7,18 @@
 #include "assets/model/assetcommand.hpp"
 #include "assets/model/assetparametermodel.hpp"
 #include "core.h"
+#include "assets/stackitem.hpp"
 #include "jobs/filtertask.h"
 #include <mlt++/Mlt.h>
 
-#include <QLabel>
-#include <QProgressBar>
-#include <QPushButton>
-#include <QVBoxLayout>
 
-ButtonParamWidget::ButtonParamWidget(std::shared_ptr<AssetParameterModel> model, QModelIndex index, QWidget *parent)
-    : AbstractParamWidget(std::move(model), index, parent)
+ButtonParamWidget::ButtonParamWidget(std::shared_ptr<AssetParameterModel> model, QModelIndex index, QObject *parent)
+    : QuickParamWidget(std::move(model), index, parent)
     , m_animated(false)
 {
     m_buttonName = m_model->data(m_index, Qt::DisplayRole).toString();
     m_alternatebuttonName = m_model->data(m_index, AssetParameterModel::AlternateNameRole).toString();
 
-    // setEnabled(m_model->getOwnerId().first != WunjoObjectType::TimelineTrack);
-    auto *layout = new QVBoxLayout(this);
     QVariantList filterData = m_model->data(m_index, AssetParameterModel::FilterJobParamsRole).toList();
     QStringList filterAddedParams = m_model->data(m_index, AssetParameterModel::FilterParamsRole).toString().split(QLatin1Char(' '), Qt::SkipEmptyParts);
     QStringList consumerParams = m_model->data(m_index, AssetParameterModel::FilterConsumerParamsRole).toString().split(QLatin1Char(' '), Qt::SkipEmptyParts);
@@ -42,28 +37,18 @@ ButtonParamWidget::ButtonParamWidget(std::shared_ptr<AssetParameterModel> model,
             }
         }
     }
-    const QString paramValue = m_model->getParamFromName(m_keyParam).toString();
-    bool valueIsNotSet = paramValue.isEmpty() || (m_animated && !paramValue.contains(QLatin1Char(';')));
-    m_displayConditional = valueIsNotSet;
-
-    if (m_displayConditional && !m_conditionalText.isEmpty()) {
-        setToolTip(m_conditionalText);
-    }
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(0);
-    m_button = new QPushButton(m_displayConditional ? m_buttonName : m_alternatebuttonName, this);
-    layout->addWidget(m_button);
-    m_progress = new QProgressBar(this);
-    m_progress->setMaximumHeight(m_button->height() / 5);
-    m_progress->setTextVisible(false);
-    m_progress->setStyleSheet(QStringLiteral("QProgressBar::chunk {background-color: %1;}").arg(m_progress->palette().highlight().color().name()));
-    layout->addWidget(m_progress);
-    m_progress->setVisible(false);
-    setMinimumHeight(m_button->sizeHint().height());
+    loadEditor(QStringLiteral("job"), {});
+    slotRefresh();
     const QString mltService = m_model->getParam(QStringLiteral("mlt_service"));
 
-    // Q_EMIT the signal of the base class when appropriate
-    connect(this->m_button, &QPushButton::clicked, this, [&, filterData, filterAddedParams, consumerParams, defaultValue, mltService]() {
+    connect(this, &StackItem::command, this, [this, filterData, filterAddedParams, consumerParams, defaultValue, mltService](const QString &action) {
+        if (action != "run") {
+            return;
+        }
+        if (field("progress").toInt() >= 0) {
+            pCore->taskManager.discardJobs(m_model->getOwnerId(), AbstractTask::FILTERCLIPJOB);
+            return;
+        }
         // Trigger job
         bool isTracker = mltService == QLatin1String("opencv.tracker");
         if (!m_displayConditional) {
@@ -151,57 +136,20 @@ ButtonParamWidget::ButtonParamWidget(std::shared_ptr<AssetParameterModel> model,
                 fParams.insert({fparam.section(QLatin1Char('='), 0, 0), fparam.section(QLatin1Char('='), 1)});
             }
         }
-        if (m_progress->value() > 0 && m_progress->value() < 100) {
-            // The task is in progress, abort it
-            pCore->taskManager.discardJobs(owner, AbstractTask::FILTERCLIPJOB);
-            setToolTip(m_conditionalText);
-        } else {
-            FilterTask::start(owner, binId, m_model, mltService, in, out, fParams, fData, consumerParams, this);
-            setToolTip(QString());
-            m_button->setEnabled(false);
-        }
+        FilterTask::start(owner, binId, m_model, mltService, in, out, fParams, fData, consumerParams, this);
+        setToolTip(QString());
+        setField("available", false);
     });
-}
-
-void ButtonParamWidget::slotShowComment(bool show)
-{
-    Q_UNUSED(show);
-    // if (!m_labelComment->text().isEmpty()) {
-    //    m_widgetComment->setVisible(show);
-    //}
-}
-
-QLabel *ButtonParamWidget::createLabel()
-{
-    return new QLabel();
 }
 
 void ButtonParamWidget::slotRefresh()
 {
-    const QString paramValue = m_model->getParamFromName(m_keyParam).toString();
-    bool valueIsNotSet = paramValue.isEmpty() || (m_animated && !paramValue.contains(QLatin1Char(';')));
-    m_displayConditional = valueIsNotSet;
-    m_button->setEnabled(true);
-    // Check running job percentage
-    int progress = m_model->data(m_index, AssetParameterModel::FilterProgressRole).toInt();
-    if (progress > 0 && progress < 100) {
-        m_progress->setValue(progress);
-        if (!m_progress->isVisible()) {
-            m_button->setText(i18n("Abort processing"));
-            m_progress->setVisible(true);
-        }
-
-    } else {
-        m_button->setText(m_displayConditional ? m_buttonName : m_alternatebuttonName);
-        m_progress->setValue(0);
-        m_progress->setVisible(false);
-        if (m_displayConditional) {
-            setToolTip(m_conditionalText);
-        }
-    }
-}
-
-bool ButtonParamWidget::getValue()
-{
-    return true;
+    const QString value = m_model->getParamFromName(m_keyParam).toString();
+    m_displayConditional = value.isEmpty() || (m_animated && !value.contains(QLatin1Char(';')));
+    const int progress = m_index.data(AssetParameterModel::FilterProgressRole).toInt();
+    const bool running = progress > 0 && progress < 100;
+    setField("available", true);
+    setField("progress", running ? progress : -1);
+    setField("value", running ? i18n("Abort processing") : (m_displayConditional ? m_buttonName : m_alternatebuttonName));
+    setToolTip(!running && m_displayConditional ? m_conditionalText : QString());
 }

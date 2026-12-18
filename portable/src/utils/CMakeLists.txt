@@ -6,14 +6,14 @@ set(wunjo_SRCS
   utils/clipboardproxy.cpp
   utils/colortools.cpp
   utils/devices.cpp
-  utils/flowlayout.cpp
+  utils/effectgeometry.cpp
   utils/gentime.cpp
+  utils/numberexpression.cpp
   utils/qcolorutils.cpp
   utils/thumbnailcache.cpp
   utils/timecode.cpp
   utils/uiutils.cpp
   utils/qstringutils.cpp
-  utils/styledspinbox.cpp
   PARENT_SCOPE
 )
 

@@ -303,6 +303,21 @@ Keep Wunjo Make open: the tools talk to the live application, not to files.
 
 namespace ChatBrain {
 
+QList<Option> localOptions()
+{
+    QList<Option> list;
+    const QList<PluginManifest> agents = PluginManager::instance().pluginsForTarget(QStringLiteral("agent"));
+    for (const PluginManifest &manifest : agents) {
+        Option option;
+        option.id = manifest.id();
+        option.name = manifest.name();
+        option.description = manifest.description();
+        option.ready = environmentBuilt(manifest) && PluginManager::instance().runBlocker(manifest.id()).isEmpty();
+        list << option;
+    }
+    return list;
+}
+
 QList<Option> options()
 {
     QList<Option> list;
@@ -316,15 +331,7 @@ QList<Option> options()
     external.ready = serverInstalled();
     list << external;
 
-    const QList<PluginManifest> agents = PluginManager::instance().pluginsForTarget(QStringLiteral("agent"));
-    for (const PluginManifest &manifest : agents) {
-        Option option;
-        option.id = manifest.id();
-        option.name = manifest.name();
-        option.description = manifest.description();
-        option.ready = environmentBuilt(manifest) && PluginManager::instance().runBlocker(manifest.id()).isEmpty();
-        list << option;
-    }
+    list.append(localOptions());
     // Then every agent of the ACP registry. Ready means picking it is enough:
     // it is installed by the first message sent to it, with a card showing the
     // download, so nothing has to be set up beforehand.
@@ -335,7 +342,7 @@ QList<Option> options()
         option.id = AcpPrefix() + entry.value(QStringLiteral("id")).toString();
         option.name = entry.value(QStringLiteral("name")).toString();
         option.description = entry.value(QStringLiteral("description")).toString();
-        option.ready = serverInstalled();
+        option.ready = external.ready;
         list << option;
     }
     return list;

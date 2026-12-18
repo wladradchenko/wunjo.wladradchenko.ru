@@ -3,7 +3,6 @@
 
 set(wunjo_SRCS
   ${wunjo_SRCS}
-  audiomixer/audiolevels/audiolevelwidget.cpp
   audiomixer/audiolevels/audiolevelconfig.cpp
   audiomixer/audiolevels/audiolevelstyleprovider.cpp
   audiomixer/audiolevels/audiolevelrenderer.cpp

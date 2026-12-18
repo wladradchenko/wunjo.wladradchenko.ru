@@ -14,7 +14,6 @@
 #include <memory>
 
 class SubtitleModel;
-class QWidget;
 class QWindow;
 
 class SubtitleStyleEdit : public QObject
@@ -25,8 +24,8 @@ class SubtitleStyleEdit : public QObject
     Q_PROPERTY(QUrl previewSource READ previewSource NOTIFY previewChanged)
 
 public:
-    static const SubtitleStyle getStyle(QWidget *parent, const SubtitleStyle &style, QString &styleName, std::shared_ptr<const SubtitleModel> model,
-                                        bool global, bool *ok, QWindow *transientParent = nullptr);
+    static const SubtitleStyle getStyle(const SubtitleStyle &style, QString &styleName, std::shared_ptr<const SubtitleModel> model,
+                                        bool global, bool *ok, QWindow *owner);
     QVariantMap settings() const;
     bool fixedName() const;
     QUrl previewSource() const;

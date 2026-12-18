@@ -6,20 +6,13 @@
 */
 
 #include "audiographspectrum.h"
+#include <QEvent>
 #include "../monitormanager.h"
 #include "core.h"
 #include "wunjosettings.h"
 
-#include <QAction>
-#include <QFontDatabase>
-#include <QGridLayout>
-#include <QPaintEvent>
-#include <QPainter>
-#include <QVBoxLayout>
-
-#include <KLocalizedString>
-#include <KMessageWidget>
-
+#include <QQuickItem>
+#include <QtConcurrentRun>
 #include <cmath>
 
 #include <mlt++/MltFilter.h>
@@ -89,10 +82,6 @@ static const band BAND_TAB[] = {
 static const int FIRST_AUDIBLE_BAND_INDEX = 12;
 static const int LAST_AUDIBLE_BAND_INDEX = 42;
 static const int AUDIBLE_BAND_COUNT = LAST_AUDIBLE_BAND_INDEX - FIRST_AUDIBLE_BAND_INDEX + 1;
-static const int PADDING = 2; // Space between the background and the content/bars
-static const int MARGIN = 2;  // Space between the background and the labels/text or widget borders
-static const int MIN_BAR_WIDTH = 2;
-
 const float log_factor = 1.0f / log10f(1.0f / 127);
 
 static inline float levelToDB(float dB)
@@ -103,320 +92,107 @@ static inline float levelToDB(float dB)
     return (1.0f - log10f(dB) * log_factor);
 }
 
-/*EqualizerWidget::EqualizerWidget(QWidget *parent) : QWidget(parent)
-{
-    QGridLayout *box = new QGridLayout(this);
-    QStringList labels;
-    labels << i18n("Master") << "50Hz" <<
-"100Hz"<<"156Hz"<<"220Hz"<<"311Hz"<<"440Hz"<<"622Hz"<<"880Hz"<<"1.25kHz"<<"1.75kHz"<<"2.5kHz"<<"3.5kHz"<<"5kHz"<<"10kHz"<<"20kHz";
-    for (int i = 0; i < 16; i++) {
-        QSlider *sl = new QSlider(Qt::Vertical, this);
-        sl->setObjectName(QString::number(i));
-        box->addWidget(sl, 0, i);
-        QLabel *lab = new QLabel(labels.at(i), this);
-        box->addWidget(lab, 1, i);
-    }
-    setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
-}*/
-
-AudioGraphWidget::AudioGraphWidget(QWidget *parent)
-    : QWidget(parent)
-{
-    m_dbLabels << -45 << -30 << -20 << -15 << -10 << -5 << -2 << 0;
-    for (int i = FIRST_AUDIBLE_BAND_INDEX; i <= LAST_AUDIBLE_BAND_INDEX; i++) {
-        m_freqLabels << BAND_TAB[i].label;
-    }
-    m_maxDb = 0;
-    // space for drawing dB labels and all the bars with minimum width
-    setMinimumWidth(MIN_BAR_WIDTH * m_freqLabels.size() + fontMetrics().horizontalAdvance(QStringLiteral("-45")) + MARGIN + 2 * PADDING);
-    setFont(QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont));
-    setMinimumHeight(100);
-    setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::MinimumExpanding);
-}
-
-void AudioGraphWidget::showAudio(const QVector<float> &bands)
-{
-    m_levels = bands;
-    update();
-}
-
-void AudioGraphWidget::drawDbLabels(QPainter &p, const QRect &rect)
-{
-    int dbLabelCount = m_dbLabels.size();
-    int textHeight = fontMetrics().ascent();
-
-    if (dbLabelCount == 0) {
-        return;
-    }
-
-    int maxWidth = fontMetrics().horizontalAdvance(QStringLiteral("-45"));
-    // dB scale is vertical along the left side
-    int prevY = height();
-    QColor textCol = palette().text().color();
-    textCol.setAlphaF(0.8);
-    bool isDarkTheme = palette().color(QPalette::Window).lightness() < palette().color(QPalette::WindowText).lightness();
-    QColor lineCol;
-    if (isDarkTheme) {
-        lineCol = QColor(150, 255, 200, 32);
-    } else {
-        lineCol = QColor(60, 140, 80, 80);
-    }
-
-    for (int i = 0; i < dbLabelCount; i++) {
-        QString label = QString::number(m_dbLabels.at(i));
-        int x = rect.left() + maxWidth - fontMetrics().horizontalAdvance(label);
-        int yline = int(rect.bottom() - pow(10.0, double(m_dbLabels.at(i)) / 50.0) * rect.height() * 40.0 / 42);
-        int y = yline + textHeight / 2;
-        if (y - textHeight < rect.top()) {
-            y = textHeight;
-        }
-        if (prevY - y >= 2) {
-            p.setPen(textCol);
-            p.drawText(x, y, label);
-            p.setPen(lineCol);
-            p.drawLine(rect.left() + maxWidth + MARGIN, yline, rect.width(), yline);
-            prevY = y - textHeight;
-        }
-    }
-}
-
-void AudioGraphWidget::drawChanLabels(QPainter &p, const QRect &rect, int barWidth)
-{
-    int chanLabelCount = m_freqLabels.size();
-    int stride = 1;
-
-    if (chanLabelCount == 0) {
-        return;
-    }
-
-    QColor textCol = palette().text().color();
-    textCol.setAlphaF(0.8);
-    bool isDarkTheme = palette().color(QPalette::Window).lightness() < palette().color(QPalette::WindowText).lightness();
-    QColor lineCol;
-    if (isDarkTheme) {
-        lineCol = QColor(150, 255, 200, 32);
-    } else {
-        lineCol = QColor(60, 140, 80, 80);
-    }
-
-    // Channel labels are horizontal along the bottom.
-
-    // Find the widest channel label
-    int chanLabelWidth = 0;
-    for (int i = 0; i < chanLabelCount; i++) {
-        int width = fontMetrics().horizontalAdvance(m_freqLabels.at(i)) + 2;
-        chanLabelWidth = width > chanLabelWidth ? width : chanLabelWidth;
-    }
-    int length = rect.width();
-    while (chanLabelWidth * chanLabelCount / stride > length) {
-        stride++;
-    }
-
-    int prevXText = 0;
-    int y = rect.bottom();
-    for (int i = 0; i < chanLabelCount; i += stride) {
-        QString label = m_freqLabels.at(i);
-        int xLine = rect.left() + (2 * i) + i * barWidth + barWidth / 2;
-        int xText = xLine - fontMetrics().horizontalAdvance(label) / 2;
-        if (xText > prevXText) {
-            p.setPen(textCol);
-            p.drawText(xText, y, label);
-
-            p.setPen(lineCol);
-            p.drawLine(xLine, rect.top(), xLine, rect.bottom() - fontMetrics().height());
-
-            prevXText = xText + fontMetrics().horizontalAdvance(label);
-        }
-    }
-}
-
-void AudioGraphWidget::fillBackground(QPainter &p, const QRect &rect)
-{
-    QRectF fillRect = rect.toRectF();
-
-    int linePenWidth = 1;
-    int xOffset = fontMetrics().horizontalAdvance(QStringLiteral("-45")) + MARGIN - linePenWidth / 2.0;
-    int yOffset = -fontMetrics().height();
-
-    fillRect.adjust(xOffset, 0, 0, yOffset);
-    p.fillRect(fillRect, palette().base().color());
-}
-
-void AudioGraphWidget::resizeEvent(QResizeEvent *event)
-{
-    drawBackground();
-    QWidget::resizeEvent(event);
-}
-
-void AudioGraphWidget::changeEvent(QEvent *event)
-{
-    if (event->type() == QEvent::PaletteChange) {
-        drawBackground();
-    }
-    QWidget::changeEvent(event);
-}
-
-void AudioGraphWidget::drawBackground()
-{
-    QSize s = size();
-    if (!s.isValid()) {
-        return;
-    }
-    qreal scalingFactor = devicePixelRatioF();
-    m_pixmap = QPixmap(s * scalingFactor);
-    m_pixmap.setDevicePixelRatio(scalingFactor);
-    if (m_pixmap.isNull()) {
-        return;
-    }
-    m_pixmap.fill(Qt::transparent);
-    QPainter p(&m_pixmap);
-    QRect rect(0, 0, width(), height());
-    p.setFont(QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont));
-
-    int textHeight = fontMetrics().height();
-    int textWidth = fontMetrics().horizontalAdvance(QStringLiteral("-45"));
-
-    rect = QRect(0, 0, width(), height());
-    fillBackground(p, rect);
-
-    rect = QRect(0, PADDING, width(), height() - (2 * PADDING + textHeight));
-    drawDbLabels(p, rect);
-
-    int chanLabelsXOffset = textWidth + MARGIN + PADDING;
-    rect = QRect(chanLabelsXOffset, 0, width() - (chanLabelsXOffset + PADDING), height());
-    int barWidth = (rect.width() - (2 * (AUDIBLE_BAND_COUNT - 1))) / AUDIBLE_BAND_COUNT;
-    drawChanLabels(p, rect, barWidth);
-
-    m_rect = QRect(chanLabelsXOffset, PADDING, width() - (chanLabelsXOffset + PADDING), height() - (2 * PADDING + textHeight));
-}
-
-void AudioGraphWidget::paintEvent(QPaintEvent *pe)
-{
-    QPainter p(this);
-    p.setClipRect(pe->rect());
-    p.drawPixmap(0, 0, m_pixmap);
-    if (m_levels.isEmpty()) {
-        return;
-    }
-    bool isDarkTheme = palette().color(QPalette::Window).lightness() < palette().color(QPalette::WindowText).lightness();
-    int chanCount = m_levels.size();
-    int height = m_rect.height();
-    double barWidth = (m_rect.width() - (2.0 * (AUDIBLE_BAND_COUNT - 1))) / AUDIBLE_BAND_COUNT;
-    p.setOpacity(0.7);
-    QRectF rect(m_rect.left(), m_rect.top(), barWidth, height);
-    for (int i = 0; i < chanCount; i++) {
-        float level = (0.5 + m_levels.at(i)) / 1.5 * height;
-        if (level < 0) {
-            continue;
-        }
-        rect.moveLeft(m_rect.left() + i * barWidth + (2 * i));
-        rect.setHeight(level);
-        rect.moveBottom(m_rect.bottom());
-        p.fillRect(rect, isDarkTheme ? Qt::white : Qt::black);
-    }
-}
-
-AudioGraphSpectrum::AudioGraphSpectrum(MonitorManager *manager, QWidget *parent)
-    : ScopeWidget(parent)
+AudioGraphSpectrum::AudioGraphSpectrum(MonitorManager *manager, QObject *parent)
+    : QuickPanel(Core::sharedQmlEngine(), parent)
     , m_manager(manager)
+    , m_filter(std::make_unique<Mlt::Filter>(pCore->getProjectProfile(), "fft"))
 {
-    auto *lay = new QVBoxLayout(this);
-    m_graphWidget = new AudioGraphWidget(this);
-    lay->addWidget(m_graphWidget);
-
-    /*m_equalizer = new EqualizerWidget(this);
-    lay->addWidget(m_equalizer);
-    lay->setStretchFactor(m_graphWidget, 5);
-    lay->setStretchFactor(m_equalizer, 3);*/
-
-    m_filter = new Mlt::Filter(pCore->getProjectProfile(), "fft");
-    if (!m_filter->is_valid()) {
+    const bool available = m_filter->is_valid();
+    if (available) {
+        m_filter->set("window_size", WINDOW_SIZE);
+    } else {
         WunjoSettings::setEnableaudiospectrum(false);
-        auto *mw = new KMessageWidget(this);
-        mw->setCloseButtonVisible(false);
-        mw->setWordWrap(true);
-        mw->setMessageType(KMessageWidget::Information);
-        mw->setText(i18n("MLT must be compiled with libfftw3 to enable Audio Spectrum"));
-        layout()->addWidget(mw);
-        mw->show();
-        setEnabled(false);
-        return;
     }
-    m_filter->set("window_size", WINDOW_SIZE);
-    QAction *a = new QAction(i18n("Enable Audio Spectrum"), this);
-    a->setCheckable(true);
-    a->setChecked(WunjoSettings::enableaudiospectrum());
-    if (WunjoSettings::enableaudiospectrum() && isVisible()) {
-        connect(m_manager, &MonitorManager::frameDisplayed, this, &ScopeWidget::onNewFrame, Qt::UniqueConnection);
+    QStringList frequencies;
+    for (int i = FIRST_AUDIBLE_BAND_INDEX; i <= LAST_AUDIBLE_BAND_INDEX; ++i) {
+        frequencies << QString::fromLatin1(BAND_TAB[i].label);
     }
-    connect(a, &QAction::triggered, this, &AudioGraphSpectrum::activate);
-    addAction(a);
-    setContextMenuPolicy(Qt::ActionsContextMenu);
+    setInitialProperties({{"frequencies", frequencies}, {"available", available}, {"active", WunjoSettings::enableaudiospectrum()}});
+    loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("AudioSpectrumPanel"));
+    connect(rootObject(), SIGNAL(activationRequested(bool)), this, SLOT(activate(bool)));
+    connect(&m_worker, &QFutureWatcher<QVector<float>>::finished, this, [this] {
+        const auto levels = m_worker.result();
+        if (!levels.isEmpty() && m_visible && WunjoSettings::enableaudiospectrum()) {
+            rootObject()->setProperty("bands", QVariant::fromValue(levels));
+        }
+        m_busy = false;
+        processNext();
+    });
 }
 
 AudioGraphSpectrum::~AudioGraphSpectrum()
 {
-    delete m_graphWidget;
-    delete m_filter;
+    m_worker.waitForFinished();
 }
 
 void AudioGraphSpectrum::dockVisible(bool visible)
 {
-    if (WunjoSettings::enableaudiospectrum()) {
-        if (!visible) {
-            disconnect(m_manager, &MonitorManager::frameDisplayed, this, &ScopeWidget::onNewFrame);
-        } else {
-            connect(m_manager, &MonitorManager::frameDisplayed, this, &ScopeWidget::onNewFrame);
-        }
+    m_visible = visible;
+    if (visible && WunjoSettings::enableaudiospectrum() && m_filter->is_valid()) {
+        connect(m_manager, &MonitorManager::frameDisplayed, this, &AudioGraphSpectrum::enqueue, Qt::UniqueConnection);
+    } else {
+        disconnect(m_manager, &MonitorManager::frameDisplayed, this, &AudioGraphSpectrum::enqueue);
+        m_pending.clear();
     }
 }
 
 void AudioGraphSpectrum::activate(bool enable)
 {
-    if (enable) {
-        connect(m_manager, &MonitorManager::frameDisplayed, this, &ScopeWidget::onNewFrame, Qt::UniqueConnection);
-    } else {
-        disconnect(m_manager, &MonitorManager::frameDisplayed, this, &ScopeWidget::onNewFrame);
-    }
+    enable = enable && m_filter->is_valid();
     WunjoSettings::setEnableaudiospectrum(enable);
+    rootObject()->setProperty("active", enable);
+    dockVisible(m_visible);
 }
 
-void AudioGraphSpectrum::refreshPixmap()
+void AudioGraphSpectrum::enqueue(const SharedFrame &frame)
 {
-    if (m_graphWidget) {
-        m_graphWidget->drawBackground();
+    if (!m_visible || !WunjoSettings::enableaudiospectrum() || !frame.is_valid() || frame.get_audio_samples() < 1) {
+        return;
     }
+    if (m_pending.size() == 3) {
+        m_pending.removeFirst();
+    }
+    m_pending.append(frame);
+    processNext();
 }
 
-void AudioGraphSpectrum::refreshScope(const QSize & /*size*/, bool /*full*/)
+void AudioGraphSpectrum::processNext()
 {
-    SharedFrame sFrame;
-    while (m_queue.count() > 0) {
-        sFrame = m_queue.pop();
-        if (sFrame.is_valid() && sFrame.get_audio_samples() > 0) {
-            mlt_audio_format format = mlt_audio_s16;
-            int channels = sFrame.get_audio_channels();
-            int frequency = sFrame.get_audio_frequency();
-            int samples = sFrame.get_audio_samples();
-            Mlt::Frame mFrame = sFrame.clone(true, false, false);
-            m_filter->process(mFrame);
-            mFrame.get_audio(format, frequency, channels, samples);
-            if (samples == 0 || format == 0) {
-                // There was an error processing audio from frame
-                continue;
-            }
-            processSpectrum();
+    if (m_busy || m_pending.isEmpty()) {
+        return;
+    }
+    m_busy = true;
+    m_worker.setFuture(QtConcurrent::run(&AudioGraphSpectrum::processSpectrum, this, m_pending.takeFirst()));
+}
+
+QVector<float> AudioGraphSpectrum::processSpectrum(const SharedFrame &frame)
+{
+    mlt_audio_format format = mlt_audio_s16;
+    int channels = frame.get_audio_channels();
+    int frequency = frame.get_audio_frequency();
+    int samples = frame.get_audio_samples();
+    Mlt::Frame copy = frame.clone(true, false, false);
+    // Raw producers can deliver interleaved float audio without a consumer conversion callback.
+    if (!copy.get_frame()->convert_audio && frame.get_audio_format() != mlt_audio_s16 && frame.get_audio_format() != mlt_audio_float) {
+        Mlt::Filter converter(m_filter->get_profile(), "audioconvert");
+        if (!converter.is_valid()) {
+            return {};
         }
+        converter.process(copy);
     }
-}
-
-void AudioGraphSpectrum::processSpectrum()
-{
+    m_filter->process(copy);
+    copy.get_audio(format, frequency, channels, samples);
+    if (!samples || !format) {
+        return {};
+    }
     QVector<float> bands(AUDIBLE_BAND_COUNT);
     auto *bins = static_cast<float *>(m_filter->get_data("bins"));
     int bin_count = m_filter->get_int("bin_count");
     float bin_width = float(m_filter->get_double("bin_width"));
 
+    if (!bins || bin_count <= 0 || bin_width <= 0) {
+        return {};
+    }
     int band = 0;
     bool firstBandFound = false;
     for (int bin = 0; bin < bin_count; bin++) {
@@ -455,6 +231,5 @@ void AudioGraphSpectrum::processSpectrum()
         bands[band] = dB;
     }
 
-    // Update the audio signal widget
-    QMetaObject::invokeMethod(m_graphWidget, "showAudio", Qt::QueuedConnection, Q_ARG(QVector<float>, bands));
+    return bands;
 }

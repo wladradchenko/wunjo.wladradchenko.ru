@@ -16,11 +16,6 @@
 #include <QRegularExpression>
 #include <QTemporaryFile>
 
-// TODO: remove, see generatePlaylistFile()
-#include <KMessageBox>
-#include <QInputDialog>
-
-// TODO:
 #include <QUndoGroup>
 
 QStringList RenderRequest::argsByJob(const RenderJob &job, bool addPid)
@@ -82,11 +77,6 @@ void RenderRequest::loadPresetParams(const QString &profileName)
     }
 }
 
-void RenderRequest::setDelayedRendering(bool enabled)
-{
-    m_delayedRendering = enabled;
-}
-
 void RenderRequest::setProxyRendering(bool enabled)
 {
     m_proxyRendering = enabled;
@@ -128,7 +118,7 @@ std::vector<RenderRequest::RenderJob> RenderRequest::process()
 {
     m_errors.clear();
 
-    QString playlistPath = generatePlaylistFile();
+    const QString playlistPath = m_scriptPath.isEmpty() ? createEmptyTempFile(QStringLiteral("mlt")) : m_scriptPath;
     if (playlistPath.isEmpty()) {
         return {};
     }
@@ -136,19 +126,23 @@ std::vector<RenderRequest::RenderJob> RenderRequest::process()
     WunjoDoc *project = pCore->currentDoc();
 
     // On delayed rendering, make a copy of all assets
-    if (m_delayedRendering) {
+    if (!m_scriptPath.isEmpty()) {
         QDir dir = QFileInfo(playlistPath).absoluteDir();
-        if (!dir.mkpath(QFileInfo(playlistPath).baseName())) {
-            addErrorMessage(i18n("Could not create assets folder:\n %1", dir.absoluteFilePath(QFileInfo(playlistPath).baseName())));
+        if (!dir.mkpath(QFileInfo(playlistPath).completeBaseName())) {
+            addErrorMessage(i18n("Could not create assets folder:\n %1", dir.absoluteFilePath(QFileInfo(playlistPath).completeBaseName())));
             return {};
         }
-        dir.cd(QFileInfo(playlistPath).baseName());
+        dir.cd(QFileInfo(playlistPath).completeBaseName());
         project->prepareRenderAssets(dir);
     }
     bool modified = false;
 
     std::pair<QString, QString> playlistContent = pCore->projectManager()->projectSceneList(
         project->url().adjusted(QUrl::RemoveFilename | QUrl::StripTrailingSlash).toLocalFile(), false, m_overlayData, m_aspectRatio);
+
+    if (!m_scriptPath.isEmpty()) {
+        project->restoreRenderAssets();
+    }
 
     QDomDocument doc;
     if (!playlistContent.second.isEmpty()) {
@@ -162,10 +156,6 @@ std::vector<RenderRequest::RenderJob> RenderRequest::process()
         file.close();
     } else {
         doc.setContent(playlistContent.first);
-    }
-
-    if (m_delayedRendering) {
-        project->restoreRenderAssets();
     }
 
     const QUuid currentUuid = pCore->currentTimelineId();
@@ -240,16 +230,10 @@ std::vector<RenderRequest::RenderJob> RenderRequest::process()
             project->generateRenderSubtitleFile(currentUuid, section.in, section.out, subtitleFile);
         }
 
-        QString newPlaylistPath = playlistPath;
-        newPlaylistPath = newPlaylistPath.replace(QStringLiteral(".mlt"), QStringLiteral("-%1.mlt").arg(i));
-        // QString newPlaylistPath = createEmptyTempFile(QStringLiteral("mlt")); // !!! This does not take the delayed rendering logic of generatePlaylistFile()
-        // in to account
-
-        // QFile::copy(job.playlistPath, newJob.playlistPath); // TODO: if we have a single item in sections this is unnesessary and produces just unused files
+        const QString newPlaylistPath = sections.size() == 1 ? playlistPath : QStringUtils::appendToFilename(playlistPath, QStringLiteral("-%1").arg(i));
 
         // set parameters
         setDocGeneralParams(sectionDoc, section.in, section.out);
-        qDebug() << "::: CREATED JOB WITH OUTPUT: " << outputPath;
         createRenderJobs(jobs, sectionDoc, newPlaylistPath, outputPath, subtitleFile, currentUuid);
     }
 
@@ -260,7 +244,7 @@ void RenderRequest::createRenderJobs(std::vector<RenderJob> &jobs, const QDomDoc
                                      const QString &subtitlePath, const QUuid &uuid)
 {
     if (m_audioFilePerTrack) {
-        if (m_delayedRendering) {
+        if (!m_scriptPath.isEmpty()) {
             addErrorMessage(i18n("Script rendering and multi track audio export can not be used together. Script will be saved without multi track export."));
             m_audioFilePerTrack = false;
         } else {
@@ -287,17 +271,17 @@ void RenderRequest::createRenderJobs(std::vector<RenderJob> &jobs, const QDomDoc
     int passes = m_twoPass ? 2 : 1;
 
     for (int i = 0; i < passes; i++) {
-        // clone the dom if this is not the first iteration (happens with two pass)
-        QDomDocument final = i > 0 ? doc.cloneNode(true).toDocument() : doc;
-
-        int pass = m_twoPass ? i + 1 : 0;
+        const int pass = m_twoPass ? i + 1 : 0;
+        // The first pass disables audio. Keep the original consumer intact for the final pass.
+        QDomDocument final = pass == 1 ? doc.cloneNode(true).toDocument() : doc;
         RenderJob job;
         job.playlistPath = playlistPath;
         job.outputPath = outputPath;
-        qDebug() << "::: BUILDING OUTPUT PLAYLIST WITH OUTPUT: " << outputPath;
         // outputFile will stay unmodified in case of 2 pass rendering
         job.outputFile = outputPath;
-        job.subtitlePath = subtitlePath;
+        if (pass != 1) {
+            job.subtitlePath = subtitlePath;
+        }
         // Set two pass parameters. In case pass is 0 the function does nothing.
         setDocTwoPassParams(pass, final, job.outputPath);
         if (pass == 2) {
@@ -313,8 +297,6 @@ void RenderRequest::createRenderJobs(std::vector<RenderJob> &jobs, const QDomDoc
 #endif
         }
 
-        jobs.push_back(job);
-
         // get the consumer element
         QDomNodeList consumers = final.elementsByTagName(QStringLiteral("consumer"));
         QDomElement consumer = consumers.at(0).toElement();
@@ -325,6 +307,7 @@ void RenderRequest::createRenderJobs(std::vector<RenderJob> &jobs, const QDomDoc
             addErrorMessage(i18n("Cannot write to file %1", job.playlistPath));
             return;
         }
+        jobs.push_back(job);
     }
 }
 
@@ -343,52 +326,7 @@ QString RenderRequest::createEmptyTempFile(const QString &extension)
     return tmp.fileName();
 }
 
-QString RenderRequest::generatePlaylistFile()
-{
-    if (!m_delayedRendering) {
-        // No delayed rendering, we can use a temp file
-        return createEmptyTempFile(QStringLiteral("mlt"));
-    }
 
-    // TODO: this is the only code part of this class that still uses UI components
-    bool ok;
-    QString filename = QFileInfo(pCore->currentDoc()->url().toLocalFile()).fileName();
-    const QString fileExtension = QStringLiteral(".mlt");
-    if (filename.isEmpty()) {
-        filename = i18n("export");
-    } else {
-        filename = filename.section(QLatin1Char('.'), 0, -2);
-    }
-
-    QDir projectFolder(pCore->currentDoc()->projectRenderFolder());
-    projectFolder.mkpath(QStringLiteral("wunjo-renderqueue"));
-    projectFolder.cd(QStringLiteral("wunjo-renderqueue"));
-    int ix = 1;
-    QString newFilename = filename;
-    // if name already exist, add a suffix
-    while (projectFolder.exists(newFilename + fileExtension)) {
-        newFilename = QStringLiteral("%1-%2").arg(filename).arg(ix);
-        ix++;
-    }
-    filename = QInputDialog::getText(nullptr, i18nc("@title:window", "Delayed Rendering"), i18n("Select a name for this rendering."), QLineEdit::Normal,
-                                     newFilename, &ok);
-    if (!ok) {
-        return {};
-    }
-    if (filename.contains(QLatin1Char('?'))) {
-        filename.replace(QLatin1Char('?'), QLatin1Char('_'));
-    }
-    if (!filename.endsWith(fileExtension)) {
-        filename.append(fileExtension);
-    }
-    if (projectFolder.exists(filename)) {
-        if (KMessageBox::questionTwoActions(nullptr, i18n("File %1 already exists.\nDo you want to overwrite it?", filename), {}, KStandardGuiItem::overwrite(),
-                                            KStandardGuiItem::cancel()) == KMessageBox::PrimaryAction) {
-            return {};
-        }
-    }
-    return projectFolder.absoluteFilePath(filename);
-}
 
 void RenderRequest::setDocGeneralParams(QDomDocument doc, int in, int out)
 {
@@ -609,7 +547,6 @@ void RenderRequest::prepareMultiAudioFiles(std::vector<RenderJob> &jobs, const Q
 
         QDomNodeList tracktors = docCopy.elementsByTagName(QStringLiteral("tractor"));
         Q_ASSERT(tracktors.size() == orginalTractors.size());
-        QDomNodeList mainTracks = docCopy.elementsByTagName(QStringLiteral("tractor"));
         for (int j = 0; j < tracktors.size(); j++) {
             auto tractor = tracktors.at(j).toElement();
             const QString currentId = tractor.attribute(QStringLiteral("id"));

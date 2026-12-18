@@ -4,14 +4,13 @@ SPDX-FileCopyrightText: 2014 Till Theato <root@ttill.de>
 SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
+#include "project/dialogs/filepicker.h"
 #include "mltconnection.h"
 #include "core.h"
 #include "wunjosettings.h"
 #include "mainwindow.h"
 #include "mlt_config.h"
 #include <KLocalizedString>
-#include <KUrlRequester>
-#include <KUrlRequesterDialog>
 #include <QDirIterator>
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -287,18 +286,11 @@ QString MltConnection::locateMeltExe(const QString &profilePath)
     }
 
     // Cannot find the MLT melt renderer, ask for location
-    QScopedPointer<KUrlRequesterDialog> getUrl(
-        new KUrlRequesterDialog(QUrl(), i18n("Cannot find the melt program required for rendering (part of MLT)"), pCore->window()));
-    if (getUrl->exec() == QDialog::Rejected) {
+    meltPath = FilePicker::open(i18n("Cannot find the melt program required for rendering (part of MLT)"), {}, {});
+    if (meltPath.isEmpty()) {
         ::exit(0);
-    } else {
-        meltPath = getUrl->selectedUrl().toLocalFile();
-        if (meltPath.isEmpty()) {
-            ::exit(0);
-        } else {
-            return meltPath;
-        }
     }
+    return meltPath;
 }
 
 void MltConnection::locateMeltAndProfilesPath(const QString &mltPath)
@@ -347,20 +339,12 @@ void MltConnection::locateMeltAndProfilesPath(const QString &mltPath)
 
     if (!qEnvironmentVariableIsSet("MLT_TESTS")) {
         // Cannot find the MLT profiles, ask user for location
-        QScopedPointer<KUrlRequesterDialog> getUrl(
-            new KUrlRequesterDialog(QUrl::fromLocalFile(profilePath), i18n("Cannot find your MLT profiles, please give the path"), pCore->window()));
-        getUrl->urlRequester()->setMode(KFile::Directory);
-        if (getUrl->exec() == QDialog::Rejected) {
+        profilePath = FilePicker::folder(i18n("Cannot find your MLT profiles, please give the path"), profilePath);
+        if (profilePath.isEmpty()) {
             ::exit(0);
-        } else {
-            profilePath = getUrl->selectedUrl().toLocalFile();
-            if (profilePath.isEmpty()) {
-                ::exit(0);
-            } else {
-                WunjoSettings::setMltpath(profilePath);
-                profilesList = QDir(profilePath).entryList(profilesFilter, QDir::Files);
-            }
         }
+        WunjoSettings::setMltpath(profilePath);
+        profilesList = QDir(profilePath).entryList(profilesFilter, QDir::Files);
     } else {
         qWarning() << "Not asking user for MLT profil path, because we are in a test environment";
         return;

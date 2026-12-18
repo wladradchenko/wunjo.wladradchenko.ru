@@ -8,50 +8,32 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #pragma once
 
 #include "layouts/layoutcollection.h"
-#include <QDialog>
-#include <QDialogButtonBox>
-#include <QHBoxLayout>
-#include <QLabel>
-#include <QListWidget>
-#include <QPushButton>
-#include <QToolButton>
-#include <QVBoxLayout>
+#include <QObject>
+#include <QUrl>
+#include <QVariantList>
 
-class LayoutManagerDialog : public QDialog
+class LayoutManagerDialog final : public QObject
 {
     Q_OBJECT
+    Q_PROPERTY(QVariantList layouts READ layouts NOTIFY layoutsChanged)
+    Q_PROPERTY(QString currentId MEMBER m_currentId NOTIFY currentChanged)
 public:
-    /**
-     * @brief LayoutManagerDialog always works on a copy of LayoutCollection for preview. Changes are only applied if accepted.
-     * @param layouts The collection to preview and edit.
-     * @param currentLayoutId The currently selected layout.
-     */
-    LayoutManagerDialog(QWidget *parent, LayoutCollection &layouts, const QString &currentLayoutId);
-    void updateOrder();
-    QString getSelectedLayoutId() const;
+    LayoutManagerDialog(const LayoutCollection &layouts, const QString &currentId);
+    QVariantList layouts() const;
+    Q_INVOKABLE void rename(const QString &id, const QString &name);
+    Q_INVOKABLE void move(int offset);
+    Q_INVOKABLE void remove();
+    Q_INVOKABLE void reset();
+    Q_INVOKABLE void importLayout(const QUrl &url);
+    Q_INVOKABLE void exportLayout(const QUrl &url);
+    Q_INVOKABLE QUrl suggestedExport() const;
+
+Q_SIGNALS:
+    void layoutsChanged();
+    void currentChanged();
 
 private:
-    void setupUi(const QString &currentLayoutId);
-    void addLayoutItem(const LayoutInfo &layout, int row = -1);
-    void updateButtonStates();
-
-    void deleteCurrentItem();
-    void moveItemUp();
-    void moveItemDown();
-    void resetToDefaults();
-    void importLayout();
-    void exportLayout();
-
-    QListWidget *m_listWidget;
-    QDialogButtonBox *m_buttonBox;
-    QToolButton *m_deleteButton;
-    QToolButton *m_upButton;
-    QToolButton *m_downButton;
-    QToolButton *m_resetButton;
-    QToolButton *m_importButton;
-    QToolButton *m_exportButton;
+    void refresh(const QString &id);
     LayoutCollection m_previewCollection;
-    QIcon m_horizontalProfile;
-    QIcon m_horizontalAndVerticalProfile;
-    QIcon m_verticalProfile;
+    QString m_currentId;
 };

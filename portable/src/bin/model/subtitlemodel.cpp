@@ -4,6 +4,7 @@
 */
 
 #include "subtitlemodel.hpp"
+#include "dialogs/userprompt.h"
 #include "utils/subtitletextinput.h"
 #include "config-wunjo.h"
 #include "core.h"
@@ -17,7 +18,6 @@
 
 #include <KEncodingProber>
 #include <KLocalizedString>
-#include <KMessageBox>
 #include <QApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -1184,8 +1184,8 @@ void SubtitleModel::copySubtitle(const QString &path, int ix, bool checkOverwrit
         QFile prev(path);
         if (prev.exists()) {
             if (checkOverwrite || !path.endsWith(QStringLiteral(".ass"))) {
-                if (KMessageBox::questionTwoActions(QApplication::activeWindow(), i18n("File %1 already exists.\nDo you want to overwrite it?", path), {},
-                                                    KStandardGuiItem::overwrite(), KStandardGuiItem::cancel()) == KMessageBox::SecondaryAction) {
+                if (Prompt::choose(nullptr, i18n("File %1 already exists.\nDo you want to overwrite it?", path), {}, i18n("Overwrite"), i18n("Cancel")) ==
+                    Prompt::Secondary) {
                     return;
                 }
             }

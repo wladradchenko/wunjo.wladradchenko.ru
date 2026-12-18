@@ -3,7 +3,7 @@
 
 #include "dialogs/camcorderprofiles.h"
 #include "doc/wunjodoc.h"
-#include "dialogs/encodingprofilesdialog.h"
+#include "dialogs/encodingprofilesmanager.h"
 #include "encodingprofilesettings.h"
 #include "wunjosettings.h"
 

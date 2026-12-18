@@ -25,7 +25,7 @@
         <paramlistdisplay>Top,Middle,Bottom</paramlistdisplay>
         <name>V align</name>
     </parameter>
-    <parameter type="urllist" name="luma" paramlist="%lumaPaths" filter="Luma files (*.png *.pgm)" newstuff=":data/wunjo_wipes.knsrc" optional="1">
+    <parameter type="urllist" name="luma" paramlist="%lumaPaths" filter="Luma files (*.png *.pgm)" optional="1">
         <name>Composite Method</name>
     </parameter>
     <parameter type="double" name="softness" max="100" min="0" default="0" factor="100">

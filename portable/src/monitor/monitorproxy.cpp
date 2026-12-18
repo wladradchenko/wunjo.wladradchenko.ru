@@ -34,7 +34,6 @@ MonitorProxy::MonitorProxy(VideoWidget *parent)
     , m_clipType(0)
     , m_clipId(-1)
     , m_seekFinished(true)
-    , m_td(nullptr)
     , m_trimmingFrames1(0)
     , m_trimmingFrames2(0)
     , m_boundsCount(0)
@@ -572,10 +571,7 @@ QPoint MonitorProxy::profile()
 
 const QString MonitorProxy::timecode() const
 {
-    if (m_td) {
-        return m_td->displayText();
-    }
-    return QString();
+    return m_timecode;
 }
 
 const QString MonitorProxy::trimmingTC1() const
@@ -588,10 +584,12 @@ const QString MonitorProxy::trimmingTC2() const
     return toTimecode(m_trimmingFrames2);
 }
 
-void MonitorProxy::setTimeCode(TimecodeDisplay *td)
+void MonitorProxy::setTimeCode(const QString &text)
 {
-    m_td = td;
-    connect(m_td, &TimecodeDisplay::timeCodeUpdated, this, &MonitorProxy::timecodeChanged);
+    if (m_timecode != text) {
+        m_timecode = text;
+        Q_EMIT timecodeChanged();
+    }
 }
 
 void MonitorProxy::setTrimmingTC1(int frames, bool isRelativ)

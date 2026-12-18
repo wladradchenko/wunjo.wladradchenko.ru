@@ -5,7 +5,10 @@ This file is part of Wunjo. See www.wunjo.online.
 SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
+#include "layouts/editorcommands.h"
+#include "project/dialogs/filepicker.h"
 #include "timelinefunctions.hpp"
+#include "dialogs/userprompt.h"
 #include "bin/bin.h"
 #include "bin/model/markerlistmodel.hpp"
 #include "bin/model/subtitlemodel.hpp"
@@ -28,12 +31,10 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "trackmodel.hpp"
 #include "transitions/transitionsrepository.hpp"
 
-#include <KIO/RenameDialog>
 #include <KLocalizedString>
-#include <KMessageBox>
 #include <QApplication>
 #include <QDebug>
-#include <QInputDialog>
+
 #include <QSemaphore>
 #include <unordered_map>
 
@@ -1164,7 +1165,7 @@ bool TimelineFunctions::switchEnableState(const std::shared_ptr<TimelineItemMode
     Fun local_undo = []() { return true; };
     if (timeline->isClip(id)) {
         bool disabled = timeline->m_allClips[id]->clipState() == PlaylistState::Disabled;
-        QAction *action = pCore->window()->actionCollection()->action(QStringLiteral("clip_switch"));
+        QAction *action = pCore->commands().action(QStringLiteral("clip_switch"));
         local_redo = [disabled, action]() {
             action->setText(disabled ? i18n("Enable clip") : i18n("Disable clip"));
             return true;
@@ -1553,24 +1554,14 @@ QStringList TimelineFunctions::enableMultitrackView(const std::shared_ptr<Timeli
 void TimelineFunctions::saveTimelineSelection(const std::shared_ptr<TimelineItemModel> &timeline, const std::unordered_set<int> &selection,
                                               const QDir &targetDir, int duration)
 {
-    bool ok;
-    QString name = QInputDialog::getText(qApp->activeWindow(), i18n("Add Clip to Library"), i18n("Enter a name for the clip in Library"), QLineEdit::Normal,
-                                         QString(), &ok);
-    if (name.isEmpty() || !ok) {
+    QString name = Prompt::input(QGuiApplication::focusWindow(), i18n("Add Clip to Library"), i18n("Enter a name for the clip in Library"));
+    if (name.isEmpty()) {
         return;
     }
     QString fullPath = targetDir.absoluteFilePath(name + QStringLiteral(".mlt"));
-    if (QFile::exists(fullPath)) {
-        QUrl url = QUrl::fromLocalFile(targetDir.absoluteFilePath(name + QStringLiteral(".mlt")));
-        KIO::RenameDialog renameDialog(QApplication::activeWindow(), i18n("File already exists"), url, url, KIO::RenameDialog_Option::RenameDialog_Overwrite);
-        if (renameDialog.exec() != QDialog::Rejected) {
-            QUrl final = renameDialog.newDestUrl();
-            if (final.isValid()) {
-                fullPath = final.toLocalFile();
-            }
-        } else {
-            return;
-        }
+    fullPath = FilePicker::resolveConflict(fullPath);
+    if (fullPath.isEmpty()) {
+        return;
     }
     int offset = -1;
     int lowerAudioTrack = -1;
@@ -2274,11 +2265,11 @@ bool TimelineFunctions::pasteClips(const std::shared_ptr<TimelineItemModel> &tim
         QString sourceFps = copiedItems.documentElement().attribute(QStringLiteral("fps"));
         double ratio = 1.;
         if (currentFps != sourceFps && !sourceFps.isEmpty()) {
-            if (KMessageBox::questionTwoActions(
-                    pCore->window(),
+            if (Prompt::choose(
+                    nullptr,
                     i18n("The source project has a different framerate (%1fps) than your current project.<br/>Clips or keyframes might be messed up.",
                          sourceFps),
-                    i18n("Pasting Warning"), KGuiItem(i18n("Paste")), KStandardGuiItem::cancel()) != KMessageBox::PrimaryAction) {
+                    i18n("Pasting Warning"), i18n("Paste"), i18n("Cancel")) != Prompt::Primary) {
                 semaphore.release(1);
                 return false;
             }

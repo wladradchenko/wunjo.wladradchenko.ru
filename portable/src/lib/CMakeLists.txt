@@ -5,6 +5,5 @@ add_subdirectory(audio)
 add_subdirectory(external)
 set(wunjo_SRCS
   ${wunjo_SRCS}
-  lib/qtimerWithTime.cpp
   PARENT_SCOPE)
 

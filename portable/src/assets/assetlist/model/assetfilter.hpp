@@ -24,25 +24,13 @@ public:
     */
     void setFilterName(bool enabled, const QString &pattern);
 
-    /** @brief Returns true if the ModelIndex in the source model is visible after filtering
-     */
-    bool isVisible(const QModelIndex &sourceIndex);
-
     /** @brief If we are in favorite view, invalidate filter to refresh. Call this after a favorite has changed
      */
     virtual void reloadFilterOnFavorite() = 0;
 
     /** @brief IncludeList setting changed, refresh repositories
      */
-    void updateIncludeList();
-
-    QVariantList getCategories() const;
-    Q_INVOKABLE QModelIndex getNextChild(const QModelIndex &current);
-    Q_INVOKABLE QModelIndex getPreviousChild(const QModelIndex &current);
-    Q_INVOKABLE QModelIndex firstVisibleItem(const QModelIndex &current);
-    Q_INVOKABLE QModelIndex getCategory(int catRow) const;
-    Q_INVOKABLE QModelIndex getModelIndex(const QModelIndex &current);
-    Q_INVOKABLE QModelIndex getProxyIndex(const QModelIndex &current);
+    void updateIncludeList(bool enabled);
 
 protected:
     bool filterAcceptsRow(int sourceRow, const QModelIndex &sourceParent) const override;

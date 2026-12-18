@@ -16,7 +16,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 class AssetParameterModel;
 class EffectStackModel;
 class QAction;
-class QMenu;
+class MenuModel;
 
 /** @namespace PluginEffects
     @brief Putting the effects a plugin brought on a clip.
@@ -54,12 +54,12 @@ int declaredActions(const PluginManifest &plugin);
  *  mixed them up. A submenu also ends with Update when the site has a newer
  *  release of the plugin. Returns the action added to @p menu (a submenu's
  *  own), or nullptr when @p entries is empty. */
-QAction *addToMenu(QMenu *menu, const PluginManifest &plugin, const QList<MenuEntry> &entries);
+QAction *addToMenu(MenuModel *menu, const PluginManifest &plugin, const QList<MenuEntry> &entries);
 
 /** @brief Remove from @p menu what @ref addToMenu put there, recognised by
  *  @p objectName, or every entry when it is empty. A submenu goes with its
- *  menu, which a plain QMenu::clear() would leave behind. */
-void clearMenuEntries(QMenu *menu, const QString &objectName = QString());
+ *  menu without disturbing the static commands. */
+void clearMenuEntries(MenuModel *menu, const QString &objectName = QString());
 
 /** @brief What ties @p effect to the other half of its pair: the value of its
  *  `wunjo_fill="region"` parameter, prefixed with its plugin so two plugins

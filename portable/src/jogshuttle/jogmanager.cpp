@@ -6,6 +6,7 @@
     This file is part of Wunjo. See www.wunjo.online.
 */
 
+#include "layouts/editorcommands.h"
 #include "jogmanager.h"
 #include "core.h"
 #include "jogaction.h"
@@ -40,7 +41,7 @@ void JogManager::slotConfigurationChanged()
 
 void JogManager::slotDoAction(const QString &actionName)
 {
-    QAction *action = pCore->window()->actionCollection()->action(actionName);
+    QAction *action = pCore->commands().action(actionName);
     if (!action) {
         fprintf(stderr, "%s", QStringLiteral("shuttle action '%1' unknown\n").arg(actionName).toLatin1().constData());
         return;

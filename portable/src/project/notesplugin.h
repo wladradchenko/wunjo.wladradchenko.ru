@@ -8,16 +8,14 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 class NotesWidget;
 class WunjoDoc;
-namespace KDDockWidgets::QtWidgets {
-class DockWidget;
-}
+#include "layouts/editordock.h"
 
 class NotesPlugin : public QObject
 {
     Q_OBJECT
 
 public:
-    explicit NotesPlugin(KDDockWidgets::QtWidgets::DockWidget *tabbedDock, QObject *parent);
+    explicit NotesPlugin(EditorDock *tabbedDock, QObject *parent);
     NotesWidget *widget() const;
     void clear();
     void showDock();
@@ -25,6 +23,6 @@ public:
 
 private:
     NotesWidget *m_widget;
-    KDDockWidgets::QtWidgets::DockWidget *m_notesDock;
+    EditorDock *m_notesDock;
     QMetaObject::Connection m_modifiedConnection;
 };

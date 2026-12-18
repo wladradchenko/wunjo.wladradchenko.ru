@@ -5,6 +5,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
 #include "cuttask.h"
+#include "clipjoboutput.h"
 #include "bin/bin.h"
 #include "bin/projectclip.h"
 #include "bin/projectfolder.h"
@@ -12,14 +13,12 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "core.h"
 #include "wunjosettings.h"
 #include "mainwindow.h"
-#include "ui_cutjobdialog_ui.h"
+#include "project/dialogs/clipjobdialog.h"
+#include "project/dialogs/projectdialog.h"
 #include "utils/qstringutils.h"
 
-#include <KIO/RenameDialog>
-#include <KLineEdit>
 #include <KLocalizedString>
-#include <KMessageBox>
-#include <QComboBox>
+#include <KMessageWidget>
 #include <QObject>
 #include <QPointer>
 #include <QProcess>
@@ -39,9 +38,11 @@ CutTask::CutTask(const ObjectId &owner, const QString &destination, const QStrin
 void CutTask::start(const ObjectId &owner, int in, int out, QObject *object, bool force)
 {
     auto binClip = pCore->projectItemModel()->getClipByBinID(QString::number(owner.itemId));
-    ClipType::ProducerType type = binClip->clipType();
+    if (!binClip) {
+        return;
+    }
+    const auto type = binClip->clipType();
     if (type != ClipType::AV && type != ClipType::Audio && type != ClipType::Video) {
-        // m_errorMessage.prepend(i18n("Cannot extract zone for this clip type."));
         return;
     }
     const QString source = binClip->url();
@@ -71,113 +72,24 @@ void CutTask::start(const ObjectId &owner, int in, int out, QObject *object, boo
             break;
         }
     }
-    QString warnMessage;
-    if (!videoOk) {
-        warnMessage = i18n("Cannot copy video codec %1, will re-encode.", videoCodec);
-    }
-    if (!audioOk) {
-        if (!videoOk) {
-            warnMessage.append(QLatin1Char('\n'));
-        }
-        warnMessage.append(i18n("Cannot copy audio codec %1, will re-encode.", audioCodec));
-    }
-
     QFileInfo finfo(source);
     QDir dir = finfo.absoluteDir();
     QString inString = QString::number(int(GenTime(in, pCore->getCurrentFps()).seconds()));
     QString outString = QString::number(int(GenTime(out, pCore->getCurrentFps()).seconds()));
     QString fileName = QStringUtils::appendToFilename(finfo.fileName(), QStringLiteral("-%1-%2").arg(inString, outString));
-    QString path = dir.absoluteFilePath(fileName);
-
-    QPointer<QDialog> d = new QDialog(QApplication::activeWindow());
-    Ui::CutJobDialog_UI ui;
-    ui.setupUi(d);
-    ui.extra_params->setVisible(false);
-    ui.message->setText(warnMessage);
-    ui.message->setVisible(!warnMessage.isEmpty());
-    if (videoCodec.isEmpty()) {
-        ui.video_codec->setText(i18n("none"));
-        ui.vcodec->setEnabled(false);
-    } else {
-        ui.video_codec->setText(videoCodec);
-        ui.vcodec->addItem(i18n("Copy stream"), QStringLiteral("copy"));
-        ui.vcodec->addItem(i18n("X264 encoding"), QStringLiteral("libx264"));
-        ui.vcodec->addItem(i18n("Disable stream"));
-    }
-    if (audioCodec.isEmpty()) {
-        ui.audio_codec->setText(i18n("none"));
-        ui.acodec->setEnabled(false);
-    } else {
-        ui.audio_codec->setText(audioCodec);
-        ui.acodec->addItem(i18n("Copy stream"), QStringLiteral("copy"));
-        ui.acodec->addItem(i18n("PCM encoding"), QStringLiteral("pcm_s24le"));
-        ui.acodec->addItem(i18n("AAC encoding"), QStringLiteral("aac"));
-        ui.acodec->addItem(i18n("Disable stream"));
-    }
-    ui.audio_codec->setText(audioCodec);
-    ui.add_clip->setChecked(WunjoSettings::add_new_clip());
-    ui.file_url->setMode(KFile::File);
-    ui.extra_params->setMaximumHeight(QFontMetrics(QApplication::font()).lineSpacing() * 5);
-    ui.file_url->setUrl(QUrl::fromLocalFile(path));
-
-    QString transcoderExt = QLatin1Char('.') + finfo.suffix();
-
-    std::function<void()> callBack = [&ui, transcoderExt]() {
-        if (ui.acodec->currentData().toString().isEmpty()) {
-            // Video only
-            ui.extra_params->setPlainText(QStringLiteral("-an -c:v %1").arg(ui.vcodec->currentData().toString()));
-        } else if (ui.vcodec->currentData().toString().isEmpty()) {
-            // Audio only
-            ui.extra_params->setPlainText(QStringLiteral("-vn -c:a %1").arg(ui.acodec->currentData().toString()));
-        } else {
-            ui.extra_params->setPlainText(QStringLiteral("-c:a %1 -c:v %2").arg(ui.acodec->currentData().toString(), ui.vcodec->currentData().toString()));
-        }
-        QString path = ui.file_url->url().toLocalFile();
-        QString fileName = path.section(QLatin1Char('.'), 0, -2);
-        if (ui.acodec->currentData().toString() == QLatin1String("copy") && ui.vcodec->currentData().toString() == QLatin1String("copy")) {
-            fileName.append(transcoderExt);
-        } else {
-            fileName.append(QStringLiteral(".mov"));
-        }
-        ui.file_url->setUrl(QUrl::fromLocalFile(fileName));
-    };
-
-    QObject::connect(ui.acodec, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), d.data(), [callBack]() { callBack(); });
-
-    QObject::connect(ui.vcodec, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), d.data(), [callBack]() { callBack(); });
-    QFontMetrics fm = ui.file_url->lineEdit()->fontMetrics();
-    ui.file_url->setMinimumWidth(int(fm.boundingRect(ui.file_url->text().left(50)).width() * 1.4));
-    callBack();
-    QString mess = i18n("Extracting %1 out of %2", Timecode::getStringTimecode(out - in, pCore->getCurrentFps(), true), binClip->getStringDuration());
-    ui.info_label->setText(mess);
-    if (!videoOk) {
-        ui.vcodec->setCurrentIndex(1);
-    }
-    if (!audioOk) {
-        ui.acodec->setCurrentIndex(1);
-    }
-    if (d->exec() != QDialog::Accepted) {
-        delete d;
+    const QString info = i18n("Extracting %1 out of %2", Timecode::getStringTimecode(out - in, pCore->getCurrentFps(), true), binClip->getStringDuration());
+    CutClipDialog dialog(dir.absoluteFilePath(fileName), info, videoCodec, audioCodec, videoOk, audioOk, source);
+    ProjectDialog::exec(Core::sharedQmlEngine(), pCore->window()->editorWindow(), QStringLiteral("CutClipWindow"), &dialog);
+    if (!dialog.result()) {
         return;
     }
-    path = ui.file_url->url().toLocalFile();
-    QStringList encodingParams = ui.extra_params->toPlainText().split(QLatin1Char(' '), Qt::SkipEmptyParts);
-    WunjoSettings::setAdd_new_clip(ui.add_clip->isChecked());
-    delete d;
-
-    if (QFile::exists(path)) {
-        KIO::RenameDialog renameDialog(qApp->activeWindow(), i18n("File already exists"), QUrl::fromLocalFile(path), QUrl::fromLocalFile(path),
-                                       KIO::RenameDialog_Option::RenameDialog_Overwrite);
-        if (renameDialog.exec() != QDialog::Rejected) {
-            QUrl final = renameDialog.newDestUrl();
-            if (final.isValid()) {
-                path = final.toLocalFile();
-            }
-        } else {
-            return;
-        }
-    }
-    CutTask *task = new CutTask(owner, path, encodingParams, in, out, WunjoSettings::add_new_clip(), object);
+    const auto &values = *dialog.result();
+    const auto path = values.value(QStringLiteral("path")).toString();
+    const bool add = values.value(QStringLiteral("add")).toBool();
+    const QStringList encodingParams = QProcess::splitCommand(values.value(QStringLiteral("parameters")).toString());
+    WunjoSettings::setAdd_new_clip(add);
+    auto *task = new CutTask(owner, path, encodingParams, in, out, add, object);
+    task->m_overwrite = values.value(QStringLiteral("overwrite")).toBool();
     // Otherwise, start a filter thread.
     task->m_isForce = force;
     pCore->taskManager.startTask(owner.itemId, task);
@@ -206,18 +118,22 @@ void CutTask::run()
         if (url.isEmpty()) {
             QMetaObject::invokeMethod(pCore.get(), "displayBinMessage", Qt::QueuedConnection, Q_ARG(QString, i18n("No producer for this clip.")),
                                       Q_ARG(int, int(KMessageWidget::Warning)));
-            m_errorMessage.append(i18n("No producer for this clip."));
             return;
         }
-        if (QFileInfo(m_destination).absoluteFilePath() == QFileInfo(url).absoluteFilePath()) {
+        if (QFileInfo(m_destination) == QFileInfo(url)) {
             QMetaObject::invokeMethod(pCore.get(), "displayBinMessage", Qt::QueuedConnection, Q_ARG(QString, i18n("You cannot overwrite original clip.")),
                                       Q_ARG(int, int(KMessageWidget::Warning)));
-            m_errorMessage.append(i18n("You cannot overwrite original clip."));
+            return;
+        }
+        ClipJobOutput output(m_destination, m_overwrite);
+        if (output.path().isEmpty()) {
+            QMetaObject::invokeMethod(pCore.get(), "displayBinMessage", Qt::QueuedConnection,
+                                      Q_ARG(QString, i18n("Cannot write to file %1.", m_destination)), Q_ARG(int, int(KMessageWidget::Warning)));
             return;
         }
         const double duration = (m_outPoint - m_inPoint).seconds();
         const double durationUs = duration * 1'000'000.0;
-        QStringList params = {QStringLiteral("-y"),
+        QStringList params = {QStringLiteral("-n"),
                               QStringLiteral("-nostats"),
                               QStringLiteral("-progress"),
                               QStringLiteral("pipe:1"),
@@ -236,7 +152,7 @@ void CutTask::run()
                               QStringLiteral("-dn"),
                               QStringLiteral("-map"),
                               QStringLiteral("0")};
-        params << m_encodingParams << m_destination;
+        params << m_encodingParams << output.path();
         const auto reportProgress = [this, clip = QPointer<ProjectClip>(binClip.get())](int percent) {
             QMetaObject::invokeMethod(this, [this, clip, percent] {
                 m_progress = percent;
@@ -275,27 +191,18 @@ void CutTask::run()
         connect(this, &CutTask::jobCanceled, &process, &QProcess::kill, Qt::DirectConnection);
         qDebug() << "=== STARTING CUT JOB: " << params;
         process.start(WunjoSettings::ffmpegpath(), params, QIODevice::ReadOnly);
-        process.waitForFinished(-1);
-        bool result = process.exitStatus() == QProcess::NormalExit;
-        reportProgress(100);
-        // remove temporary playlist if it exists
-        if (result && !m_isCanceled) {
-            if (QFileInfo(m_destination).size() == 0) {
-                QFile::remove(m_destination);
-                // File was not created
-                QMetaObject::invokeMethod(pCore.get(), "displayBinLogMessage", Qt::QueuedConnection, Q_ARG(QString, i18n("Failed to create file.")),
-                                          Q_ARG(int, int(KMessageWidget::Warning)), Q_ARG(QString, m_logDetails));
-            } else {
-                // all ok, add clip
-                if (m_addToProject) {
-                    QMetaObject::invokeMethod(pCore->window(), "addProjectClip", Qt::QueuedConnection, Q_ARG(QString, m_destination), Q_ARG(QString, folder));
-                }
-            }
-        } else {
-            // transcode task crashed
-            QFile::remove(m_destination);
+        const bool finished = process.waitForFinished(-1) && process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
+        if (m_isCanceled) {
+            return;
+        }
+        if (!finished || !output.commit()) {
             QMetaObject::invokeMethod(pCore.get(), "displayBinLogMessage", Qt::QueuedConnection, Q_ARG(QString, i18n("Cut job failed.")),
                                       Q_ARG(int, int(KMessageWidget::Warning)), Q_ARG(QString, m_logDetails));
+            return;
+        }
+        reportProgress(100);
+        if (m_addToProject) {
+            QMetaObject::invokeMethod(pCore->window(), "addProjectClip", Qt::QueuedConnection, Q_ARG(QString, m_destination), Q_ARG(QString, folder));
         }
     }
 }

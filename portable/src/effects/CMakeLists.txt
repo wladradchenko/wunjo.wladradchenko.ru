@@ -12,10 +12,9 @@ set(wunjo_SRCS
   effects/effectstack/model/abstracteffectitem.cpp
   effects/effectstack/model/effectgroupmodel.cpp
   effects/effectstack/model/effectitemmodel.cpp
-  effects/effectstack/model/effectstackfilter.cpp
   effects/effectstack/model/effectstackmodel.cpp
-  effects/effectstack/view/abstractcollapsiblewidget.cpp
   effects/effectstack/view/collapsibleeffectview.cpp
   effects/effectstack/view/effectstackview.cpp
   effects/effectstack/view/maskmanager.cpp
+  effects/effectstack/view/stackdialog.cpp
   PARENT_SCOPE)

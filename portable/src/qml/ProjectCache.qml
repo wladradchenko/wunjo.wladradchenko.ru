@@ -78,7 +78,17 @@ SettingsScrollView {
     }
     RowLayout {
         Layout.fillWidth: true
-        Label { Layout.fillWidth: true; text: root.report.path; wrapMode: Text.Wrap; textFormat: Text.PlainText }
+        Label {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            text: root.report.path
+            color: root.palette.link
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+            font.underline: hover.hovered
+            HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
+            TapHandler { onTapped: root.backend.openFolder() }
+        }
         SettingsIconButton { symbol: "folder-open"; label: KI18n.i18n("Open folder"); onClicked: root.backend.openFolder() }
     }
     SettingsNotice { visible: !!text; warning: true; text: root.message }

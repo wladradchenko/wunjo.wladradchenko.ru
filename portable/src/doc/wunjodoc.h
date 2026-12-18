@@ -172,6 +172,7 @@ public:
     QMap<QString, QString> getRenderProperties() const;
     /** @brief Read the display ratio from an xml project file. */
     static double getDisplayRatio(const QString &path);
+    void setBackupToRestore(const QString &path) { m_backupToRestore = path; }
     /** @brief Backup the project file */
     void backupLastSavedVersion(const QString &path, bool allowDialogs = true);
     /** @brief Returns the document metadata (author, copyright, ...) */
@@ -357,6 +358,7 @@ private:
      */
     QString m_projectFolder;
     QList<int> m_undoChunks;
+    QString m_backupToRestore;
     QMap<QString, QString> m_documentProperties;
     QMap<QString, QString> m_documentMetadata;
     QMap<QUuid, QMap<QString, QString>> m_sequenceProperties;
@@ -376,7 +378,7 @@ private:
     /** @brief Load document properties from the xml file
         @returns false if we should stop loading the document
     */
-    bool loadDocumentProperties();
+    bool loadDocumentProperties(bool allowDialogs = true);
     /** @brief update document properties to reflect a change in the current profile */
     void updateProjectProfile(bool reloadProducers = false, bool reloadThumbs = false);
     /** @brief initialize proxy settings based on hw status */

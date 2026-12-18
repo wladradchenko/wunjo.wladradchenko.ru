@@ -3,7 +3,7 @@
 
 #include "core.h"
 #include "doc/wunjodoc.h"
-#include "dialogs/encodingprofilesdialog.h"
+#include "dialogs/encodingprofilesmanager.h"
 #include "dialogs/wizard.h"
 #include "effects/effectsrepository.hpp"
 #include "encodingprofilesettings.h"

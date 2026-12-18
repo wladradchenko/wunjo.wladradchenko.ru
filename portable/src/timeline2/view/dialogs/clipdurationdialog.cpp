@@ -13,22 +13,18 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "timeline2/model/groupsmodel.hpp"
 #include "timeline2/model/timelineitemmodel.hpp"
 
-#include <QFontDatabase>
+#include "timelinedialog.h"
+#include <utility>
 
-#include <QWheelEvent>
-
-ClipDurationDialog::ClipDurationDialog(std::shared_ptr<TimelineItemModel> timeline, std::unordered_set<int> clipIds, QWidget *parent)
-    : QDialog(parent)
-    , m_itemIds(clipIds)
-    , m_fps(pCore->getCurrentFps())
-    , m_model(timeline)
+ClipDurationDialog::ClipDurationDialog(std::shared_ptr<TimelineItemModel> model)
+    : m_model(std::move(model))
 {
-    setFont(QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont));
-    setupUi(this);
+}
 
+void ClipDurationDialog::edit(const std::unordered_set<int> &clipIds)
+{
     // Calculate bounds for the resize
     int pos = -1;
-    int duration = -1;
     int maxLength = -1;
     int itemIn = -1;
     int minimumOffset = -1;
@@ -52,9 +48,6 @@ ClipDurationDialog::ClipDurationDialog(std::shared_ptr<TimelineItemModel> timeli
             groupedSameClip = false;
         } else if (currentInfo.playTime != m_firstItemInfo.playTime || currentInfo.cropStart != m_firstItemInfo.cropStart) {
             groupedSameClip = false;
-        }
-        if (duration == -1) {
-            duration = currentInfo.playTime;
         }
         int currentMaxFrame = -1;
         int currentMinFrame = -1;
@@ -108,301 +101,97 @@ ClipDurationDialog::ClipDurationDialog(std::shared_ptr<TimelineItemModel> timeli
         }
     }
 
-    bool rippleMode = pCore->activeTool() == ToolType::RippleTool;
-
-    if (clipIds.size() > 1 && !groupedSameClip) {
-        m_infoMessageStrings << i18n("Editing duration for %1 clips.", clipIds.size());
-        duration_for_all->setChecked(true);
-        if (rippleMode) {
-            ripple_resize->setVisible(false);
-        } else {
-            if (WunjoSettings::rippleResize()) {
-                ripple_resize->setChecked(true);
-                m_infoMessageStrings << i18n("Resizing in Ripple mode.");
-            }
-            connect(ripple_resize, &QCheckBox::checkStateChanged, this, [this](Qt::CheckState state) {
-                bool rippleMode = state == Qt::CheckState::Checked;
-                WunjoSettings::setRippleResize(rippleMode);
-                if (rippleMode) {
-                    if (!m_infoMessageStrings.contains(i18n("Resizing in Ripple mode."))) {
-                        m_infoMessageStrings << i18n("Resizing in Ripple mode.");
-                    }
-                } else {
-                    m_infoMessageStrings.removeAll(i18n("Resizing in Ripple mode."));
-                }
-                mode_info->setText(m_infoMessageStrings.join(QLatin1Char('\n')));
-            });
-        }
-    } else {
-        duration_for_all->setVisible(false);
-        ripple_resize->setVisible(false);
-    }
-    if (rippleMode) {
-        m_infoMessageStrings << i18n("Resizing in Ripple mode.");
-        ripple_resize->setVisible(false);
-    }
-
-    if (!m_infoMessageStrings.isEmpty()) {
-        mode_info->setText(m_infoMessageStrings.join(QLatin1Char('\n')));
-    } else {
-        mode_info->setVisible(false);
-    }
-
-    if (itemIn < 0) {
-        // Disable crop adjustment
-        m_cropStart->setHidden(true);
-        crop_label->hide();
-        m_cropEnd->setHidden(true), end_label->hide();
-    }
-
-    if (minimumOffset > -1) {
-        m_minPos = m_firstItemInfo.position - minimumOffset;
-    }
-    if (maximumOffset > -1 && maximumOffset < INT_MAX) {
-        m_maxPos = maximumOffset + m_firstItemInfo.position + m_firstItemInfo.playTime;
-    }
-    m_pos->setValue(GenTime(pos, m_fps));
-    m_pos->setFrameOffset(pCore->currentTimelineOffset());
-    m_dur->setValue(GenTime(duration, m_fps));
-    m_cropStart->setValue(itemIn);
-    m_cropEnd->setValue(GenTime(maxLength - (itemIn + duration), m_fps));
-
-    connect(m_pos, &TimecodeDisplay::timeCodeEditingFinished, this, &ClipDurationDialog::slotCheckStart);
-    connect(m_dur, &TimecodeDisplay::timeCodeEditingFinished, this, &ClipDurationDialog::slotCheckDuration);
-    connect(m_cropStart, &TimecodeDisplay::timeCodeEditingFinished, this, &ClipDurationDialog::slotCheckCrop);
-    connect(m_cropEnd, &TimecodeDisplay::timeCodeEditingFinished, this, &ClipDurationDialog::slotCheckEnd);
-
-    adjustSize();
-}
-
-void ClipDurationDialog::accept()
-{
-    std::function<bool(void)> undo = []() { return true; };
-    std::function<bool(void)> redo = []() { return true; };
-    int newPos = m_pos->getValue();
-    int newIn = m_cropStart->getValue();
-    int newDuration = m_dur->getValue();
-    bool result = true;
-    int offset = newPos - m_firstItemInfo.position;
-    bool moveFirst = offset < 0;
-    if (offset == 0 && m_cropStart->isVisible()) {
-        // Check if crop start change should cause a clip move before the resize
-        if (newIn < m_firstItemInfo.cropStart) {
-            offset = -(newIn - m_firstItemInfo.cropStart);
-            moveFirst = true;
-        }
-    }
-    bool rippleMode = pCore->activeTool() == ToolType::RippleTool || ripple_resize->isChecked();
-    std::unordered_set<int> sel = m_model->getCurrentSelection();
-    QList<int> sortedSelection;
-    for (auto &s : sel) {
-        sortedSelection << s;
-    }
-    std::unordered_set<int> children;
-    for (int i : sel) {
-        if (m_model->isGroup(i)) {
-            std::unordered_set<int> subs = m_model->m_groups->getLeaves(i);
-            children.insert(subs.begin(), subs.end());
-        } else {
-            children.insert(i);
-        }
-    }
-    if (moveFirst) {
-        // First move if required
-        // Sort items by position
-        std::sort(sortedSelection.begin(), sortedSelection.end(), [&](int a, int b) { return m_model->getItemPosition(a) < m_model->getItemPosition(b); });
-        for (int i : sortedSelection) {
-            if (m_model->isGroup(i)) {
-                std::unordered_set<int> children = m_model->m_groups->getLeaves(i);
-                result = m_model->requestGroupMove(*children.begin(), i, 0, offset, true, true, undo, redo);
-            } else {
-                ItemInfo currentInfo = m_model->getItemInfo(i);
-                if (m_model->isClip(i)) {
-                    result = m_model->requestClipMove(i, currentInfo.trackId, currentInfo.position + offset, true, true, true, true, undo, redo) ==
-                             TimelineModel::MoveSuccess;
-                } else if (m_model->isComposition(i)) {
-                    result = m_model->requestCompositionMove(i, currentInfo.trackId, m_model->m_allCompositions[i]->getForcedTrack(),
-                                                             currentInfo.position + offset, true, true, undo, redo);
-                } else {
-                    // TODO: subtitle
-                }
-            }
-        }
-        // Update reference
-        m_firstItemInfo = m_model->getItemInfo(m_firstItemInfo.itemId);
-        if (result) {
-            if (newIn != m_firstItemInfo.cropStart && m_cropStart->isVisible()) {
-                for (auto &c : children) {
-                    ItemInfo currentInfo = m_model->getItemInfo(c);
-                    int updatedDuration = currentInfo.playTime + (currentInfo.cropStart - newIn);
-                    result = m_model->requestItemResize(c, updatedDuration, false, true, undo, redo);
-                }
-            }
-
-            if (duration_for_all->isChecked() || !duration_for_all->isVisible()) {
-                for (auto &c : children) {
-                    bool isClip = m_model->isClip(c);
-                    ItemInfo currentInfo = m_model->getItemInfo(c);
-                    if (currentInfo.playTime == newDuration) {
-                        continue;
-                    }
-                    // if (newDuration != m_firstItemInfo.playTime + (m_firstItemInfo.cropStart - newIn)) {
-                    if (rippleMode && isClip) {
-                        result = m_model->requestItemRippleResize(m_model, c, newDuration, true, true, !WunjoSettings::lockedGuides(), undo, redo);
-                    } else {
-                        result = result && m_model->requestItemResize(c, newDuration, true, true, undo, redo);
-                    }
-                }
-            }
-        }
-    } else {
-        // perform resize first
-        if (newIn != m_firstItemInfo.cropStart && m_cropStart->isVisible()) {
-            int updatedDuration = m_firstItemInfo.playTime + (m_firstItemInfo.cropStart - newIn);
-            for (auto &c : children) {
-                bool isClip = m_model->isClip(c);
-                if (rippleMode && isClip) {
-                    result = m_model->requestItemRippleResize(m_model, c, updatedDuration, false, true, !WunjoSettings::lockedGuides(), undo, redo);
-                } else {
-                    result = m_model->requestItemResize(c, updatedDuration, false, true, undo, redo);
-                }
-            }
-        }
-        m_firstItemInfo = m_model->getItemInfo(m_firstItemInfo.itemId);
-        if ((newDuration != m_firstItemInfo.playTime && duration_for_all->isChecked()) || !duration_for_all->isVisible()) {
-            for (auto &c : children) {
-                ItemInfo currentInfo = m_model->getItemInfo(c);
-                if (currentInfo.playTime == newDuration) {
-                    continue;
-                }
-                bool isClip = m_model->isClip(c);
-                if (rippleMode && isClip) {
-                    result = m_model->requestItemRippleResize(m_model, c, newDuration, true, true, !WunjoSettings::lockedGuides(), undo, redo);
-                } else {
-                    result = result && m_model->requestItemResize(c, newDuration, true, true, undo, redo);
-                }
-            }
-        }
-        if (m_firstItemInfo.position != newPos) {
-            int offset = newPos - m_firstItemInfo.position;
-            if (offset > 0) {
-                std::sort(sortedSelection.begin(), sortedSelection.end(),
-                          [&](int a, int b) { return m_model->getItemPosition(a) > m_model->getItemPosition(b); });
-            } else {
-                std::sort(sortedSelection.begin(), sortedSelection.end(),
-                          [&](int a, int b) { return m_model->getItemPosition(a) < m_model->getItemPosition(b); });
-            }
-            for (int i : sortedSelection) {
-                if (m_model->isGroup(i)) {
-                    std::unordered_set<int> children = m_model->m_groups->getLeaves(i);
-                    result = m_model->requestGroupMove(*children.begin(), i, 0, offset, true, true, undo, redo);
-                } else {
-                    ItemInfo currentInfo = m_model->getItemInfo(i);
-                    if (m_model->isClip(i)) {
-                        result = m_model->requestClipMove(i, currentInfo.trackId, currentInfo.position + offset, true, true, true, true, undo, redo) ==
-                                 TimelineModel::MoveSuccess;
-                    } else if (m_model->isComposition(i)) {
-                        result = m_model->requestCompositionMove(i, currentInfo.trackId, m_model->m_allCompositions[i]->getForcedTrack(),
-                                                                 currentInfo.position + offset, true, true, undo, redo);
-                    } else {
-                        // TODO: subtitle
-                    }
-                }
-            }
-        }
-    }
-    if (result) {
-        pCore->pushUndo(undo, redo, i18n("Edit item"));
-    } else {
-        undo();
-    }
-    QDialog::accept();
-}
-
-void ClipDurationDialog::slotCheckStart()
-{
-    int start = m_pos->getValue();
-    int duration = m_dur->getValue();
-    if (m_minPos > -1 && start < m_minPos) {
-        m_pos->setValue(m_minPos);
-    } else if (m_maxPos > -1 && start + duration > m_maxPos) {
-        m_pos->setValue(m_maxPos - duration);
-    }
-}
-
-void ClipDurationDialog::slotCheckDuration()
-{
-    int start = m_pos->getValue();
-    int duration = m_dur->getValue();
-    int cropStart = m_cropStart->getValue();
-    int maxDuration;
-
-    if (m_firstItemInfo.maxDuration < 0) {
-        maxDuration = m_maxPos;
-    } else {
-        maxDuration = m_maxPos == -1 ? start + m_firstItemInfo.maxDuration - cropStart : qMin(m_maxPos, start + m_firstItemInfo.maxDuration - cropStart);
-    }
-
-    if (maxDuration > 0 && start + duration > maxDuration) {
-        m_dur->blockSignals(true);
-        m_dur->setValue(maxDuration - start);
-        m_dur->blockSignals(false);
-    }
-
-    m_cropEnd->blockSignals(true);
-    m_cropEnd->setValue(m_firstItemInfo.maxDuration - m_dur->getValue() - cropStart);
-    m_cropEnd->blockSignals(false);
-}
-
-void ClipDurationDialog::slotCheckCrop()
-{
-    int duration = m_dur->getValue();
-    int cropStart = m_cropStart->getValue();
-
-    int diff = cropStart - m_firstItemInfo.cropStart;
-    if ((diff > 0 && diff < duration) || diff < 0) {
-        duration -= diff;
-    } else {
-        m_cropStart->setValue(m_firstItemInfo.cropStart);
+    if (pos < 0) {
         return;
     }
-
-    if (m_firstItemInfo.maxDuration > 0 && cropStart + duration > m_firstItemInfo.maxDuration) {
-        m_cropStart->setValue(m_firstItemInfo.cropStart);
-    } else {
-        m_dur->blockSignals(true);
-        m_dur->setValue(duration);
-        m_dur->blockSignals(false);
+    const bool activeRipple = pCore->activeTool() == ToolType::RippleTool;
+    const bool multiple = clipIds.size() > 1 && !groupedSameClip;
+    const int duration = m_firstItemInfo.playTime;
+    const int end = maximumOffset >= 0 && maximumOffset < INT_MAX ? pos + duration + maximumOffset : -1;
+    const bool showCrop = itemIn >= 0 && maxLength > 0;
+    const auto edit = TimelineDialog::run(QStringLiteral("ClipDurationWindow"),
+                                          {{"position", pos}, {"duration", duration}, {"crop", showCrop ? itemIn : 0},
+                                           {"length", showCrop ? maxLength : m_firstItemInfo.maxDuration}, {"offset", pCore->currentTimelineOffset()},
+                                           {"start", minimumOffset >= 0 ? pos - minimumOffset : 0}, {"end", end}, {"showCrop", showCrop},
+                                           {"count", int(clipIds.size())}, {"grouped", groupedSameClip}, {"activeRipple", activeRipple},
+                                           {"ripple", WunjoSettings::rippleResize()}});
+    if (!edit) {
+        return;
     }
-}
-
-void ClipDurationDialog::slotCheckEnd()
-{
-    int cropStart = m_cropStart->getValue();
-    int cropEnd = m_cropEnd->getValue();
-    int duration = m_firstItemInfo.maxDuration - cropEnd - cropStart;
-
-    if (duration > 0) {
-        m_dur->setValue(duration);
-        slotCheckDuration();
-    } else {
-        m_cropEnd->blockSignals(true);
-        m_cropEnd->setValue(m_firstItemInfo.maxDuration - m_dur->getValue() - cropStart);
-        m_cropEnd->blockSignals(false);
+    if (multiple && !activeRipple) {
+        WunjoSettings::setRippleResize(edit->value("ripple").toBool());
     }
+    apply(*edit, showCrop, !multiple || edit->value("applyAll").toBool());
 }
 
-GenTime ClipDurationDialog::startPos() const
+void ClipDurationDialog::apply(const QVariantMap &edit, bool showCrop, bool applyAll)
 {
-    return m_pos->gentime();
-}
+    Fun undo = [] { return true; };
+    Fun redo = [] { return true; };
+    const int newPos = edit.value("position").toInt();
+    const int newIn = edit.value("crop").toInt();
+    const int newDuration = edit.value("duration").toInt();
+    const bool ripple = edit.value("ripple").toBool();
+    const auto selection = m_model->getCurrentSelection();
+    QList<int> ordered(selection.cbegin(), selection.cend());
+    std::unordered_set<int> children;
+    for (int id : selection) {
+        if (m_model->isGroup(id)) {
+            const auto leaves = m_model->m_groups->getLeaves(id);
+            children.insert(leaves.begin(), leaves.end());
+        } else {
+            children.insert(id);
+        }
+    }
 
-GenTime ClipDurationDialog::cropStart() const
-{
-    return m_cropStart->gentime();
-}
-
-GenTime ClipDurationDialog::duration() const
-{
-    return m_dur->gentime();
+    auto move = [&](int offset) {
+        std::sort(ordered.begin(), ordered.end(), [&](int a, int b) {
+            return offset > 0 ? m_model->getItemPosition(a) > m_model->getItemPosition(b) : m_model->getItemPosition(a) < m_model->getItemPosition(b);
+        });
+        for (int id : std::as_const(ordered)) {
+            if (m_model->isGroup(id)) {
+                const auto leaves = m_model->m_groups->getLeaves(id);
+                if (leaves.empty() || !m_model->requestGroupMove(*leaves.begin(), id, 0, offset, true, true, undo, redo)) {
+                    return false;
+                }
+                continue;
+            }
+            const ItemInfo info = m_model->getItemInfo(id);
+            if (m_model->isClip(id)) {
+                if (m_model->requestClipMove(id, info.trackId, info.position + offset, true, true, true, true, undo, redo) != TimelineModel::MoveSuccess) {
+                    return false;
+                }
+            } else if (m_model->isComposition(id) &&
+                       !m_model->requestCompositionMove(id, info.trackId, m_model->m_allCompositions[id]->getForcedTrack(), info.position + offset,
+                                                        true, true, undo, redo)) {
+                return false;
+            }
+        }
+        return true;
+    };
+    const int delta = newPos - m_firstItemInfo.position;
+    const int extendLeft = showCrop ? m_firstItemInfo.cropStart - newIn : 0;
+    const int preMove = delta < 0 ? delta : (delta == 0 ? qMax(0, extendLeft) : 0);
+    auto resize = [&](bool right) {
+        for (int id : children) {
+            const ItemInfo info = m_model->getItemInfo(id);
+            int duration = right ? newDuration : info.playTime + info.cropStart - newIn;
+            if (duration == info.playTime) {
+                continue;
+            }
+            const bool success = ripple && (right || !preMove) && m_model->isClip(id)
+                ? m_model->requestItemRippleResize(m_model, id, duration, right, true, !WunjoSettings::lockedGuides(), undo, redo)
+                : m_model->requestItemResize(id, duration, right, true, undo, redo);
+            if (!success) {
+                return false;
+            }
+        }
+        return true;
+    };
+    // Moving left creates space for the leading edge. Moving right needs the final size first.
+    if ((preMove && !move(preMove)) || (extendLeft && !resize(false)) || (applyAll && !resize(true)) || (!preMove && delta && !move(delta))) {
+        undo();
+        return;
+    }
+    pCore->pushUndo(undo, redo, i18n("Edit item"));
 }

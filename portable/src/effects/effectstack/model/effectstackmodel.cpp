@@ -19,6 +19,17 @@
 #include <utility>
 #include <vector>
 
+namespace {
+bool checkEffectAvailable(const QString &effectId)
+{
+    if (EffectsRepository::get()->exists(effectId)) {
+        return true;
+    }
+    pCore->displayMessage(i18n("Effect %1 is not available.", effectId), ErrorMessage);
+    return false;
+}
+} // namespace
+
 EffectStackModel::EffectStackModel(std::weak_ptr<Mlt::Service> service, ObjectId ownerId, std::weak_ptr<DocUndoStack> undo_stack)
     : AbstractTreeModel()
     , m_masterService(std::move(service))
@@ -443,6 +454,12 @@ bool EffectStackModel::fromMltXml(const QDomElement &effectsXml)
 bool EffectStackModel::fromXml(const QDomElement &effectsXml, Fun &undo, Fun &redo)
 {
     QDomNodeList nodeList = effectsXml.elementsByTagName(QStringLiteral("effect"));
+    // Validate the whole group before pasting its first effect.
+    for (int i = 0; i < nodeList.count(); ++i) {
+        if (!checkEffectAvailable(nodeList.at(i).toElement().attribute(QStringLiteral("id")))) {
+            return false;
+        }
+    }
     int parentIn = effectsXml.attribute(QStringLiteral("parentIn")).toInt();
     int currentIn = pCore->getItemIn(m_ownerId);
     PlaylistState::ClipState state = pCore->getItemState(m_ownerId).first;
@@ -648,6 +665,9 @@ bool EffectStackModel::copyEffectWithUndo(const std::shared_ptr<AbstractEffectIt
     bool alreadyHasEffects = rootItem->childCount() > 0;
     std::shared_ptr<EffectItemModel> sourceEffect = std::static_pointer_cast<EffectItemModel>(sourceItem);
     const QString effectId = sourceEffect->getAssetId();
+    if (!checkEffectAvailable(effectId)) {
+        return false;
+    }
     if (m_ownerId.type == WunjoObjectType::TimelineClip && EffectsRepository::get()->isUnique(effectId) && hasFilter(effectId)) {
         pCore->displayMessage(i18n("Effect %1 cannot be added twice.", EffectsRepository::get()->getName(effectId)), ErrorMessage);
         return false;
@@ -770,6 +790,9 @@ bool EffectStackModel::appendEffect(const QString &effectId, bool makeCurrent, s
 std::pair<bool, bool> EffectStackModel::doAppendEffect(const QString &effectId, bool makeCurrent, stringMap params, Fun &undo, Fun &redo)
 {
     QWriteLocker locker(&m_lock);
+    if (!checkEffectAvailable(effectId)) {
+        return {false, true};
+    }
     if ((m_ownerId.type == WunjoObjectType::TimelineClip || m_ownerId.type == WunjoObjectType::TimelineTrack) && pCore->window() &&
         pCore->window()->effectIsMasterOnly(effectId)) {
         pCore->displayMessage(i18n("Effect %1 can only be added to master", EffectsRepository::get()->getName(effectId)), ErrorMessage);

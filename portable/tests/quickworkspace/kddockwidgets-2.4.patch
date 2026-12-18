@@ -1,0 +1,9 @@
+--- a/src/core/DockRegistry.cpp
++++ b/src/core/DockRegistry.cpp
+@@ -529,5 +529,5 @@
+     for (Core::DockWidget *dw : m_dockWidgets) {
+         const bool shouldSkip = honourSkipped && (dw->layoutSaverOptions() & LayoutSaverOption::Skip);
+-        if (!shouldSkip && dw->parent() == nullptr && !dw->isVisible())
++        if (!shouldSkip && dw->parent() == nullptr && !dw->isVisible() && !dw->d->group())
+             result.push_back(dw);
+     }

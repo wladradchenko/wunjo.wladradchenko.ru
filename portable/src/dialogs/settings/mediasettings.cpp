@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "mediasettings.h"
 #include "core.h"
-#include "dialogs/encodingprofilesdialog.h"
+#include "dialogs/encodingprofilesmanager.h"
 #include "encodingprofilesettings.h"
 #include "wunjosettings.h"
 

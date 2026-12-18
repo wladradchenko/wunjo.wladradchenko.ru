@@ -199,11 +199,14 @@ int AssetKeyframeCommand::id() const
 // virtual
 bool AssetKeyframeCommand::mergeWith(const QUndoCommand *other)
 {
-    if (other->id() != id() || static_cast<const AssetKeyframeCommand *>(other)->m_pos != m_pos ||
-        m_stamp.msecsTo(static_cast<const AssetKeyframeCommand *>(other)->m_stamp) > 1000) {
+    if (other->id() != id()) {
         return false;
     }
-    QMapIterator<QPersistentModelIndex, std::pair<QVariant, QVariant>> i(static_cast<const AssetKeyframeCommand *>(other)->m_indexedValues);
+    const auto *next = static_cast<const AssetKeyframeCommand *>(other);
+    if (next->m_model != m_model || next->m_pos != m_pos || m_stamp.msecsTo(next->m_stamp) > 1000) {
+        return false;
+    }
+    QMapIterator<QPersistentModelIndex, std::pair<QVariant, QVariant>> i(next->m_indexedValues);
     while (i.hasNext()) {
         i.next();
         if (m_indexedValues.contains(i.key())) {
@@ -212,7 +215,7 @@ bool AssetKeyframeCommand::mergeWith(const QUndoCommand *other)
             m_indexedValues.insert(i.key(), i.value());
         }
     }
-    m_stamp = static_cast<const AssetKeyframeCommand *>(other)->m_stamp;
+    m_stamp = next->m_stamp;
     return true;
 }
 
@@ -270,12 +273,13 @@ bool AssetMultiKeyframeCommand::mergeWith(const QUndoCommand *other)
     if (other->id() != id()) {
         return false;
     }
-    const AssetMultiKeyframeCommand *otherCommand = static_cast<const AssetMultiKeyframeCommand *>(other);
-    if (!otherCommand || otherCommand->m_model != m_model || m_stamp.msecsTo(otherCommand->m_stamp) > 3000) {
+    const auto *next = static_cast<const AssetMultiKeyframeCommand *>(other);
+    // Each wheel edits a different RGB triplet. Never replay one triplet on another.
+    if (next->m_model != m_model || next->m_pos != m_pos || next->m_indexes != m_indexes || m_stamp.msecsTo(next->m_stamp) > 3000) {
         return false;
     }
-    m_values = static_cast<const AssetMultiKeyframeCommand *>(other)->m_values;
-    m_stamp = static_cast<const AssetMultiKeyframeCommand *>(other)->m_stamp;
+    m_values = next->m_values;
+    m_stamp = next->m_stamp;
     return true;
 }
 

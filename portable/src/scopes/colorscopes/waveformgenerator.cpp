@@ -91,8 +91,7 @@ QImage WaveformGenerator::calculateWaveform(const QSize &waveformSize, qreal sca
         waveValues[size_t(dx)][size_t(dy)]++;
     }
 
-    // Fill background of the parade with "dark2" color from AbstractScopeWidget instead of themes base color as the different paint modes are optimized
-    // for a dark background.
+    // Keep the scope dark in both themes so white traces remain visible.
     QColor darkBackground(25, 25, 23, 255);
     // Fill color for the border around the scope
     QColor waveformBorderColor = darkBackground.lighter(120);

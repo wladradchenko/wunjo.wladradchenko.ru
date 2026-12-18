@@ -6,16 +6,17 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "customjobtask.h"
 #include "bin/bin.h"
+#include "clipjobprocess.h"
 #include "bin/projectclip.h"
 #include "bin/projectfolder.h"
 #include "bin/projectitemmodel.h"
 #include "core.h"
-#include "dialogs/clipjobmanager.h"
+#include "project/dialogs/clipjobsettings.h"
 #include "mainwindow.h"
 #include "monitor/monitor.h"
-#include "ui_customjobinterface_ui.h"
+#include "project/dialogs/clipjobdialog.h"
+#include "project/dialogs/projectdialog.h"
 
-#include <QProcess>
 #include <QTemporaryFile>
 #include <QThread>
 
@@ -40,84 +41,15 @@ CustomJobTask::CustomJobTask(const ObjectId &owner, const QString &jobName, cons
 void CustomJobTask::start(QObject *object, const QString &jobId)
 {
     std::vector<QString> binIds = pCore->activeBin()->selectedClipsIds(true);
-    QMap<QString, QString> jobData = ClipJobManager::getJobParameters(jobId);
-    if (jobData.size() < 4) {
-        qDebug() << ":::: INVALID JOB DATA FOR: " << jobId << "\n____________________";
-        return;
-    }
-    const QString jobName = jobData.value("description");
-    QString param1Value;
-    QString param2Value;
-    const QString paramArgs = jobData.value("parameters");
-    bool requestParam1 = paramArgs.contains(QLatin1String("{param1}"));
-    bool requestParam2 = paramArgs.contains(QLatin1String("{param2}"));
-    if (requestParam1 || requestParam2) {
-        const QString param1 = jobData.value(QLatin1String("param1type"));
-        const QString param2 = jobData.value(QLatin1String("param2type"));
-        // We need to request user data for the job parameters
-        QScopedPointer<QDialog> dia(new QDialog(QApplication::activeWindow()));
-        Ui::CustomJobInterface_UI dia_ui;
-        dia_ui.setupUi(dia.data());
-        const QString jobDetails = jobData.value(QLatin1String("details"));
-        if (!jobDetails.isEmpty()) {
-            dia_ui.taskDescription->setPlainText(jobDetails);
-        } else {
-            dia_ui.taskDescription->setVisible(false);
-        }
-        dia->setWindowTitle(i18n("%1 parameters", jobName));
-        if (requestParam1 && param1 != QLatin1String("frame")) {
-            dia_ui.param1Label->setText(jobData.value(QLatin1String("param1name")));
-            if (param1 == QLatin1String("file")) {
-                dia_ui.param1List->setVisible(false);
-            } else {
-                dia_ui.param1Url->setVisible(false);
-                QStringList listValues = jobData.value(QLatin1String("param1list")).split(QLatin1String("  "));
-                dia_ui.param1List->addItems(listValues);
-            }
-        } else {
-            // Hide param1
-            dia_ui.param1Label->setVisible(false);
-            dia_ui.param1Url->setVisible(false);
-            dia_ui.param1List->setVisible(false);
-        }
-        if (requestParam2) {
-            dia_ui.param2Label->setText(jobData.value(QLatin1String("param2name")));
-            if (param2 == QLatin1String("file")) {
-                dia_ui.param2List->setVisible(false);
-            } else {
-                dia_ui.param2Url->setVisible(false);
-                QStringList listValues = jobData.value(QLatin1String("param2list")).split(QLatin1String("  "));
-                dia_ui.param2List->addItems(listValues);
-            }
-        } else {
-            // Hide param1
-            dia_ui.param2Label->setVisible(false);
-            dia_ui.param2Url->setVisible(false);
-            dia_ui.param2List->setVisible(false);
-        }
-        if (dia->exec() != QDialog::Accepted) {
-            // Abort
+    QMap<QString, QString> jobData = ClipJobSettings::getJobParameters(jobId);
+    const QString jobName = jobData.value(QStringLiteral("description"));
+    CustomJobDialog dialog(jobData);
+    if (dialog.hasParameters()) {
+        ProjectDialog::exec(Core::sharedQmlEngine(), pCore->window()->editorWindow(), QStringLiteral("CustomJobWindow"), &dialog);
+        if (!dialog.result()) {
             return;
         }
-        if (requestParam1) {
-            if (param1 == QLatin1String("file")) {
-                param1Value = dia_ui.param1Url->url().toLocalFile();
-            }
-            if (param1 == QLatin1String("frame")) {
-                param1Value = QStringLiteral("%tmpfile");
-            } else {
-                param1Value = dia_ui.param1List->currentText();
-            }
-            jobData.insert(QLatin1String("param1value"), param1Value);
-        }
-        if (requestParam2) {
-            if (param2 == QLatin1String("file")) {
-                param2Value = dia_ui.param2Url->url().toLocalFile();
-            } else {
-                param2Value = dia_ui.param2List->currentText();
-            }
-            jobData.insert(QLatin1String("param2value"), param2Value);
-        }
+        jobData.insert(dialog.parameters());
     }
     for (auto &id : binIds) {
         CustomJobTask *task = nullptr;
@@ -291,15 +223,7 @@ void CustomJobTask::run()
     // parameters << QStringLiteral("-sn") << QStringLiteral("-dn") << QStringLiteral("-map") << QStringLiteral("0");
 
     qDebug() << "/// CUSTOM TASK PARAMS:\n" << parameters << "\n------";
-    m_jobProcess = new QProcess;
-    // m_jobProcess->setProcessChannelMode(QProcess::MergedChannels);
-    QObject::connect(this, &CustomJobTask::jobCanceled, m_jobProcess, &QProcess::kill, Qt::DirectConnection);
-    QObject::connect(m_jobProcess, &QProcess::readyReadStandardError, this, &CustomJobTask::processLogInfo);
-    m_jobProcess->start(binary, parameters, QIODevice::ReadOnly);
-    AbstractTask::setPreferredPriority(m_jobProcess->processId());
-    m_jobProcess->waitForFinished(-1);
-    bool result = m_jobProcess->exitStatus() == QProcess::NormalExit;
-    m_jobProcess->deleteLater();
+    const bool result = runClipJobProcess(*this, binary, parameters, [this](const QString &log) { processLogInfo(log); });
     requestedOutput.removeAll(destPath);
     // remove temporary playlist if it exists
     m_progress = 100;
@@ -334,9 +258,8 @@ void CustomJobTask::run()
     }
 }
 
-void CustomJobTask::processLogInfo()
+void CustomJobTask::processLogInfo(const QString &buffer)
 {
-    const QString buffer = QString::fromUtf8(m_jobProcess->readAllStandardError());
     m_logDetails.append(buffer);
     if (m_isFfmpegJob) {
         // Parse FFmpeg output

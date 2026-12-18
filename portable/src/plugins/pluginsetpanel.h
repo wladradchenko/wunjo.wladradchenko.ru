@@ -10,17 +10,10 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QFuture>
 #include <QSet>
 #include <QString>
-#include <QWidget>
+#include "assets/stackitem.hpp"
 
-class KMessageWidget;
 class QAudioOutput;
-class QLabel;
 class QMediaPlayer;
-class QMovie;
-class QProgressBar;
-class QPushButton;
-class QToolButton;
-class QTreeWidget;
 
 /** @class PluginSetPanel
     @brief Records the parameter sets an effect picks from — the pen next to
@@ -36,11 +29,11 @@ class QTreeWidget;
     picture in the list and a larger one below it, a track gets a listen
     button — whichever tells the sets apart.
  */
-class PluginSetPanel : public QWidget
+class PluginSetPanel : public StackItem
 {
     Q_OBJECT
 public:
-    explicit PluginSetPanel(QWidget *parent = nullptr);
+    explicit PluginSetPanel(QObject *parent = nullptr);
     ~PluginSetPanel() override;
 
     /** @brief Show the sets of @p pluginId — the plugin that owns the effect
@@ -58,20 +51,14 @@ Q_SIGNALS:
     /** @brief The user is done — go back to the effect stack. */
     void closeRequested();
 
-private Q_SLOTS:
-    void chooseSource();
-    void analyse();
-    void deleteSet();
-    void renameSet();
-    void importSet();
-    void exportSet();
-
 private:
+    void handleCommand(const QString &action, const QVariant &value);
+    void analyse();
     void refresh();
-    void updateButtons();
-    /** @brief Show the selected set below the list: its picture, or the
-     *  recording in motion. Nothing for a track — that one is listened to. */
-    void updatePreview();
+    void importSet(const QString &path);
+    void exportSet(const QString &file, const QString &path);
+    void renameSet(const QString &file, const QString &name);
+    void deleteSet(const QString &file, const QString &name);
     /** @brief Give the sets recorded before pictures existed one, from their
      *  source, off the GUI thread; the list is refreshed when they are done. */
     void makeMissingThumbnails(const QVector<PluginSets::Set> &sets);
@@ -88,21 +75,8 @@ private:
     QString m_kind;
     QString m_source;
     bool m_running{false};
-    QLabel *m_title;
-    QLabel *m_sourceLabel;
-    QPushButton *m_choose;
-    /** @brief File dialog filter the plugin asked for. */
     QString m_sourceFilter;
-    QPushButton *m_analyse;
-    QProgressBar *m_progress;
-    KMessageWidget *m_status;
-    QTreeWidget *m_sets;
-    QLabel *m_preview;
-    QMovie *m_movie{nullptr};
-    QToolButton *m_delete;
-    QToolButton *m_import;
-    QToolButton *m_playSource{nullptr};
-    QToolButton *m_playSet{nullptr};
+    QVector<PluginSets::Set> m_sets;
     /** @brief Built on first use — most plugins never play anything. */
     QMediaPlayer *m_player{nullptr};
     QAudioOutput *m_audioOut{nullptr};

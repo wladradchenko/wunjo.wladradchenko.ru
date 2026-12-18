@@ -5,18 +5,18 @@
 #pragma once
 
 #include <QPointer>
-#include <QQuickWidget>
+#include "widgets/quickpanel.h"
 #include <QTextCursor>
 
 class QSyntaxHighlighter;
 
-class NotesWidget : public QQuickWidget
+class NotesWidget : public QuickPanel
 {
     Q_OBJECT
     Q_PROPERTY(bool selectedTimecodes READ selectedTimecodes NOTIFY selectionChanged)
 
 public:
-    explicit NotesWidget(QWidget *parent = nullptr);
+    explicit NotesWidget(QObject *parent = nullptr);
     void setHtml(const QString &html);
     QString toHtml() const;
     QString toPlainText() const;
@@ -42,7 +42,8 @@ Q_SIGNALS:
     void seekProject(const QString &anchor);
 
 protected:
-    void changeEvent(QEvent *event) override;
+    bool handlePanelEvent(QEvent *event) override;
+    void changeEvent(QEvent *event);
 
 private:
     struct Link {

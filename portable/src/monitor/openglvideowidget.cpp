@@ -30,8 +30,8 @@
     }
 #endif
 
-OpenGLVideoWidget::OpenGLVideoWidget(int id, QObject *parent)
-    : VideoWidget{id, parent}
+OpenGLVideoWidget::OpenGLVideoWidget(int id)
+    : VideoWidget{id}
     , m_quickContext(nullptr)
     , m_isThreadedOpenGL(false)
 {
@@ -53,7 +53,7 @@ OpenGLVideoWidget::~OpenGLVideoWidget()
 void OpenGLVideoWidget::initialize()
 {
     qDebug() << "begin";
-    auto context = static_cast<QOpenGLContext *>(quickWindow()->rendererInterface()->getResource(quickWindow(), QSGRendererInterface::OpenGLContextResource));
+    auto context = static_cast<QOpenGLContext *>(this->rendererInterface()->getResource(this, QSGRendererInterface::OpenGLContextResource));
     m_quickContext = context;
 
     if (!m_offscreenSurface.isValid()) {
@@ -186,7 +186,7 @@ static void uploadTextures(QOpenGLContext *context, const SharedFrame &frame, GL
 
 void OpenGLVideoWidget::renderVideo()
 {
-    auto context = static_cast<QOpenGLContext *>(quickWindow()->rendererInterface()->getResource(quickWindow(), QSGRendererInterface::OpenGLContextResource));
+    auto context = static_cast<QOpenGLContext *>(this->rendererInterface()->getResource(this, QSGRendererInterface::OpenGLContextResource));
     if (!m_quickContext) {
         qDebug() << "No quickContext";
         return;
@@ -198,13 +198,13 @@ void OpenGLVideoWidget::renderVideo()
 #ifndef QT_NO_DEBUG
     QOpenGLFunctions *f = context->functions();
 #endif
-    float width = this->width() * devicePixelRatioF();
-    float height = this->height() * devicePixelRatioF();
+    float width = this->width() * devicePixelRatio();
+    float height = this->height() * devicePixelRatio();
 
     glDisable(GL_BLEND);
     glDisable(GL_DEPTH_TEST);
     glDepthMask(GL_FALSE);
-    glViewport(0, qRound(m_displayRulerHeight * devicePixelRatioF() * 0.5), int(width), int(height));
+    glViewport(0, qRound(m_displayRulerHeight * devicePixelRatio() * 0.5), int(width), int(height));
     check_error(f);
 
     if (!m_isThreadedOpenGL) {
@@ -220,7 +220,7 @@ void OpenGLVideoWidget::renderVideo()
     if (!m_displayTexture[0]) {
         return;
     }
-    quickWindow()->beginExternalCommands();
+    beginExternalCommands();
     // Bind textures.
     for (int i = 0; i < 3; ++i) {
         if (m_displayTexture[i]) {
@@ -247,10 +247,10 @@ void OpenGLVideoWidget::renderVideo()
     // Set model view.
     QMatrix4x4 modelView;
     if (!m_monitorOffset.isNull()) {
-        modelView.translate(m_monitorOffset.x() * devicePixelRatioF(), -m_monitorOffset.y() * devicePixelRatioF());
+        modelView.translate(m_monitorOffset.x() * devicePixelRatio(), -m_monitorOffset.y() * devicePixelRatio());
     }
     if (m_rect.width() > 0.0 && zoom() > 0.0) {
-        if (offset().x() || offset().y()) modelView.translate(-offset().x() * devicePixelRatioF(), offset().y() * devicePixelRatioF());
+        if (offset().x() || offset().y()) modelView.translate(-offset().x() * devicePixelRatio(), offset().y() * devicePixelRatio());
         modelView.scale(zoom(), zoom());
     }
     m_shader->setUniformValue(m_modelViewLocation, modelView);
@@ -258,8 +258,8 @@ void OpenGLVideoWidget::renderVideo()
 
     // Provide vertices of triangle strip.
     QVector<QVector2D> vertices;
-    width = m_rect.width() * devicePixelRatioF();
-    height = m_rect.height() * devicePixelRatioF();
+    width = m_rect.width() * devicePixelRatio();
+    height = m_rect.height() * devicePixelRatio();
     vertices << QVector2D(-width / 2.0f, -height / 2.0f);
     vertices << QVector2D(-width / 2.0f, height / 2.0f);
     vertices << QVector2D(width / 2.0f, -height / 2.0f);
@@ -325,7 +325,7 @@ void OpenGLVideoWidget::renderVideo()
     glActiveTexture(GL_TEXTURE0);
     check_error(f);
 
-    quickWindow()->endExternalCommands();
+    endExternalCommands();
     VideoWidget::renderVideo();
 }
 

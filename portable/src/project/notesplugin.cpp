@@ -11,17 +11,16 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "project/projectmanager.h"
 
 #include <KLocalizedString>
-#include <kddockwidgets/DockWidget.h>
+#include "layouts/editordock.h"
 #include <kddockwidgets/core/DockWidget.h>
 
-NotesPlugin::NotesPlugin(KDDockWidgets::QtWidgets::DockWidget *tabbedDock, QObject *parent)
+NotesPlugin::NotesPlugin(EditorDock *tabbedDock, QObject *parent)
     : QObject(parent)
-    , m_widget(new NotesWidget())
+    , m_widget(new NotesWidget(EditorWorkspace::panelParent(pCore->window())))
 {
     connect(m_widget, &NotesWidget::seekProject, pCore->projectManager(), &ProjectManager::seekTimeline);
-    m_notesDock = pCore->window()->addDock(i18n("Project Notes"), QStringLiteral("notes_widget"), m_widget, KDDockWidgets::Location_None, tabbedDock);
+    m_notesDock = pCore->window()->addDock(i18n("Project Notes"), QStringLiteral("notes_widget"), EditorWorkspace::surface(m_widget), KDDockWidgets::Location_None, tabbedDock);
     m_notesDock->close();
-    m_notesDock->setFocusProxy(m_widget);
 }
 
 void NotesPlugin::setProject(WunjoDoc *document)

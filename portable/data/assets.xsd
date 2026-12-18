@@ -229,7 +229,6 @@ SPDX-License-Identifier: CC0-1.0
         <xs:attribute name="totime" type="xs:boolean" default="0"/>
         <xs:attribute name="odd" type="xs:boolean" default="0"/>
         <xs:attribute name="filter" type="xs:string"/>
-        <xs:attribute name="newstuff" type="xs:string"/>
         <xs:attribute name="depends" type="xs:string"/>
         <xs:attribute name="number" type="xs:integer"/>
         <xs:attribute name="inpoints" type="curvePoints"/>

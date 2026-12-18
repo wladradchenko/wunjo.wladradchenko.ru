@@ -22,10 +22,8 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "projectsubclip.h"
 #include "xml/xml.hpp"
 
-#include <KIO/RenameDialog>
 #include <KImageCache>
 #include <KLocalizedString>
-#include <KMessageBox>
 #include <QApplication>
 #include <QCryptographicHash>
 #include <QDir>

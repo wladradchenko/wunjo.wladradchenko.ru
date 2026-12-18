@@ -9,16 +9,13 @@
 #include "plugins/pluginmanager.h"
 #include "wunjosettings.h"
 
-#include <QApplication>
 #include <QDomDocument>
 #include <QFile>
+#include <QSaveFile>
+#include "utils/qstringutils.h"
 
-#include <KActionCategory>
 #include <KLocalizedString>
-#include <KMessageBox>
 #include <QDebug>
-#include <QMenu>
-#include <QMessageBox>
 #include <QMimeData>
 
 EffectTreeModel::EffectTreeModel(QObject *parent)
@@ -212,18 +209,26 @@ void EffectTreeModel::deleteEffect(const QModelIndex &index)
 
 void EffectTreeModel::reloadTemplates()
 {
-    // First remove all templates effects
     if (!m_templateCategory) {
         return;
     }
-    // Check if item already existed, and remove
-    while (m_templateCategory->childCount() > 0) {
-        std::shared_ptr<TreeItem> item = m_templateCategory->child(0);
+    // The flat view shares its root with all other effects.
+    const auto &repo = EffectsRepository::get();
+    for (int i = m_templateCategory->childCount() - 1; i >= 0; --i) {
+        const auto item = m_templateCategory->child(i);
+        const auto id = item->dataColumn(IdCol).toString();
+        const QFileInfo source(repo->getCustomPath(id));
+        if (source.dir().dirName() != QLatin1String("effect-templates")) {
+            continue;
+        }
+        if (!source.exists()) {
+            repo->unregisterEffect(id);
+        }
         m_templateCategory->removeChild(item);
     }
     QStringList asset_dirs = QStandardPaths::locateAll(QStandardPaths::AppDataLocation, QStringLiteral("effect-templates"), QStandardPaths::LocateDirectory);
 #ifdef Q_OS_WIN
-    // On Windows, KNS downloads effects in AppData/local
+    // On Windows, also search the old local data directory
     asset_dirs << QStandardPaths::locateAll(QStandardPaths::AppLocalDataLocation, QStringLiteral("effect-templates"), QStandardPaths::LocateDirectory);
 #endif
     QListIterator<QString> dirs_it(asset_dirs);
@@ -235,25 +240,6 @@ void EffectTreeModel::reloadTemplates()
         for (const auto &file : std::as_const(fileList)) {
             QString path = current_dir.absoluteFilePath(file);
             reloadEffect(path);
-        }
-    }
-}
-
-void EffectTreeModel::reloadAssetMenu(QMenu *effectsMenu, KActionCategory *effectActions)
-{
-    for (int i = 0; i < rowCount(); i++) {
-        std::shared_ptr<TreeItem> item = rootItem->child(i);
-        if (item->childCount() > 0) {
-            QMenu *catMenu = new QMenu(item->dataColumn(AssetTreeModel::NameCol).toString(), effectsMenu);
-            effectsMenu->addMenu(catMenu);
-            for (int j = 0; j < item->childCount(); j++) {
-                std::shared_ptr<TreeItem> child = item->child(j);
-                QAction *a = new QAction(i18n(child->dataColumn(AssetTreeModel::NameCol).toString().toUtf8().data()), catMenu);
-                const QString id = child->dataColumn(AssetTreeModel::IdCol).toString();
-                a->setData(id);
-                catMenu->addAction(a);
-                effectActions->addAction("effect_" + id, a);
-            }
         }
     }
 }
@@ -282,78 +268,51 @@ void EffectTreeModel::setFavorite(const QModelIndex &index, bool favorite, bool 
     WunjoSettings::setFavorite_effects(favs);
 }
 
-void EffectTreeModel::editCustomAsset(const QString &newName, const QString &newDescription, const QModelIndex &index)
+QString EffectTreeModel::editCustomAsset(const QString &newName, const QString &newDescription, const QModelIndex &index)
 {
-
-    std::shared_ptr<TreeItem> item = getItemById(int(index.internalId()));
-    QString currentName = item->dataColumn(AssetTreeModel::NameCol).toString();
+    const QString id = index.data(IdRole).toString();
+    const QString name = newName.trimmed();
+    const bool rename = !name.isEmpty() && name != index.data(NameRole).toString();
+    QDir dir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/effects/"));
+    const QString path = rename ? dir.filePath(QStringUtils::getCleanFileName(name) + QStringLiteral(".xml")) : EffectsRepository::get()->getCustomPath(id);
+    if (rename && (QFileInfo::exists(path) || EffectsRepository::get()->exists(name))) {
+        return i18n("Effect name %1 already exists. Try another name?", name);
+    }
 
     QDomDocument doc;
-
-    QDomElement effect = EffectsRepository::get()->getXml(currentName);
-    QDir dir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/effects/"));
-    QString oldpath = dir.absoluteFilePath(currentName + QStringLiteral(".xml"));
-
-    doc.appendChild(doc.importNode(effect, true));
-
+    QDomElement root = doc.importNode(EffectsRepository::get()->getXml(id), true).toElement();
+    if (root.isNull()) {
+        return i18n("Cannot read effect %1", id);
+    }
+    doc.appendChild(root);
+    auto setText = [&doc, &root](const QString &tag, const QString &value) {
+        const auto previous = root.firstChildElement(tag);
+        auto element = doc.createElement(tag);
+        element.appendChild(doc.createTextNode(value));
+        if (previous.isNull()) {
+            root.appendChild(element);
+        } else {
+            root.replaceChild(element, previous);
+        }
+    };
     if (!newDescription.trimmed().isEmpty()) {
-        QDomElement root = doc.documentElement();
-        QDomElement nodelist = root.firstChildElement("description");
-        QDomElement newNodeTag = doc.createElement(QStringLiteral("description"));
-        QDomText text = doc.createTextNode(newDescription);
-        newNodeTag.appendChild(text);
-        if (!nodelist.isNull()) {
-            root.replaceChild(newNodeTag, nodelist);
-        } else {
-            root.appendChild(newNodeTag);
-        }
+        setText(QStringLiteral("description"), newDescription);
+    }
+    if (rename) {
+        setText(QStringLiteral("name"), name);
+        root.setAttribute(QStringLiteral("id"), name);
     }
 
-    if (!newName.trimmed().isEmpty() && newName != currentName) {
-        if (!dir.exists()) {
-            dir.mkpath(QStringLiteral("."));
-        }
-
-        if (dir.exists(newName + QStringLiteral(".xml"))) {
-            QMessageBox message;
-            message.critical(nullptr, i18n("Error"), i18n("Effect name %1 already exists.\n Try another name?", newName));
-            message.setFixedSize(400, 200);
-            return;
-        }
-        QFile file(dir.absoluteFilePath(newName + QStringLiteral(".xml")));
-
-        QDomElement root = doc.documentElement();
-        QDomElement nodelist = root.firstChildElement("name");
-        QDomElement newNodeTag = doc.createElement(QStringLiteral("name"));
-        QDomText text = doc.createTextNode(newName);
-        newNodeTag.appendChild(text);
-        root.replaceChild(newNodeTag, nodelist);
-
-        QDomElement e = doc.documentElement();
-        e.setAttribute("id", newName);
-
-        if (file.open(QFile::WriteOnly | QFile::Truncate)) {
-            QTextStream out(&file);
-            out << doc.toString();
-        } else {
-            KMessageBox::error(QApplication::activeWindow(), i18n("Cannot write to file %1", file.fileName()));
-        }
-        file.close();
-
+    QSaveFile file(path);
+    const auto data = doc.toByteArray();
+    if (!dir.mkpath(QStringLiteral(".")) || !file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
+        return i18n("Cannot write to file %1", path);
+    }
+    if (rename) {
         deleteEffect(index);
-        reloadEffect(dir.absoluteFilePath(newName + QStringLiteral(".xml")));
-
-    } else {
-        QFile file(dir.absoluteFilePath(currentName + QStringLiteral(".xml")));
-        if (file.open(QFile::WriteOnly | QFile::Truncate)) {
-            QTextStream out(&file);
-            out << doc.toString();
-        } else {
-            KMessageBox::error(QApplication::activeWindow(), i18n("Cannot write to file %1", file.fileName()));
-        }
-        file.close();
-        reloadEffect(oldpath);
     }
+    reloadEffect(path);
+    return {};
 }
 
 QMimeData *EffectTreeModel::mimeData(const QModelIndexList &indexes) const

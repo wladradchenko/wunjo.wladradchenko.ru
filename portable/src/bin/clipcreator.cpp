@@ -4,6 +4,7 @@
 */
 
 #include "clipcreator.hpp"
+#include "dialogs/userprompt.h"
 #include "bin/bin.h"
 #include "core.h"
 #include "doc/wunjodoc.h"
@@ -18,10 +19,10 @@
 #include "utils/devices.hpp"
 #include "xml/xml.hpp"
 
-#include <KMessageBox>
 #include <QApplication>
 #include <QDomDocument>
 #include <QMimeDatabase>
+#include <QPointer>
 #include <utility>
 
 namespace {
@@ -277,7 +278,7 @@ QDomDocument ClipCreator::getXmlFromUrl(const QString &path)
     QUrl fileUrl = QUrl::fromLocalFile(path);
     if (fileUrl.matches(pCore->currentDoc()->url(), QUrl::RemoveScheme | QUrl::NormalizePathSegments)) {
         // Cannot embed a project in itself
-        KMessageBox::error(QApplication::activeWindow(), i18n("You cannot add a project inside itself."), i18n("Cannot create clip"));
+        Prompt::error(nullptr, i18n("You cannot add a project inside itself."), i18n("Cannot create clip"));
         return xml;
     }
     QMimeDatabase db;
@@ -353,7 +354,7 @@ bool ClipCreator::createClipFromFile(const QString &path, const QString &parentF
 }
 
 QString ClipCreator::createSlideshowClip(const QString &path, int duration, const QString &name, const QString &parentFolder,
-                                         const std::unordered_map<QString, QString> &properties, const std::shared_ptr<ProjectItemModel> &model,
+                                         const QMap<QString, QString> &properties, const std::shared_ptr<ProjectItemModel> &model,
                                          const std::function<void(const QString &)> &readyCallBack)
 {
     QDomDocument xml;
@@ -423,12 +424,19 @@ const QString ClipCreator::createClipsFromList(const QList<QUrl> &list, bool che
                                                const std::shared_ptr<ProjectItemModel> &model, Fun &undo, Fun &redo,
                                                const std::function<void(const QString &)> &readyCallBack, bool topLevel)
 {
+    // Prompts, progress updates and recursive imports can process a project close.
+    const QPointer<WunjoDoc> document = pCore->currentDoc();
+    const auto currentProject = [document, &model, uuid = model->uuid()] {
+        return document && !document->closing && document == pCore->currentDoc() && model->uuid() == uuid;
+    };
+    if (!currentProject()) {
+        return {};
+    }
     QString createdItem;
     // Check for duplicates
     QList<QUrl> cleanList;
     QStringList duplicates;
     bool firstClip = topLevel;
-    const QUuid uuid = model->uuid();
     pCore->bin()->shouldCheckProfile =
         (WunjoSettings::default_profile().isEmpty() || WunjoSettings::checkfirstprojectclip()) && !pCore->bin()->hasUserClip();
     for (const QUrl &url : list) {
@@ -439,17 +447,18 @@ const QString ClipCreator::createClipsFromList(const QList<QUrl> &list, bool che
         }
     }
     if (!duplicates.isEmpty()) {
-        if (KMessageBox::warningTwoActionsList(QApplication::activeWindow(),
-                                               i18n("The following clips are already inserted in the project. Do you want to duplicate them?"), duplicates, {},
-                                               KGuiItem(i18n("Duplicate")), KStandardGuiItem::cancel()) == KMessageBox::PrimaryAction) {
+        if (Prompt::confirmList(nullptr, i18n("The following clips are already inserted in the project. Do you want to duplicate them?"), duplicates, {},
+                                i18n("Duplicate")) == Prompt::Primary) {
             cleanList = list;
         }
     }
 
-    qDebug() << "/////////// creatclipsfromlist" << cleanList << checkRemovable << parentFolder;
+    if (!currentProject()) {
+        return {};
+    }
     QMimeDatabase db;
     QList<QDir> checkedDirectories;
-    bool removableProject = checkRemovable ? isOnRemovableDevice(pCore->currentDoc()->projectDataFolder()) : false;
+    bool removableProject = checkRemovable ? isOnRemovableDevice(document->projectDataFolder()) : false;
     int urlsCount = cleanList.count();
     bool stopProcess = false;
     QObject progressOwner;
@@ -462,11 +471,8 @@ const QString ClipCreator::createClipsFromList(const QList<QUrl> &list, bool che
             pCore->displayMessage(QString(), OperationCompletedMessage, 100);
             break;
         }
-        if (model->uuid() != uuid) {
-            // Project was closed, abort
-            qDebug() << "/// PROJECT UUID MISMATCH; ABORTING";
-            pCore->displayMessage(QString(), OperationCompletedMessage, 100);
-            return QString();
+        if (!currentProject()) {
+            return {};
         }
         QFileInfo info(file.toLocalFile());
         if (!info.exists()) {
@@ -480,27 +486,30 @@ const QString ClipCreator::createClipsFromList(const QList<QUrl> &list, bool che
                 pCore->loadingClips(lastCount, true);
             }
             qApp->processEvents();
+            if (!currentProject()) {
+                return {};
+            }
         }
         if (info.isDir()) {
             // user dropped a folder, import its files
             QDir dir(file.toLocalFile());
             bool ok = false;
-            QDir thumbFolder = pCore->currentDoc()->getCacheDir(CacheAudio, &ok);
+            QDir thumbFolder = document->getCacheDir(CacheAudio, &ok);
             if (ok && thumbFolder == dir) {
                 // Do not try to import our thumbnail folder
                 continue;
             }
-            thumbFolder = pCore->currentDoc()->getCacheDir(CacheThumbs, &ok);
+            thumbFolder = document->getCacheDir(CacheThumbs, &ok);
             if (ok && thumbFolder == dir) {
                 // Do not try to import our thumbnail folder
                 continue;
             }
-            thumbFolder = pCore->currentDoc()->getCacheDir(CacheProxy, &ok);
+            thumbFolder = document->getCacheDir(CacheProxy, &ok);
             if (ok && thumbFolder == dir) {
                 // Do not try to import our thumbnail folder
                 continue;
             }
-            thumbFolder = pCore->currentDoc()->getCacheDir(CachePreview, &ok);
+            thumbFolder = document->getCacheDir(CachePreview, &ok);
             if (ok && thumbFolder == dir) {
                 // Do not try to import our thumbnail folder
                 continue;
@@ -554,6 +563,9 @@ const QString ClipCreator::createClipsFromList(const QList<QUrl> &list, bool che
                 }
                 createdItem = folderId;
                 const QString clipId = createClipsFromList(folderFiles, checkRemovable, folderId, model, local_undo, local_redo, readyCallBack, false);
+                if (!currentProject()) {
+                    return {};
+                }
                 if (clipId.isEmpty() || clipId == QLatin1String("-1")) {
                     local_undo();
                 } else {
@@ -583,15 +595,14 @@ const QString ClipCreator::createClipsFromList(const QList<QUrl> &list, bool che
                 if (checkedDirectories.contains(fileDir)) {
                     // Folder already checked, continue
                 } else if (isOnRemovableDevice(file)) {
-                    KMessageBox::ButtonCode answer = KMessageBox::warningContinueCancel(
-                        QApplication::activeWindow(),
-                        i18n("Clip <b>%1</b><br /> is on a removable device, will not be available when device is "
-                             "unplugged or mounted at a different position.\nYou "
-                             "may want to copy it first to your hard-drive. Would you like to add it anyways?",
-                             file.path()),
-                        i18n("Removable device"), KStandardGuiItem::cont(), KStandardGuiItem::cancel(), QStringLiteral("confirm_removable_device"));
+                    Prompt::Choice answer = Prompt::confirm(nullptr,
+                                                            i18n("Clip <b>%1</b><br /> is on a removable device, will not be available when device is "
+                                                                 "unplugged or mounted at a different position.\nYou "
+                                                                 "may want to copy it first to your hard-drive. Would you like to add it anyways?",
+                                                                 file.path()),
+                                                            i18n("Removable device"), QStringLiteral("confirm_removable_device"));
 
-                    if (answer == KMessageBox::Cancel) {
+                    if (answer == Prompt::Cancel) {
                         break;
                     }
                 }
@@ -611,20 +622,17 @@ const QString ClipCreator::createClipsFromList(const QList<QUrl> &list, bool che
                 };
                 firstClip = false;
             }
-            if (model->uuid() != uuid) {
-                // Project was closed, abort
-                pCore->displayMessage(QString(), OperationCompletedMessage, 100);
-                qDebug() << "/// PROJECT UUID MISMATCH; ABORTING";
-                return QString();
+            if (!currentProject()) {
+                return {};
             }
             const QString clipId = ClipCreator::createClipFromFile(file.toLocalFile(), parentFolder, model, undo, redo, callBack);
             if (createdItem.isEmpty() && clipId != QLatin1String("-1")) {
                 createdItem = clipId;
             }
         }
-        if (!stopProcess) {
-            qApp->processEvents();
-        }
+    }
+    if (!currentProject()) {
+        return {};
     }
     QObject::disconnect(stopConnect);
     pCore->displayMessage(i18n("Loading done"), OperationCompletedMessage, 100);

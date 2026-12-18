@@ -14,10 +14,7 @@ set(wunjo_SRCS
   timeline2/model/timelinemodel.cpp
   timeline2/model/trackmodel.cpp
   timeline2/view/dialogs/clipdurationdialog.cpp
-  timeline2/view/dialogs/spacerdialog.cpp
-  timeline2/view/dialogs/speeddialog.cpp
-  timeline2/view/dialogs/autotrackcreationdialog.cpp
-  timeline2/view/dialogs/trackdialog.cpp
+  timeline2/view/dialogs/timelinedialog.cpp
   timeline2/view/previewmanager.cpp
   timeline2/view/qml/timelineplayhead.cpp
   timeline2/view/qml/timelinerecwaveform.cpp

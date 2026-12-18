@@ -18,6 +18,8 @@ set(wunjo_SRCS
   bin/model/subtitlemodel.cpp
   bin/projectbincontrols.cpp
   bin/projectbincontrols.h
+  bin/projectbinpanel.cpp
+  bin/projectbincolumns.cpp
   bin/projectbinview.cpp
   bin/projectbinview.h
   bin/projectclip.cpp

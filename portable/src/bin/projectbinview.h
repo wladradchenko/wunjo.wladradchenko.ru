@@ -3,15 +3,23 @@
 */
 
 #pragma once
+#include <QSize>
+#include <QPoint>
 
 #include <QAbstractListModel>
 #include <QPersistentModelIndex>
-#include <QQuickWidget>
+#include "projectbincolumns.h"
+#include "widgets/quickpanel.h"
+class QDropEvent;
+class QDragMoveEvent;
+class QDragEnterEvent;
+class QMouseEvent;
+class QFocusEvent;
 #include <QSet>
 #include <QtQml/qqmlregistration.h>
 
 class ProjectSortProxyModel;
-class QHeaderView;
+class ProjectBinPanel;
 
 class ProjectBinViewModel final : public QAbstractListModel
 {
@@ -31,7 +39,7 @@ public:
     void setRoot(const QModelIndex &index);
     void setGrid(bool grid);
     void setThumbnailSize(QSize size);
-    void setHeader(QHeaderView *header);
+    ProjectBinColumns *header() { return &m_header; }
     QModelIndex root() const;
     QModelIndex modelIndex(int row, int column = Name) const;
     int rowForIndex(const QModelIndex &index) const;
@@ -78,7 +86,7 @@ private:
     void updateSelection();
 
     ProjectSortProxyModel *m_proxy = nullptr;
-    QHeaderView *m_header = nullptr;
+    ProjectBinColumns m_header;
     QPersistentModelIndex m_root;
     QPersistentModelIndex m_selectionAnchor;
     QPersistentModelIndex m_editIndex;
@@ -90,18 +98,18 @@ private:
     bool m_grid = false;
 };
 
-class ProjectBinView final : public QQuickWidget
+class ProjectBinView final : public QuickPanel
 {
     Q_OBJECT
 
 public:
-    explicit ProjectBinView(bool grid, QWidget *parent);
+    explicit ProjectBinView(bool grid, ProjectBinPanel *panel);
     ~ProjectBinView() override;
     void setProjectModel(ProjectSortProxyModel *model);
     void setIconSize(QSize size);
     QSize iconSize() const;
-    QWidget *viewport();
-    QHeaderView *header() const;
+    bool forwardEvent(QEvent *event);
+    ProjectBinColumns *header() const;
     QModelIndex rootIndex() const;
     void setRootIndex(const QModelIndex &index);
     QModelIndex indexAt(const QPoint &pos) const;
@@ -118,8 +126,6 @@ public:
     void expand(const QModelIndex &index);
     void expandAll();
     void collapseAll();
-    void setColumnHidden(int column, bool hidden);
-    bool isColumnHidden(int column) const;
 
 Q_SIGNALS:
     void itemClicked(const QModelIndex &index);
@@ -128,14 +134,14 @@ Q_SIGNALS:
     void performDrag(const QModelIndexList &indexes);
 
 protected:
-    void focusInEvent(QFocusEvent *event) override;
-    void leaveEvent(QEvent *event) override;
-    void mousePressEvent(QMouseEvent *event) override;
-    void mouseReleaseEvent(QMouseEvent *event) override;
-    void mouseMoveEvent(QMouseEvent *event) override;
-    void dragEnterEvent(QDragEnterEvent *event) override;
-    void dragMoveEvent(QDragMoveEvent *event) override;
-    void dropEvent(QDropEvent *event) override;
+    void focusInEvent(QFocusEvent *event);
+    void leaveEvent(QEvent *event);
+    void mousePressEvent(QMouseEvent *event);
+    void mouseReleaseEvent(QMouseEvent *event);
+    void mouseMoveEvent(QMouseEvent *event);
+    void dragEnterEvent(QDragEnterEvent *event);
+    void dragMoveEvent(QDragMoveEvent *event);
+    void dropEvent(QDropEvent *event);
 
 private:
     QVariant invoke(const char *method, const QVariant &argument = {}, const QVariant &second = {}) const;
@@ -144,7 +150,9 @@ private:
     bool acceptsDrop(const QMimeData *mimeData) const;
 
     ProjectBinViewModel *const m_viewModel;
-    QHeaderView *const m_header;
+    ProjectBinPanel *const m_panel;
+    void applySearch();
+    void applyMediaTypeFilter();
     ProjectSortProxyModel *m_model = nullptr;
     const bool m_grid;
     QSize m_iconSize;

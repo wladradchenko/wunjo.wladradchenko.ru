@@ -4,6 +4,7 @@
 */
 
 #include "noteswidget.h"
+#include <QEvent>
 #include "bin/bin.h"
 #include "bin/projectitemmodel.h"
 #include "core.h"
@@ -97,13 +98,9 @@ void insertLink(QTextCursor &cursor, const QString &href, const QString &label, 
 }
 } // namespace
 
-NotesWidget::NotesWidget(QWidget *parent)
-    : QQuickWidget(Core::sharedQmlEngine(), parent)
+NotesWidget::NotesWidget(QObject *parent)
+    : QuickPanel(Core::sharedQmlEngine(), parent)
 {
-    setResizeMode(SizeRootObjectToView);
-    setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
-    setMinimumWidth(200);
-    setFocusPolicy(Qt::StrongFocus);
     setInitialProperties({{QStringLiteral("backend"), QVariant::fromValue(this)}});
     loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("ProjectNotes"));
 
@@ -130,14 +127,12 @@ NotesWidget::NotesWidget(QWidget *parent)
                          KStandardAction::findNext(this, [call] { call("findNext"); }, this),
                          KStandardAction::findPrev(this, [call] { call("findPrevious"); }, this)}) {
         action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
-        addAction(action);
     }
     connect(pCore->projectItemModel().get(), &ProjectItemModel::clipRenamed, this, &NotesWidget::renameClipLinks);
 }
 
 void NotesWidget::changeEvent(QEvent *event)
 {
-    QQuickWidget::changeEvent(event);
     if (event->type() == QEvent::PaletteChange && m_linkColors) {
         m_linkColors->rehighlight();
     }
@@ -262,7 +257,8 @@ bool NotesWidget::insertMonitorTimecode(QTextCursor &edit)
     }
     const auto format = withoutAnchor(edit.charFormat());
     const QString timecode = pCore->timecode().getTimecodeFromFrames(frame);
-    insertLink(edit, href, prefix.isEmpty() ? timecode : prefix + QLatin1Char(' ') + timecode, palette().link().color());
+    insertLink(edit, href, prefix.isEmpty() ? timecode : prefix + QLatin1Char(' ') + timecode,
+               QGuiApplication::palette().link().color());
     edit.insertText(QStringLiteral(" "), format);
     return true;
 }
@@ -412,7 +408,7 @@ void NotesWidget::replaceLink(const Link &link, const QString &href, const QStri
     QTextCursor edit(m_document.data());
     edit.setPosition(link.end);
     edit.setPosition(link.start, QTextCursor::KeepAnchor);
-    insertLink(edit, href, label, palette().link().color());
+    insertLink(edit, href, label, QGuiApplication::palette().link().color());
 }
 
 void NotesWidget::renameClipLinks(const QString &uuid, const QString &name)
@@ -488,7 +484,7 @@ void NotesWidget::linkify(int start, int end)
             QTextCharFormat format;
             format.setAnchor(true);
             format.setAnchorHref(QString::number(frame));
-            format.setForeground(palette().link().color());
+            format.setForeground(QGuiApplication::palette().link().color());
             format.setFontUnderline(true);
             token.mergeCharFormat(format);
         }
@@ -552,4 +548,16 @@ bool NotesWidget::findText(const QString &query, bool backward, bool restart)
     }
     setSelection(match.selectionStart(), match.selectionEnd());
     return true;
+}
+
+bool NotesWidget::handlePanelEvent(QEvent *event)
+{
+    switch (event->type()) {
+    case QEvent::PaletteChange:
+        changeEvent(static_cast<QEvent *>(event));
+        return false;
+    default:
+        break;
+    }
+    return false;
 }

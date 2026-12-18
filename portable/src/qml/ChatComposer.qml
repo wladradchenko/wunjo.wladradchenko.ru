@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import org.kde.ki18n
+
+import org.kde.kirigami as Kirigami
+
+ColumnLayout {
+    id: root
+    required property var panel
+    property alias draft: input.text
+    property var attachments: []
+    property var modes: []
+    property string currentMode
+    property bool busy: false
+    property bool recording: false
+    property bool transcribing: false
+    readonly property var suggestions: panel.backend.suggestions(draft)
+
+    function submit() {
+        if (busy)
+            panel.controller.stop()
+        else if (draft.trim().length || attachments.length)
+            panel.controller.submit(draft.trim())
+    }
+
+    function insertTranscript(text: string) {
+        const field = input.editor
+        const pos = field.selectionStart
+        field.remove(pos, field.selectionEnd)
+        field.insert(pos, (pos && !/\s/.test(field.text[pos - 1]) ? " " : "") + text)
+        field.forceActiveFocus()
+    }
+
+    ListView {
+        id: matches
+        objectName: "chatSuggestions"
+        visible: count > 0
+        Layout.fillWidth: true
+        Layout.preferredHeight: 36 * Math.min(count, Math.max(2, Math.floor(root.panel.height / 130)))
+        clip: true
+        model: root.suggestions
+        ScrollBar.vertical: ScrollBar {}
+        delegate: ItemDelegate {
+            id: suggestion
+            background: Rectangle { radius: 6; color: suggestion.hovered ? root.panel.surface : "transparent" }
+            required property var modelData
+            width: matches.width - 20
+            height: 36
+            enabled: !!modelData.action && modelData.action.enabled
+            horizontalPadding: 8
+            contentItem: RowLayout {
+                Label {
+                    Layout.fillWidth: true
+                    text: suggestion.modelData.name
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                }
+                Label { text: suggestion.modelData.shortcut; opacity: 0.75 }
+            }
+            onClicked: {
+                const action = modelData.action
+                root.panel.forceActiveFocus()
+                root.panel.backend.triggerSuggestion(action)
+                root.draft = ""
+            }
+        }
+    }
+
+    ChatCommands {
+        id: commands
+        panel: root.panel
+        parent: inputFrame
+    }
+
+    Frame {
+        id: inputFrame
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        padding: 0
+        bottomPadding: 6
+        topPadding: files.visible ? 9 : 3
+        background: Rectangle {
+            objectName: "composerBackground"
+            radius: 13
+            color: root.panel.surface
+            border.color: input.editor.activeFocus ? root.panel.palette.link : root.panel.divider
+        }
+        contentItem: ColumnLayout {
+            spacing: 2
+            Item {
+                Layout.fillWidth: true
+                Layout.leftMargin: 8
+                Layout.rightMargin: 8
+                Layout.preferredHeight: 54 + (fileBar.visible ? 14 : 0)
+                visible: files.count > 0
+                ListView {
+                    id: files
+                    objectName: "chatAttachments"
+                    width: parent.width
+                    height: 54
+                    orientation: ListView.Horizontal
+                    model: root.attachments
+                    spacing: 6
+                    clip: true
+                    ScrollBar.horizontal: ScrollBar {
+                        id: fileBar
+                        parent: files.parent
+                        anchors.left: files.left
+                        anchors.right: files.right
+                        anchors.top: files.bottom
+                        anchors.topMargin: 3
+                        height: 10
+                    }
+                    delegate: Rectangle {
+                        id: tile
+                        required property string modelData
+                        readonly property var file: root.panel.backend.attachment(modelData)
+                        height: 54
+                        width: height
+                        color: root.panel.palette.window
+                        radius: 4
+                        ToolTip.visible: tileHover.hovered
+                        ToolTip.text: modelData
+                        HoverHandler { id: tileHover }
+                        Image {
+                            id: thumbnail
+                            anchors.fill: parent
+                            source: tile.file.thumbnail
+                            sourceSize: Qt.size(108, 108)
+                            asynchronous: true
+                            fillMode: Image.PreserveAspectCrop
+                        }
+                        Kirigami.Icon {
+                            visible: thumbnail.status !== Image.Ready
+                            anchors.centerIn: parent
+                            width: 16
+                            height: 16
+                            source: tile.file.icon
+                            color: root.panel.palette.windowText
+                            isMask: true
+                        }
+                        SettingsIconButton {
+                            objectName: "removeAttachment"
+                            anchors.right: parent.right
+                            width: 21
+                            height: 21
+                            symbol: "window-close"
+                            label: KI18n.i18n("Remove %1", tile.file.name)
+                            background: Rectangle { radius: 5; color: root.panel.palette.window }
+                            onClicked: root.panel.controller.removeFile(tile.modelData)
+                        }
+                    }
+                }
+            }
+            ChatTextArea {
+                id: input
+                Layout.leftMargin: 4
+                Layout.rightMargin: 4
+                grow: true
+                framed: false
+                editor.objectName: "chatInput"
+                placeholderText: KI18n.i18n("Ask Wunjo…")
+                onSubmitted: root.submit()
+            }
+            RowLayout {
+                Layout.leftMargin: 5
+                Layout.rightMargin: 5
+                spacing: 3
+                SettingsActionButton {
+                    objectName: "chatCommands"
+                    icon.name: "adjustlevels"
+                    text: KI18n.i18n("Commands")
+                    flat: true
+                    implicitHeight: 32
+                    horizontalPadding: 8
+                    display: root.width < 265 ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
+                    Accessible.name: KI18n.i18n("Commands and settings")
+                    ToolTip.visible: hovered && !commands.visible
+                    ToolTip.text: Accessible.name
+                    onClicked: commands.open()
+                }
+                SettingsIconButton {
+                    symbol: "mail-attachment"
+                    label: KI18n.i18n("Attach files for the assistant to work on")
+                    onClicked: root.panel.attachFiles()
+                }
+                SettingsIconButton {
+                    objectName: "chatVoice"
+                    symbol: root.recording ? "media-playback-stop" : "audio-input-microphone"
+                    enabled: !root.transcribing
+                    label: root.recording ? KI18n.i18n("Stop recording") : root.transcribing ? KI18n.i18n("Transcribing…") : KI18n.i18n("Voice input (Whisper)")
+                    onClicked: root.panel.controller.toggleVoice()
+                }
+                Label {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    elide: Text.ElideRight
+                    text: root.transcribing ? KI18n.i18n("Transcribing…") : root.recording ? KI18n.i18n("Stop recording") : ""
+                }
+                SettingsIconButton {
+                    objectName: "chatSend"
+                    symbol: root.busy ? "media-playback-stop" : "arrow-up"
+                    label: root.busy ? KI18n.i18n("Stop the assistant") : KI18n.i18n("Send (Enter)")
+                    palette.windowText: root.panel.palette.window
+                    background: Rectangle {
+                        radius: width / 2
+                        color: root.busy ? Kirigami.Theme.negativeTextColor : root.panel.palette.link
+                    }
+                    onClicked: root.submit()
+                }
+            }
+        }
+    }
+}

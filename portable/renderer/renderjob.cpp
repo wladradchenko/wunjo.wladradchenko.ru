@@ -7,7 +7,7 @@
 #include "renderjob.h"
 #include "wunjo_renderer_debug.h"
 
-#include <QApplication>
+#include <QCoreApplication>
 #include <QDebug>
 #include <QDir>
 #include <QElapsedTimer>
@@ -85,7 +85,7 @@ RenderJob::RenderJob(const QString &errorMessage, int pid, QObject *parent)
         m_looper.quit();
     } else {
     }
-    qApp->quit();
+    QCoreApplication::quit();
 }
 
 RenderJob::~RenderJob()
@@ -136,7 +136,7 @@ void RenderJob::slotAbort()
                 << "\n";
     m_logstream.flush();
     m_logfile.close();
-    qApp->quit();
+    QCoreApplication::quit();
 }
 
 void RenderJob::receivedStderr()

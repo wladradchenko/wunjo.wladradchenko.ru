@@ -5,24 +5,19 @@
 
 #pragma once
 
-#include "../abstractcurvewidget.h"
+#include "../curveitem.h"
 #include "../../../../bpoint.h"
 #include "utils/colortools.h"
 #include "cubicbezierspline.h"
 
-#include <QWidget>
 
-/** @class BezierSplineEditor
-    @brief \@todo Describe class BezierSplineEditor
-    @todo Describe class BezierSplineEditor
- */
-class BezierSplineEditor : public AbstractCurveWidget<CubicBezierSpline>
+class BezierSplineEditor : public CurveItem<CubicBezierSpline>
 {
     Q_OBJECT
 
 public:
     using Point_t = BPoint;
-    explicit BezierSplineEditor(QWidget *parent = nullptr);
+    explicit BezierSplineEditor(QObject *parent = nullptr);
     ~BezierSplineEditor() override;
 
     /** @brief Sets the property showAllHandles to @param show.
@@ -30,14 +25,11 @@ public:
      * showAllHandles: Whether to show only handles for the selected point for all points.
      */
     void setShowAllHandles(bool show);
-    QList<BPoint> getPoints() const override;
-
-public Q_SLOTS:
 
 protected:
-    void paintEvent(QPaintEvent *event) override;
+    void paint(QPainter *painter) override;
     void mousePressEvent(QMouseEvent *event) override;
-    void mouseMoveEvent(QMouseEvent *event) override;
+    void pointerMove(QSinglePointEvent *event) override;
     void mouseDoubleClickEvent(QMouseEvent *event) override;
 
 private:

@@ -5,26 +5,24 @@
 */
 
 #include "abstractpythoninterface.h"
+#include "dialogs/userprompt.h"
 #include "core.h"
 #include "mainwindow.h"
 #include "plugins/pluginmanager.h"
 
 #include <KLocalizedString>
-#include <KMessageBox>
-#include <QAction>
 #include <QCoreApplication>
 #include <QDir>
-#include <QFileInfo>
 #include <QDebug>
-#include <QGuiApplication>
 #include <QMutex>
 #include <QFileInfo>
 #include <QHash>
 
-#include <optional>
 #include <QProcess>
 #include <QStandardPaths>
 #include <QtConcurrent/QtConcurrentRun>
+#include <memory>
+#include <optional>
 
 static QMutex mutex;
 
@@ -66,154 +64,6 @@ bool waitForPython(QProcess &process, const std::atomic_bool &cancelled)
 }
 } // namespace
 static bool installInProgress;
-
-PythonDependencyMessage::PythonDependencyMessage(QWidget *parent, AbstractPythonInterface *interface, bool setupErrorOnly)
-    : KMessageWidget(parent)
-    , m_interface(interface)
-{
-    setWordWrap(true);
-    setCloseButtonVisible(false);
-    if (m_interface->status() == AbstractPythonInterface::Installed) {
-        hide();
-    }
-    setText(i18n("Check configuration"));
-    m_installAction = new QAction(QIcon::fromTheme(QStringLiteral("download")), i18n("Install"), this);
-    m_abortAction = new QAction(i18n("Abort installation"), this);
-    addAction(m_installAction);
-    connect(m_abortAction, &QAction::triggered, m_interface, &AbstractPythonInterface::abortScript);
-    connect(m_interface, &AbstractPythonInterface::setupError, this, [&](const QString &message) {
-        if (m_interface->m_installStatus == AbstractPythonInterface::NotInstalled) {
-            removeAction(m_abortAction);
-            m_installAction->setEnabled(true);
-        }
-        doShowMessage(message, KMessageWidget::Warning);
-    });
-    connect(m_interface, &AbstractPythonInterface::installStatusChanged, this, [&]() {
-        switch (m_interface->status()) {
-        case AbstractPythonInterface::Installed:
-            hide();
-            break;
-        case AbstractPythonInterface::InProgress:
-            setMessageType(KMessageWidget::Information);
-            setText(i18n("Installing… please be patient, this can take several minutes"));
-            m_installAction->setEnabled(false);
-            addAction(m_abortAction);
-            show();
-            break;
-        default:
-            setMessageType(KMessageWidget::Warning);
-            setText(i18n("Install plugin to use"));
-            m_installAction->setEnabled(true);
-            removeAction(m_abortAction);
-            show();
-            break;
-        }
-    });
-
-    connect(m_interface, &AbstractPythonInterface::setupMessage, this,
-            [&](const QString &message, int messageType) { doShowMessage(message, KMessageWidget::MessageType(messageType)); });
-
-    if (!setupErrorOnly) {
-        connect(m_interface, &AbstractPythonInterface::checkVersionsResult, this, [&](const QStringList &list) {
-            removeAction(m_abortAction);
-            if (list.isEmpty()) {
-                if (m_interface->featureName().isEmpty()) {
-                    doShowMessage(i18n("Everything is properly configured."), KMessageWidget::Positive);
-                } else {
-                    doShowMessage(i18n("%1 is properly configured.", m_interface->featureName()), KMessageWidget::Positive);
-                }
-            } else {
-                if (m_interface->featureName().isEmpty()) {
-                    doShowMessage(i18n("Everything is configured:<br>%1", list.join(QStringLiteral(", "))), KMessageWidget::Positive);
-                } else {
-                    doShowMessage(i18n("%1 is configured:<br>%2", m_interface->featureName(), list.join(QStringLiteral(", "))), KMessageWidget::Positive);
-                }
-            }
-            m_installAction->setEnabled(false);
-            Q_EMIT m_interface->venvSetupChanged();
-        });
-
-        connect(m_interface, &AbstractPythonInterface::dependenciesMissing, this, [&](const QStringList &messages) {
-            m_installAction->setEnabled(true);
-            removeAction(m_abortAction);
-            m_installAction->setText(m_interface->installMessage());
-            doShowMessage(messages.join(QStringLiteral("\n")), KMessageWidget::Warning);
-        });
-
-        connect(m_interface, &AbstractPythonInterface::proposeUpdate, this, [&](const QString &message) {
-            // only allow upgrading python modules once
-            m_installAction->setText(i18n("Check for update"));
-            m_installAction->setEnabled(true);
-            removeAction(m_abortAction);
-            doShowMessage(message, KMessageWidget::Warning);
-        });
-
-        connect(m_interface, &AbstractPythonInterface::dependenciesAvailable, this, [&]() {
-            if (!m_updated) {
-                // only allow upgrading python modules once
-                m_installAction->setEnabled(false);
-                removeAction(m_abortAction);
-            }
-            if (text().isEmpty() && m_interface->status() == AbstractPythonInterface::Installed) {
-                hide();
-            }
-        });
-
-        connect(m_installAction, &QAction::triggered, this, [&]() {
-            switch (m_interface->status()) {
-            case AbstractPythonInterface::Unknown:
-                m_interface->checkVenvConcurrently(false);
-                break;
-            case AbstractPythonInterface::NotInstalled:
-            case AbstractPythonInterface::Broken:
-                // Ask first, then leave: building the environment and fetching
-                // the packages both take minutes, and neither belongs on the
-                // thread that is supposed to be drawing the progress.
-                if (m_interface->confirmInstall()) {
-                    doShowMessage(i18n("Setting up the environment — this takes a few minutes…"), KMessageWidget::Information);
-                    m_interface->checkVenvConcurrently(true);
-                }
-                break;
-            case AbstractPythonInterface::MissingDependencies:
-                if (m_interface->confirmInstall()) {
-                    doShowMessage(i18n("Downloading the dependencies — this takes a few minutes…"), KMessageWidget::Information);
-                    m_interface->installMissingDependencies();
-                }
-                break;
-            case AbstractPythonInterface::InProgress:
-                return;
-            default:
-                // upgrade
-                if (m_updated) {
-                    return;
-                }
-                m_updated = true;
-                m_interface->updateDependencies();
-                break;
-            }
-        });
-    }
-}
-
-void PythonDependencyMessage::doShowMessage(const QString &message, KMessageWidget::MessageType messageType)
-{
-    if (message.isEmpty() && m_interface->status() == AbstractPythonInterface::Installed) {
-        hide();
-    } else {
-        setMessageType(messageType);
-        setText(message);
-        show();
-    }
-}
-
-void PythonDependencyMessage::checkAfterInstall()
-{
-    doShowMessage(i18n("Checking configuration…"), KMessageWidget::Information);
-    // Listing what pip has installed shells out once per package; asking for it
-    // synchronously froze the window right after a long install, which reads as
-    // the application having died at the finish line.
-    m_interface->checkDependenciesConcurrently();
-}
 
 QString AbstractPythonInterface::cudaRequirementsFor(const QString &baseRequirements)
 {
@@ -380,7 +230,7 @@ AbstractPythonInterface::PythonExec AbstractPythonInterface::venvPythonExecs(boo
         pluginDir.cdUp();
         QStringList args = {QStringLiteral("-m"), QStringLiteral("venv"), pluginDir.absolutePath(), QStringLiteral("--upgrade")};
         const QString sPython = systemPythonExec();
-        Q_EMIT setupMessage(i18n("Corrupted plugin, trying to reinstall…"), KMessageWidget::Warning);
+        Q_EMIT setupMessage(i18n("Corrupted plugin, trying to reinstall…"), SetupMessageType::Warning);
         QProcess envProcess;
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
         envProcess.setProcessEnvironment(env);
@@ -388,7 +238,7 @@ AbstractPythonInterface::PythonExec AbstractPythonInterface::venvPythonExecs(boo
         envProcess.waitForStarted();
         envProcess.waitForFinished(-1);
         if (envProcess.exitStatus() != QProcess::NormalExit) {
-            Q_EMIT setupMessage(envProcess.readAllStandardError(), KMessageWidget::Warning);
+            Q_EMIT setupMessage(envProcess.readAllStandardError(), SetupMessageType::Warning);
         } else {
             Q_EMIT setupMessage(QString());
         }
@@ -866,9 +716,8 @@ QStringList AbstractPythonInterface::missingDependencies(const QStringList &filt
 
 bool AbstractPythonInterface::confirmInstall()
 {
-    if (KMessageBox::warningContinueCancel(pCore->window(),
-                                           i18n("This requires an internet connection and will take several minutes\nto download all necessary "
-                                                "dependencies. After that all processing will happen offline.")) != KMessageBox::Continue) {
+    if (Prompt::confirm(nullptr, i18n("This requires an internet connection and will take several minutes\nto download all necessary "
+                                      "dependencies. After that all processing will happen offline.")) != Prompt::Primary) {
         setStatus(NotInstalled);
         return false;
     }
@@ -952,7 +801,7 @@ void AbstractPythonInterface::checkVersions(bool signalOnResult)
         }
     }
     if (m_versions.isEmpty()) {
-        Q_EMIT setupMessage(i18nc("@label:textbox", "No version information available."), KMessageWidget::Warning);
+        Q_EMIT setupMessage(i18nc("@label:textbox", "No version information available."), SetupMessageType::Warning);
         qDebug() << "::: CHECKING DEPENDENCIES... NO VERSION INFO AVAILABLE";
         return;
     }
@@ -1164,19 +1013,9 @@ QString AbstractPythonInterface::runScript(const QString &script, QStringList ar
     return scriptJob.readAllStandardOutput();
 }
 
-bool AbstractPythonInterface::installInProcess() const
-{
-    return installInProgress;
-}
-
 bool AbstractPythonInterface::optionalDependencyAvailable(const QString &dependency) const
 {
     return !m_optionalMissing.contains(dependency);
-}
-
-const QString AbstractPythonInterface::installMessage() const
-{
-    return i18n("Install missing dependencies");
 }
 
 void AbstractPythonInterface::setStatus(AbstractPythonInterface::InstallStatus status)

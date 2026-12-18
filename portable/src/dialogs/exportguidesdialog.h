@@ -13,7 +13,7 @@ class ExportGuidesDialog : public MarkerDialogBase
     Q_OBJECT
 
 public:
-    explicit ExportGuidesDialog(const MarkerListModel *model, GenTime duration, QWidget *parent = nullptr);
+    explicit ExportGuidesDialog(const MarkerListModel *model, GenTime duration, QWindow *parent = nullptr);
     void exec();
 
     Q_INVOKABLE QVariantMap generate(int category, int type, const QString &format, int offsetFrames) const;

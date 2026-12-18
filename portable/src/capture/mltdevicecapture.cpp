@@ -24,7 +24,7 @@ static void consumer_gl_frame_show(mlt_consumer /*unused*/, MltDeviceCapture *se
     self->showFrame(frame);
 }
 
-MltDeviceCapture::MltDeviceCapture(const QString &profile, /*VideoSurface *surface, */ QWidget *parent)
+MltDeviceCapture::MltDeviceCapture(const QString &profile, QObject *parent)
     : AbstractRender(Wunjo::RecordMonitor, parent)
     , doCapture(0)
     , processingImage(false)

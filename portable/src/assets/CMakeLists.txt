@@ -8,6 +8,10 @@ set(wunjo_SRCS
   assets/assetlist/model/assetfilter.cpp
   assets/assetlist/model/assettreemodel.cpp
   assets/assetpanel.cpp
+  assets/stackitem.cpp
+  assets/screencolorsampler.cpp
+  assets/view/widgets/valueparamwidget.cpp
+  assets/view/widgets/quickparamwidget.cpp
   assets/bpoint.cpp
   assets/keyframes/model/automask/automaskhelper.cpp
   assets/keyframes/model/keyframemonitorhelper.cpp
@@ -22,36 +26,20 @@ set(wunjo_SRCS
   assets/model/assetcommand.cpp
   assets/view/assetparameterview.cpp
   assets/view/widgets/abstractparamwidget.cpp
-  assets/view/widgets/boolparamwidget.cpp
   assets/view/widgets/buttonparamwidget.cpp
   assets/view/widgets/pluginjobparamwidget.cpp
-  assets/view/widgets/pointparamwidget.cpp
-  assets/view/widgets/switchparamwidget.cpp
-  assets/view/widgets/multiswitchparamwidget.cpp
-  assets/view/widgets/effectbuttonsparamwidget.cpp
   assets/view/widgets/urllistparamwidget.cpp
-  assets/view/widgets/urlparamwidget.cpp
-  assets/view/widgets/doubleparamwidget.cpp
-  assets/view/widgets/colorwheel.cpp
-  assets/view/widgets/slidewidget.cpp
   assets/view/widgets/lumaliftgainparam.cpp
   assets/view/widgets/keyframeimport.cpp
   assets/view/widgets/keyframecontainer.cpp
-  assets/view/widgets/listparamwidget.cpp
-  assets/view/widgets/listdependencyparamwidget.cpp
   assets/view/widgets/geometryeditwidget.cpp
   assets/view/widgets/positioneditwidget.cpp
-  assets/view/widgets/coloreditwidget.cpp
-  assets/view/widgets/hideparamwidget.cpp
-  assets/view/widgets/clickablelabelwidget.cpp
-  assets/view/widgets/fontparamwidget.cpp
-  assets/view/widgets/keywordparamwidget.cpp
-  # curves widget
-  assets/view/widgets/curves/abstractcurvewidget.h
+  assets/quickgraph.hpp
+  assets/view/widgets/curves/curveitem.h
   assets/view/widgets/curves/bezier/beziersplineeditor.cpp
   assets/view/widgets/curves/bezier/cubicbezierspline.cpp
   assets/view/widgets/curves/keyframe/keyframecurveeditor.cpp
-  assets/view/widgets/curves/cubic/kis_curve_widget.cpp
+  assets/view/widgets/curves/cubic/kis_curve_item.cpp
   assets/view/widgets/curves/cubic/kis_cubic_curve.cpp
   PARENT_SCOPE)
 

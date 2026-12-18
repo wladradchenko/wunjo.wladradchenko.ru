@@ -27,7 +27,6 @@ class MarkerListModel;
 class ProjectClip;
 class ProjectFolder;
 class EffectStackModel;
-class QProgressDialog;
 
 namespace Mlt {
 class Producer;

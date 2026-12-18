@@ -2,9 +2,8 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Controls
 
-SpinBox {
+NumberInput {
     id: control
     required property int number
     property int decimals: 0

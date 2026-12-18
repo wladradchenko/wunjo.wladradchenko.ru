@@ -7,13 +7,11 @@
 #pragma once
 
 #include <atomic>
-#include <KMessageWidget>
 
 #include <QFutureWatcher>
 #include <QMap>
 #include <QMutex>
 #include <QObject>
-#include <QPair>
 #include <QString>
 
 class AbstractPythonInterface : public QObject
@@ -25,6 +23,8 @@ public:
         QString python;
         QString pip;
     };
+    enum class SetupMessageType { Information, Warning };
+    Q_ENUM(SetupMessageType)
     enum InstallStatus { Unknown, NotInstalled, Installed, InProgress, MissingDependencies, Broken };
 
     explicit AbstractPythonInterface(QObject *parent = nullptr);
@@ -112,12 +112,8 @@ public:
     QString wantedPythonVersion();
     void proposeMaybeUpdate(const QString &dependency, const QString &minVersion);
     void runConcurrentScript(const QString &script, QStringList args, bool feedback = false);
-    /** @brief Python venv setup in progress. */
-    bool installInProcess() const;
     /** @brief Returns true if the optional dependency was found. */
     bool optionalDependencyAvailable(const QString &dependency) const;
-    /** @brief The text that will appear on the install button when a dependency is missing. */
-    virtual const QString installMessage() const;
     /** @brief The path to the binary location for this virtual environment. */
     const QString getVenvBinPath();
     /** @brief The virtual environments dir name. */
@@ -133,8 +129,6 @@ public:
     void setStatus(InstallStatus status);
     InstallStatus status() const;
     virtual QString featureName() { return {}; };
-
-    friend class PythonDependencyMessage;
 
 public Q_SLOTS:
     /** @brief Check if all dependencies are installed.
@@ -185,7 +179,7 @@ protected:
 
 Q_SIGNALS:
     void setupError(const QString &message);
-    void setupMessage(const QString &message, KMessageWidget::MessageType messageType = KMessageWidget::Information);
+    void setupMessage(const QString &message, SetupMessageType messageType = SetupMessageType::Information);
     void checkVersionsResult(const QStringList &versions);
     void dependenciesMissing(const QStringList &messages);
     void dependenciesAvailable();
@@ -199,21 +193,4 @@ Q_SIGNALS:
     void abortScript();
     void venvSetupChanged();
     void installStatusChanged();
-};
-
-class PythonDependencyMessage : public KMessageWidget {
-    Q_OBJECT
-
-public:
-    PythonDependencyMessage(QWidget *parent, AbstractPythonInterface *interface, bool setupErrorOnly = false);
-
-public Q_SLOTS:
-    void checkAfterInstall();
-    void doShowMessage(const QString &message, KMessageWidget::MessageType messageType = KMessageWidget::Information);
-
-private:
-    AbstractPythonInterface * m_interface;
-    QAction *m_installAction{nullptr};
-    QAction *m_abortAction{nullptr};
-    bool m_updated{false};
 };

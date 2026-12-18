@@ -37,6 +37,9 @@ struct Option {
     bool ready = false;
 };
 
+/** @brief Assistant plugins available on this machine. */
+QList<Option> localOptions();
+
 /** @brief Every way of talking available on this machine, external first. */
 QList<Option> options();
 

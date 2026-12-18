@@ -4,7 +4,9 @@
 SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
+#include "layouts/editorcommands.h"
 #include "wunjodoc.h"
+#include "dialogs/userprompt.h"
 #include "bin/bin.h"
 #include "bin/bincommands.h"
 #include "bin/binplaylist.hpp"
@@ -16,7 +18,6 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "bin/projectclip.h"
 #include "bin/projectitemmodel.h"
 #include "core.h"
-#include "dialogs/profilesdialog.h"
 #include "documentchecker.h"
 #include "documentvalidator.h"
 #include "docundostack.hpp"
@@ -26,11 +27,11 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "mltcontroller/clipcontroller.h"
 #include "profiles/profilemodel.hpp"
 #include "profiles/profilerepository.hpp"
+#include "project/dialogs/projectdialog.h"
+#include "proxywarning.h"
 #include "timeline2/model/builders/meltBuilder.hpp"
 #include "timeline2/model/timelineitemmodel.hpp"
-#include "titler/titlewidget.h"
 #include "transitions/transitionsrepository.hpp"
-#include "ui_proxywarn_ui.h"
 
 #include "utils/uiutils.h"
 #include <config-wunjo.h>
@@ -42,14 +43,13 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <KJobWidgets>
 #include <KAboutData>
 #include <KLocalizedString>
-#include <KMessageBox>
 #include <kddockwidgets/LayoutSaver.h>
 
 #include "wunjo_debug.h"
 #include <QCryptographicHash>
 #include <QDomImplementation>
 #include <QFile>
-#include <QFileDialog>
+#include "project/dialogs/filepicker.h"
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QSaveFile>
@@ -253,7 +253,7 @@ DocOpenResult WunjoDoc::Open(const QUrl &url, const QString &projectFolder, QUnd
 
     DocumentChecker d(url, domDoc);
 
-    if (d.hasErrorInProject()) {
+    if (d.hasErrorInProject(allowDialogs)) {
         if (!allowDialogs) {
             result.setAborted();
             return result;
@@ -283,7 +283,7 @@ DocOpenResult WunjoDoc::Open(const QUrl &url, const QString &projectFolder, QUnd
         doc->m_modifiedDecimalPoint = validationResult.second;
         //doc->setModifiedDecimalPoint(validationResult.second);
     }
-    if (!doc->loadDocumentProperties()) {
+    if (!doc->loadDocumentProperties(allowDialogs)) {
         result.setAborted();
         return result;
     }
@@ -295,12 +295,12 @@ DocOpenResult WunjoDoc::Open(const QUrl &url, const QString &projectFolder, QUnd
             doc->m_projectFolder = doc->m_url.toString(QUrl::RemoveFilename | QUrl::RemoveScheme);
             folder.setPath(doc->m_projectFolder);
             if (allowDialogs && folder.exists()) {
-                KMessageBox::error(
-                    parent,
+                Prompt::error(
+                    parent ? parent->editorWindow() : nullptr,
                     i18n("The project directory %1, could not be created.\nPlease make sure you have the required permissions.\nDefaulting to system folders",
                          doc->m_projectFolder));
             } else if (allowDialogs) {
-                KMessageBox::information(parent, i18n("Document project folder is invalid, using system default folders"));
+                Prompt::information(parent ? parent->editorWindow() : nullptr, i18n("Document project folder is invalid, using system default folders"));
             }
             doc->m_projectFolder.clear();
         }
@@ -598,7 +598,7 @@ void WunjoDoc::slotAutoSave(const QString &scene)
         }
         if (scene.isEmpty()) {
             // Make sure we don't save if scenelist is corrupted
-            KMessageBox::error(QApplication::activeWindow(), i18n("Cannot write to file %1, scene list is corrupted.", m_autosave->fileName()));
+            Prompt::error(nullptr, i18n("Cannot write to file %1, scene list is corrupted.", m_autosave->fileName()));
             return;
         }
         m_autosave->resize(0);
@@ -736,7 +736,7 @@ bool WunjoDoc::saveSceneList(const QString &path, const QString &scene, bool sav
     if (sceneList.isNull()) {
         // Make sure we don't save if scenelist is corrupted
         if (allowDialogs) {
-            KMessageBox::error(QApplication::activeWindow(), i18n("Cannot write to file %1, scene list is corrupted.", path));
+            Prompt::error(nullptr, i18n("Cannot write to file %1, scene list is corrupted.", path));
         }
         return false;
     }
@@ -768,21 +768,20 @@ bool WunjoDoc::saveSceneList(const QString &path, const QString &scene, bool sav
         }
         if (copyjob->exec()) {
             if (allowDialogs) {
-                KMessageBox::information(QApplication::activeWindow(), message);
+                Prompt::information(nullptr, message);
             }
             m_documentOpenStatus = CleanProject;
         } else if (allowDialogs) {
-            KMessageBox::information(
-                QApplication::activeWindow(),
-                i18n("Your project file was upgraded to the latest Wunjo document version, but it was not possible to create the backup copy %1.",
-                     backupFile));
+            Prompt::information(
+                nullptr,
+                i18n("Your project file was upgraded to the latest Wunjo document version, but it was not possible to create the backup copy %1.", backupFile));
         }
     }
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         qCWarning(WUNJO_LOG) << "//////  ERROR writing to file: " << path;
         if (allowDialogs) {
-            KMessageBox::error(QApplication::activeWindow(), i18n("Cannot write to file %1", path));
+            Prompt::error(nullptr, i18n("Cannot write to file %1", path));
         }
         return false;
     }
@@ -791,9 +790,13 @@ bool WunjoDoc::saveSceneList(const QString &path, const QString &scene, bool sav
 
     if (file.write(sceneData) != sceneData.size() || !file.commit()) {
         if (allowDialogs) {
-            KMessageBox::error(QApplication::activeWindow(), i18n("Cannot write to file %1", path));
+            Prompt::error(nullptr, i18n("Cannot write to file %1", path));
         }
         return false;
+    }
+    // During restore, keep the chosen version and its timeline preview intact until it opens.
+    if (!m_backupToRestore.isEmpty()) {
+        return true;
     }
     (void)QtConcurrent::run(&WunjoDoc::cleanupBackupFiles, QFileInfo(path).completeBaseName(),
                             m_documentProperties.value(QStringLiteral("documentid")));
@@ -918,8 +921,6 @@ void WunjoDoc::setProjectFolder(const QUrl &url)
         dir.mkpath(dir.absolutePath());
     }
     dir.mkdir(QStringLiteral("titles"));
-    /*if (KMessageBox::questionYesNo(QApplication::activeWindow(), i18n("You have changed the project folder. Do you want to copy the cached data from %1 to the
-     * new folder %2?", m_projectFolder, url.path())) == KMessageBox::Yes) moveProjectData(url);*/
     m_projectFolder = url.toLocalFile();
 
     updateProjectFolderPlacesEntry();
@@ -955,7 +956,7 @@ const QList<QUrl> WunjoDoc::getProjectData(bool *ok)
 void WunjoDoc::slotMoveFinished(KJob *job)
 {
     if (job->error() != 0) {
-        KMessageBox::error(pCore->window(), i18n("Error moving project folder: %1", job->errorText()));
+        Prompt::error(nullptr, i18n("Error moving project folder: %1", job->errorText()));
     }
 }
 
@@ -1208,13 +1209,7 @@ void WunjoDoc::slotCreateTextTemplateClip(const QString &group, const QString &g
     // TODO refac: this seem to be a duplicate of ClipCreationDialog::createTitleTemplateClip. See if we can merge
     QString titlesFolder = QDir::cleanPath(m_projectFolder + QStringLiteral("/titles/"));
     if (path.isEmpty()) {
-        QPointer<QFileDialog> d = new QFileDialog(QApplication::activeWindow(), i18nc("@title:window", "Enter Template Path"), titlesFolder);
-        d->setMimeTypeFilters(QStringList() << QStringLiteral("application/x-kdenlivetitle"));
-        d->setFileMode(QFileDialog::ExistingFile);
-        if (d->exec() == QDialog::Accepted && !d->selectedUrls().isEmpty()) {
-            path = d->selectedUrls().first();
-        }
-        delete d;
+        path = FilePicker::openUrl(i18nc("@title:window", "Enter Template Path"), titlesFolder, i18n("Title File (*.kdenlivetitle)"));
     }
 
     if (path.isEmpty()) {
@@ -1362,14 +1357,14 @@ void WunjoDoc::saveCustomEffects(const QDomNodeList &customeffects)
                         QTextStream out(&file);
                         out << doc.toString();
                     } else {
-                        KMessageBox::error(QApplication::activeWindow(), i18n("Cannot write to file %1", file.fileName()));
+                        Prompt::error(nullptr, i18n("Cannot write to file %1", file.fileName()));
                     }
                 }
             }
         }
     }
     if (!importedEffects.isEmpty()) {
-        KMessageBox::informationList(QApplication::activeWindow(), i18n("The following effects were imported from the project:"), importedEffects);
+        Prompt::informationList(nullptr, i18n("The following effects were imported from the project:"), importedEffects);
     }
     if (!importedEffects.isEmpty()) {
         Q_EMIT reloadEffects(newPaths);
@@ -1456,13 +1451,16 @@ void WunjoDoc::backupLastSavedVersion(const QString &path, bool allowDialogs)
     const QString timeStamp = info.lastModified().toString(QStringLiteral("yyyy-MM-dd-hh-mm"));
     fileName.append(QStringLiteral("-%1.wmproj").arg(timeStamp));
     QString backupFile = backupFolder.absoluteFilePath(fileName);
+    if (!m_backupToRestore.isEmpty() && QFileInfo(backupFile) == QFileInfo(m_backupToRestore)) {
+        return;
+    }
     if (file.exists()) {
         // delete previous backup if it was done less than 60 seconds ago
         QFile::remove(backupFile);
         if (!QFile::copy(path, backupFile)) {
             qWarning() << "Cannot create backup copy:" << backupFile;
             if (allowDialogs) {
-                KMessageBox::information(QApplication::activeWindow(), i18n("Cannot create backup copy:\n%1", backupFile));
+                Prompt::information(nullptr, i18n("Cannot create backup copy:\n%1", backupFile));
             }
         }
         // backup subtitle file in case we have one
@@ -1482,7 +1480,7 @@ void WunjoDoc::backupLastSavedVersion(const QString &path, bool allowDialogs)
                     if (!QFile::copy(s, targetPath)) {
                         qWarning() << "Cannot create backup copy:" << targetPath;
                         if (allowDialogs) {
-                            KMessageBox::information(QApplication::activeWindow(), i18n("Cannot create backup copy:\n%1", targetPath));
+                            Prompt::information(nullptr, i18n("Cannot create backup copy:\n%1", targetPath));
                         }
                     }
                 }
@@ -1644,18 +1642,17 @@ void WunjoDoc::slotProxyCurrentItem(bool doProxy, QList<std::shared_ptr<ProjectC
             if (clipList.size() == clipsWithAlpha.size()) {
                 QString message = i18np("The clip has an alpha channel. ", "The clips have an alpha channel. ", clipsWithAlpha.size());
                 message.append(infoMessage);
-                if (KMessageBox::warningContinueCancel(pCore->window(), message) != KMessageBox::Continue) {
+                if (Prompt::confirm(nullptr, message) != Prompt::Primary) {
                     return;
                 }
             } else {
                 QString message = i18np("You have a clip with an alpha channel. ", "You have %1 clips with an alpha channel. ", clipsWithAlpha.size());
                 message.append(infoMessage);
-                KMessageBox::ButtonCode answer = KMessageBox::warningTwoActionsCancel(pCore->window(), message, {}, KGuiItem(i18n("Proxy all clips")),
-                                                                                      KGuiItem(i18n("Proxy clips without alpha only")));
-                if (answer == KMessageBox::Cancel) {
+                Prompt::Choice answer = Prompt::chooseOrCancel(nullptr, message, {}, i18n("Proxy all clips"), i18n("Proxy clips without alpha only"));
+                if (answer == Prompt::Cancel) {
                     return;
                 }
-                if (answer == KMessageBox::SecondaryAction) {
+                if (answer == Prompt::Secondary) {
                     for (auto &c : clipsWithAlpha) {
                         clipList.removeAll(c);
                     }
@@ -1832,7 +1829,7 @@ void WunjoDoc::loadDocumentGuides(const QUuid &uuid, std::shared_ptr<TimelineIte
     }
 }
 
-bool WunjoDoc::loadDocumentProperties()
+bool WunjoDoc::loadDocumentProperties(bool allowDialogs)
 {
     QDomNodeList list = m_document.elementsByTagName(QStringLiteral("playlist"));
     QDomElement baseElement = m_document.documentElement();
@@ -1894,92 +1891,19 @@ bool WunjoDoc::loadDocumentProperties()
         }
     }
 
-    QString proxyparams = m_documentProperties.value(QStringLiteral("proxyparams")).remove(QLatin1Char('\\'));
-    if (!proxyparams.isEmpty()) {
-        bool discard = false;
-        const QString proxyExtension = m_documentProperties.value(QStringLiteral("proxyextension"));
-        if (proxyExtension.length() > 8) {
-            discard = true;
-        } else {
-            // Sanitize parameters. First check for forbidden params
-            const QStringList forbiddenArgs = UiUtils::getProxyForbiddenParams();
-            for (auto &f : forbiddenArgs) {
-                if (proxyparams.contains(f)) {
-                    // Suspicious proxy parameters
-                    discard = true;
-                    break;
-                }
-            }
+    ProxyWarning warning(m_url.fileName(), WunjoSettings::ffmpegpath(), m_documentProperties);
+    if (warning.required()) {
+        if (!allowDialogs || !pCore->window()) {
+            return false;
         }
-        if (discard) {
-            // Discard proxy settings
-            m_documentProperties.remove(QStringLiteral("proxyparams"));
-            m_documentProperties.remove(QStringLiteral("proxyextension"));
-            if (KMessageBox::warningContinueCancel(pCore->window(),
-                                                   i18n("Project file <b>%1</b> contains suspicious proxy parameters. This command might be "
-                                                        "executed:<br><br><code style=\"background-color:darkred;color:white\"><b>%2 -i "
-                                                        "input.mp4 %3 out.%4</b></code><br><br>These parameters will be discarded.",
-                                                        m_url.fileName(), WunjoSettings::ffmpegpath(), proxyparams, proxyExtension),
-                                                   QString(), KStandardGuiItem::cont(), KGuiItem(i18n("Abort"))) != KMessageBox::Continue) {
-                return false;
-            }
-        } else {
-            const QStringList unknownParams = UiUtils::checkUnknownProxyParams(proxyparams);
-            if (!unknownParams.isEmpty()) {
-                if (!proxyparams.startsWith(QLatin1Char(' '))) {
-                    proxyparams.prepend(QLatin1Char(' '));
-                }
-                for (auto &u : unknownParams) {
-                    int start = proxyparams.indexOf(QLatin1String(" -%1").arg(u));
-                    if (start >= 0) {
-                        int end = proxyparams.indexOf(QLatin1String(" -"), start + 1);
-                        if (end < 0) {
-                            proxyparams.append("</span>");
-                        } else {
-                            proxyparams.insert(end, "</span>");
-                        }
-                        proxyparams.insert(start, "<span style=\"background-color:darkred;color:white\">");
-                    }
-                }
-                QScopedPointer<QDialog> dia(new QDialog(qApp->activeWindow()));
-                Ui::ProxyWarn_UI dia_ui;
-                dia_ui.setupUi(dia.data());
-                QIcon icon = QIcon::fromTheme(QStringLiteral("dialog-warning"));
-                int iconSize = QFontMetrics(dia->font()).lineSpacing() * 3.5;
-                dia_ui.iconLabel->setPixmap(icon.pixmap(iconSize, iconSize));
-                dia->setWindowTitle(i18nc("@title:window", "Warning"));
-                dia_ui.description->setText(
-                    i18n("Project file <b>%1</b> contains unexpected parameters for proxy creation. This command might be executed:<br><br><code><b>%2 "
-                         "-i input.mp4 %3 out.%4</b></code><br><br>These parameters will be discarded unless you allow them.",
-                         m_url.fileName(), WunjoSettings::ffmpegpath(), proxyparams, proxyExtension));
-
-                dia->show();
-                // Showing the passive popup causes some unwanted dialog resize, so enforce fixed size
-                QSize size = dia_ui.description->document()->size().toSize();
-                dia_ui.description->setFixedHeight(size.height());
-                int currentHeight = dia->sizeHint().height() + dia->layout()->spacing();
-                dia_ui.allowWarning->hide();
-                dia->setFixedHeight(currentHeight);
-                connect(dia_ui.allowOnce, &QCheckBox::toggled, dia_ui.allowAlways, &QCheckBox::setEnabled);
-
-                connect(dia_ui.allowOnce, &QCheckBox::checkStateChanged, this,
-                        [d = dia.data(), dia_ui](Qt::CheckState state) { dia_ui.allowWarning->setVisible(state == Qt::Checked); });
-
-                if (dia->exec() != QDialog::Accepted) {
-                    // Abort project loading
-                    return false;
-                }
-                if (!dia_ui.allowOnce->isChecked()) {
-                    // Discard project file proxy parameters
-                    m_documentProperties.remove(QStringLiteral("proxyparams"));
-                    m_documentProperties.remove(QStringLiteral("proxyextension"));
-                }
-
-                if (dia_ui.allowAlways->isChecked()) {
-                    // update safe params list
-                    UiUtils::addSafeParameters(unknownParams);
-                }
-            }
+        ProjectDialog::exec(Core::sharedQmlEngine(), pCore->window()->editorWindow(), QStringLiteral("ProxyWarningWindow"), &warning);
+        if (!warning.apply(m_documentProperties)) {
+            return false;
+        }
+        const auto approved = warning.parametersToRemember();
+        if (!approved.isEmpty()) {
+            UiUtils::addSafeParameters(approved);
+            WunjoSettings::self()->save();
         }
     }
 
@@ -2015,11 +1939,10 @@ bool WunjoDoc::loadDocumentProperties()
             // Check for valid fps
             if (!xmlProfile->hasValidFps()) {
                 qWarning() << "######################################\n#  ERROR, non standard fps detected  #\n######################################";
-                KMessageBox::error(
-                    pCore->window(),
-                    ki18nc("@label:textbox", "The project uses a non standard framerate (%1), this will result in misplaced clips and frame offset.")
-                        .subs((double(xmlProfile->frame_rate_num()) / xmlProfile->frame_rate_den()), 0, 'f', 2)
-                        .toString());
+                Prompt::error(nullptr,
+                              ki18nc("@label:textbox", "The project uses a non standard framerate (%1), this will result in misplaced clips and frame offset.")
+                                  .subs((double(xmlProfile->frame_rate_num()) / xmlProfile->frame_rate_den()), 0, 'f', 2)
+                                  .toString());
             }
             QString profilePath = ProfileRepository::get()->findMatchingProfile(xmlProfile.get());
             // Document profile does not exist, create it as custom profile
@@ -2152,15 +2075,15 @@ void WunjoDoc::switchProfile(ProfileParam *pf, const QString &clipName)
         if (WunjoSettings::default_profile().isEmpty()) {
             // Default project format not yet confirmed, propose
             QString currentProfileDesc = pCore->getCurrentProfile()->description();
-            KMessageBox::ButtonCode answer = KMessageBox::questionTwoActionsCancel(
-                QApplication::activeWindow(),
+            Prompt::Choice answer = Prompt::chooseOrCancel(
+                nullptr,
                 i18n("Your default project profile is %1, but your clip's profile (%2) is %3.\nDo you want to change default profile for future projects?",
                      currentProfileDesc, clipName, profile->description()),
-                i18n("Change default project profile"), KGuiItem(i18n("Change default to %1", profile->description())),
-                KGuiItem(i18n("Keep current default %1", currentProfileDesc)), KGuiItem(i18n("Ask me later")));
+                i18n("Change default project profile"), i18n("Change default to %1", profile->description()),
+                i18n("Keep current default %1", currentProfileDesc), i18n("Ask me later"));
 
             switch (answer) {
-            case KMessageBox::PrimaryAction:
+            case Prompt::Primary:
                 // Discard all current jobs
                 pCore->taskManager.slotCancelJobs(false, {AbstractTask::PROXYJOB, AbstractTask::AUDIOTHUMBJOB, AbstractTask::TRANSCODEJOB});
                 WunjoSettings::setDefault_profile(profile->path());
@@ -2168,7 +2091,7 @@ void WunjoDoc::switchProfile(ProfileParam *pf, const QString &clipName)
                 updateProjectProfile(true, true);
                 Q_EMIT docModified(true);
                 return;
-            case KMessageBox::SecondaryAction:
+            case Prompt::Secondary:
                 return;
             default:
                 break;
@@ -2190,10 +2113,9 @@ void WunjoDoc::switchProfile(ProfileParam *pf, const QString &clipName)
         } else if (!adjustMessage.isEmpty()) {
             adjustMessage.prepend(QLatin1Char('\n'));
         }
-        if (KMessageBox::warningContinueCancel(pCore->window(), i18n("No profile found for your clip %1.\nCreate and switch to new profile (%2x%3, %4fps)?%5",
-                                                                     clipName, profile->m_width, profile->m_height,
-                                                                     QString::number(double(profile->m_frame_rate_num) / profile->m_frame_rate_den, 'f', 2),
-                                                                     adjustMessage)) == KMessageBox::Continue) {
+        if (Prompt::confirm(nullptr, i18n("No profile found for your clip %1.\nCreate and switch to new profile (%2x%3, %4fps)?%5", clipName, profile->m_width,
+                                          profile->m_height, QString::number(double(profile->m_frame_rate_num) / profile->m_frame_rate_den, 'f', 2),
+                                          adjustMessage)) == Prompt::Primary) {
             profile->m_description = QStringLiteral("%1x%2 %3fps")
                                          .arg(profile->m_width)
                                          .arg(profile->m_height)
@@ -2210,14 +2132,14 @@ void WunjoDoc::switchProfile(ProfileParam *pf, const QString &clipName)
 
 void WunjoDoc::doAddAction(const QString &name, QAction *a, const QKeySequence &shortcut)
 {
-    pCore->window()->actionCollection()->addAction(name, a);
+    pCore->commands().actionCollection()->addAction(name, a);
     a->setShortcut(shortcut);
-    pCore->window()->actionCollection()->setDefaultShortcut(a, a->shortcut());
+    pCore->commands().actionCollection()->setDefaultShortcut(a, a->shortcut());
 }
 
 QAction *WunjoDoc::getAction(const QString &name)
 {
-    return pCore->window()->actionCollection()->action(name);
+    return pCore->commands().action(name);
 }
 
 void WunjoDoc::previewProgress(int p)

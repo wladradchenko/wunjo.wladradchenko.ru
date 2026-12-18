@@ -6,6 +6,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "stabilizetask.h"
 #include "bin/bin.h"
+#include "clipjobprocess.h"
 #include "bin/projectclip.h"
 #include "bin/projectfolder.h"
 #include "bin/projectitemmodel.h"
@@ -13,7 +14,6 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "wunjosettings.h"
 #include "project/clipstabilize.h"
 
-#include <QProcess>
 #include <QThread>
 
 #include <KLocalizedString>
@@ -33,48 +33,28 @@ StabilizeTask::StabilizeTask(const ObjectId &owner, const QString &binId, const 
 void StabilizeTask::start(QObject *, bool force)
 {
     std::vector<QString> binIds = pCore->activeBin()->selectedClipsIds(true);
-    QScopedPointer<ClipStabilize> d(new ClipStabilize(binIds, QStringLiteral("vidstab"), QApplication::activeWindow()));
-    if (d->exec() == QDialog::Accepted) {
-        std::unordered_map<QString, QVariant> filterParams = d->filterParams();
-        std::unordered_map<QString, QString> destinations; // keys are binIds, values are path to target files
-        for (const auto &binId : binIds) {
-            qDebug() << "==== ANALYSING BINID: " << binId;
-            auto binClip = pCore->projectItemModel()->getClipByBinID(binId.section(QLatin1Char('/'), 0, 0));
-            QString mltfile = binClip->url() + QStringLiteral(".mlt");
-            destinations[binId] = mltfile;
+    if (binIds.empty()) {
+        return;
+    }
+    const auto parameters = ClipStabilize::requestParameters();
+    if (!parameters) {
+        return;
+    }
+    for (const auto &id : binIds) {
+        const auto parts = id.split(QLatin1Char('/'));
+        if (parts.size() != 1 && parts.size() != 3) {
+            continue;
         }
-        // Now we have to create the jobs objects. This is trickier than usual, since the parameters are different for each job (each clip has its own
-        // destination). We have to construct a lambda that does that.
-        for (auto &id : binIds) {
-            StabilizeTask *task = nullptr;
-            ObjectId owner;
-            if (id.contains(QLatin1Char('/'))) {
-                QStringList binData = id.split(QLatin1Char('/'));
-                if (binData.size() < 3) {
-                    // Invalid subclip data
-                    qDebug() << "=== INVALID SUBCLIP DATA: " << id;
-                    continue;
-                }
-                owner = ObjectId(WunjoObjectType::BinClip, binData.first().toInt(), QUuid());
-                auto binClip = pCore->projectItemModel()->getClipByBinID(binData.first());
-                if (binClip) {
-                    task = new StabilizeTask(owner, binData.first(), destinations.at(id), binData.at(1).toInt(), binData.at(2).toInt(), filterParams,
-                                             binClip.get());
-                }
-            } else {
-                // Process full clip
-                owner = ObjectId(WunjoObjectType::BinClip, id.toInt(), QUuid());
-                auto binClip = pCore->projectItemModel()->getClipByBinID(id);
-                if (binClip) {
-                    task = new StabilizeTask(owner, id, destinations.at(id), -1, -1, filterParams, binClip.get());
-                }
-            }
-            if (task) {
-                // Otherwise, start a filter thread.
-                task->m_isForce = force;
-                pCore->taskManager.startTask(owner.itemId, task);
-            }
+        const auto clip = pCore->projectItemModel()->getClipByBinID(parts.first());
+        if (!clip) {
+            continue;
         }
+        const int in = parts.size() == 3 ? parts.at(1).toInt() : -1;
+        const int out = parts.size() == 3 ? parts.at(2).toInt() : -1;
+        const ObjectId owner(WunjoObjectType::BinClip, parts.first().toInt(), QUuid());
+        auto *task = new StabilizeTask(owner, parts.first(), clip->url() + QStringLiteral(".mlt"), in, out, *parameters, clip.get());
+        task->m_isForce = force;
+        pCore->taskManager.startTask(owner.itemId, task);
     }
 }
 
@@ -113,22 +93,7 @@ void StabilizeTask::run()
             producerArgs << QStringLiteral("out=%1").arg(m_outPoint);
         }
     } else {
-        // Filter applied on a track of master producer, leave config to source job
-        // We are on master or track, configure producer accordingly
-        // TODO
-        QMetaObject::invokeMethod(pCore.get(), "displayBinMessage", Qt::QueuedConnection, Q_ARG(QString, i18n("No producer for this clip.")),
-                                  Q_ARG(int, int(KMessageWidget::Warning)));
         return;
-        /*if (m_owner.type == WunjoObjectType::Master) {
-            producer = pCore->getMasterProducerInstance();
-        } else if (m_owner.type == WunjoObjectType::TimelineTrack) {
-            producer = pCore->getTrackProducerInstance(m_owner.second);
-        }
-        if ((producer == nullptr) || !producer->is_valid()) {
-            // Clip was removed or something went wrong, Notify user?
-            m_errorMessage.append(i18n("Invalid clip"));
-            return;
-        }*/
     }
 
     producerArgs << QStringLiteral("-attach") << QStringLiteral("vidstab");
@@ -152,19 +117,10 @@ void StabilizeTask::run()
     producerArgs << QStringLiteral("filename=%1").arg(targetFile);
 
     // Start the MLT Process
-    QProcess filterProcess;
     producerArgs << QStringLiteral("-consumer") << QStringLiteral("xml:%1").arg(m_destination) << QStringLiteral("all=1")
                  << QStringLiteral("terminate_on_pause=1");
-    m_jobProcess = new QProcess;
     QMetaObject::invokeMethod(m_object, "updateJobProgress");
-    QObject::connect(this, &AbstractTask::jobCanceled, m_jobProcess, &QProcess::kill, Qt::DirectConnection);
-    QObject::connect(m_jobProcess, &QProcess::readyReadStandardError, this, &StabilizeTask::processLogInfo);
-    qDebug() << "=== STARTING PROCESS: " << producerArgs;
-    m_jobProcess->start(WunjoSettings::meltpath(), producerArgs);
-    m_jobProcess->waitForFinished(-1);
-    qDebug() << " + + + + + + + + SOURCE FILE PROCESSED: " << m_jobProcess->exitStatus();
-    bool result = m_jobProcess->exitStatus() == QProcess::NormalExit;
-    m_jobProcess->deleteLater();
+    const bool result = runClipJobProcess(*this, WunjoSettings::meltpath(), producerArgs, [this](const QString &log) { processLogInfo(log); });
     m_progress = 100;
     QMetaObject::invokeMethod(m_object, "updateJobProgress");
     if (m_isCanceled || !result) {
@@ -178,9 +134,8 @@ void StabilizeTask::run()
                               Q_ARG(QString, folderId), Q_ARG(QString, QStringLiteral("stabilize")));
 }
 
-void StabilizeTask::processLogInfo()
+void StabilizeTask::processLogInfo(const QString &buffer)
 {
-    const QString buffer = QString::fromUtf8(m_jobProcess->readAllStandardError());
     m_logDetails.append(buffer);
     // Parse MLT output
     if (buffer.contains(QLatin1String("percentage:"))) {

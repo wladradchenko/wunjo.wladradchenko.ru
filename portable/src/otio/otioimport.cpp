@@ -5,7 +5,9 @@
     SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
+#include "dialogs/taskprogress.h"
 #include "otioimport.h"
+#include "dialogs/userprompt.h"
 
 #include "bin/clipcreator.hpp"
 #include "bin/model/markerlistmodel.hpp"
@@ -23,10 +25,9 @@
 #include "timeline2/model/timelineitemmodel.hpp"
 
 #include <KLocalizedString>
-#include <KMessageBox>
 
 #include <QApplication>
-#include <QFileDialog>
+#include "project/dialogs/filepicker.h"
 
 #include <opentimelineio/clip.h>
 #include <opentimelineio/externalReference.h>
@@ -39,15 +40,7 @@ OtioImport::OtioImport(QObject *parent)
 {
     // Create importing dialog, unless the tests are running.
     if (auto window = pCore->window()) {
-        m_importingDialog = new QProgressDialog(window);
-        m_importingDialog->setWindowFlags((m_importingDialog->windowFlags() | Qt::CustomizeWindowHint) & ~Qt::WindowCloseButtonHint &
-                                          ~Qt::WindowSystemMenuHint);
-        m_importingDialog->setMinimumDuration(0);
-        m_importingDialog->setMaximum(0);
-        m_importingDialog->setWindowTitle(i18nc("@title:window", "Importing OpenTimelineIO"));
-        m_importingDialog->setCancelButton(nullptr);
-        m_importingDialog->setModal(true);
-        m_importingDialog->close();
+        m_importingDialog = new TaskProgress(this, window->editorWindow(), i18nc("@title:window", "Importing OpenTimelineIO"));
     }
 }
 
@@ -55,8 +48,7 @@ void OtioImport::importFile(const QString &fileName, bool newDocument)
 {
     // Show the importing dialog.
     if (m_importingDialog) {
-        m_importingDialog->reset();
-        m_importingDialog->show();
+        m_importingDialog->start();
     }
 
     // Create the temporary data for importing.
@@ -69,10 +61,10 @@ void OtioImport::importFile(const QString &fileName, bool newDocument)
         dynamic_cast<OTIO_NS::Timeline *>(OTIO_NS::Timeline::from_json_file(importData->otioFile.filePath().toStdString(), &otioError)));
     if (!importData->otioTimeline || OTIO_NS::is_error(otioError)) {
         if (m_importingDialog) {
-            m_importingDialog->close();
+            m_importingDialog->finish();
         }
         if (pCore->window()) {
-            KMessageBox::error(qApp->activeWindow(), QString::fromStdString(otioError.details), i18n("Error importing OpenTimelineIO file"));
+            Prompt::error(nullptr, QString::fromStdString(otioError.details), i18n("Error importing OpenTimelineIO file"));
         } else {
             qWarning() << "Error importing OpenTimelineIO file:" << QString::fromStdString(otioError.details);
         }
@@ -113,7 +105,7 @@ void OtioImport::importFile(const QString &fileName, bool newDocument)
     }
     importData->binClipCount = importData->otioExternalRefs.size() + importData->otioColorGeneratorRefs.size();
     if (m_importingDialog) {
-        m_importingDialog->setMaximum(importData->binClipCount);
+        m_importingDialog->start({}, importData->binClipCount);
     }
 
     // Try to find an existing profile that matches the frame rate
@@ -202,7 +194,7 @@ void OtioImport::importFile(const QString &fileName, bool newDocument)
         if (m_importingDialog) {
             m_importingDialog->setValue(importData->completedBinClips);
             if (importData->completedBinClips >= importData->binClipCount) {
-                m_importingDialog->close();
+                m_importingDialog->finish();
             }
         }
     };
@@ -234,7 +226,7 @@ void OtioImport::importFile(const QString &fileName, bool newDocument)
 
 void OtioImport::slotImport()
 {
-    const QString &fileName = QFileDialog::getOpenFileName(pCore->window(), i18n("OpenTimelineIO Import"), pCore->currentDoc()->projectDataFolder(),
+    const QString &fileName = FilePicker::open(i18n("OpenTimelineIO Import"), pCore->currentDoc()->projectDataFolder(),
                                                            QStringLiteral("%1 (*.otio)").arg(i18n("OpenTimelineIO Project")));
     if (fileName.isNull()) {
         return;

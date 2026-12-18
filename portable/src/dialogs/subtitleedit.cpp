@@ -4,6 +4,7 @@
 */
 
 #include "subtitleedit.h"
+#include <QEvent>
 
 #include "bin/model/subtitlemodel.hpp"
 #include "core.h"
@@ -112,7 +113,7 @@ protected:
         const int end = start + text.size();
         if (!m_editor.m_simple) {
             QTextCharFormat format;
-            format.setForeground(m_editor.palette().link().color());
+            format.setForeground(QGuiApplication::palette().link().color());
             for (const auto &block : m_editor.m_projection.overrides) {
                 if (block.source.start >= start && block.source.end <= end) {
                     setFormat(block.source.start - start, block.source.end - block.source.start, format);
@@ -156,13 +157,9 @@ private:
     const SubtitleEdit &m_editor;
 };
 
-SubtitleEdit::SubtitleEdit(QWidget *parent)
-    : QQuickWidget(Core::sharedQmlEngine(), parent)
+SubtitleEdit::SubtitleEdit(QObject *parent)
+    : QuickPanel(Core::sharedQmlEngine(), parent)
 {
-    setResizeMode(SizeRootObjectToView);
-    setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
-    setMinimumWidth(250);
-    setFocusPolicy(Qt::StrongFocus);
     setInitialProperties({{QStringLiteral("backend"), QVariant::fromValue(this)}});
     loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("SubtitlesPanel"));
     if (auto *root = rootObject()) {
@@ -213,19 +210,26 @@ QVariantMap SubtitleEdit::state() const
         }
     }
     const double zoom = WunjoSettings::subtitleEditFontSize();
-    return {{QStringLiteral("available"), bool(m_model)}, {QStringLiteral("active"), active},
-            {QStringLiteral("simple"), m_simple}, {QStringLiteral("dirty"), active && m_draft != m_savedText},
-            {QStringLiteral("length"), m_projection.text.size()}, {QStringLiteral("start"), start},
-            {QStringLiteral("end"), start + length}, {QStringLiteral("duration"), length},
-            {QStringLiteral("layer"), m_layer}, {QStringLiteral("lastLayer"), m_model ? m_model->getMaxLayer() : 0},
-            {QStringLiteral("styles"), styles}, {QStringLiteral("style"), active ? m_model->getStyleName(m_activeSub) : QString()},
+    return {{QStringLiteral("available"), bool(m_model)},
+            {QStringLiteral("active"), active},
+            {QStringLiteral("simple"), m_simple},
+            {QStringLiteral("dirty"), active && m_draft != m_savedText},
+            {QStringLiteral("length"), m_projection.text.size()},
+            {QStringLiteral("start"), start},
+            {QStringLiteral("end"), start + length},
+            {QStringLiteral("duration"), length},
+            {QStringLiteral("layer"), m_layer},
+            {QStringLiteral("lastLayer"), m_model ? m_model->getMaxLayer() : 0},
+            {QStringLiteral("styles"), styles},
+            {QStringLiteral("style"), active ? m_model->getStyleName(m_activeSub) : QString()},
             {QStringLiteral("comment"), active && !m_model->getIsDialogue(m_activeSub)},
             {QStringLiteral("actor"), active ? m_model->getName(m_activeSub) : QString()},
             {QStringLiteral("left"), active ? m_model->getMarginL(m_activeSub) : 0},
             {QStringLiteral("right"), active ? m_model->getMarginR(m_activeSub) : 0},
             {QStringLiteral("vertical"), active ? m_model->getMarginV(m_activeSub) : 0},
-            {QStringLiteral("effect"), effect}, {QStringLiteral("scroll"), scrollSettings(effect)},
-            {QStringLiteral("fontSize"), zoom > 0 ? zoom : double(font().pointSizeF())}};
+            {QStringLiteral("effect"), effect},
+            {QStringLiteral("scroll"), scrollSettings(effect)},
+            {QStringLiteral("fontSize"), zoom > 0 ? zoom : double(QGuiApplication::font().pointSizeF())}};
 }
 
 void SubtitleEdit::refreshSubtitle()
@@ -348,7 +352,8 @@ void SubtitleEdit::setSimpleEditor(bool simple, int cursorPosition)
 
 void SubtitleEdit::zoomFont(bool larger)
 {
-    const double current = WunjoSettings::subtitleEditFontSize() > 0 ? WunjoSettings::subtitleEditFontSize() : font().pointSizeF();
+    const double current = WunjoSettings::subtitleEditFontSize() > 0 ? WunjoSettings::subtitleEditFontSize()
+                                                                     : QGuiApplication::font().pointSizeF();
     const double minimum = QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont).pointSizeF();
     WunjoSettings::setSubtitleEditFontSize(qBound(minimum, larger ? current * 1.2 : current / 1.2, 96.));
     Q_EMIT stateChanged();
@@ -429,7 +434,7 @@ void SubtitleEdit::applyText()
     }
     QString text = m_draft.trimmed();
     text.replace(QStringLiteral("\n\n"), QStringLiteral("\n"));
-    if (layoutDirection() == Qt::RightToLeft && !text.startsWith(QChar(0x200e))) {
+    if (QGuiApplication::layoutDirection() == Qt::RightToLeft && !text.startsWith(QChar(0x200e))) {
         text.prepend(QChar(0x200e));
     }
     if (m_model->setText(m_activeSub, text) || m_model->getText(m_activeSub) == text) {
@@ -553,7 +558,7 @@ void SubtitleEdit::editStyle()
     const QString previousName = model->getStyleName(id);
     QString name = previousName;
     bool ok = false;
-    const auto style = SubtitleStyleEdit::getStyle(this, model->getSubtitleStyle(name), name, model, false, &ok);
+    const auto style = SubtitleStyleEdit::getStyle(model->getSubtitleStyle(name), name, model, false, &ok, ownerWindow());
     if (ok && m_model == model) {
         model->setSubtitleStyle(name, style);
         if (name != previousName && model->hasSubtitle(id)) {
@@ -619,7 +624,8 @@ void SubtitleEdit::setScrollEffect(bool enabled, int direction, int speed, int u
 
 QFont SubtitleEdit::baseFont() const
 {
-    return hasSubtitle() ? subtitleFont(m_model->getSubtitleStyle(m_model->getStyleName(m_activeSub))) : font();
+    return hasSubtitle() ? subtitleFont(m_model->getSubtitleStyle(m_model->getStyleName(m_activeSub)))
+                         : QGuiApplication::font();
 }
 
 void SubtitleEdit::applyStyleTags(QFont &style, const QFont &base, const QString &tags) const

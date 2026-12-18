@@ -12,19 +12,17 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "project/transcodeseek.h"
 
 #include <KMessageWidget>
-#include <kddockwidgets/DockWidget.h>
+#include "layouts/editordock.h"
 
 #include <QActionGroup>
 #include <QDir>
 #include <QDomElement>
 #include <QFuture>
-#include <QLineEdit>
-#include <QListWidget>
 #include <QMutex>
-#include <QPushButton>
+#include <QPointer>
 #include <QTimer>
 #include <QUrl>
-#include <QWidget>
+#include "projectbinpanel.h"
 
 #include <KRecentDirs>
 
@@ -32,25 +30,18 @@ class AbstractProjectItem;
 class ClipController;
 class EffectStackModel;
 class InvalidDialog;
-class TranscodeSeek;
+class TranscodeChoice;
 class WunjoDoc;
 class KSelectAction;
 class KeyframeModelList;
-class TagWidget;
 class Monitor;
 class ProjectClip;
 class ProjectFolder;
 class ProjectItemModel;
 class ProjectSortProxyModel;
-class QDockWidget;
-class QMenu;
-class QScrollArea;
-class QToolButton;
+class MenuModel;
+class ClipPropertiesController;
 class QUndoCommand;
-class QVBoxLayout;
-class ProjectBinControls;
-class ProjectBinView;
-class QQuickWidget;
 class MediaBrowser;
 class MarkerListModel;
 
@@ -58,15 +49,16 @@ namespace Mlt {
 class Producer;
 }
 
-class Bin : public QWidget
+class Bin : public ProjectBinPanel
 {
     Q_OBJECT
+    Q_PROPERTY(int zoom MEMBER m_zoom NOTIFY zoomChanged)
 
     /** @brief Defines the view types (icon view, tree view,...)  */
     enum BinViewType { BinTreeView, BinIconView, BinUnknownView };
 
 public:
-    explicit Bin(std::shared_ptr<ProjectItemModel> model, QWidget *parent = nullptr, bool isMainBin = true, BinViewType type = BinUnknownView);
+    explicit Bin(std::shared_ptr<ProjectItemModel> model, QObject *parent = nullptr, bool isMainBin = true, BinViewType type = BinUnknownView);
     ~Bin() override;
 
     struct ClipZoneInfo
@@ -149,7 +141,7 @@ public:
     void blockBin(bool block);
     void doMoveFolder(const QString &id, const QString &newParentId);
     void setupGeneratorMenu();
-    QMenu *addClipMenu() const;
+    MenuModel *addClipMenu(QObject *parent) const;
     void setReadyCallBack(const std::function<void(const QString &)> &cb);
     void setSuggestedDuration(int duration);
     void clearMonitor();
@@ -188,7 +180,7 @@ public:
     /** @brief Get usage stats for project bin. */
     void getBinStats(uint *used, uint *unused, qint64 *usedSize, qint64 *unusedSize);
     /** @brief Returns the clip properties dockwidget. */
-    KDDockWidgets::QtWidgets::DockWidget *clipPropertiesDock();
+    EditorDock *clipPropertiesDock();
     void rebuildProxies();
     /** @brief Return a list of all clips hashes used in this project */
     QStringList getProxyHashList();
@@ -279,7 +271,7 @@ public:
     /** @brief Expand / collapse all items */
     void expandAll();
     bool isMainBin() const;
-    void buildPropertiesDock(KDDockWidgets::QtWidgets::DockWidget *parentDock);
+    void buildPropertiesDock(EditorDock *parentDock);
     const QString slotAddClipToProject(const QUrl &url);
     /** @brief Save all sequence audio thumbnails to disk */
     void saveSequenceAudioThumb();
@@ -287,6 +279,7 @@ public:
     void loadSequenceAudioThumb();
 
 public Q_SLOTS:
+    void slotSetIconSize(int size);
     const QString slotUrlsDropped(const QList<QUrl> urls, const QModelIndex parent);
 
 private Q_SLOTS:
@@ -300,7 +293,6 @@ private Q_SLOTS:
     /** @brief Replace audio or video component in timeline with another file */
     void slotReplaceClipInTimeline();
     /** @brief Set sorting column */
-    void slotSetSorting();
     /** @brief Show/hide date column */
     void slotShowColumn(bool show);
     /** @brief Ensure current item is selected */
@@ -309,12 +301,11 @@ private Q_SLOTS:
     /** @brief Setup the bin view type (icon view, tree view, ...).
      * @param action The action whose data defines the view type or nullptr to keep default view */
     void slotInitView(QAction *action);
-    void slotSetIconSize(int size);
     void selectProxyModel(const QModelIndex &id);
     void slotSaveHeaders();
 
     /** @brief Reset all text and log data from info message widget. */
-    void slotResetInfoMessage();
+    Q_INVOKABLE void slotResetInfoMessage();
     /** @brief Show dialog prompting for removal of invalid clips. */
     void slotQueryRemoval(const QString &id, const QString &url, const QString &errorMessage);
     /** @brief Request display of current clip in monitor. */
@@ -326,14 +317,12 @@ private Q_SLOTS:
     void slotRenameItem();
     void doRefreshPanel(const QString &id);
     /** @brief Enable item view and hide message */
-    void slotMessageActionTriggered();
     /** @brief Request editing of title or slideshow clip */
     void slotEditClip();
     /** @brief Enable / disable clear button on search line
      *  this is a workaround foq Qt bug 54676
      */
     void updateJobCount(int count);
-    void applyMediaTypeFilter();
     /** @brief Display a defined frame in bin clip thumbnail
      */
     void showBinFrame(const QModelIndex &ix, int frame, bool storeFrame = false);
@@ -432,23 +421,21 @@ protected:
     */
     void setCurrent(const std::shared_ptr<AbstractProjectItem> &item);
     void selectClip(const std::shared_ptr<ProjectClip> &clip);
-    void contextMenuEvent(QContextMenuEvent *event) override;
-    bool eventFilter(QObject *obj, QEvent *event) override;
-    QSize sizeHint() const override;
+    void contextMenuEvent(QContextMenuEvent *event);
+    bool handlePanelEvent(QEvent *event) override;
+    bool processViewEvent(QEvent *event);
+    void clearProperties();
 
 private:
     bool m_isMainBin;
     std::shared_ptr<ProjectItemModel> m_itemModel;
-    ProjectBinView *m_itemView;
     std::unique_ptr<ProjectSortProxyModel> m_proxyModel;
-    ProjectBinControls *m_controls;
-    QQuickWidget *m_controlsView;
     WunjoDoc *m_doc{nullptr};
-    QMenu *m_addClipMenu;
+    MenuModel *m_addClipMenu;
     KSelectAction *m_listTypeAction{nullptr};
-    QMenu *m_extractAudioAction{nullptr};
+    MenuModel *m_extractAudioAction{nullptr};
     QAction *m_transcodeAction{nullptr};
-    QMenu *m_clipsActionsMenu{nullptr};
+    MenuModel *m_clipsActionsMenu{nullptr};
     QAction *m_inTimelineAction{nullptr};
     QAction *m_showDate{nullptr};
     QAction *m_showDesc{nullptr};
@@ -461,13 +448,13 @@ private:
     QSize m_iconSize;
     /** @brief Keeps the column width info of the tree view. */
     QByteArray m_headerInfo;
-    QVBoxLayout *m_layout;
-    KDDockWidgets::QtWidgets::DockWidget *m_propertiesDock;
-    QScrollArea *m_propertiesPanel;
-    QSlider *m_slider;
+    EditorDock *m_propertiesDock;
+    QuickPanel *m_propertiesPanel;
+    QPointer<ClipPropertiesController> m_properties;
+    int m_zoom{0};
     QIcon m_blankThumb;
-    QMenu *m_menu{nullptr};
-    QMenu *m_folderContextMenu{nullptr};
+    MenuModel *m_menu{nullptr};
+    MenuModel *m_folderContextMenu{nullptr};
     QAction *m_openAction{nullptr};
     QAction *m_editAction{nullptr};
     QAction *m_reloadAction{nullptr};
@@ -484,7 +471,7 @@ private:
     QAction *m_addClip{nullptr};
     QAction *m_createFolderAction{nullptr};
     QAction *m_renameAction{nullptr};
-    QMenu *m_jobsMenu{nullptr};
+    MenuModel *m_jobsMenu{nullptr};
     QAction *m_cancelJobs{nullptr};
     QAction *m_discardCurrentClipJobs{nullptr};
     QAction *m_discardPendingJobs{nullptr};
@@ -492,22 +479,22 @@ private:
     QAction *m_tagAction{nullptr};
     QActionGroup *m_sortGroup{nullptr};
     QAction *m_jobsAction{nullptr};
-    TagWidget *m_tagsWidget;
-    QMenu *m_filterMenu{nullptr};
+    MenuModel *m_filterMenu{nullptr};
     QActionGroup m_filterTagGroup;
     QActionGroup m_filterRateGroup;
     QActionGroup m_filterUsageGroup;
     QActionGroup m_filterTypeGroup;
     QAction *m_filterAction;
     /** @brief The info widget for failed jobs. */
-    KMessageWidget *m_infoMessage;
+    QList<QPointer<QAction>> m_messageActions;
     QTimer m_messageTimer;
-    BinMessage::BinCategory m_currentMessage;
-    QStringList m_errorLog;
+    BinMessage::BinCategory m_currentMessage{BinMessage::NoMessage};
     /** @brief Dialog listing invalid clips on load. */
     InvalidDialog *m_invalidClipDialog;
-    /** @brief Dialog listing non seekable clips on load. */
-    TranscodeSeek *m_transcodingDialog;
+    QPointer<TranscodeChoice> m_importTranscode;
+    QPointer<TranscodeChoice> m_selectionTranscode;
+    void finishTranscodingRequest(const TranscodeChoice &choice, bool importing, bool checkProfile);
+    void resumeImportedClips(const TranscodeChoice &choice, bool checkProfile);
     /** @brief Set to true if widget just gained focus (means we have to update effect stack . */
     bool m_gainedFocus;
     /** @brief List of Clip Ids that want an audio thumb. */
@@ -525,7 +512,7 @@ private:
     std::function<void(const QString &)> m_readyCallBack = [](const QString &) {};
     int m_suggestedDuration{-1};
     QAction *addBinAction(const QString &name, const QString &text, const QIcon &icon, const QString &category = {});
-    void setupAddClipAction(QMenu *addClipMenu, ClipType::ProducerType type, const QString &name, const QString &text, const QIcon &icon);
+    void setupAddClipAction(MenuModel *addClipMenu, ClipType::ProducerType type, const QString &name, const QString &text, const QIcon &icon);
     /** @brief Get the QModelIndex value for an item in the Bin. */
     QModelIndex getIndexForId(const QString &id, bool folderWanted) const;
     void showSlideshowWidget(const std::shared_ptr<ProjectClip> &clip);
@@ -543,6 +530,7 @@ private:
     bool doPasteEffect(std::vector<QString> ids, const QStringList &effectData);
 
 Q_SIGNALS:
+    void zoomChanged();
     void itemUpdated(std::shared_ptr<AbstractProjectItem>);
     void producerReady(const QString &id);
     /** @brief Save folder info into MLT. */

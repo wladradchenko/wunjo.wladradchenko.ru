@@ -7,6 +7,7 @@
 
 #include "definitions.h"
 #include "undohelper.hpp"
+#include <QMap>
 #include <QString>
 #include <memory>
 #include <unordered_map>
@@ -82,7 +83,7 @@ QString createPlaylistClipWithUndo(const QString &name, std::pair<int, int> trac
    @return the binId of the created clip
 */
 QString createSlideshowClip(
-    const QString &path, int duration, const QString &name, const QString &parentFolder, const std::unordered_map<QString, QString> &properties,
+    const QString &path, int duration, const QString &name, const QString &parentFolder, const QMap<QString, QString> &properties,
     const std::shared_ptr<ProjectItemModel> &model, const std::function<void(const QString &)> &readyCallBack = [](const QString &) {});
 /** @brief Reads a file from disk and create the corresponding clip
    @param path : path to the file

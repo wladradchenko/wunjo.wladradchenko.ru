@@ -115,7 +115,6 @@ SettingsScrollView {
         enabled: active && root.backend.editable(setting)
         spacing: 5
         SettingsSpinBox {
-            leftPadding: 7
             Layout.preferredWidth: 93
             implicitHeight: root.fieldHeight
             Accessible.name: root.labels[field.setting]

@@ -10,7 +10,7 @@
 #include <QIdentityProxyModel>
 #include <QPersistentModelIndex>
 #include <QPointer>
-#include <QQuickWidget>
+#include "widgets/quickpanel.h"
 #include <QTimer>
 #include <QUuid>
 #include <QVariantMap>
@@ -34,7 +34,7 @@ public:
     QMimeData *mimeData(const QModelIndexList &indexes) const override;
 };
 
-class GuidesList : public QQuickWidget
+class GuidesList : public QuickPanel
 {
     Q_OBJECT
     Q_PROPERTY(QAbstractItemModel *entries READ entries CONSTANT)
@@ -43,7 +43,7 @@ class GuidesList : public QQuickWidget
 
 public:
     enum DisplayMode { ClipMarkers, TimelineMarkers, AllMarkers };
-    explicit GuidesList(QWidget *parent = nullptr);
+    GuidesList(QObject *parent, QAction *lockAction);
     ~GuidesList() override;
     void setModel(std::weak_ptr<MarkerListModel> model, std::shared_ptr<MarkerSortModel> viewModel);
     void setClipMarkerModel(std::shared_ptr<ProjectClip> clip);
@@ -78,13 +78,14 @@ public Q_SLOTS:
     void editGuides();
     void importGuides();
     void addGuide();
-    void configureGuides();
+    void renameTimeline(const QUuid &uuid, const QString &name);
     void slotShowThumbs(bool show);
     void rebuildThumbs();
 
 Q_SIGNALS:
     void stateChanged();
     void revealRow(int row);
+    void configureGuides();
 
 private:
     void editGuide(const QModelIndex &ix);
@@ -92,7 +93,7 @@ private:
     void rebuildCategories();
     void updateFilter(const QList<int> &categories);
     void rebuildAllMarkers();
-    void renameTimeline(const QUuid &uuid, const QString &name);
+    bool handlePanelEvent(QEvent *event) override;
     void buildMissingThumbs();
     void checkGuideChange(const QModelIndex &start, const QModelIndex &end, const QList<int> &roles);
     void fetchMovedThumbs();
@@ -105,7 +106,7 @@ private:
     QPointer<MarkerSortModel> m_sortModel;
     QConcatenateTablesProxyModel *m_containerProxy{nullptr};
     std::shared_ptr<MarkerSortModel> m_markerFilterModel;
-    QAction *m_lockAction{nullptr};
+    QPointer<QAction> m_lockAction;
     const QString m_imageProvider;
     QString m_name;
     QString m_search;

@@ -13,7 +13,7 @@ class MetalVideoWidget : public VideoWidget
 {
     Q_OBJECT
 public:
-    explicit MetalVideoWidget(int id, QObject *parent);
+    explicit MetalVideoWidget(int id);
     virtual ~MetalVideoWidget();
 
 public Q_SLOTS:

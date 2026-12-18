@@ -1,16 +1,27 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # SPDX-FileCopyrightText: Jean-Baptiste Mardelle <jb@kdenlive.org>, Julius Künzel <julius.kuenzel@kde.org>, Eric Jiang <erjiang@alumni.iu.edu>, Vincent Pinon <vincent.pinon@asygn.com>
 
-include_directories(..)
+include_directories(.. ${CMAKE_BINARY_DIR})
 set(TEST_SOURCES ${CMAKE_CURRENT_SOURCE_DIR})
 configure_file(tests_definitions.h.in tests_definitions.h)
 kde_enable_exceptions()
 
 set(WunjoTest_SOURCES
+    archivetest.cpp
+    backuptest.cpp
     avcurvetest.cpp
     audiolevelstasktest.cpp
     cachetest.cpp
+    clipcreationtest.cpp
+    clipjobdialogtest.cpp
     colorscopestest.cpp
+    scopecontrolstest.cpp
+    timelinedialogtest.cpp
+    chatpaneltest.cpp
+    spectrogramtest.cpp
+    quickpaneltest.cpp
+    quickworkspacetest.cpp
+    statusmessagestest.cpp
     compositiontest.cpp
     documenttest.cpp
     effectstest.cpp
@@ -20,6 +31,8 @@ set(WunjoTest_SOURCES
     hidetest.cpp
     keyframetest.cpp
     markertest.cpp
+    missingclipstest.cpp
+    proxywarningtest.cpp
     mixtest.cpp
     modeltest.cpp
     movetest.cpp
@@ -54,3 +67,14 @@ foreach(_source ${WunjoTest_SOURCES})
   )
   set_property(TARGET ${_targetname} PROPERTY CXX_STANDARD 14)
 endforeach()
+
+find_package(Qt${QT_MAJOR_VERSION}Test REQUIRED CONFIG)
+target_link_libraries(quickpaneltest wunjoLibplugin Qt${QT_MAJOR_VERSION}::Test)
+qt_add_resources(quickpaneltest "asset_help" PREFIX "/data" BASE "${CMAKE_SOURCE_DIR}/data" FILES "${CMAKE_SOURCE_DIR}/data/asset-help.json")
+target_link_libraries(statusmessagestest wunjoLibplugin)
+if (TARGET quickworkspacetest)
+    target_link_libraries(quickworkspacetest wunjoLibplugin Qt${QT_MAJOR_VERSION}::Test)
+    target_compile_definitions(quickworkspacetest PRIVATE WUNJO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+    set_tests_properties(quickworkspacetest PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+                        ENVIRONMENT "QT_QUICK_CONTROLS_STYLE=Basic")
+endif()

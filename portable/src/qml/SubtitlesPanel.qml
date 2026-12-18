@@ -140,7 +140,7 @@ Control {
                         onClicked: editMenu.popup()
                     }
                     Item { Layout.fillWidth: true }
-                    SpinBox {
+                    NumberInput {
                         id: layer
                         Layout.preferredWidth: 64
                         Layout.preferredHeight: root.fieldHeight
@@ -155,12 +155,6 @@ Control {
                         ToolTip.visible: hovered
                         ToolTip.text: Accessible.name
                         onValueModified: root.backend.setLayer(value)
-
-                        Binding {
-                            target: layer.contentItem
-                            property: "leftPadding"
-                            value: 8
-                        }
                     }
                 }
 
@@ -510,7 +504,7 @@ Control {
                 ]
             }
             Label { text: KI18n.i18n("Size") }
-            SpinBox {
+            NumberInput {
                 id: fontSize
                 Layout.fillWidth: true
                 implicitHeight: root.fieldHeight
@@ -556,9 +550,9 @@ Control {
             }
             Keys.onEscapePressed: positionDialog.reject()
             Label { text: "X" }
-            SpinBox { id: positionX; from: 0; to: 9999; editable: true; Accessible.name: "X" }
+            NumberInput { id: positionX; from: 0; to: 9999; editable: true; Accessible.name: "X" }
             Label { text: "Y" }
-            SpinBox { id: positionY; from: 0; to: 9999; editable: true; Accessible.name: "Y" }
+            NumberInput { id: positionY; from: 0; to: 9999; editable: true; Accessible.name: "Y" }
         }
     }
 

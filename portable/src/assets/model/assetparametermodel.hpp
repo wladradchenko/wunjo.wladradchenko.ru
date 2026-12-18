@@ -97,7 +97,7 @@ struct AssetPointInfo
         const QSize profileSize = pCore->getCurrentFrameSize();
         // Default
         defaultValue.setX(convertValue(def.first, profileSize));
-        defaultValue.setX(convertValue(def.second, profileSize));
+        defaultValue.setY(convertValue(def.second, profileSize));
 
         // Min
         minimum.setX(convertValue(min.first, profileSize));
@@ -297,7 +297,6 @@ public:
         ListValuesRole,
         ListNamesRole,
         ListDependenciesRole,
-        NewStuffRole,
         ModeRole,
         FactorRole,
         FilterRole,

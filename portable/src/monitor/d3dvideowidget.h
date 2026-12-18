@@ -14,7 +14,7 @@ class D3DVideoWidget : public VideoWidget
 {
     Q_OBJECT
 public:
-    explicit D3DVideoWidget(int id, QObject *parent = nullptr);
+    explicit D3DVideoWidget(int id);
     virtual ~D3DVideoWidget();
 
 public Q_SLOTS:

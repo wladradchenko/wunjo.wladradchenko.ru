@@ -49,6 +49,8 @@ void refreshRegistry(QObject *context, const std::function<void(bool ok)> &done)
 
 /** @brief Installed in the version the registry names now. */
 bool isInstalled(const QString &id);
+/** @brief Check a registry entry without reloading the registry for each row. */
+bool isInstalled(const QJsonObject &entry);
 
 /** @brief A program of the user's this agent can run instead of its own copy
  *  (`claude`, `codex`), or empty. */

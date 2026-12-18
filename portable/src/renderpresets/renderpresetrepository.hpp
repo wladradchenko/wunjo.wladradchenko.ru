@@ -65,12 +65,14 @@ public:
     /** @brief Saves given preset
      *  @returns The name of the saved preset
      */
-    const QString savePreset(RenderPresetModel *profile, bool editMode = false, const QString &oldName = QString());
+    QString savePreset(RenderPresetModel *profile, const QString &oldName, QString &error);
 
     /** @brief Delete a (custom) preset*/
-    bool deletePreset(const QString &path, bool dontRefresh = false);
+    bool deletePreset(const QString &name, QString &error);
+    QString loadError() const { return m_loadError; }
 
 protected:
+    QString m_loadError;
     // Constructor is protected because class is a Singleton
     RenderPresetRepository();
     void parseFile(const QString &exportFile, bool editable);

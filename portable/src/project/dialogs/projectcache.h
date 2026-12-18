@@ -14,6 +14,8 @@ class ProjectCache : public QObject
 public:
     ProjectCache(WunjoDoc *doc, QObject *parent);
     QVariantMap report() const;
+    QString currentPath() const;
+    QString clearCurrentFolder(const QString &expectedPath);
     Q_INVOKABLE void openFolder() const;
     Q_INVOKABLE QString confirmation(int index);
     Q_INVOKABLE QString clear(int index);

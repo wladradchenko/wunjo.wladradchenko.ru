@@ -7,13 +7,15 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #pragma once
 
-#include <QQuickWidget>
+#include <QObject>
+#include <QVariantList>
 #include <QtQml/qqmlregistration.h>
 
 class QAction;
+class QuickPanel;
 
 /** The selected clip's tags and their actions. */
-class TagWidget : public QQuickWidget
+class TagWidget : public QObject
 {
     Q_OBJECT
     QML_ELEMENT
@@ -21,7 +23,7 @@ class TagWidget : public QQuickWidget
     Q_PROPERTY(QVariantList tagButtons READ tagButtons NOTIFY tagButtonsChanged)
 
 public:
-    explicit TagWidget(QWidget *parent = nullptr);
+    explicit TagWidget(QuickPanel *view);
     void setTagData(const QString &tagData = QString());
     void rebuildTags(const QMap<int, QStringList> &newTags);
     QVariantList tagButtons() const;
@@ -35,5 +37,6 @@ Q_SIGNALS:
     void updateProjectTags(const QMap<int, QStringList> &oldTags, const QMap<int, QStringList> &newTags);
 
 private:
+    QuickPanel *const m_view;
     QList<QAction *> m_tags;
 };

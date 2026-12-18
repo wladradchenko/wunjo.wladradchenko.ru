@@ -21,7 +21,6 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 class EffectItemModel;
 class QProcess;
-class QWidget;
 class WunjoDoc;
 
 /** @class PluginManager
@@ -138,7 +137,7 @@ public:
     /** @brief Run @p id for a job whose "input" object is @p input, reporting
      *  the outcome to the user. Non-blocking; returns the job's id, which
      *  @ref jobOutcome answers about, or empty when it could not be started. */
-    QString runPlugin(const QString &id, const QJsonObject &input, QWidget *messageParent = nullptr);
+    QString runPlugin(const QString &id, const QJsonObject &input);
     /** @brief What became of the job @p jobId: `{"state": "running"|"done"|
      *  "failed", "percent": n, "message": "…"}`, or an empty object when that
      *  id means nothing here.

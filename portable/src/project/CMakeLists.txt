@@ -5,11 +5,9 @@ add_subdirectory(dialogs)
 set(wunjo_SRCS
   ${wunjo_SRCS}
   project/clipstabilize.cpp
-  project/cliptranscode.cpp
   project/invaliddialog.cpp
   #project/projectcommands.cpp
   project/projectmanager.cpp
-  project/effectsettings.cpp
   project/notesplugin.cpp
   project/transcodeseek.cpp
   PARENT_SCOPE)

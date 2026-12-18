@@ -26,8 +26,6 @@ option(BUILD_FUZZING "Build fuzzing target" OFF)
 option(BUILD_QCH "Build source code documentation in QCH format (for e.g. Qt Assistant, Qt Creator & KDevelop)" OFF)
 add_feature_info(QCH ${BUILD_QCH} "Source code documentation in QCH format (for e.g. Qt Assistant, Qt Creator & KDevelop)")
 
-option(BUILD_DESIGNERPLUGIN "Build plugin for Qt Designer" OFF)
-
 # Minimum versions of main dependencies.
 set(MLT_MIN_MAJOR_VERSION 7)
 set(MLT_MIN_MINOR_VERSION 38)
@@ -84,8 +82,6 @@ find_package(KF${KF_MAJOR} ${KF_DEP_VERSION}
     ConfigWidgets
     KIO
     WidgetsAddons
-    NotifyConfig
-    NewStuff
     XmlGui
     Notifications
     GuiAddons
@@ -113,17 +109,18 @@ find_package(Qt${QT_MAJOR_VERSION}
     Quick
     QuickControls2
     Concurrent
-    QuickWidgets
     Multimedia
-    MultimediaWidgets
     Network
     NetworkAuth
-    SvgWidgets
     Xml
     # Test
 )
 
 find_package(KDDockWidgets-qt6 2.4.0 REQUIRED)
+get_target_property(dock_features KDAB::kddockwidgets INTERFACE_COMPILE_DEFINITIONS)
+if (NOT "KDDW_FRONTEND_QTQUICK" IN_LIST dock_features)
+    message(FATAL_ERROR "Wunjo Make requires KDDockWidgets built with -DKDDockWidgets_FRONTENDS=qtquick")
+endif()
 
 add_definitions(-DQT_NO_CAST_TO_ASCII -DQT_NO_URL_CAST_FROM_STRING)
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${Qt${QT_MAJOR_VERSION}Widgets_EXECUTABLE_COMPILE_FLAGS}")
@@ -206,9 +203,6 @@ if(EXISTS ${CMAKE_SOURCE_DIR}/.git)
 endif()
 
 if(CRASH_AUTO_TEST)
-  if(BUILD_DESIGNERPLUGIN)
-    message(SEND_ERROR "The options CRASH_AUTO_TEST and BUILD_DESIGNERPLUGIN do not work together, disable one of both.")
-  endif()
   find_package(RTTR 0.9.6 QUIET)
   if(NOT RTTR_FOUND)
     message(STATUS "RTTR not found on system, will download source and build it")

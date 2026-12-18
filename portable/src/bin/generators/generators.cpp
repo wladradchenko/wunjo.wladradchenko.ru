@@ -10,18 +10,18 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "wunjosettings.h"
 #include "klocalizedstring.h"
 #include "profiles/profilemodel.hpp"
-#include "widgets/timecodedisplay.h"
+#include "assets/model/assetparametermodel.hpp"
+#include "assets/view/assetparameterview.hpp"
+#include "dialogs/userprompt.h"
+#include "project/dialogs/projectdialog.h"
 #include "xml/xml.hpp"
 
-#include <QDialogButtonBox>
+#include <QBuffer>
 #include <QDir>
 #include <QDomDocument>
-#include <QFileDialog>
-#include <QLabel>
+#include "widgets/menumodel.h"
 #include <QStandardPaths>
-#include <QVBoxLayout>
 
-#include <KMessageBox>
 #include <KRecentDirs>
 #include <memory>
 #include <mlt++/MltConsumer.h>
@@ -29,99 +29,77 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <mlt++/MltProfile.h>
 #include <mlt++/MltTractor.h>
 
-Generators::Generators(const QString &path, QWidget *parent)
-    : QDialog(parent)
-    , m_producer(nullptr)
-    , m_timePos(nullptr)
-    , m_container(nullptr)
-    , m_preview(nullptr)
+using namespace Qt::StringLiterals;
+
+Generators::Generators(const QString &path)
+    : ClipDuration(pCore->timecode(), WunjoSettings::frametimecode())
 {
     QDomDocument doc;
     if (!Xml::docContentFromFile(doc, path, false)) {
         return;
     }
-
     QDomElement base = doc.documentElement();
-    if (base.tagName() == QLatin1String("generator")) {
-        QString generatorTag = base.attribute(QStringLiteral("tag"));
-        setWindowTitle(i18n(base.firstChildElement(QStringLiteral("name")).text().toUtf8().data()));
-        auto *lay = new QVBoxLayout(this);
-        m_preview = new QLabel;
-        m_preview->setMinimumSize(1, 1);
-        lay->addWidget(m_preview);
-        m_producer = new Mlt::Producer(pCore->getProjectProfile(), generatorTag.toUtf8().constData());
-        m_pixmap = QPixmap::fromImage(KThumb::getFrame(m_producer, 0, pCore->getCurrentProfile()->width(), pCore->getCurrentProfile()->height()));
-        m_preview->setPixmap(m_pixmap.scaledToWidth(m_preview->width()));
-        auto *hlay = new QHBoxLayout;
-        hlay->addWidget(new QLabel(i18n("Duration:")));
-        m_timePos = new TimecodeDisplay(this);
-        if (base.hasAttribute(QStringLiteral("updateonduration"))) {
-            connect(m_timePos, &TimecodeDisplay::timeCodeEditingFinished, this, &Generators::updateDuration);
-        }
-        hlay->addWidget(m_timePos);
-        lay->addLayout(hlay);
-        QWidget *frameWidget = new QWidget;
-        lay->addWidget(frameWidget);
-
-        m_view = new AssetParameterView(frameWidget);
-        lay->addWidget(m_view);
-        QString tag = base.attribute(QStringLiteral("tag"), QString());
-
-        auto prop = std::make_unique<Mlt::Properties>(m_producer->get_properties());
-        m_assetModel.reset(new AssetParameterModel(std::move(prop), base, tag, ObjectId())); // NOLINT
-        m_view->setModel(m_assetModel, QSize(1920, 1080), false);
-        connect(m_assetModel.get(), &AssetParameterModel::modelChanged, this, [this]() { updateProducer(); });
-
-        lay->addStretch(10);
-        QDialogButtonBox *buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-        connect(buttonBox, &QDialogButtonBox::accepted, this, &QDialog::accept);
-        connect(buttonBox, &QDialogButtonBox::rejected, this, &QDialog::reject);
-        lay->addWidget(buttonBox);
-        m_timePos->setValue(WunjoSettings::color_duration());
-        if (base.attribute(QStringLiteral("type")).contains(QLatin1String("audio"))) {
-            // Always produces audio
-            m_audioCondition.insert(QStringLiteral("audio"), {});
-        } else {
-            // Check if this generator can provide audio
-            QDomNodeList params = base.elementsByTagName(QStringLiteral("parameter"));
-            for (int i = 0; i < params.count(); ++i) {
-                QDomElement currentParameter = params.item(i).toElement();
-                if (currentParameter.hasAttribute(QLatin1String("audio"))) {
-                    const QString audioVals = currentParameter.attribute(QStringLiteral("audio"));
-                    QStringList audioValsList;
-                    if (audioVals.contains(QLatin1Char(';'))) {
-                        audioValsList = audioVals.split(QLatin1Char(';'), Qt::SkipEmptyParts);
-                    } else {
-                        audioValsList = {audioVals};
-                    }
-                    m_audioCondition.insert(currentParameter.attribute(QStringLiteral("name")), audioValsList);
-                }
+    if (base.tagName() != u"generator") {
+        return;
+    }
+    const auto tag = base.attribute(u"tag"_s);
+    m_producer = std::make_unique<Mlt::Producer>(pCore->getProjectProfile(), tag.toUtf8().constData());
+    if (!m_producer->is_valid()) {
+        return;
+    }
+    m_refreshDuration = base.hasAttribute(u"updateonduration"_s);
+    if (base.attribute(u"type"_s).contains(u"audio")) {
+        m_audioCondition.insert(u"audio"_s, {});
+    } else {
+        for (auto param = base.firstChildElement(u"parameter"_s); !param.isNull(); param = param.nextSiblingElement(u"parameter"_s)) {
+            if (param.hasAttribute(u"audio"_s)) {
+                m_audioCondition.insert(param.attribute(u"name"_s), param.attribute(u"audio"_s).split(QLatin1Char(';'), Qt::SkipEmptyParts));
             }
         }
     }
+    auto properties = std::make_unique<Mlt::Properties>(m_producer->get_properties());
+    auto model = std::make_shared<AssetParameterModel>(std::move(properties), base, tag, ObjectId());
+    m_view = std::make_unique<AssetParameterView>(this);
+    m_view->setModel(model, QSize(1920, 1080));
+    connect(model.get(), &AssetParameterModel::modelChanged, this, &Generators::updateProducer);
+    const int frames = qMax(1, pCore->timecode().getFrameCount(WunjoSettings::color_duration()));
+    const auto folder = KRecentDirs::dir(u":WunjoClipFolder"_s);
+    m_initial = {{u"title"_s, i18n(base.firstChildElement(u"name"_s).text().toUtf8().constData())},
+                 {u"duration"_s, frames},
+                 {u"parameters"_s, QVariant::fromValue(m_view.get())},
+                 {u"folder"_s, QUrl::fromLocalFile(folder.isEmpty() ? QDir::homePath() : folder)}};
+    if (m_refreshDuration) {
+        updateDuration(frames);
+    } else {
+        updateProducer();
+    }
+}
+
+Generators::~Generators() = default;
+
+QUrl Generators::run(QWindow *owner)
+{
+    if (!m_view) {
+        Prompt::error(owner, i18n("Cannot load generator"));
+        return {};
+    }
+    ProjectDialog::exec(Core::sharedQmlEngine(), owner, u"GeneratorWindow"_s, this);
+    return m_saved;
 }
 
 void Generators::updateProducer()
 {
-    int w = m_pixmap.width();
-    int h = m_pixmap.height();
-    m_pixmap = QPixmap::fromImage(KThumb::getFrame(m_producer, 0, w, h));
-    m_preview->setPixmap(m_pixmap.scaledToWidth(m_preview->width()));
-}
-
-void Generators::resizeEvent(QResizeEvent *event)
-{
-    QDialog::resizeEvent(event);
-    m_preview->setPixmap(m_pixmap.scaledToWidth(m_preview->width()));
-}
-
-Generators::~Generators()
-{
-    delete m_timePos;
+    const auto size = pCore->getCurrentFrameSize().scaled(960, 540, Qt::KeepAspectRatio);
+    const QImage frame = KThumb::getFrame(m_producer.get(), 0, size.width(), size.height());
+    QBuffer buffer;
+    buffer.open(QIODevice::WriteOnly);
+    frame.save(&buffer, "PNG");
+    m_preview = QUrl::fromEncoded(QByteArray("data:image/png;base64,").append(buffer.data().toBase64()));
+    Q_EMIT previewChanged();
 }
 
 // static
-void Generators::getGenerators(const QStringList &producers, QMenu *menu)
+void Generators::getGenerators(const QStringList &producers, MenuModel *menu)
 {
     const QStringList generatorFolders =
         QStandardPaths::locateAll(QStandardPaths::AppDataLocation, QStringLiteral("generators"), QStandardPaths::LocateDirectory);
@@ -166,62 +144,43 @@ QPair<QString, QString> Generators::parseGenerator(const QString &path, const QS
 
 void Generators::updateDuration(int duration)
 {
-    m_producer->set("length", duration);
-    m_producer->set_in_and_out(0, duration - 1);
-    updateProducer();
+    if (m_refreshDuration && duration > 0) {
+        m_producer->set("length", duration);
+        m_producer->set_in_and_out(0, duration - 1);
+        updateProducer();
+    }
 }
 
-QUrl Generators::getSavedClip(QString clipFolder)
+bool Generators::save(const QUrl &url, int duration)
 {
-    if (clipFolder.isEmpty()) {
-        clipFolder = KRecentDirs::dir(QStringLiteral(":WunjoClipFolder"));
+    if (!m_view || !url.isLocalFile() || duration < 1) {
+        return false;
     }
-    if (clipFolder.isEmpty()) {
-        clipFolder = QDir::homePath();
+    Mlt::Tractor tractor(pCore->getProjectProfile());
+    Mlt::Playlist playlist(pCore->getProjectProfile());
+    m_producer->set("length", duration);
+    m_producer->set_in_and_out(0, duration - 1);
+    playlist.append(*m_producer);
+    tractor.set_track(playlist, 0);
+    if (!hasAudio()) {
+        Mlt::Producer track(tractor.track(0));
+        track.set("hide", 2);
     }
-    QFileDialog fd(this);
-    fd.setDirectory(clipFolder);
-    fd.setNameFilter(i18n("MLT Playlist (*.mlt)"));
-    fd.setAcceptMode(QFileDialog::AcceptSave);
-    fd.setFileMode(QFileDialog::AnyFile);
-    fd.setDefaultSuffix(QStringLiteral("mlt"));
-    if (fd.exec() != QDialog::Accepted || fd.selectedUrls().isEmpty()) {
-        return QUrl();
+    QReadLocker lock(&pCore->xmlMutex);
+    Mlt::Consumer output(pCore->getProjectProfile(), "xml", url.toLocalFile().toUtf8().constData());
+    if (!output.is_valid() || output.connect(tractor) != 0 || output.run() != 0 || QFileInfo(url.toLocalFile()).size() <= 0) {
+        return false;
     }
-    QUrl url = fd.selectedUrls().constFirst();
-
-    if (url.isValid()) {
-        Mlt::Tractor trac(pCore->getProjectProfile());
-        Mlt::Playlist playlist(pCore->getProjectProfile());
-        m_producer->set("length", m_timePos->getValue());
-        m_producer->set_in_and_out(0, m_timePos->getValue() - 1);
-        playlist.append(*m_producer);
-        trac.set_track(playlist, 0);
-        if (!hasAudio()) {
-            Mlt::Producer trackProducer(trac.track(0));
-            trackProducer.set("hide", 2);
-        }
-        QReadLocker lock(&pCore->xmlMutex);
-        Mlt::Consumer c(pCore->getProjectProfile(), "xml", url.toLocalFile().toUtf8().constData());
-        c.connect(trac);
-        c.run();
-        return url;
-    }
-    return QUrl();
+    m_saved = url;
+    return true;
 }
 
 bool Generators::hasAudio() const
 {
-    if (m_audioCondition.isEmpty()) {
-        return false;
-    }
-    const QStringList paramCondition = m_audioCondition.value(m_audioCondition.firstKey());
-    if (paramCondition.isEmpty()) {
-        return true;
-    }
-    const QString paramVal = m_producer->get(m_audioCondition.firstKey().toUtf8().constData());
-    if (paramCondition.contains(paramVal)) {
-        return true;
+    for (auto it = m_audioCondition.cbegin(); it != m_audioCondition.cend(); ++it) {
+        if (it.value().isEmpty() || it.value().contains(QString::fromUtf8(m_producer->get(it.key().toUtf8().constData())))) {
+            return true;
+        }
     }
     return false;
 }

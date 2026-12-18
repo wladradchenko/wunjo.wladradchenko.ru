@@ -9,161 +9,96 @@
 #include "assets/model/assetcommand.hpp"
 #include "assets/model/assetparametermodel.hpp"
 #include "assets/view/widgets/abstractparamwidget.hpp"
+#include "assets/view/widgets/geometryeditwidget.hpp"
 #include "assets/view/widgets/keyframecontainer.hpp"
+#include "assets/stackitem.hpp"
 #include "core.h"
 #include "monitor/monitor.h"
 
-#include <QActionGroup>
+#include "effects/effectstack/view/stackdialog.hpp"
 #include <QDebug>
 #include <QDir>
-#include <QFontDatabase>
-#include <QFormLayout>
-#include <QInputDialog>
-#include <QLabel>
-#include <QMenu>
 #include <QStandardPaths>
-#include <QVBoxLayout>
 #include <utility>
 
-AssetParameterView::AssetParameterView(QWidget *parent)
-    : QWidget(parent)
-
+AssetParameterView::AssetParameterView(QObject *parent)
+    : StackItem(parent)
 {
-    m_lay = new QFormLayout(this);
-    m_lay->setVerticalSpacing(2);
-    // Presets Combo
-    m_presetMenu = new QMenu(this);
+    load(QStringLiteral("StackForm"));
 }
 
-void AssetParameterView::setModel(const std::shared_ptr<AssetParameterModel> &model, QSize frameSize, bool addSpacer)
+void AssetParameterView::setModel(const std::shared_ptr<AssetParameterModel> &model, QSize frameSize)
 {
     unsetModel();
     QMutexLocker lock(&m_lock);
     m_model = model;
-    setSizePolicy(QSizePolicy::Preferred, addSpacer ? QSizePolicy::Preferred : QSizePolicy::Fixed);
-    const QString paramTag = model->getAssetId();
-    QDir dir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/effects/presets/"));
-    const QString presetFile = dir.absoluteFilePath(QStringLiteral("%1.json").arg(paramTag));
-    connect(this, &AssetParameterView::updatePresets, this, [this, presetFile](const QString &presetName) {
-        m_presetMenu->clear();
-        m_presetGroup.reset(new QActionGroup(this));
-        m_presetGroup->setExclusive(true);
-        m_presetMenu->addAction(QIcon::fromTheme(QStringLiteral("view-refresh")), i18n("Reset Effect"), this, &AssetParameterView::resetValues);
-        // Save preset
-        m_presetMenu->addAction(QIcon::fromTheme(QStringLiteral("document-save-as-template")), i18n("Save preset…"), this, [&]() { slotSavePreset(); });
-        QAction *updatePreset = m_presetMenu->addAction(QIcon::fromTheme(QStringLiteral("document-save-as-template")), i18n("Update current preset"), this,
-                                                        &AssetParameterView::slotUpdatePreset);
-        QAction *deletePreset =
-            m_presetMenu->addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), i18n("Delete preset"), this, &AssetParameterView::slotDeleteCurrentPreset);
-        m_presetMenu->setWhatsThis(xi18nc("@info:whatsthis", "Deletes the currently selected preset."));
-        m_presetMenu->addSeparator();
-        QStringList presets = m_model->getPresetList(presetFile);
-        if (presetName.isEmpty() || presets.isEmpty()) {
-            updatePreset->setEnabled(false);
-            deletePreset->setEnabled(false);
-        }
-        for (const QString &pName : std::as_const(presets)) {
-            QAction *ac = m_presetMenu->addAction(pName, this, &AssetParameterView::slotLoadPreset);
-            m_presetGroup->addAction(ac);
-            ac->setData(pName);
-            ac->setCheckable(true);
-            if (pName == presetName) {
-                ac->setChecked(true);
-            }
-        }
-        m_presetMenu->addSeparator();
-        m_presetMenu->addAction(QIcon::fromTheme(QStringLiteral("document-save")), i18n("Save effect"), this, &AssetParameterView::saveEffect);
-    });
-    Q_EMIT updatePresets();
+    m_presetFile = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/effects/presets/%1.json").arg(model->getAssetId());
+    m_currentPreset.clear();
+    m_presets.clear();
     connect(m_model.get(), &AssetParameterModel::dataChanged, this, &AssetParameterView::refresh);
-    // First pass: find and create the keyframe widget for the first animated parameter
+    QVariantList rows;
+    // Positions in m_widgets match model rows, including rows handled by shared editors.
+    m_widgets.resize(model->rowCount(), nullptr);
     for (int i = 0; i < model->rowCount(); ++i) {
-        QModelIndex index = model->index(i, 0);
-        auto type = model->data(index, AssetParameterModel::TypeRole).value<ParamType>();
-        if (!m_mainKeyframeWidget && AssetParameterModel::isAnimated(type)) {
-            auto paramWidgets = AbstractParamWidget::construct(model, index, frameSize, this, m_lay);
-            if (paramWidgets.second) {
-                m_mainKeyframeWidget = paramWidgets.second;
+        const auto index = model->index(i, 0);
+        const auto type = index.data(AssetParameterModel::TypeRole).value<ParamType>();
+        if (AssetParameterModel::isAnimated(type)) {
+            if (!m_mainKeyframeWidget) {
+                m_mainKeyframeWidget = new KeyframeContainer(model, index, frameSize, this);
                 connect(this, &AssetParameterView::initKeyframeView, m_mainKeyframeWidget, &KeyframeContainer::slotInitMonitor);
                 connect(m_mainKeyframeWidget, &KeyframeContainer::seekToPos, this, &AssetParameterView::seekToPos);
                 connect(m_mainKeyframeWidget, &KeyframeContainer::activateEffect, this, &AssetParameterView::activateEffect);
                 connect(m_mainKeyframeWidget, &KeyframeContainer::disableCurrentFilter, this, &AssetParameterView::disableCurrentFilter);
-                connect(m_mainKeyframeWidget, &KeyframeContainer::updateHeight, this, [&]() {
-                    setFixedHeight(contentHeight());
-                    Q_EMIT updateHeight();
-                });
                 connect(this, &AssetParameterView::nextKeyframe, m_mainKeyframeWidget, &KeyframeContainer::goToNext);
                 connect(this, &AssetParameterView::previousKeyframe, m_mainKeyframeWidget, &KeyframeContainer::goToPrevious);
                 connect(this, &AssetParameterView::addRemoveKeyframe, m_mainKeyframeWidget, &KeyframeContainer::addRemove);
                 connect(this, &AssetParameterView::sendStandardCommand, m_mainKeyframeWidget, &KeyframeContainer::sendStandardCommand);
                 m_mainKeyframeWidget->initNeededSceneAndHelper();
             }
-            break;
-        }
-    }
-    // Second pass: add all animated params to the keyframe widget, and all others to the layout
-    int nonKeyframeRow = 0;
-    for (int i = 0; i < model->rowCount(); ++i) {
-        QModelIndex index = model->index(i, 0);
-        auto type = model->data(index, AssetParameterModel::TypeRole).value<ParamType>();
-        if (m_mainKeyframeWidget && (AssetParameterModel::isAnimated(type))) {
             if (type != ParamType::ColorWheel) {
                 m_mainKeyframeWidget->addParameter(index);
             }
-        } else if (type == ParamType::AvCurve) {
-            if (!m_mainCurveWidget) {
-                // First AvCurve param: create the widget
-                auto paramWidgets = AbstractParamWidget::construct(model, index, frameSize, this, m_lay);
-                AbstractParamWidget *w = paramWidgets.first;
-                if (w) {
-                    m_mainCurveWidget = w;
-                    connect(this, &AssetParameterView::initKeyframeView, w, &AbstractParamWidget::slotInitMonitor);
-                    connect(w, &AbstractParamWidget::valueChanged, this, &AssetParameterView::commitChanges);
-                    connect(w, &AbstractParamWidget::disableCurrentFilter, this, &AssetParameterView::disableCurrentFilter);
-                    connect(w, &AbstractParamWidget::seekToPos, this, &AssetParameterView::seekToPos);
-                    connect(w, &AbstractParamWidget::activateEffect, this, &AssetParameterView::activateEffect);
-                    connect(w, &AbstractParamWidget::updateHeight, this, [&]() {
-                        setMinimumHeight(contentHeight());
-                        Q_EMIT updateHeight();
-                    });
-                    m_lay->insertRow(nonKeyframeRow, w);
-                    nonKeyframeRow++;
-                }
-                m_widgets.push_back(w);
-            } else {
-                // Subsequent AvCurve params: add a tab to the existing widget
-                m_mainCurveWidget->addAvCurveTab(index);
-                // store a null placeholder so m_widgets indexing stays aligned with model rows
-                m_widgets.push_back(nullptr);
-            }
+            continue;
+        }
+        if (type == ParamType::AvCurve && m_mainCurveWidget) {
+            m_mainCurveWidget->addAvCurveTab(index);
+            continue;
+        }
+        auto *editor = AbstractParamWidget::construct(model, index, frameSize, this);
+        if (!editor) {
+            continue;
+        }
+        m_widgets[i] = editor;
+        if (type == ParamType::AvCurve) {
+            m_mainCurveWidget = editor;
+        }
+        connect(this, &AssetParameterView::initKeyframeView, editor, &AbstractParamWidget::slotInitMonitor);
+        connect(editor, &AbstractParamWidget::valueChanged, this, &AssetParameterView::commitChanges);
+        connect(editor, &AbstractParamWidget::disableCurrentFilter, this, &AssetParameterView::disableCurrentFilter);
+        connect(editor, &AbstractParamWidget::seekToPos, this, &AssetParameterView::seekToPos);
+        connect(editor, &AbstractParamWidget::activateEffect, this, &AssetParameterView::activateEffect);
+        if (type == ParamType::AvCurve || type == ParamType::Curve || type == ParamType::Bezier_spline || type == ParamType::Keywords || type == ParamType::Wipe ||
+            type == ParamType::Geometry || type == ParamType::FakeRect || type == ParamType::Filterjob || type == ParamType::PluginJob) {
+            rows.append(editor->formRow());
         } else {
-            auto paramWidgets = AbstractParamWidget::construct(model, index, frameSize, this, m_lay);
-            AbstractParamWidget *w = paramWidgets.first;
-            if (w) {
-                connect(this, &AssetParameterView::initKeyframeView, w, &AbstractParamWidget::slotInitMonitor);
-                connect(w, &AbstractParamWidget::valueChanged, this, &AssetParameterView::commitChanges);
-                connect(w, &AbstractParamWidget::disableCurrentFilter, this, &AssetParameterView::disableCurrentFilter);
-                connect(w, &AbstractParamWidget::seekToPos, this, &AssetParameterView::seekToPos);
-                connect(w, &AbstractParamWidget::activateEffect, this, &AssetParameterView::activateEffect);
-                connect(w, &AbstractParamWidget::updateHeight, this, [&]() {
-                    setMinimumHeight(contentHeight());
-                    Q_EMIT updateHeight();
-                });
-                if (type == ParamType::Curve || type == ParamType::Bezier_spline || type == ParamType::Keywords) {
-                    m_lay->insertRow(nonKeyframeRow, w);
-                    nonKeyframeRow++;
-                } else if (type != ParamType::Hidden) {
-                    m_lay->insertRow(nonKeyframeRow, w->createLabel(), w);
-                    nonKeyframeRow++;
-                }
-            }
-            m_widgets.push_back(w);
+            rows.append(editor->formRow(index.data(Qt::DisplayRole).toString()));
         }
     }
-    setMinimumHeight(contentHeight());
+    if (m_mainKeyframeWidget) {
+        rows.append(m_mainKeyframeWidget->rows());
+    }
+    setField("rows", rows);
     // Ensure effect parameters are adjusted to current position
     Monitor *monitor = pCore->getMonitor(m_model->monitorId);
     Q_EMIT monitor->seekPosition(monitor->position());
+}
+
+StackItem *AssetParameterView::addCompositionControls(bool mix)
+{
+    m_compositionControls = new StackItem(this);
+    m_compositionControls->load(QStringLiteral("CompositionControls"), {{"mix", mix}});
+    setField("controls", QVariant::fromValue(m_compositionControls));
+    return m_compositionControls;
 }
 
 QVector<QPair<QString, QVariant>> AssetParameterView::getDefaultValues() const
@@ -197,11 +132,8 @@ void AssetParameterView::resetValues()
         command->redo();
         delete command;
     }
-    // Unselect preset if any
-    QAction *ac = m_presetGroup->checkedAction();
-    if (ac) {
-        ac->setChecked(false);
-    }
+    m_currentPreset.clear();
+    Q_EMIT presetsChanged();
 }
 
 void AssetParameterView::disableCurrentFilter(bool disable)
@@ -259,14 +191,14 @@ void AssetParameterView::unsetModel()
         // if a model is already there, we have to disconnect signals first
         disconnect(m_model.get(), &AssetParameterModel::dataChanged, this, &AssetParameterView::refresh);
     }
+    setField("rows", QVariantList());
+    setField("controls", QVariant::fromValue<QObject *>(nullptr));
+    delete m_compositionControls;
+    m_compositionControls = nullptr;
     delete m_mainKeyframeWidget;
     m_mainKeyframeWidget = nullptr;
-    m_mainCurveWidget = nullptr; // owned by m_widgets or the layout, not separately
-    // Delete widgets
-    while (m_lay->rowCount() > 0) {
-        m_lay->removeRow(0);
-    }
-    // clear layout
+    m_mainCurveWidget = nullptr;
+    qDeleteAll(m_widgets);
     m_widgets.clear();
 
     // Release ownership of smart pointer
@@ -276,7 +208,7 @@ void AssetParameterView::unsetModel()
 void AssetParameterView::refresh(const QModelIndex &topLeft, const QModelIndex &bottomRight, const QVector<int> &roles)
 {
     QMutexLocker lock(&m_lock);
-    if (m_widgets.size() == 0 && !m_mainKeyframeWidget) {
+    if (!m_model || (m_widgets.empty() && !m_mainKeyframeWidget)) {
         // no visible param for this asset, abort
         return;
     }
@@ -319,11 +251,6 @@ void AssetParameterView::refresh(const QModelIndex &topLeft, const QModelIndex &
     }
 }
 
-int AssetParameterView::contentHeight() const
-{
-    return m_lay->minimumSize().height();
-}
-
 SceneType::MonitorSceneType AssetParameterView::needsMonitorEffectScene() const
 {
     SceneType::MonitorSceneType requestedType = SceneType::MonitorSceneDefault;
@@ -345,7 +272,9 @@ SceneType::MonitorSceneType AssetParameterView::needsMonitorEffectScene() const
 
 void AssetParameterView::slotRefresh()
 {
-    refresh(m_model->index(0, 0), m_model->index(m_model->rowCount() - 1, 0), {});
+    if (m_model) {
+        refresh(m_model->index(0, 0), m_model->index(m_model->rowCount() - 1, 0), {});
+    }
 }
 
 bool AssetParameterView::keyframesAllowed() const
@@ -370,75 +299,57 @@ void AssetParameterView::toggleKeyframes(bool enable)
 {
     if (m_mainKeyframeWidget) {
         m_mainKeyframeWidget->showKeyframes(enable);
-        setFixedHeight(contentHeight());
-        Q_EMIT updateHeight();
     }
 }
 
-void AssetParameterView::slotDeleteCurrentPreset()
+void AssetParameterView::refreshPresets()
 {
-    QAction *ac = m_presetGroup->checkedAction();
-    if (!ac) {
-        return;
+    m_presets = m_model->getPresetList(m_presetFile);
+    if (!m_presets.contains(m_currentPreset)) {
+        m_currentPreset.clear();
     }
-    slotDeletePreset(ac->data().toString());
+    Q_EMIT presetsChanged();
 }
 
 void AssetParameterView::slotDeletePreset(const QString &presetName)
 {
-    if (presetName.isEmpty()) {
-        return;
+    if (!presetName.isEmpty()) {
+        m_model->deletePreset(m_presetFile, presetName);
+        refreshPresets();
     }
-    QDir dir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/effects/presets/"));
-    if (dir.exists()) {
-        const QString presetFile = dir.absoluteFilePath(QStringLiteral("%1.json").arg(m_model->getAssetId()));
-        m_model->deletePreset(presetFile, presetName);
-        Q_EMIT updatePresets();
-    }
-}
-
-void AssetParameterView::slotUpdatePreset()
-{
-    QAction *ac = m_presetGroup->checkedAction();
-    if (!ac) {
-        return;
-    }
-    slotSavePreset(ac->data().toString());
 }
 
 void AssetParameterView::slotSavePreset(QString presetName)
 {
     if (presetName.isEmpty()) {
-        bool ok;
-        presetName =
-            QInputDialog::getText(this, i18nc("@title:window", "Enter Preset Name"), i18n("Enter the name of this preset:"), QLineEdit::Normal, QString(), &ok);
-        if (!ok) return;
+        const auto entry = StackDialog::edit(ownerWindow(), StackDialog::Form::Preset);
+        if (!entry) {
+            return;
+        }
+        presetName = entry->name;
     }
-    QDir dir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/effects/presets/"));
-    if (!dir.exists()) {
-        dir.mkpath(QStringLiteral("."));
-    }
-    const QString presetFile = dir.absoluteFilePath(QStringLiteral("%1.json").arg(m_model->getAssetId()));
-    m_model->savePreset(presetFile, presetName);
-    Q_EMIT updatePresets(presetName);
-}
-
-void AssetParameterView::slotLoadPreset()
-{
-    auto *action = qobject_cast<QAction *>(sender());
-    if (!action) {
+    if (!QDir().mkpath(QFileInfo(m_presetFile).absolutePath())) {
+        StackDialog::notify(ownerWindow(), i18n("Cannot write to file %1", m_presetFile));
         return;
     }
-    const QString presetName = action->data().toString();
-    QDir dir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/effects/presets/"));
-    const QString presetFile = dir.absoluteFilePath(QStringLiteral("%1.json").arg(m_model->getAssetId()));
-    const QVector<QPair<QString, QVariant>> params = m_model->loadPreset(presetFile, presetName);
-    auto *command = new AssetUpdateCommand(m_model, params);
-    pCore->pushUndo(command);
-    Q_EMIT updatePresets(presetName);
+    m_model->savePreset(m_presetFile, presetName);
+    m_currentPreset = presetName;
+    refreshPresets();
 }
 
-QMenu *AssetParameterView::presetMenu()
+void AssetParameterView::slotLoadPreset(const QString &presetName)
 {
-    return m_presetMenu;
+    const auto params = m_model->loadPreset(m_presetFile, presetName);
+    if (params.isEmpty()) {
+        return;
+    }
+    auto *command = new AssetUpdateCommand(m_model, params);
+    if (m_model->getOwnerId().itemId == -1) {
+        command->redo();
+        delete command;
+    } else {
+        pCore->pushUndo(command);
+    }
+    m_currentPreset = presetName;
+    Q_EMIT presetsChanged();
 }

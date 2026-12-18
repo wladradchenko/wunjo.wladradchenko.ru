@@ -9,17 +9,18 @@
 #include "core.h"
 #include "wunjosettings.h"
 
-#include <QApplication>
+#include <QGuiApplication>
+#include <QStyleHints>
 #include <QMouseEvent>
-#include <QStylePainter>
+#include <QPainter>
 #include <QtMath>
 
-#include <KColorScheme>
+#include <QFontInfo>
 #include <QFontDatabase>
 #include <utility>
 
-KeyframeView::KeyframeView(std::shared_ptr<KeyframeModelList> model, int duration, bool isRelative, QWidget *parent)
-    : QWidget(parent)
+KeyframeView::KeyframeView(std::shared_ptr<KeyframeModelList> model, int duration, bool isRelative, QObject *parent)
+    : QuickGraph(parent)
     , m_model(std::move(model))
     , m_duration(duration)
     , m_position(0)
@@ -39,28 +40,11 @@ KeyframeView::KeyframeView(std::shared_ptr<KeyframeModelList> model, int duratio
     , m_hoverZoom(false)
     , m_clickOffset(0)
 {
-    setMouseTracking(true);
-    setMinimumSize(QSize(150, 20));
-    setFont(QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont));
-    QPalette p = palette();
-    KColorScheme scheme(p.currentColorGroup(), KColorScheme::Window);
-    m_colSelected = palette().highlight().color();
-    m_colKeyframe = scheme.foreground(KColorScheme::NormalText).color();
-    m_size = QFontInfo(font()).pixelSize() * 3;
+    m_size = QFontInfo(QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont)).pixelSize() * 3;
     m_lineHeight = int(m_size / 2.1);
     m_zoomHeight = m_size * 3 / 4;
     m_offset = m_size / 4;
-    setFixedHeight(m_size);
-    setSizePolicy(QSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed));
-    m_centerConnection = connect(this, &KeyframeView::updateKeyframeOriginal, this, [&](int pos) {
-        m_currentKeyframeOriginal = pos;
-        update();
-    });
-}
-
-KeyframeView::~KeyframeView()
-{
-    QObject::disconnect(m_centerConnection);
+    setImplicitHeight(m_size);
 }
 
 void KeyframeView::slotOnFocus()
@@ -68,12 +52,6 @@ void KeyframeView::slotOnFocus()
     connect(m_model.get(), &KeyframeModelList::modelChanged, this, &KeyframeView::slotModelChanged);
     connect(m_model.get(), &KeyframeModelList::modelDisplayChanged, this, &KeyframeView::slotModelDisplayChanged);
     update();
-}
-
-void KeyframeView::slotLoseFocus()
-{
-    disconnect(m_model.get(), &KeyframeModelList::modelChanged, this, &KeyframeView::slotModelChanged);
-    disconnect(m_model.get(), &KeyframeModelList::modelDisplayChanged, this, &KeyframeView::slotModelDisplayChanged);
 }
 
 void KeyframeView::slotModelChanged()
@@ -100,7 +78,7 @@ void KeyframeView::slotSetPosition(int pos, bool isInRange)
     }
     if (pos != m_position) {
         m_position = pos;
-        double zoomPos = double(m_position) / m_duration;
+        double zoomPos = double(m_position) / qMax(1, m_duration - 1);
         if (zoomPos < m_zoomHandle.x()) {
             double interval = m_zoomHandle.y() - m_zoomHandle.x();
             zoomPos = qBound(0.0, zoomPos - interval / 5, 1.0);
@@ -120,31 +98,6 @@ void KeyframeView::initKeyframePos()
 {
     int offset = m_relative ? 0 : pCore->getItemIn(m_model->getOwnerId());
     Q_EMIT atKeyframe(m_model->hasKeyframe(m_position + offset), m_model->singleKeyframe());
-}
-
-const QVector<int> KeyframeView::selectedKeyframesIndexes()
-{
-    return m_model->selectedKeyframes();
-}
-
-void KeyframeView::slotDuplicateKeyframe()
-{
-    int offset = m_relative ? 0 : pCore->getItemIn(m_model->getOwnerId());
-    if (m_model->activeKeyframe() > -1 && !m_model->hasKeyframe(m_position + offset)) {
-        Fun undo = []() { return true; };
-        Fun redo = []() { return true; };
-        int delta = offset + m_position - m_model->getPosAtIndex(m_model->activeKeyframe()).frames(pCore->getCurrentFps());
-        for (int &kf : m_model->selectedKeyframes()) {
-            int kfrPos = m_model->getPosAtIndex(kf).frames(pCore->getCurrentFps());
-            m_model->duplicateKeyframeWithUndo(GenTime(kfrPos, pCore->getCurrentFps()), GenTime(kfrPos + delta, pCore->getCurrentFps()), undo, redo);
-        }
-        pCore->pushUndo(undo, redo, i18n("Duplicate keyframe"));
-    }
-}
-
-const QString KeyframeView::getAssetId()
-{
-    return m_model->getAssetId();
 }
 
 void KeyframeView::slotEditFramesType(QList<int> frames, int type, const QPersistentModelIndex &index)
@@ -172,47 +125,21 @@ void KeyframeView::setDuration(int duration)
 
 void KeyframeView::slotCenterKeyframe()
 {
-    if (m_currentKeyframeOriginal == -1 || m_currentKeyframeOriginal == m_position || m_currentKeyframeOriginal == 0) {
+    const int offset = m_relative ? 0 : pCore->getItemIn(m_model->getOwnerId());
+    const int active = m_model->activeKeyframe();
+    if (active <= 0 || active >= m_model->count() || m_position < 0) {
         return;
     }
-    int offset = m_relative ? 0 : pCore->getItemIn(m_model->getOwnerId());
-    if (!m_model->hasKeyframe(m_currentKeyframeOriginal)) {
-        return;
+    const auto source = m_model->getPosAtIndex(active);
+    const GenTime target(m_position + offset, pCore->getCurrentFps());
+    if (source != target) {
+        m_model->moveKeyframe(source, target, true);
     }
-    Fun undo = []() { return true; };
-    Fun redo = []() { return true; };
-    int delta = m_position - (m_currentKeyframeOriginal - offset);
-    int sourcePosition = m_currentKeyframeOriginal;
-    QVector<int> updatedSelection;
-    for (int &kf : m_model->selectedKeyframes()) {
-        if (kf == 0) {
-            // Don't allow moving first keyframe
-            updatedSelection << 0;
-            continue;
-        }
-        int kfPos = m_model->getPosAtIndex(kf).frames(pCore->getCurrentFps());
-        GenTime initPos(kfPos, pCore->getCurrentFps());
-        GenTime targetPos(kfPos + delta, pCore->getCurrentFps());
-        m_model->moveKeyframeWithUndo(initPos, targetPos, undo, redo);
-        break;
-    }
-    Fun local_redo = [this, position = m_position]() {
-        Q_EMIT updateKeyframeOriginal(position);
-        return true;
-    };
-    Fun local_undo = [this, sourcePosition]() {
-        Q_EMIT updateKeyframeOriginal(sourcePosition);
-        return true;
-    };
-    local_redo();
-    PUSH_LAMBDA(local_redo, redo);
-    PUSH_FRONT_LAMBDA(local_undo, undo);
-    pCore->pushUndo(undo, redo, i18nc("@action", "Move keyframe"));
 }
 
 void KeyframeView::mousePressEvent(QMouseEvent *event)
 {
-    if (m_duration == 0) {
+    if (m_duration <= 0 || width() <= 2 * m_offset) {
         // Edge case: when a keyframable effect is added as a track effect to an empty project
         return;
     }
@@ -237,7 +164,7 @@ void KeyframeView::mousePressEvent(QMouseEvent *event)
             }
             m_keyframeZonePress = true;
             auto keyframe = m_model->getClosestKeyframe(position, &ok);
-            if (ok && qAbs(keyframe.first.frames(pCore->getCurrentFps()) - pos - offset) * m_scale * m_zoomFactor < QApplication::startDragDistance()) {
+            if (ok && qAbs(keyframe.first.frames(pCore->getCurrentFps()) - pos - offset) * m_scale * m_zoomFactor < QGuiApplication::styleHints()->startDragDistance()) {
                 // Select and seek to keyframe
                 int currentIx = m_model->getIndexForPos(keyframe.first);
                 m_currentKeyframeOriginal = keyframe.first.frames(pCore->getCurrentFps());
@@ -301,8 +228,11 @@ void KeyframeView::mousePressEvent(QMouseEvent *event)
     }
 }
 
-void KeyframeView::mouseMoveEvent(QMouseEvent *event)
+void KeyframeView::pointerMove(QSinglePointEvent *event)
 {
+    if (width() <= 2 * m_offset) {
+        return;
+    }
     int offset = m_relative ? 0 : pCore->getItemIn(m_model->getOwnerId());
     double zoomStart = m_zoomHandle.x() * (width() - 2 * m_offset);
     double zoomEnd = m_zoomHandle.y() * (width() - 2 * m_offset);
@@ -346,39 +276,28 @@ void KeyframeView::mouseMoveEvent(QMouseEvent *event)
             }
             return;
         }
-        if (m_model->activeKeyframe() == pos) {
-            return;
-        }
-        if (m_model->activeKeyframe() > 0 && m_currentKeyframeOriginal > -1 && m_clickPoint == -1 &&
-            (m_moveKeyframeMode ||
-             (qAbs(pos - (m_currentKeyframeOriginal - offset)) * m_scale * m_zoomFactor < QApplication::startDragDistance() && m_keyframeZonePress))) {
-            m_moveKeyframeMode = true;
-            if (!m_model->hasKeyframe(pos + offset)) {
-                int delta = pos - (m_model->getPosAtIndex(m_model->activeKeyframe()).frames(pCore->getCurrentFps()) - offset);
-                // Check that the move is possible
-                for (int &kf : m_model->selectedKeyframes()) {
-                    int updatedPos = m_model->getPosAtIndex(kf).frames(pCore->getCurrentFps()) + delta;
-                    if (m_model->hasKeyframe(updatedPos)) {
-                        // Don't allow moving over another keyframe
-                        return;
-                    }
+        const int active = m_model->activeKeyframe();
+        if (m_keyframeZonePress && active > 0 && active < m_model->count() && m_currentKeyframeOriginal >= 0 && m_clickPoint < 0) {
+            const double fps = pCore->getCurrentFps();
+            const GenTime current = m_model->getPosAtIndex(active);
+            const int delta = pos + offset - current.frames(fps);
+            if (!delta || m_model->hasKeyframe(pos + offset)) {
+                return;
+            }
+            for (const int row : m_model->selectedKeyframes()) {
+                if (row <= 0 || row >= m_model->count()) {
+                    continue;
                 }
-                for (int &kf : m_model->selectedKeyframes()) {
-                    if (kf == 0) {
-                        // Don't allow moving first keyframe
-                        continue;
-                    }
-                    int kfPos = m_model->getPosAtIndex(kf).frames(pCore->getCurrentFps());
-                    GenTime currentPos(kfPos, pCore->getCurrentFps());
-                    GenTime updatedPos(kfPos + delta, pCore->getCurrentFps());
-                    if (!m_model->moveKeyframe(currentPos, updatedPos, false)) {
-                        qDebug() << "=== FAILED KF MOVE!!!";
-                        Q_ASSERT(false);
-                    }
-                    // We only move first keyframe, the other are moved in the model command
-                    break;
+                const int target = m_model->getPosAtIndex(row).frames(fps) + delta;
+                if (target <= offset || target >= offset + m_duration || m_model->hasKeyframe(target)) {
+                    return;
                 }
             }
+            // The model moves the selection as a unit.
+            if (!m_model->moveKeyframe(current, GenTime(pos + offset, fps), false)) {
+                return;
+            }
+            m_moveKeyframeMode = true;
         }
         // Rubberband selection
         if (m_clickPoint >= 0) {
@@ -417,10 +336,10 @@ void KeyframeView::mouseMoveEvent(QMouseEvent *event)
         bool ok;
         auto keyframe = m_model->getClosestKeyframe(position, &ok);
         if (ok && qAbs(((position.frames(pCore->getCurrentFps()) - keyframe.first.frames(pCore->getCurrentFps())) * m_scale) * m_zoomFactor) <
-                      QApplication::startDragDistance()) {
+                      QGuiApplication::styleHints()->startDragDistance()) {
             m_hoverKeyframe = keyframe.first.frames(pCore->getCurrentFps()) - offset;
             setCursor(Qt::PointingHandCursor);
-            setToolTip(KeyframeModel::getKeyframeTypes().value(keyframe.second));
+            setHint(KeyframeModel::getKeyframeTypes().value(keyframe.second));
             m_hoverZoomIn = false;
             m_hoverZoomOut = false;
             m_hoverZoom = false;
@@ -430,7 +349,7 @@ void KeyframeView::mouseMoveEvent(QMouseEvent *event)
     }
     if (event->position().y() > m_zoomHeight + 2) {
         // Moving in zoom area
-        if (qAbs(event->position().x() - m_offset - (m_zoomHandle.x() * (width() - 2 * m_offset))) < QApplication::startDragDistance()) {
+        if (qAbs(event->position().x() - m_offset - (m_zoomHandle.x() * (width() - 2 * m_offset))) < QGuiApplication::styleHints()->startDragDistance()) {
             setCursor(Qt::SizeHorCursor);
             m_hoverZoomIn = true;
             m_hoverZoomOut = false;
@@ -438,7 +357,7 @@ void KeyframeView::mouseMoveEvent(QMouseEvent *event)
             update();
             return;
         }
-        if (qAbs(event->position().x() - m_offset - (m_zoomHandle.y() * (width() - 2 * m_offset))) < QApplication::startDragDistance()) {
+        if (qAbs(event->position().x() - m_offset - (m_zoomHandle.y() * (width() - 2 * m_offset))) < QGuiApplication::styleHints()->startDragDistance()) {
             setCursor(Qt::SizeHorCursor);
             m_hoverZoomOut = true;
             m_hoverZoomIn = false;
@@ -458,6 +377,7 @@ void KeyframeView::mouseMoveEvent(QMouseEvent *event)
     }
 
     if (m_hoverKeyframe != -1 || m_hoverZoomOut || m_hoverZoomIn || m_hoverZoom) {
+        setHint({});
         m_hoverKeyframe = -1;
         m_hoverZoomOut = false;
         m_hoverZoomIn = false;
@@ -475,38 +395,13 @@ void KeyframeView::mouseReleaseEvent(QMouseEvent *event)
         m_clickEnd = -1;
         update();
     }
-    if (m_moveKeyframeMode && m_model->activeKeyframe() >= 0 &&
-        m_currentKeyframeOriginal != m_model->getPosAtIndex(m_model->activeKeyframe()).frames(pCore->getCurrentFps())) {
-        int delta = m_model->getPosAtIndex(m_model->activeKeyframe()).frames(pCore->getCurrentFps()) - m_currentKeyframeOriginal;
-        // Move back all keyframes to their initial positions
-        for (int &kf : m_model->selectedKeyframes()) {
-            if (kf == 0) {
-                // Don't allow moving first keyframe
-                continue;
-            }
-            int kfPos = m_model->getPosAtIndex(kf).frames(pCore->getCurrentFps());
-            GenTime initPos(kfPos - delta, pCore->getCurrentFps());
-            GenTime targetPos(kfPos, pCore->getCurrentFps());
-            m_model->moveKeyframe(targetPos, initPos, false, true);
-            break;
+    const int active = m_model->activeKeyframe();
+    if (m_moveKeyframeMode && active > 0 && active < m_model->count()) {
+        const GenTime from(m_currentKeyframeOriginal, pCore->getCurrentFps());
+        const auto to = m_model->getPosAtIndex(active);
+        if (to != from && m_model->moveKeyframe(to, from, false)) {
+            m_model->moveKeyframe(from, to, true);
         }
-        // Move all keyframes to their new positions
-        Fun undo = []() { return true; };
-        Fun redo = []() { return true; };
-        for (int &kf : m_model->selectedKeyframes()) {
-            if (kf == 0) {
-                // Don't allow moving first keyframe
-                continue;
-            }
-            int kfPos = m_model->getPosAtIndex(kf).frames(pCore->getCurrentFps());
-            GenTime initPos(kfPos, pCore->getCurrentFps());
-            GenTime targetPos(kfPos + delta, pCore->getCurrentFps());
-            m_model->moveKeyframeWithUndo(initPos, targetPos, undo, redo);
-            break;
-        }
-        m_currentKeyframeOriginal = m_model->getPosAtIndex(m_model->activeKeyframe()).frames(pCore->getCurrentFps());
-        pCore->pushUndo(undo, redo, i18np("Move keyframe", "Move keyframes", m_model->selectedKeyframes().size()));
-        qDebug() << "RELEASING keyframe move" << delta;
     }
     m_moveKeyframeMode = false;
     m_keyframeZonePress = false;
@@ -514,7 +409,7 @@ void KeyframeView::mouseReleaseEvent(QMouseEvent *event)
 
 void KeyframeView::mouseDoubleClickEvent(QMouseEvent *event)
 {
-    if (event->button() == Qt::LeftButton && event->position().y() < m_lineHeight) {
+    if (m_duration > 0 && width() > 2 * m_offset && event->button() == Qt::LeftButton && event->position().y() < m_lineHeight) {
         int offset = m_relative ? 0 : pCore->getItemIn(m_model->getOwnerId());
         double zoomStart = m_zoomHandle.x() * (width() - 2 * m_offset);
         double zoomEnd = m_zoomHandle.y() * (width() - 2 * m_offset);
@@ -524,7 +419,7 @@ void KeyframeView::mouseDoubleClickEvent(QMouseEvent *event)
         GenTime position(pos + offset, pCore->getCurrentFps());
         bool ok;
         auto keyframe = m_model->getClosestKeyframe(position, &ok);
-        if (ok && qAbs(keyframe.first.frames(pCore->getCurrentFps()) - pos - offset) * m_scale * m_zoomFactor < QApplication::startDragDistance()) {
+        if (ok && qAbs(keyframe.first.frames(pCore->getCurrentFps()) - pos - offset) * m_scale * m_zoomFactor < QGuiApplication::styleHints()->startDragDistance()) {
             if (keyframe.first.frames(pCore->getCurrentFps()) != offset) {
                 m_model->removeKeyframe(keyframe.first);
                 m_currentKeyframeOriginal = -1;
@@ -538,13 +433,17 @@ void KeyframeView::mouseDoubleClickEvent(QMouseEvent *event)
         // add new keyframe
         m_model->addKeyframe(position, KeyframeType::KeyframeEnum(WunjoSettings::defaultkeyframeinterp()));
     } else {
-        QWidget::mouseDoubleClickEvent(event);
+        QQuickPaintedItem::mouseDoubleClickEvent(event);
     }
     update();
 }
 
 void KeyframeView::wheelEvent(QWheelEvent *event)
 {
+    if (m_duration < 1 || width() <= 2 * m_offset) {
+        event->ignore();
+        return;
+    }
     if (event->modifiers() & Qt::AltModifier) {
         // Alt modifier seems to invert x/y axis
         if (event->angleDelta().x() > 0) {
@@ -587,11 +486,15 @@ void KeyframeView::wheelEvent(QWheelEvent *event)
     event->setAccepted(true);
 }
 
-void KeyframeView::paintEvent(QPaintEvent *event)
+void KeyframeView::paint(QPainter *painter)
 {
-    Q_UNUSED(event)
-
-    QStylePainter p(this);
+    if (width() <= 2 * m_offset || m_duration < 1) {
+        return;
+    }
+    QPainter &p = *painter;
+    const auto selectedColor = colors().highlight().color();
+    const auto normalColor = colors().windowText().color();
+    p.setPen(normalColor);
     int maxWidth = width() - 2 * m_offset;
     if (m_duration > 1) {
         m_scale = maxWidth / double(m_duration - 1);
@@ -652,24 +555,27 @@ void KeyframeView::paintEvent(QPaintEvent *event)
     /*
      * keyframes
      */
-    int kfrIx = 0;
-    QVector<int> selecteds = m_model->selectedKeyframes();
+    int row = -1;
+    const auto selection = m_model->selectedKeyframes();
+    const QSet<int> selecteds(selection.cbegin(), selection.cend());
     for (const auto &keyframe : *m_model.get()) {
+        ++row;
         int pos = keyframe.first.frames(fps) - offset;
-        if (pos < 0) continue;
-        double scaledPos = pos * m_scale;
-        if (scaledPos < m_zoomStart || qFloor(scaledPos) > zoomEnd) {
-            kfrIx++;
+        if (pos < 0) {
             continue;
         }
-        if (kfrIx == m_model->activeKeyframe()) {
+        double scaledPos = pos * m_scale;
+        if (scaledPos < m_zoomStart || qFloor(scaledPos) > zoomEnd) {
+            continue;
+        }
+        if (row == m_model->activeKeyframe()) {
             p.setBrush(Qt::red);
-        } else if (selecteds.contains(kfrIx)) {
+        } else if (selecteds.contains(row)) {
             p.setBrush(Qt::darkRed);
         } else if (pos == m_hoverKeyframe) {
-            p.setBrush(m_colSelected);
+            p.setBrush(selectedColor);
         } else {
-            p.setBrush(m_colKeyframe);
+            p.setBrush(normalColor);
         }
         scaledPos -= m_zoomStart;
         scaledPos *= m_zoomFactor;
@@ -690,15 +596,12 @@ void KeyframeView::paintEvent(QPaintEvent *event)
             p.drawEllipse(QRectF(scaledPos - headOffset / 2.0, 0, headOffset, headOffset));
             break;
         }
-        kfrIx++;
     }
-
-    p.setPen(palette().dark().color());
 
     /*
      * Time-"line"
      */
-    p.setPen(m_colKeyframe);
+    p.setPen(normalColor);
     p.drawLine(m_offset, m_lineHeight, width() - m_offset, m_lineHeight);
     p.drawLine(m_offset, m_lineHeight - headOffset / 2, m_offset, m_lineHeight + headOffset / 2);
     p.drawLine(width() - m_offset, m_lineHeight - headOffset / 2, width() - m_offset, m_lineHeight + headOffset / 2);
@@ -712,12 +615,11 @@ void KeyframeView::paintEvent(QPaintEvent *event)
             scaledPos -= m_zoomStart;
             scaledPos *= m_zoomFactor;
             scaledPos += m_offset;
-            QPolygon pa(3);
             int cursorwidth = int((m_zoomHeight - m_lineHeight) / 1.8);
             QPolygonF position = QPolygonF() << QPointF(-cursorwidth, m_zoomHeight - 3) << QPointF(cursorwidth, m_zoomHeight - 3)
                                              << QPointF(0, m_lineHeight + 1);
             position.translate(scaledPos, 0);
-            p.setBrush(m_colKeyframe);
+            p.setBrush(normalColor);
             p.drawPolygon(position);
         }
     }
@@ -726,82 +628,15 @@ void KeyframeView::paintEvent(QPaintEvent *event)
         int min = int((qMin(m_clickPoint, m_clickEnd) * m_scale - m_zoomStart) * m_zoomFactor + m_offset);
         int max = int((qMax(m_clickPoint, m_clickEnd) * m_scale - m_zoomStart) * m_zoomFactor + m_offset);
         p.setOpacity(0.5);
-        p.fillRect(QRect(min, 0, max - min, m_lineHeight), palette().highlight());
+        p.fillRect(QRect(min, 0, max - min, m_lineHeight), colors().highlight());
         p.setOpacity(1);
     }
 
     // Zoom bar
     p.setPen(Qt::NoPen);
-    p.setBrush(palette().mid());
+    p.setBrush(colors().mid());
     p.drawRoundedRect(m_offset, m_zoomHeight + 3, width() - 2 * m_offset, m_size - m_zoomHeight - 3, m_lineHeight / 5, m_lineHeight / 5);
-    p.setBrush(palette().highlight());
-    p.drawRoundedRect(int(m_offset + (width() - m_offset) * m_zoomHandle.x()), m_zoomHeight + 3,
+    p.setBrush(colors().highlight());
+    p.drawRoundedRect(int(m_offset + (width() - 2 * m_offset) * m_zoomHandle.x()), m_zoomHeight + 3,
                       int((width() - 2 * m_offset) * (m_zoomHandle.y() - m_zoomHandle.x())), m_size - m_zoomHeight - 3, m_lineHeight / 5, m_lineHeight / 5);
-}
-
-void KeyframeView::copyCurrentValue(const QModelIndex &ix, const QString &paramName)
-{
-    int offset = m_relative ? 0 : pCore->getItemIn(m_model->getOwnerId());
-    const QString val = m_model->getInterpolatedValue(m_position + offset, ix).toString();
-    QString newVal;
-    const QStringList vals = val.split(QLatin1Char(' '));
-    qDebug() << "=== COPYING VALS: " << val << " AT POS: " << m_position << ", PARAM NAME_ " << paramName;
-    auto *parentCommand = new QUndoCommand();
-    bool multiParams = paramName.contains(QLatin1Char(' '));
-    for (int &kfrIx : m_model->selectedKeyframes()) {
-        QString oldValue = m_model->getInterpolatedValue(m_model->getPosAtIndex(kfrIx), ix).toString();
-        QStringList oldVals = oldValue.split(QLatin1Char(' '));
-        bool found = false;
-        if (paramName.contains(QLatin1String("spinX"))) {
-            oldVals[0] = vals.at(0);
-            newVal = oldVals.join(QLatin1Char(' '));
-            found = true;
-            if (!multiParams) {
-                parentCommand->setText(i18n("Update keyframes X position"));
-            }
-        }
-        if (paramName.contains(QLatin1String("spinY"))) {
-            oldVals[1] = vals.at(1);
-            newVal = oldVals.join(QLatin1Char(' '));
-            found = true;
-            if (!multiParams) {
-                parentCommand->setText(i18n("Update keyframes Y position"));
-            }
-        }
-        if (paramName.contains(QLatin1String("spinW"))) {
-            oldVals[2] = vals.at(2);
-            newVal = oldVals.join(QLatin1Char(' '));
-            found = true;
-            if (!multiParams) {
-                parentCommand->setText(i18n("Update keyframes width"));
-            }
-        }
-        if (paramName.contains(QLatin1String("spinH"))) {
-            oldVals[3] = vals.at(3);
-            newVal = oldVals.join(QLatin1Char(' '));
-            found = true;
-            if (!multiParams) {
-                parentCommand->setText(i18n("Update keyframes height"));
-            }
-        }
-        if (paramName.contains(QLatin1String("spinO"))) {
-            oldVals[4] = vals.at(4);
-            newVal = oldVals.join(QLatin1Char(' '));
-            found = true;
-            if (!multiParams) {
-                parentCommand->setText(i18n("Update keyframes opacity"));
-            }
-        }
-        if (!found) {
-            newVal = val;
-            parentCommand->setText(i18n("Update keyframes value"));
-        } else if (multiParams) {
-            parentCommand->setText(i18n("Update keyframes value"));
-        }
-        bool result = m_model->updateKeyframe(m_model->getPosAtIndex(kfrIx), newVal, -1, ix, parentCommand);
-        if (result) {
-            pCore->displayMessage(i18n("Keyframe value copied"), InformationMessage);
-        }
-    }
-    pCore->pushUndo(parentCommand);
 }

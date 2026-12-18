@@ -139,7 +139,7 @@ public:
     /** @brief Returns true is the clip can have the requested state */
     bool isCompatible(PlaylistState::ClipState state) const;
 
-    ClipPropertiesController *buildProperties(QWidget *parent);
+    ClipPropertiesController *buildProperties(QObject *parent);
     QPoint zone() const override;
 
     /** @brief Returns whether this clip has a url (=describes a file) or not. */

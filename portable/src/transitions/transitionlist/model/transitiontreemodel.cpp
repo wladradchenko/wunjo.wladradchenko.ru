@@ -10,10 +10,8 @@
 #include "transitions/transitionsrepository.hpp"
 #include <KLocalizedString>
 
-#include <KActionCategory>
 #include <QDebug>
 #include <QFileInfo>
-#include <QMenu>
 #include <QMimeData>
 #include <QPainter>
 #include <QPainterPath>
@@ -105,25 +103,6 @@ void TransitionTreeModel::reparseUpdatedAssets()
     }
 }
 
-void TransitionTreeModel::reloadAssetMenu(QMenu *effectsMenu, KActionCategory *effectActions)
-{
-    for (int i = 0; i < rowCount(); i++) {
-        std::shared_ptr<TreeItem> item = rootItem->child(i);
-        if (item->childCount() > 0) {
-            QMenu *catMenu = new QMenu(item->dataColumn(NameCol).toString(), effectsMenu);
-            effectsMenu->addMenu(catMenu);
-            for (int j = 0; j < item->childCount(); j++) {
-                std::shared_ptr<TreeItem> child = item->child(j);
-                QAction *a = new QAction(child->dataColumn(NameCol).toString(), catMenu);
-                const QString id = child->dataColumn(IdCol).toString();
-                a->setData(id);
-                catMenu->addAction(a);
-                effectActions->addAction("transition_" + id, a);
-            }
-        }
-    }
-}
-
 void TransitionTreeModel::setFavorite(const QModelIndex &index, bool favorite, bool isEffect)
 {
     if (!index.isValid()) {
@@ -146,7 +125,7 @@ void TransitionTreeModel::setFavorite(const QModelIndex &index, bool favorite, b
 
 void TransitionTreeModel::deleteEffect(const QModelIndex &) {}
 
-void TransitionTreeModel::editCustomAsset(const QString &, const QString &, const QModelIndex &) {}
+QString TransitionTreeModel::editCustomAsset(const QString &, const QString &, const QModelIndex &) { return {}; }
 
 QMimeData *TransitionTreeModel::mimeData(const QModelIndexList &indexes) const
 {

@@ -17,7 +17,8 @@ public:
     Q_INVOKABLE QStringList unusedFiles();
     Q_INVOKABLE void removeUnused();
     Q_INVOKABLE QString exportText(const QUrl &url, const QString &folder, const QString &profile) const;
-    static QStringList extractPlaylistUrls(const QString &path);
+    // Return original slideshow references separately when the caller needs the actual frames.
+    static QStringList extractPlaylistUrls(const QString &path, QStringList *slideshows = nullptr);
 
 Q_SIGNALS:
     void changed();

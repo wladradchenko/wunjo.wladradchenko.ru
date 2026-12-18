@@ -21,10 +21,9 @@ protected:
 public:
     /** @param flat if true, then the categories are not created */
     static std::shared_ptr<TransitionTreeModel> construct(bool flat = false, QObject *parent = nullptr);
-    void reloadAssetMenu(QMenu *effectsMenu, KActionCategory *effectActions) override;
     void setFavorite(const QModelIndex &index, bool favorite, bool isEffect) override;
     void deleteEffect(const QModelIndex &index) override;
-    void editCustomAsset(const QString &newName, const QString &newDescription, const QModelIndex &index) override;
+    QString editCustomAsset(const QString &newName, const QString &newDescription, const QModelIndex &index) override;
     QMimeData *mimeData(const QModelIndexList &indexes) const override;
 
 public Q_SLOTS:

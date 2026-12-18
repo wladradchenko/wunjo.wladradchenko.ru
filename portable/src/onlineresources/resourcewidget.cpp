@@ -18,7 +18,7 @@
 #include <KIO/JobTracker>
 #include <KJobTrackerInterface>
 #include <KLocalizedString>
-#include <KMessageBox>
+#include "dialogs/userprompt.h"
 #include <KRecentDirs>
 #include <KSharedConfig>
 
@@ -213,17 +213,13 @@ bool webLink(const QUrl &url)
 }
 } // namespace
 
-ResourceWidget::ResourceWidget(QWidget *parent)
-    : QQuickWidget(Core::sharedQmlEngine(), parent)
+ResourceWidget::ResourceWidget(QObject *parent)
+    : QuickPanel(Core::sharedQmlEngine(), parent)
     , m_results(new ResourceResultsModel(this))
     , m_filter(new ResourceResultsFilter(m_results, this))
     , m_imageProvider(QStringLiteral("online-resources-") + QUuid::createUuid().toString(QUuid::WithoutBraces))
     , m_networkManager(new QNetworkAccessManager(this))
 {
-    setResizeMode(SizeRootObjectToView);
-    setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
-    setMouseTracking(true);
-    setFocusPolicy(Qt::StrongFocus);
 
     const KConfigGroup config(KSharedConfig::openConfig(), QStringLiteral("OnlineResources"));
     m_stockZoom = qBound(0, config.readEntry("zoom", 7), 15);
@@ -242,10 +238,9 @@ ResourceWidget::ResourceWidget(QWidget *parent)
         rebuildProviders();
         const int restored = m_providerKeys.indexOf(providerKey);
         changeProvider(restored < 0 && !m_providerNames.isEmpty() ? 0 : restored);
-        if (isVisible() && m_started) {
-            loadIfEmpty();
-        }
+        scheduleLibraryLoad();
     });
+    connect(this, &QuickPanel::panelVisibilityChanged, this, &ResourceWidget::scheduleLibraryLoad);
     engine()->addImageProvider(m_imageProvider, new ResourceImages(this));
     setInitialProperties({{QStringLiteral("backend"), QVariant::fromValue(this)}});
     loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("OnlineResources"));
@@ -294,13 +289,17 @@ void ResourceWidget::saveConfig() const
 void ResourceWidget::started()
 {
     m_started = true;
+    scheduleLibraryLoad();
 }
 
-void ResourceWidget::showEvent(QShowEvent *event)
+void ResourceWidget::scheduleLibraryLoad()
 {
-    QQuickWidget::showEvent(event);
-    if (m_started) {
-        QTimer::singleShot(0, this, &ResourceWidget::loadIfEmpty);
+    if (m_started && isVisible() && isLibrary()) {
+        QTimer::singleShot(0, this, [this] {
+            if (isVisible()) {
+                loadIfEmpty();
+            }
+        });
     }
 }
 
@@ -929,11 +928,10 @@ void ResourceWidget::saveStockVersion(const QUrl &source)
     }
     m_import->source = source;
     Q_EMIT stateChanged();
-    KMessageBox::ButtonCode saved = KMessageBox::SecondaryAction;
-    if (KMessageBox::shouldBeShownTwoActions(i18n("Remember this decision"), saved)) {
-        Q_EMIT attributionRequested();
+    if (auto saved = Prompt::rememberedChoice(i18n("Remember this decision"))) {
+        confirmAttribution(*saved == Prompt::Primary, false);
     } else {
-        confirmAttribution(saved == KMessageBox::PrimaryAction, false);
+        Q_EMIT attributionRequested();
     }
 }
 
@@ -943,7 +941,7 @@ void ResourceWidget::confirmAttribution(bool include, bool remember)
         return;
     }
     if (remember) {
-        KMessageBox::saveDontShowAgainTwoActions(i18n("Remember this decision"), include ? KMessageBox::PrimaryAction : KMessageBox::SecondaryAction);
+        Prompt::rememberChoice(i18n("Remember this decision"), include ? Prompt::Primary : Prompt::Secondary);
     }
     const auto &item = m_import->item;
     if (include) {
@@ -1171,7 +1169,7 @@ void ResourceWidget::startDrag(int row)
     }
     auto *mime = new QMimeData;
     mime->setUrls({QUrl::fromLocalFile(dest)});
-    auto *drag = new QDrag(this);
+    auto *drag = new QDrag(dragSource());
     drag->setMimeData(mime);
     const auto *entry = m_results->entry(m_selected.row());
     const QSize size(72, 42);

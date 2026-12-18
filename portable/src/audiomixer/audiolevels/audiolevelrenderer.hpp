@@ -8,9 +8,9 @@
 #include "audioleveltypes.h"
 #include <QObject>
 #include <QPainter>
+#include <QPalette>
 #include <QPixmap>
 #include <QVector>
-#include <QWidget>
 
 /**
  * @brief Encapsulates layout state and calculations for audio level widgets

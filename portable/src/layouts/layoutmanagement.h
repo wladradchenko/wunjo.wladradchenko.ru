@@ -11,22 +11,26 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QMap>
 #include <QObject>
 #include <QTimer>
+#include <QVariantList>
 
 class KSelectAction;
 class KActionCategory;
 class QAction;
-class QButtonGroup;
-class QAbstractButton;
-class QHBoxLayout;
-class QLabel;
-class LayoutSwitcher;
-
 class LayoutManagement : public QObject
 {
     Q_OBJECT
+    Q_PROPERTY(QVariantList shortcuts MEMBER m_shortcuts NOTIFY shortcutsChanged)
+    Q_PROPERTY(QString currentLayout MEMBER m_currentLayoutId NOTIFY currentLayoutChanged)
+    Q_PROPERTY(bool saving READ saving NOTIFY savingChanged)
 
 public:
     explicit LayoutManagement(QObject *parent);
+
+    bool saving() const { return m_autosaveDisplayTimer.isActive(); }
+Q_SIGNALS:
+    void shortcutsChanged();
+    void currentLayoutChanged();
+    void savingChanged();
 
 public Q_SLOTS:
     /** @brief Loads a layout by LayoutInfo. */
@@ -44,23 +48,10 @@ private Q_SLOTS:
     void slotLoadLayoutFromAction(QAction *action);
     /** @brief Manage layout. */
     void slotManageLayouts();
-    /** @brief Hide the autosave indicator . */
-    void hideAutoSave();
-    /** @brief Show the autosave indicator for 2 seconds. */
-    void startAutoSave();
-    /** @brief Update Layout Switcher container palette on palette/theme change. */
-    void slotUpdatePalette();
-
 private:
-    /** @brief Populates the "load layout" menu. */
     void initializeLayouts();
-    /** @brief Updates the autosave icon with highlight color. */
-    void updateAutosaveIcon();
-    QWidget *m_container;
-    QWidget *m_autosaveContainer;
-    QWidget *m_switcherContainer;
-    LayoutSwitcher *m_layoutSwitcher;
-    QLabel *m_autosaveLabel;
+    void setCurrentLayout(const QString &id);
+    QVariantList m_shortcuts;
     QTimer m_autosaveDisplayTimer;
     KSelectAction *m_loadLayout;
     QList<QAction *> m_layoutActions;

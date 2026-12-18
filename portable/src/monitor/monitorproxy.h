@@ -13,7 +13,6 @@
 #include <QObject>
 #include <QUrl>
 
-class TimecodeDisplay;
 
 /** @class MonitorProxy
     @brief This class is a wrapper around the monitor / glwidget and handles communication
@@ -151,7 +150,7 @@ public:
     void setRulerHeight(int height);
     void setAudioSynced(bool synced);
     /** @brief Store a reference to the timecode display */
-    void setTimeCode(TimecodeDisplay *td);
+    void setTimeCode(const QString &text);
     /** @brief Set position in frames to be displayed in the monitor overlay for preview tile one
      *  @param frames Position in frames
      *  @param isRelative Whether @p frames is the absolute position (overwrite current) or an offset position (subtract from current)
@@ -261,7 +260,7 @@ private:
     bool m_seekFinished;
     bool m_audioSynced{false};
     QPoint m_undoZone;
-    TimecodeDisplay *m_td;
+    QString m_timecode;
     int m_trimmingFrames1;
     int m_trimmingFrames2;
     QVector <QPoint> m_clipBounds;

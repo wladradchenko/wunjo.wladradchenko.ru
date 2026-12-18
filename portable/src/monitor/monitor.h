@@ -11,12 +11,9 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "definitions.h"
 #include "utils/gentime.h"
 #include "scopes/sharedframe.h"
-#include "widgets/timecodedisplay.h"
 
 #include <QMutex>
 #include <QTimer>
-#include <QToolBar>
-#include <QWidgetAction>
 
 #include <memory>
 
@@ -27,18 +24,18 @@ class PluginManifest;
 struct PluginEffect;
 class MonitorManager;
 class MonitorProxy;
-class QSlider;
-class QToolButton;
-class KActionMenu;
+class MenuModel;
 class KDualAction;
 class KSelectAction;
-class KMessageWidget;
-class QScrollBar;
+class QuickPanel;
+class QKeyEvent;
+class QScreen;
+class QQuickItem;
 class RecManager;
 class QmlManager;
-class QLabel;
 class VideoWidget;
 class MonitorAudioLevel;
+class EditorToolBar;
 class MarkerSortModel;
 
 namespace Mlt {
@@ -46,18 +43,6 @@ class Profile;
 class Filter;
 class Transition;
 } // namespace Mlt
-
-class VolumeAction : public QWidgetAction
-{
-    Q_OBJECT
-public:
-    explicit VolumeAction(QObject *parent);
-    QWidget *createWidget(QWidget *parent) override;
-
-Q_SIGNALS:
-    void volumeChanged(int volume);
-};
-
 
 class Monitor : public AbstractMonitor
 {
@@ -67,8 +52,9 @@ public:
     friend class MonitorManager;
     friend class MaskManager;
 
-    Monitor(Wunjo::MonitorId id, MonitorManager *manager, QWidget *parent = nullptr);
+    Monitor(Wunjo::MonitorId id, MonitorManager *manager, QObject *parent = nullptr);
     ~Monitor() override;
+    QuickPanel *workspace() const { return m_workspace; }
 
     enum MonitorOverlay {
         InfoOverlay = 0x01,
@@ -84,7 +70,7 @@ public:
     void resetProfile();
     /** @brief Rebuild consumers after a property change */
     void resetConsumer(bool fullReset);
-    void setupMenu(QMenu *goMenu, QMenu *overlayMenu, QAction *playZone, QAction *playZoneFromCursor, QAction *loopZone, QMenu *markerMenu = nullptr,
+    void setupMenu(MenuModel *goMenu, MenuModel *overlayMenu, QAction *playZone, QAction *playZoneFromCursor, QAction *loopZone, MenuModel *markerMenu = nullptr,
                    QAction *loopClip = nullptr);
     const QString activeClipId(bool withSequence = false);
     int position();
@@ -93,8 +79,7 @@ public:
     /** @brief Controller for the clip currently displayed (only valid for clip monitor). */
     std::shared_ptr<ProjectClip> currentController() const;
     void reloadProducer(const QString &id);
-    /** @brief Reimplemented from QWidget, updates the palette colors. */
-    void setPalette(const QPalette &p);
+    void refreshPalette();
     /** @brief Returns current project's fps. */
     double fps() const;
     /** @brief Get url for the clip's thumbnail */
@@ -200,18 +185,6 @@ public:
     void markAudioDirty(bool dirty);
 
 protected:
-    void mousePressEvent(QMouseEvent *event) override;
-    void mouseReleaseEvent(QMouseEvent *event) override;
-    void mouseDoubleClickEvent(QMouseEvent *event) override;
-    void resizeEvent(QResizeEvent *event) override;
-    void keyPressEvent(QKeyEvent *event) override;
-
-    /** @brief Move to another position on mouse wheel event.
-     *
-     * Moves towards the end of the clip/timeline on mouse wheel down/back, the
-     * opposite on mouse wheel up/forward.
-     * Ctrl + wheel moves by a second, without Ctrl it moves by a single frame. */
-    void wheelEvent(QWheelEvent *event) override;
     void updateBgColor();
 
 private:
@@ -233,12 +206,7 @@ private:
     int m_faceOverlaySourcePos{0};
     /** @brief The QQuickView that handles our monitor display (video and qml overlay) **/
     VideoWidget *m_glMonitor;
-    /** @brief Container for our QQuickView monitor display (QQuickView needs to be embedded) **/
-    QWidget *m_glWidget;
-    /** @brief Scrollbar for our monitor view, used when zooming the monitor **/
-    QScrollBar *m_verticalScroll;
-    /** @brief Scrollbar for our monitor view, used when zooming the monitor **/
-    QScrollBar *m_horizontalScroll;
+    QuickPanel *m_workspace{nullptr};
     /** @brief Manager for qml overlay for the QQuickView **/
     QmlManager *m_qmlManager;
     std::shared_ptr<SnapModel> m_snaps;
@@ -251,40 +219,38 @@ private:
     std::shared_ptr<Mlt::Producer> m_splitProducer;
     std::shared_ptr<MarkerListModel> m_markerModel{nullptr};
     int m_length;
-    bool m_dragStarted;
+    void setWorkspaceMinimum(const QSize &size);
     RecManager *m_recManager;
-    /** @brief The widget showing current time position **/
-    TimecodeDisplay *m_timePos;
+
     KDualAction *m_playAction;
     KSelectAction *m_forceSize;
     KSelectAction *m_background;
     /** Has to be available so we can enable and disable it. */
     QAction *m_loopClipAction;
     QAction *m_zoomVisibilityAction;
-    KActionMenu *m_configMenuAction;
-    QMenu *m_contextMenu;
-    QMenu *m_playMenu;
-    KActionMenu *m_markerMenu;
-    QMenu *m_audioChannels;
-    QToolButton *m_streamsButton;
+    MenuModel *m_configMenu;
+    MenuModel *m_contextMenu;
+    MenuModel *m_playMenu;
+    MenuModel *m_markerMenu;
+    MenuModel *m_audioChannels;
     QAction *m_streamAction;
     /** true if selected clip is transition, false = selected clip is clip.
      *  Necessary because sometimes we get two signals, e.g. we get a clip and we get selected transition = nullptr. */
     bool m_loopClipTransition;
     GenTime getSnapForPos(bool previous);
-    QToolBar *m_toolbar;
-    QToolBar *m_trimmingbar;
+    EditorToolBar *m_toolbar;
+    EditorToolBar *m_trimmingbar;
     QAction *m_oneLess;
     QAction *m_oneMore;
     QAction *m_fiveLess;
     QAction *m_fiveMore;
-    QLabel *m_trimmingOffset;
+    QAction *m_trimmingOffset;
     QAction *m_editMarker;
-    KMessageWidget *m_infoMessage;
+    QuickPanel *m_controls{nullptr};
     int m_forceSizeFactor;
     SceneType::MonitorSceneType m_lastMonitorSceneType;
     SceneType::MonitorSceneType m_nextSceneType{SceneType::MonitorSceneNone};
-    MonitorAudioLevel *m_audioMeterWidget;
+    MonitorAudioLevel *m_audioLevels;
     QTimer m_droppedTimer;
     double m_displayedFps;
     int m_speedIndex;
@@ -293,7 +259,6 @@ private:
     QMetaObject::Connection m_captureConnection;
 
     // Fullscreen mirror window & widget.
-    QWidget *m_fullscreenWindow{nullptr};
     VideoWidget *m_monitorMirror{nullptr};
 
     void adjustScrollBars(float horizontal, float vertical);
@@ -336,8 +301,7 @@ private Q_SLOTS:
     void doKeyPressEvent(QKeyEvent *);
     /** @brief There was an error initializing Movit */
     void gpuError();
-    void setOffsetX(int x);
-    void setOffsetY(int y);
+    void updateOffsets(double horizontal, double vertical, int gutter);
     /** @brief Pan monitor view */
     void panView(QPoint diff);
     void slotSeekPosition(int);

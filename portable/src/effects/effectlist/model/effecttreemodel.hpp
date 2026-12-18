@@ -26,11 +26,10 @@ public:
     void removeEffect(const QString &id);
     void reloadTemplates();
     void reloadEffectFromIndex(const QModelIndex &index);
-    void reloadAssetMenu(QMenu *effectsMenu, KActionCategory *effectActions) override;
     void setFavorite(const QModelIndex &index, bool favorite, bool isEffect) override;
     void deleteEffect(const QModelIndex &index) override;
     bool isMasterOnly(const QString &assetId) const;
-    void editCustomAsset(const QString &newName, const QString &newDescription, const QModelIndex &index) override;
+    QString editCustomAsset(const QString &newName, const QString &newDescription, const QModelIndex &index) override;
     QMimeData *mimeData(const QModelIndexList &indexes) const override;
 
 protected:

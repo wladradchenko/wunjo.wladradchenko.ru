@@ -72,7 +72,7 @@ Dialog {
         font.pointSize: editor.font.pointSize * 1.25
     }
 
-    component NumberField: SpinBox {
+    component NumberField: NumberInput {
         id: field
         required property string key
         from: 1

@@ -289,12 +289,11 @@ You can set `default` to `"adjustcenter"`  to adjust the geometry to the frame s
 
 ##### `"urllist"`
 * url/path
-* represented by button to open "file open" dialog (like `url`) but in addition the file can be selected from a predefined list (like `"list"`) and it has support for KNewStuff (e.g. https://store.kde.org)
+* represented by button to open "file open" dialog (like `url`) but in addition the file can be selected from a predefined list (like `"list"`). Parameters using `%lumaPaths` or `%lutPaths` automatically offer local file management.
 * ###### additional attributes:
 | attribute name | description    |
 | :------------- | :------------- |
 | `filter`       | Filter for file extensions. Example : `"Source Files (*.cpp *.cc *.C);;Header files (*.h *.H)"` (warning: this format is different to `url`!) |
-| `newstuff` | _(optional)_ KNewStuff config file (usually placed in `wunjo/data` and added to `wunjo/src/uiresources.qrc` so the value looks like `":data/wunjo_wipes.knsrc"`). If this is empty no download button is shown|
 | `paramlist`    | list of possible values separated by semicolon (no whitespaces!). Special keywords `%lumaPaths` and `%lutPaths` are available to show files in the applications luma/lut directories |
 * ###### additional tags:
 | tag name         | description    |

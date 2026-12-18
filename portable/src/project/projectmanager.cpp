@@ -3,7 +3,10 @@ SPDX-FileCopyrightText: 2014 Till Theato <root@ttill.de>
 SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
+#include "layouts/editorcommands.h"
 #include "projectmanager.h"
+#include <QQuickItem>
+#include "dialogs/userprompt.h"
 #include "bin/bin.h"
 #include "bin/projectclip.h"
 #include "ai/facedatastore.h"
@@ -17,8 +20,9 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "monitor/monitormanager.h"
 #include "monitor/monitorproxy.h"
 #include "profiles/profilemodel.hpp"
-#include "project/dialogs/archivewidget.h"
-#include "project/dialogs/backupwidget.h"
+#include "project/dialogs/archivecontroller.h"
+#include "project/dialogs/projectdialog.h"
+#include "project/dialogs/backupcatalog.h"
 #include "project/dialogs/guideslist.h"
 #include "project/dialogs/noteswidget.h"
 #include "project/dialogs/projectsettings.h"
@@ -42,26 +46,25 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include <KActionCollection>
 #include <KConfigGroup>
+#include <KIO/CopyJob>
 #include <KJob>
-#include <KJobWidgets>
+#include <KJobWindows>
 #include <KLocalizedString>
-#include <KMessageBox>
 #include <KNotification>
 #include <KRecentDirs>
-#include <kddockwidgets/DockWidget.h>
+#include "layouts/editordock.h"
 #include <kddockwidgets/LayoutSaver.h>
 
 #include "wunjo_debug.h"
 #include <QAction>
 #include <QCryptographicHash>
-#include <QFileDialog>
+#include "project/dialogs/filepicker.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocale>
 #include <QMimeDatabase>
 #include <QMimeType>
-#include <QProgressDialog>
 #include <QSaveFile>
 #include <QTimeZone>
 #include <QUndoGroup>
@@ -131,24 +134,24 @@ void ProjectManager::init(const QUrl &projectUrl, const QStringList &clipList)
 {
     m_startUrl = projectUrl;
     m_loadClipsOnOpen = clipList;
-    m_fileRevert = KStandardAction::revert(this, SLOT(slotRevert()), pCore->window()->actionCollection());
+    m_fileRevert = KStandardAction::revert(this, SLOT(slotRevert()), pCore->commands().actionCollection());
     m_fileRevert->setIcon(QIcon::fromTheme(QStringLiteral("document-revert")));
     m_fileRevert->setEnabled(false);
 
-    QAction *a = KStandardAction::open(this, SLOT(slotOpenFile()), pCore->window()->actionCollection());
+    QAction *a = KStandardAction::open(this, SLOT(slotOpenFile()), pCore->commands().actionCollection());
     a->setIcon(QIcon::fromTheme(QStringLiteral("document-open")));
-    a = KStandardAction::saveAs(this, SLOT(saveFileAs()), pCore->window()->actionCollection());
+    a = KStandardAction::saveAs(this, SLOT(saveFileAs()), pCore->commands().actionCollection());
     a->setIcon(QIcon::fromTheme(QStringLiteral("document-save-as")));
-    a = KStandardAction::openNew(this, SLOT(newFile()), pCore->window()->actionCollection());
+    a = KStandardAction::openNew(this, SLOT(newFile()), pCore->commands().actionCollection());
     a->setIcon(QIcon::fromTheme(QStringLiteral("document-new")));
-    m_recentFilesAction = KStandardAction::openRecent(this, SLOT(openFile(QUrl)), pCore->window()->actionCollection());
+    m_recentFilesAction = KStandardAction::openRecent(this, SLOT(openFile(QUrl)), pCore->commands().actionCollection());
 
     QAction *saveCopyAction = new QAction(QIcon::fromTheme(QStringLiteral("document-save-as")), i18n("Save Copy…"), this);
-    pCore->window()->addAction(QStringLiteral("file_save_copy"), saveCopyAction);
+    pCore->commands().add(QStringLiteral("file_save_copy"), saveCopyAction);
     connect(saveCopyAction, &QAction::triggered, this, [this] { saveFileAs(true); });
 
     QAction *backupAction = new QAction(QIcon::fromTheme(QStringLiteral("edit-undo")), i18n("Open Backup File…"), this);
-    pCore->window()->addAction(QStringLiteral("open_backup"), backupAction);
+    pCore->commands().add(QStringLiteral("open_backup"), backupAction);
     connect(backupAction, SIGNAL(triggered(bool)), SLOT(slotOpenBackup()));
 
     m_autoSaveTimer.setSingleShot(true);
@@ -156,7 +159,7 @@ void ProjectManager::init(const QUrl &projectUrl, const QStringList &clipList)
     connect(&m_autoSaveTimer, &QTimer::timeout, this, &ProjectManager::slotAutoSave);
 }
 
-void ProjectManager::buildNotesWidget(KDDockWidgets::QtWidgets::DockWidget *tabbedDock)
+void ProjectManager::buildNotesWidget(EditorDock *tabbedDock)
 {
     m_notesPlugin = new NotesPlugin(tabbedDock, this);
 }
@@ -270,7 +273,7 @@ void ProjectManager::newFile(QString profileName, bool showProjectSettings)
     updateTimeline(true, QString(), QString(), QDateTime(), 0);
     pCore->window()->connectDocument();
     bool disabled = m_project->getDocumentProperty(QStringLiteral("disabletimelineeffects")) == QLatin1String("1");
-    QAction *disableEffects = pCore->window()->actionCollection()->action(QStringLiteral("disable_timeline_effects"));
+    QAction *disableEffects = pCore->commands().action(QStringLiteral("disable_timeline_effects"));
     if (disableEffects) {
         if (disabled != disableEffects->isChecked()) {
             disableEffects->blockSignals(true);
@@ -421,9 +424,9 @@ bool ProjectManager::closeCurrentDocument(bool saveChanges, bool quit)
     if (guiConstructed && pCore->window()->hasRunningTask()) {
         return false;
     }
-    // Disable autosave
-    m_autoSaveTimer.stop();
-    m_autoSaveChangeCount = 0;
+    if (quit && ((guiConstructed && !m_project) || (m_project && m_project->loading))) {
+        return false;
+    }
     if ((m_project != nullptr) && m_project->isModified() && saveChanges && !m_project->loading) {
         QString message;
         if (m_project->url().isEmpty()) {
@@ -432,24 +435,23 @@ bool ProjectManager::closeCurrentDocument(bool saveChanges, bool quit)
             message = i18n("The project <b>\"%1\"</b> has been changed.\nDo you want to save your changes?", m_project->url().fileName());
         }
 
-        switch (KMessageBox::warningTwoActionsCancel(pCore->window(), message, {}, KStandardGuiItem::save(), KStandardGuiItem::dontSave())) {
-        case KMessageBox::PrimaryAction:
+        switch (Prompt::chooseOrCancel(guiConstructed ? pCore->window()->editorWindow() : nullptr, message, {}, i18n("Save"), i18n("Do Not Save"))) {
+        case Prompt::Primary:
             // save document here. If saving fails, return false;
             if (!saveFile()) {
                 return false;
             }
             break;
-        case KMessageBox::Cancel:
+        case Prompt::Cancel:
             return false;
-            break;
         default:
             break;
         }
     }
+    // A cancelled close or failed save must leave the open document protected.
+    m_autoSaveTimer.stop();
+    m_autoSaveChangeCount = 0;
     if (quit) {
-        if (guiConstructed && m_project == nullptr) {
-            return false;
-        }
         pCore->closing = true;
     }
     if (m_project) {
@@ -475,12 +477,6 @@ bool ProjectManager::closeCurrentDocument(bool saveChanges, bool quit)
         }
         if (guiConstructed && !quit && !qApp->isSavingSession()) {
             pCore->bin()->abortOperations();
-        }
-        if (quit) {
-            if (m_project->loading) {
-                // Wait until project finished loading to close app
-                return false;
-            }
         }
         m_project->commandStack()->clear();
         pCore->cleanup();
@@ -600,12 +596,12 @@ bool ProjectManager::saveFileAs(const QString &outputFileName, bool saveOverExis
         QString newProjectFolder(saveFolder + QStringLiteral("/cachefiles"));
         if (m_prompting && ((oldProjectFolder.isEmpty() && m_project->m_sameProjectFolder) || m_project->projectTempFolder() == oldProjectFolder) &&
             newProjectFolder != m_project->projectTempFolder()) {
-            KMessageBox::ButtonCode answer = KMessageBox::warningContinueCancel(
-                pCore->window(), i18n("The location of the project file changed. You selected to use the location of the project file to save temporary files. "
-                                      "This will move all temporary files from <b>%1</b> to <b>%2</b>, the project file will then be reloaded",
-                                      m_project->projectTempFolder(), newProjectFolder));
+            Prompt::Choice answer = Prompt::confirm(
+                nullptr, i18n("The location of the project file changed. You selected to use the location of the project file to save temporary files. "
+                              "This will move all temporary files from <b>%1</b> to <b>%2</b>, the project file will then be reloaded",
+                              m_project->projectTempFolder(), newProjectFolder));
 
-            if (answer == KMessageBox::Continue) {
+            if (answer == Prompt::Primary) {
                 // Discard running jobs, for example proxy clips since data will be moved
                 pCore->taskManager.slotCancelJobs();
                 // Proceed with move
@@ -613,13 +609,12 @@ bool ProjectManager::saveFileAs(const QString &outputFileName, bool saveOverExis
                 bool ok;
                 documentId.toLongLong(&ok, 10);
                 if (!ok || documentId.isEmpty()) {
-                    KMessageBox::error(pCore->window(), i18n("Cannot perform operation, invalid document id: %1", documentId));
+                    Prompt::error(nullptr, i18n("Cannot perform operation, invalid document id: %1", documentId));
                 } else {
                     QDir newDir(newProjectFolder);
                     QDir oldDir(m_project->projectTempFolder());
                     if (newDir.exists(documentId)) {
-                        KMessageBox::error(pCore->window(),
-                                           i18n("Cannot perform operation, target directory already exists: %1", newDir.absoluteFilePath(documentId)));
+                        Prompt::error(nullptr, i18n("Cannot perform operation, target directory already exists: %1", newDir.absoluteFilePath(documentId)));
                     } else {
                         // Proceed with the move
                         // KIO::move needs to have dest folder existing to keep source folder name
@@ -642,24 +637,12 @@ void ProjectManager::saveRecentFiles()
 
 bool ProjectManager::saveFileAs(bool saveACopy)
 {
-    QFileDialog fd(pCore->window());
-    if (saveACopy) {
-        fd.setWindowTitle(i18nc("@title:window", "Save Copy"));
-    }
-    if (m_project->url().isValid()) {
-        fd.selectUrl(m_project->url());
-    } else {
-        fd.setDirectory(WunjoSettings::defaultprojectfolder());
-    }
-    fd.setNameFilter(getProjectNameFilters(false));
-    fd.setAcceptMode(QFileDialog::AcceptSave);
-    fd.setFileMode(QFileDialog::AnyFile);
-    fd.setDefaultSuffix(QStringLiteral("wmproj"));
-    if (fd.exec() != QDialog::Accepted || fd.selectedFiles().isEmpty()) {
+    const auto initial = m_project->url().isValid() ? m_project->url().toLocalFile() : WunjoSettings::defaultprojectfolder();
+    const auto title = saveACopy ? i18nc("@title:window", "Save Copy") : i18nc("@title:window", "Save Project");
+    QString outputFile = FilePicker::save(title, initial, getProjectNameFilters(false), {QStringLiteral("wmproj")});
+    if (outputFile.isEmpty()) {
         return false;
     }
-
-    QString outputFile = fd.selectedFiles().constFirst();
 
     bool ok;
     QDir cacheDir = m_project->getCacheDir(CacheBase, &ok);
@@ -700,7 +683,7 @@ void ProjectManager::slotOpenFile()
     if (!QFileInfo::exists(projectFolder)) {
         projectFolder = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
     }
-    QUrl url = QFileDialog::getOpenFileUrl(pCore->window(), QString(), QUrl::fromLocalFile(projectFolder), getProjectNameFilters());
+    QUrl url = FilePicker::openUrl(i18nc("@title:window", "Open Project"), projectFolder, getProjectNameFilters());
     if (!url.isValid()) {
         if (!m_project) {
             // First opening, switch to blank project
@@ -794,8 +777,8 @@ bool ProjectManager::checkForBackupFile(const QUrl &url, bool newFile)
 
     if (orphanedFile) {
         Q_EMIT pCore->GUISetupDone();
-        if (KMessageBox::questionTwoActions(nullptr, i18n("Auto-saved file exists. Do you want to recover now?"), i18n("File Recovery"),
-                                            KGuiItem(i18n("Recover")), KGuiItem(i18n("Do not recover"))) == KMessageBox::PrimaryAction) {
+        if (Prompt::choose(nullptr, i18n("Auto-saved file exists. Do you want to recover now?"), i18n("File Recovery"), i18n("Recover"),
+                           i18n("Do not recover")) == Prompt::Primary) {
             discard(undecided);
             doOpenFile(url, orphanedFile); // takes the file over
             return true;
@@ -821,9 +804,12 @@ void ProjectManager::openFile(const QUrl &url)
     if (isSupportedArchive(url)) {
         // Opening a compressed project file, we need to process it
         Q_EMIT pCore->GUISetupDone();
-        QPointer<ArchiveWidget> ar = new ArchiveWidget(url);
-        if (ar->exec() == QDialog::Accepted) {
-            openFile(QUrl::fromLocalFile(ar->extractedProjectFile()));
+        QString projectPath;
+        ArchiveController archive(url);
+        connect(&archive, &ArchiveController::extracted, &archive, [&projectPath](const QString &path) { projectPath = path; });
+        ProjectDialog::exec(Core::sharedQmlEngine(), pCore->window()->editorWindow(), QStringLiteral("ArchiveWindow"), &archive);
+        if (!projectPath.isEmpty()) {
+            openFile(QUrl::fromLocalFile(projectPath));
         } else if (m_startUrl.isValid()) {
             // we tried to open an invalid file from command line, init new project
             newFile(false);
@@ -831,7 +817,6 @@ void ProjectManager::openFile(const QUrl &url)
                 clearLockFile();
             }
         }
-        delete ar;
         return;
     }
 
@@ -840,7 +825,7 @@ void ProjectManager::openFile(const QUrl &url)
             return;
         }
         Q_EMIT pCore->GUISetupDone();
-        KMessageBox::error(pCore->window(), i18n("File %1 does not exist", url.toLocalFile()));
+        Prompt::error(nullptr, i18n("File %1 does not exist", url.toLocalFile()));
         Q_EMIT pCore->loadingMessageHide();
         newFile(false);
         if (freshStart) {
@@ -896,7 +881,7 @@ void ProjectManager::abortLoading()
         return;
     }
     if (m_prompting) {
-        KMessageBox::error(pCore->window(), i18n("Could not recover corrupted file."));
+        Prompt::error(nullptr, i18n("Could not recover corrupted file."));
     }
     Q_EMIT pCore->loadingMessageHide();
     // Don't propose to save corrupted doc
@@ -934,15 +919,15 @@ void ProjectManager::doOpenFile(const QUrl &url, KAutoSaveFile *stale, bool isBa
     WunjoDoc *doc = nullptr;
     if (!openResult.isSuccessful() && !openResult.isAborted() && m_prompting) {
         if (!isBackup) {
-            KMessageBox::ButtonCode answer = KMessageBox::warningTwoActionsCancel(
-                pCore->window(), i18n("Cannot open the project file. Error:\n%1\nDo you want to open a backup file?", openResult.getError()),
-                i18n("Error opening file"), KGuiItem(i18n("Open Backup")), KGuiItem(i18n("Recover")));
-            if (answer == KMessageBox::PrimaryAction) { // Open Backup
+            Prompt::Choice answer =
+                Prompt::chooseOrCancel(nullptr, i18n("Cannot open the project file. Error:\n%1\nDo you want to open a backup file?", openResult.getError()),
+                                       i18n("Error opening file"), i18n("Open Backup"), i18n("Recover"));
+            if (answer == Prompt::Primary) { // Open Backup
                 if (!slotOpenBackup(url)) {
                     newFile(false);
                 }
                 return;
-            } else if (answer == KMessageBox::SecondaryAction) { // Recover
+            } else if (answer == Prompt::Secondary) { // Recover
                 // if file was broken by Wunjo 0.9.4, we can try recovering it. If successful, continue through rest of this function.
                 openResult =
                     WunjoDoc::Open(stale ? QUrl::fromLocalFile(stale->fileName()) : url, QString(), pCore->window()->m_commandStack, true, pCore->window());
@@ -950,11 +935,11 @@ void ProjectManager::doOpenFile(const QUrl &url, KAutoSaveFile *stale, bool isBa
                     doc = openResult.getDocument().release();
                     doc->requestBackup();
                 } else {
-                    KMessageBox::error(pCore->window(), i18n("Could not recover corrupted file."));
+                    Prompt::error(nullptr, i18n("Could not recover corrupted file."));
                 }
             }
         } else {
-            KMessageBox::detailedError(pCore->window(), i18n("Could not open the backup project file."), openResult.getError());
+            Prompt::error(nullptr, i18n("Could not open the backup project file."), {}, openResult.getError());
         }
     } else {
         doc = openResult.getDocument().release();
@@ -1188,18 +1173,15 @@ void ProjectManager::polishTimelines(QList<QUuid> uuids)
         // Ensure correct vertical scrolling pos for all timelines
         for (auto &uid : uuids) {
             auto tl = pCore->window()->getTimeline(uid);
-            if (tl && tl->height() > 0) {
+            if (tl && tl->rootObject()->height() > 0) {
                 int activeTrackPosition = m_project->getSequenceProperty(uid, QStringLiteral("activeTrack"), QString::number(-1)).toInt();
                 if (activeTrackPosition == -2) {
                     // Subtitle model track always has ID == -2
                     tl->controller()->setActiveTrack(-2);
-                } else if (activeTrackPosition > -1 && activeTrackPosition < tl->model()->getTracksCount()) {
-                    // otherwise, convert the position to a track ID
-                    tl->controller()->setActiveTrack(tl->model()->getTrackIndexFromPosition(activeTrackPosition));
-                } else {
-                    qWarning() << "[BUG] \"activeTrack\" property is" << activeTrackPosition << "but track count is only" << tl->model()->getTracksCount();
-                    // set it to some valid track instead
-                    tl->controller()->setActiveTrack(tl->model()->getTrackIndexFromPosition(0));
+                } else if (const int count = tl->model()->getTracksCount(); count > 0) {
+                    // A new sequence may not have a saved position yet.
+                    const int position = activeTrackPosition >= 0 && activeTrackPosition < count ? activeTrackPosition : 0;
+                    tl->controller()->setActiveTrack(tl->model()->getTrackIndexFromPosition(position));
                 }
             }
         }
@@ -1211,11 +1193,9 @@ void ProjectManager::abortProjectLoad(const QUrl &url)
     m_project->setModified(false);
     Q_EMIT pCore->loadingMessageHide();
     pCore->monitorManager()->projectMonitor()->locked = false;
-    const int answer = m_prompting
-        ? KMessageBox::warningContinueCancelList(pCore->window(), i18n("Error opening file"), m_mltWarnings, i18n("Error opening file"),
-                                                KGuiItem(i18n("Open Backup")), KStandardGuiItem::cancel(), QString(), KMessageBox::Notify)
-        : KMessageBox::Cancel;
-    if (answer == KMessageBox::Continue) {
+    const int answer =
+        m_prompting ? Prompt::confirmList(nullptr, i18n("Error opening file"), m_mltWarnings, i18n("Error opening file"), i18n("Open Backup")) : Prompt::Cancel;
+    if (answer == Prompt::Primary) {
         // Open Backup
         m_mltWarnings.clear();
         delete m_project;
@@ -1279,9 +1259,8 @@ void ProjectManager::doOpenFileHeadless(const QUrl &url)
 void ProjectManager::slotRevert()
 {
     if (m_project->isModified() &&
-        KMessageBox::warningContinueCancel(pCore->window(),
-                                           i18n("This will delete all changes made since you last saved your project. Are you sure you want to continue?"),
-                                           i18n("Revert to last saved version")) == KMessageBox::Cancel) {
+        Prompt::confirm(nullptr, i18n("This will delete all changes made since you last saved your project. Are you sure you want to continue?"),
+                        i18n("Revert to last saved version")) == Prompt::Cancel) {
         return;
     }
     QUrl url = m_project->url();
@@ -1297,40 +1276,39 @@ WunjoDoc *ProjectManager::current()
 
 bool ProjectManager::slotOpenBackup(const QUrl &url)
 {
-    QUrl projectFile;
-    QUrl projectFolder;
-    QString projectId;
-    if (url.isValid()) {
-        // we could not open the project file, guess where the backups are
-        projectFolder = QUrl::fromLocalFile(WunjoSettings::defaultprojectfolder());
-        projectFile = url;
-    } else {
-        projectFolder = QUrl::fromLocalFile(m_project ? m_project->projectTempFolder() : QString());
-        projectFile = m_project->url();
-        projectId = m_project->getDocumentProperty(QStringLiteral("documentid"));
+    const bool currentProject = !url.isValid() && m_project;
+    const QUrl projectFile = currentProject ? m_project->url() : url;
+    const QString folder = currentProject ? m_project->projectTempFolder() : WunjoSettings::defaultprojectfolder();
+    const QString projectId = currentProject ? m_project->getDocumentProperty(QStringLiteral("documentid")) : QString();
+    BackupCatalog catalog(projectFile, QUrl::fromLocalFile(folder), projectId);
+    connect(&catalog, &BackupCatalog::revealRequested, &catalog, [](const QUrl &file) { pCore->highlightFileInExplorer({file}); });
+    ProjectDialog::exec(Core::sharedQmlEngine(), pCore->window()->editorWindow(), QStringLiteral("BackupWindow"), &catalog);
+    const QString backup = catalog.selectedFile();
+    if (backup.isEmpty()) {
+        return false;
     }
-    bool result = false;
-    QPointer<BackupWidget> dia = new BackupWidget(projectFile, projectFolder, projectId, pCore->window());
-    if (dia->exec() == QDialog::Accepted) {
-        QString requestedBackup = dia->selectedFile();
-        if (m_project) {
-            m_project->backupLastSavedVersion(projectFile.toLocalFile());
-            closeCurrentDocument(false);
-        }
-        doOpenFile(QUrl::fromLocalFile(requestedBackup), nullptr, true);
-        if (m_project) {
-            if (!m_project->url().isEmpty()) {
-                // Only update if restore succeeded
-                pCore->window()->slotEditSubtitle();
-                m_project->setUrl(projectFile);
-                m_project->setModified(true);
-            }
-            pCore->window()->setWindowTitle(m_project->description());
-            result = true;
+
+    if (m_project) {
+        // Saving during close may otherwise replace the selected version from the same minute.
+        m_project->setBackupToRestore(backup);
+        m_project->backupLastSavedVersion(m_project->url().toLocalFile());
+        if (!closeCurrentDocument()) {
+            m_project->setBackupToRestore(QString());
+            return false;
         }
     }
-    delete dia;
-    return result;
+    doOpenFile(QUrl::fromLocalFile(backup), nullptr, true);
+    if (!m_project) {
+        return false;
+    }
+    // A failed open can already have created an empty project.
+    if (m_project->url() == QUrl::fromLocalFile(backup)) {
+        pCore->window()->slotEditSubtitle();
+        m_project->setUrl(projectFile);
+        m_project->setModified(true);
+    }
+    pCore->window()->setWindowTitle(m_project->description());
+    return true;
 }
 
 KRecentFilesAction *ProjectManager::recentFilesAction()
@@ -1462,14 +1440,14 @@ QString ProjectManager::documentNotes() const
 void ProjectManager::slotAddProjectNote()
 {
     m_notesPlugin->showDock();
-    m_notesPlugin->widget()->setFocus();
+    m_notesPlugin->widget()->focusPanel();
     m_notesPlugin->widget()->addProjectNote();
 }
 
 void ProjectManager::slotAddTextNote(const QString &text)
 {
     m_notesPlugin->showDock();
-    m_notesPlugin->widget()->setFocus();
+    m_notesPlugin->widget()->focusPanel();
     m_notesPlugin->widget()->addTextNote(text);
 }
 
@@ -1601,14 +1579,14 @@ void ProjectManager::moveProjectData(const QString &src, const QString &dest)
     const QList<QUrl> proxyUrls = m_project->getProjectData(&ok);
     if (!ok) {
         // Could not move temporary data, abort
-        KMessageBox::error(pCore->window(), i18n("Error moving project folder, cannot access cache folder"));
+        Prompt::error(nullptr, i18n("Error moving project folder, cannot access cache folder"));
         return;
     }
     Fun copyTmp = [this, src, dest]() {
         // Move tmp folder (thumbnails, timeline preview)
         KIO::CopyJob *copyJob = KIO::move(QUrl::fromLocalFile(src), QUrl::fromLocalFile(dest), KIO::DefaultFlags);
         if (copyJob->uiDelegate()) {
-            KJobWidgets::setWindow(copyJob, pCore->window());
+            KJobWindows::setWindow(copyJob, pCore->window()->editorWindow());
         }
         connect(copyJob, &KJob::percentChanged, this, &ProjectManager::slotMoveProgress);
         connect(copyJob, &KJob::result, this, &ProjectManager::slotMoveFinished);
@@ -1623,11 +1601,11 @@ void ProjectManager::moveProjectData(const QString &src, const QString &dest)
                 if (job->error() == 0) {
                     copyTmp();
                 } else {
-                    KMessageBox::error(pCore->window(), i18n("Error moving project folder: %1", job->errorText()));
+                    Prompt::error(nullptr, i18n("Error moving project folder: %1", job->errorText()));
                 }
             });
             if (job->uiDelegate()) {
-                KJobWidgets::setWindow(job, pCore->window());
+                KJobWindows::setWindow(job, pCore->window()->editorWindow());
             }
         }
     } else {
@@ -1659,18 +1637,18 @@ void ProjectManager::slotMoveFinished(KJob *job)
         m_replacementPattern.clear();
         slotRevert();
     } else {
-        KMessageBox::error(pCore->window(), i18n("Error moving project folder: %1", job->errorText()));
+        Prompt::error(nullptr, i18n("Error moving project folder: %1", job->errorText()));
     }
 }
 
 void ProjectManager::requestBackup(const QString &errorMessage)
 {
-    KMessageBox::ButtonCode res = KMessageBox::warningContinueCancel(qApp->activeWindow(), errorMessage);
+    Prompt::Choice res = Prompt::confirm(nullptr, errorMessage);
     if (pCore->window()->getCurrentTimeline()) {
         pCore->window()->getCurrentTimeline()->loading = false;
     }
     m_project->setModified(false);
-    if (res == KMessageBox::Continue) {
+    if (res == Prompt::Primary) {
         // Try opening backup
         if (!slotOpenBackup(m_project->url())) {
             newFile(false);
@@ -1887,10 +1865,10 @@ void ProjectManager::saveWithUpdatedProfile(const QString &updatedProfile)
     if (m_project && m_project->isModified()) {
         // Save the project in a tmp file to convert
         if (!m_project->url().isEmpty()) {
-            switch (KMessageBox::warningTwoActionsCancel(
-                pCore->window(), i18n("The project <b>\"%1\"</b> has been changed.\nDo you want to save your changes?", m_project->url().fileName()), {},
-                KStandardGuiItem::save(), KStandardGuiItem::dontSave())) {
-            case KMessageBox::PrimaryAction:
+            switch (Prompt::chooseOrCancel(nullptr,
+                                           i18n("The project <b>\"%1\"</b> has been changed.\nDo you want to save your changes?", m_project->url().fileName()),
+                                           {}, i18n("Save"), i18n("Do Not Save"))) {
+            case Prompt::Primary:
                 // save document here. If saving fails, return false;
                 if (!saveFile()) {
                     Q_EMIT pCore->displayBinMessage(i18n("Project profile change aborted"), KMessageWidget::Information);
@@ -1951,7 +1929,7 @@ void ProjectManager::saveWithUpdatedProfile(const QString &updatedProfile)
 
     QDomDocument doc;
     if (!Xml::docContentFromFile(doc, currentFile, false)) {
-        KMessageBox::error(qApp->activeWindow(), i18n("Cannot read file %1", currentFile));
+        Prompt::error(nullptr, i18n("Cannot read file %1", currentFile));
         return;
     }
 
@@ -2056,19 +2034,19 @@ void ProjectManager::saveWithUpdatedProfile(const QString &updatedProfile)
     QFile file(convertedFile);
     bool temporaryProjectFile = QFileInfo(file).dir() == QDir::temp();
     if (!temporaryProjectFile && file.exists()) {
-        if (KMessageBox::warningTwoActions(qApp->activeWindow(), i18n("Output file %1 already exists.\nDo you want to overwrite it?", convertedFile), {},
-                                           KStandardGuiItem::overwrite(), KStandardGuiItem::cancel()) != KMessageBox::PrimaryAction) {
+        if (Prompt::choose(nullptr, i18n("Output file %1 already exists.\nDo you want to overwrite it?", convertedFile), {}, i18n("Overwrite"),
+                           i18n("Cancel")) != Prompt::Primary) {
             return;
         }
     }
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        KMessageBox::error(qApp->activeWindow(), i18n("Cannot write to file %1", convertedFile));
+        Prompt::error(nullptr, i18n("Cannot write to file %1", convertedFile));
         return;
     }
     QTextStream out(&file);
     out << doc.toString();
     if (file.error() != QFile::NoError) {
-        KMessageBox::error(qApp->activeWindow(), i18n("Cannot write to file %1", convertedFile));
+        Prompt::error(nullptr, i18n("Cannot write to file %1", convertedFile));
         file.close();
         return;
     }

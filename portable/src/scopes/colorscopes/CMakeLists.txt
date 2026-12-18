@@ -4,15 +4,11 @@
 set(wunjo_SRCS
   ${wunjo_SRCS}
   scopes/colorscopes/colorconstants.h
-  scopes/colorscopes/abstractgfxscopewidget.cpp
-  scopes/colorscopes/colorplaneexport.cpp
-  scopes/colorscopes/histogram.cpp
+  scopes/colorscopes/planeexport.cpp
   scopes/colorscopes/histogramgenerator.cpp
-  scopes/colorscopes/rgbparade.cpp
   scopes/colorscopes/rgbparadegenerator.cpp
-  scopes/colorscopes/vectorscope.cpp
+  scopes/colorscopes/videoscopegraph.cpp
   scopes/colorscopes/vectorscopegenerator.cpp
-  scopes/colorscopes/waveform.cpp
   scopes/colorscopes/waveformgenerator.cpp
   PARENT_SCOPE
 )

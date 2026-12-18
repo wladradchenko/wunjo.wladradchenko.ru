@@ -138,6 +138,7 @@
                 "-DCMAKE_BUILD_TYPE=RelWithDebInfo",
                 "-DRELEASE_BUILD=OFF",
                 "-DBUILD_TESTING=OFF",
+                "-DWUNJO_MLT_QT_GUI=ON",
                 "-DINSTALL_METAINFO=OFF"
             ],
             "post-install": [

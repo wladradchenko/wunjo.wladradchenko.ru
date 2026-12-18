@@ -328,8 +328,8 @@ private:
 };
 // clang-format on
 
-MetalVideoWidget::MetalVideoWidget(int id, QObject *parent)
-    : VideoWidget{id, parent}
+MetalVideoWidget::MetalVideoWidget(int id)
+    : VideoWidget{id}
     , m_renderer{new MetalVideoRenderer}
 {
     m_maxTextureSize = 16384;
@@ -339,8 +339,8 @@ MetalVideoWidget::~MetalVideoWidget() {}
 
 void MetalVideoWidget::initialize()
 {
-    m_renderer->displayRulerHeight = qRound(m_displayRulerHeight * devicePixelRatioF() * 0.5);
-    m_renderer->initialize(quickWindow());
+    m_renderer->displayRulerHeight = qRound(m_displayRulerHeight * devicePixelRatio() * 0.5);
+    m_renderer->initialize(this);
     VideoWidget::initialize();
 }
 
@@ -357,7 +357,7 @@ void MetalVideoWidget::renderVideo()
 void MetalVideoWidget::updateRulerHeight(int addedHeight)
 {
     VideoWidget::updateRulerHeight(addedHeight);
-    m_renderer->displayRulerHeight = qRound(m_displayRulerHeight * devicePixelRatioF() * 0.5);
+    m_renderer->displayRulerHeight = qRound(m_displayRulerHeight * devicePixelRatio() * 0.5);
 }
 
 #include "metalvideowidget.moc"

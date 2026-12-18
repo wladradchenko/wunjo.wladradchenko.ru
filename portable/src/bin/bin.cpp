@@ -6,16 +6,19 @@ This file is part of Wunjo. See www.wunjo.online.
 SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
+#include "layouts/editorcommands.h"
+#include "widgets/quickmenu.h"
 #include "bin.h"
+#include <QItemSelectionModel>
+#include "dialogs/userprompt.h"
 #include "bin/sequenceclip.h"
 #include "bincommands.h"
 #include "clipcreator.hpp"
 #include "core.h"
 #include "dialogs/clipcreationdialog.h"
-#include "dialogs/clipjobmanager.h"
+#include "project/dialogs/clipjobsettings.h"
 #include "dialogs/settings/wunjosettingsdialog.h"
 #include "dialogs/textbasededit.h"
-#include "dialogs/timeremap.h"
 #include "doc/documentchecker.h"
 #include "doc/docundostack.hpp"
 #include "doc/wunjodoc.h"
@@ -45,7 +48,8 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "playlistsubclip.h"
 #include "profiles/profilemodel.hpp"
 #include "project/dialogs/guideslist.h"
-#include "project/dialogs/slideshowclip.h"
+#include "project/dialogs/transcodechoice.h"
+#include "project/dialogs/slideshowdialog.h"
 #include "project/invaliddialog.h"
 #include "project/projectmanager.h"
 #include "projectclip.h"
@@ -57,58 +61,48 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "projectsubclip.h"
 #include "tagwidget.hpp"
 #include "timeline2/model/timelineitemmodel.hpp"
-#include "titler/titlewidget.h"
-#include "ui_qtextclip_ui.h"
+#include "titler/titleeditor.h"
+#include <QPainter>
 #include "undohelper.hpp"
 #include "utils/thumbnailcache.hpp"
 #include "xml/xml.hpp"
 
-#include <KActionMenu>
 #include <KColorScheme>
 #include <KIO/ApplicationLauncherJob>
 #include <KIO/FileCopyJob>
 #include <KIO/OpenFileManagerWindowJob>
 #include <KIconTheme>
-#include <KMessageBox>
-#include <KOpenWithDialog>
-#include <KRatingPainter>
 #include <KService>
-#include <KUrlRequesterDialog>
-#include <KXMLGUIFactory>
 
 #include <QCryptographicHash>
-#include <QButtonGroup>
+#include <QBuffer>
+#include "project/dialogs/clipjobdialog.h"
+#include "project/dialogs/projectdialog.h"
 #include <QDrag>
-#include <QEventLoop>
 #include <QFile>
-#include <QHBoxLayout>
-#include <QHelpEvent>
-#include <QMenu>
+#include "project/dialogs/filepicker.h"
+#include "widgets/menumodel.h"
+#include "widgets/kdemenus.h"
 #include <QMimeData>
-#include <QSlider>
-#include <QHeaderView>
 #include <QQmlComponent>
 #include <QQuickItem>
+#include <QShortcut>
 #include <QQuickWindow>
-#include <QQuickWidget>
-#include <QToolButton>
-#include <QToolTip>
+#include "widgets/quickpanel.h"
 #include <QUndoCommand>
 #include <QUrl>
-#include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <memory>
 #include <optional>
 #include <utility>
 
-Bin::Bin(std::shared_ptr<ProjectItemModel> model, QWidget *parent, bool isMainBin, BinViewType type)
-    : QWidget(parent)
+Bin::Bin(std::shared_ptr<ProjectItemModel> model, QObject *parent, bool isMainBin, BinViewType type)
+    : ProjectBinPanel(EditorWorkspace::panelParent(parent))
     , isLoading(false)
     , shouldCheckProfile(false)
     , m_isMainBin(isMainBin)
     , m_itemModel(model)
-    , m_itemView(nullptr)
     , m_doc(nullptr)
     , m_extractAudioAction(nullptr)
     , m_transcodeAction(nullptr)
@@ -124,94 +118,46 @@ Bin::Bin(std::shared_ptr<ProjectItemModel> model, QWidget *parent, bool isMainBi
     , m_filterUsageGroup(this)
     , m_filterTypeGroup(this)
     , m_invalidClipDialog(nullptr)
-    , m_transcodingDialog(nullptr)
     , m_gainedFocus(false)
     , m_audioDuration(0)
     , m_processedAudio(0)
 {
-    m_layout = new QVBoxLayout(this);
-
-    m_controlsView = new QQuickWidget(Core::sharedQmlEngine(), this);
-    m_controlsView->setResizeMode(QQuickWidget::SizeRootObjectToView);
-    m_controlsView->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-    m_controlsView->setFocusPolicy(Qt::StrongFocus);
-    m_controls = new ProjectBinControls(m_controlsView);
-    m_layout->addWidget(m_controlsView);
-    // Tags panel
-    m_tagsWidget = new TagWidget(this);
+    connect(rootObject(), SIGNAL(noticeDismissed()), this, SLOT(slotResetInfoMessage()));
     connect(m_tagsWidget, &TagWidget::switchTag, this, &Bin::switchTag);
     connect(m_tagsWidget, &TagWidget::updateProjectTags, this, &Bin::updateTags);
-    m_tagsWidget->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Preferred);
-    m_layout->addWidget(m_tagsWidget);
-    m_tagsWidget->setVisible(false);
-
-    m_layout->setSpacing(0);
-    m_layout->setContentsMargins(0, 0, 0, 0);
     QAction *findAction = KStandardAction::find(this, SLOT(focusSearch()), this);
-    addAction(findAction);
+    auto *find = new QShortcut(QKeySequence::Find, rootObject());
+    find->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(find, &QShortcut::activated, findAction, &QAction::trigger);
     findAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
-    connect(m_controls, &ProjectBinControls::searchTextChanged, this, [this] {
-        if (!m_proxyModel || !m_itemView) {
-            return;
-        }
-        const auto search = m_controls->searchText();
-        m_proxyModel->slotSetSearchString(search);
-        if (search.isEmpty()) {
-            const auto current = m_proxyModel->selectionModel()->currentIndex();
-            if (current.isValid()) {
-                m_itemView->scrollTo(current);
-            }
-        } else if (m_listType == BinTreeView) {
-            m_itemView->expandAll();
-        }
-    });
-    connect(m_controls, &ProjectBinControls::mediaTypeChanged, this, &Bin::applyMediaTypeFilter);
-
-    setFocusPolicy(Qt::ClickFocus);
     connect(this, &Bin::refreshPanel, this, &Bin::doRefreshPanel);
 
-    // Zoom slider
-    QWidget *container = new QWidget(this);
-    auto *lay = new QHBoxLayout;
-    m_slider = new QSlider(Qt::Horizontal, this);
-    m_slider->setMinimumWidth(40);
-    m_slider->setRange(0, 10);
-    m_slider->setValue(WunjoSettings::bin_zoom());
-    connect(m_slider, &QAbstractSlider::valueChanged, this, &Bin::slotSetIconSize);
-    auto *tb1 = new QToolButton(this);
-    tb1->setIcon(QIcon::fromTheme(QStringLiteral("zoom-in")));
-    connect(tb1, &QToolButton::clicked, this, [&]() { m_slider->setValue(qMin(m_slider->value() + 1, m_slider->maximum())); });
-    auto *tb2 = new QToolButton(this);
-    tb2->setIcon(QIcon::fromTheme(QStringLiteral("zoom-out")));
-    connect(tb2, &QToolButton::clicked, this, [&]() { m_slider->setValue(qMax(m_slider->value() - 1, m_slider->minimum())); });
-    lay->addWidget(tb2);
-    lay->addWidget(m_slider);
-    lay->addWidget(tb1);
-    container->setLayout(lay);
-    auto *zoomWidget = new QWidgetAction(this);
-    zoomWidget->setDefaultWidget(container);
+    m_zoom = WunjoSettings::bin_zoom();
 
     // View type
     m_listTypeAction = new KSelectAction(QIcon::fromTheme(QStringLiteral("view-list-tree")), i18n("View Mode"), this);
-    pCore->window()->actionCollection()->addAction(QStringLiteral("bin_view_mode"), m_listTypeAction);
-    pCore->window()->actionCollection()->setShortcutsConfigurable(m_listTypeAction, false);
     QAction *treeViewAction = m_listTypeAction->addAction(QIcon::fromTheme(QStringLiteral("view-list-tree")), i18n("Tree View"));
-    m_listTypeAction->addAction(treeViewAction);
     treeViewAction->setData(BinTreeView);
     if (m_listType == treeViewAction->data().toInt()) {
         m_listTypeAction->setCurrentAction(treeViewAction);
     }
-    pCore->window()->actionCollection()->addAction(QStringLiteral("bin_view_mode_tree"), treeViewAction);
-    QAction *profileAction = new QAction(i18n("Adjust Profile to Current Clip"), this);
-    connect(profileAction, &QAction::triggered, this, &Bin::adjustProjectProfileToItem);
-    pCore->window()->actionCollection()->addAction(QStringLiteral("project_adjust_profile"), profileAction);
-
     QAction *iconViewAction = m_listTypeAction->addAction(QIcon::fromTheme(QStringLiteral("view-list-icons")), i18n("Icon View"));
     iconViewAction->setData(BinIconView);
     if (m_listType == iconViewAction->data().toInt()) {
         m_listTypeAction->setCurrentAction(iconViewAction);
     }
-    pCore->window()->actionCollection()->addAction(QStringLiteral("bin_view_mode_icon"), iconViewAction);
+    // A secondary bin owns local view actions. Registering them globally would
+    // replace the main bin's actions and lose their shortcuts on close.
+    auto *commands = pCore->commands().actionCollection();
+    if (m_isMainBin) {
+        commands->addAction(QStringLiteral("bin_view_mode"), m_listTypeAction);
+        commands->setShortcutsConfigurable(m_listTypeAction, false);
+        commands->addAction(QStringLiteral("bin_view_mode_tree"), treeViewAction);
+        commands->addAction(QStringLiteral("bin_view_mode_icon"), iconViewAction);
+        auto *profileAction = new QAction(i18n("Adjust Profile to Current Clip"), this);
+        connect(profileAction, &QAction::triggered, this, &Bin::adjustProjectProfileToItem);
+        commands->addAction(QStringLiteral("project_adjust_profile"), profileAction);
+    }
 
     // Sort menu
     m_sortDescend = new QAction(i18n("Descending"), this);
@@ -222,7 +168,7 @@ Bin::Bin(std::shared_ptr<ProjectItemModel> model, QWidget *parent, bool isMainBi
             int actionData = m_sortGroup->checkedAction()->data().toInt();
             if ((m_itemView != nullptr) && m_listType == BinTreeView) {
                 auto *view = m_itemView;
-                view->header()->setSortIndicator(actionData, m_sortDescend->isChecked() ? Qt::DescendingOrder : Qt::AscendingOrder);
+                view->header()->setSort(actionData, m_sortDescend->isChecked() ? Qt::DescendingOrder : Qt::AscendingOrder);
             } else {
                 m_proxyModel->sort(actionData, m_sortDescend->isChecked() ? Qt::DescendingOrder : Qt::AscendingOrder);
             }
@@ -230,7 +176,7 @@ Bin::Bin(std::shared_ptr<ProjectItemModel> model, QWidget *parent, bool isMainBi
         }
     });
 
-    auto *sortAction = new KActionMenu(i18n("Sort By"), this);
+    auto *sortAction = new MenuModel(i18n("Sort By"), this);
     int binSort = WunjoSettings::binSorting() % 100;
     m_sortGroup = new QActionGroup(sortAction);
     QAction *sortByName = new QAction(i18n("Name"), m_sortGroup);
@@ -274,20 +220,21 @@ Bin::Bin(std::shared_ptr<ProjectItemModel> model, QWidget *parent, bool isMainBi
         int actionData = ac->data().toInt();
         if ((m_itemView != nullptr) && m_listType == BinTreeView) {
             auto *view = m_itemView;
-            view->header()->setSortIndicator(actionData, m_sortDescend->isChecked() ? Qt::DescendingOrder : Qt::AscendingOrder);
+            view->header()->setSort(actionData, m_sortDescend->isChecked() ? Qt::DescendingOrder : Qt::AscendingOrder);
         } else {
             m_proxyModel->sort(actionData, m_sortDescend->isChecked() ? Qt::DescendingOrder : Qt::AscendingOrder);
         }
         WunjoSettings::setBinSorting(actionData + (m_sortDescend->isChecked() ? 100 : 0));
     });
 
-    QAction *disableEffects = new QAction(i18n("Disable Bin Effects"), this);
-    disableEffects->setIcon(QIcon::fromTheme(QStringLiteral("tools-wizard")));
-    disableEffects->setData("disable_bin_effects");
-    disableEffects->setCheckable(true);
-    disableEffects->setChecked(false);
-    connect(disableEffects, &QAction::triggered, this, [this](bool disable) { this->setBinEffectsEnabled(!disable); });
-    pCore->window()->actionCollection()->addAction(QStringLiteral("disable_bin_effects"), disableEffects);
+    auto *disableEffects = commands->action(QStringLiteral("disable_bin_effects"));
+    if (m_isMainBin || !disableEffects) {
+        disableEffects = new QAction(QIcon::fromTheme(QStringLiteral("tools-wizard")), i18n("Disable Bin Effects"), this);
+        disableEffects->setData(QStringLiteral("disable_bin_effects"));
+        disableEffects->setCheckable(true);
+        connect(disableEffects, &QAction::triggered, this, [this](bool disable) { setBinEffectsEnabled(!disable); });
+        commands->addAction(QStringLiteral("disable_bin_effects"), disableEffects);
+    }
 
     QAction *hoverPreview = new QAction(i18n("Show Video Preview in Thumbnails"), this);
     hoverPreview->setCheckable(true);
@@ -298,12 +245,17 @@ Bin::Bin(std::shared_ptr<ProjectItemModel> model, QWidget *parent, bool isMainBi
     connect(m_listTypeAction, &KSelectAction::actionTriggered, this, &Bin::slotInitView);
 
     // Settings menu
-    auto *settingsAction = new KActionMenu(QIcon::fromTheme(QStringLiteral("application-menu")), i18n("Options"), this);
+    auto *settingsMenu = new MenuModel(i18n("Options"), this);
+    auto *settingsAction = settingsMenu->menuAction();
+    settingsAction->setIcon(QIcon::fromTheme(QStringLiteral("application-menu")));
     settingsAction->setWhatsThis(xi18nc("@info:whatsthis", "Opens a menu to configure the project bin (e.g. view mode, sort, show rating)."));
-    settingsAction->setPopupMode(QToolButton::InstantPopup);
-    settingsAction->addAction(zoomWidget);
-    settingsAction->addAction(m_listTypeAction);
-    settingsAction->addAction(sortAction);
+    new QuickMenu(settingsMenu, [this](QQuickItem *slot) {
+        auto *zoom = new QuickPanel(Core::sharedQmlEngine(), slot);
+        zoom->setInitialProperties({{QStringLiteral("backend"), QVariant::fromValue(this)}});
+        zoom->loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("BinZoom"));
+    });
+    settingsMenu->addMenu(KdeMenus::forAction(m_listTypeAction));
+    settingsMenu->addMenu(sortAction);
 
     // Column show / hide actions
     m_showDate = new QAction(i18n("Show Date"), this);
@@ -319,33 +271,27 @@ Bin::Bin(std::shared_ptr<ProjectItemModel> model, QWidget *parent, bool isMainBi
     m_showRating->setData(7);
     connect(m_showRating, &QAction::triggered, this, &Bin::slotShowColumn);
 
-    settingsAction->addAction(m_showDate);
-    settingsAction->addAction(m_showDesc);
-    settingsAction->addAction(m_showRating);
-    settingsAction->addAction(disableEffects);
-    settingsAction->addAction(hoverPreview);
-    settingsAction->addSeparator();
+    settingsMenu->addAction(m_showDate);
+    settingsMenu->addAction(m_showDesc);
+    settingsMenu->addAction(m_showRating);
+    settingsMenu->addAction(disableEffects);
+    settingsMenu->addAction(hoverPreview);
+    settingsMenu->addSeparator();
     m_openInBin = addBinAction(QStringLiteral("add_bin"), i18n("Open Current Folder In New Bin"), QIcon::fromTheme(QStringLiteral("document-open")));
     connect(m_openInBin, &QAction::triggered, this, &Bin::slotOpenNewBin);
-    settingsAction->addAction(m_openInBin);
+    settingsMenu->addAction(m_openInBin);
 
     // Show tags panel
     m_tagAction = new QAction(QIcon::fromTheme(QStringLiteral("tag")), i18n("Tags Panel"), this);
     m_tagAction->setCheckable(true);
-    connect(m_tagAction, &QAction::triggered, this, [&](bool triggered) {
-        if (triggered) {
-            m_tagsWidget->setVisible(true);
-        } else {
-            m_tagsWidget->setVisible(false);
-        }
-    });
+    connect(m_tagAction, &QAction::toggled, this, [this](bool visible) { rootObject()->setProperty("tagsVisible", visible); });
 
     // Filter menu
     m_filterTagGroup.setExclusive(false);
     m_filterRateGroup.setExclusive(false);
     m_filterUsageGroup.setExclusive(true);
     m_filterTypeGroup.setExclusive(false);
-    m_filterMenu = new QMenu(i18n("Filter"), this);
+    m_filterMenu = new MenuModel(i18n("Filter"), this);
     m_filterAction = new QAction(QIcon::fromTheme(QStringLiteral("view-filter")), i18n("Filter"), this);
     m_filterAction->setCheckable(true);
     connect(m_filterAction, &QAction::triggered, this, [this](bool toggle) {
@@ -356,7 +302,7 @@ Bin::Bin(std::shared_ptr<ProjectItemModel> model, QWidget *parent, bool isMainBi
         slotApplyFilters(true);
     });
 
-    connect(m_filterMenu, &QMenu::triggered, this, [this](QAction *action) {
+    connect(m_filterMenu, &MenuModel::triggered, this, [this](QAction *action) {
         if (action->data().toString().isEmpty()) {
             // Clear filters action
             QSignalBlocker bk(m_filterMenu);
@@ -365,6 +311,7 @@ Bin::Bin(std::shared_ptr<ProjectItemModel> model, QWidget *parent, bool isMainBi
             for (QAction *ac : std::as_const(list)) {
                 ac->setChecked(false);
             }
+            m_filterUsageGroup.actions().constFirst()->setChecked(true);
             m_proxyModel->slotClearSearchFilters();
             m_filterAction->setChecked(false);
             return;
@@ -379,11 +326,11 @@ Bin::Bin(std::shared_ptr<ProjectItemModel> model, QWidget *parent, bool isMainBi
         // Add close action
         close = new QAction(QIcon::fromTheme(QStringLiteral("dialog-close")), i18n("Close Current Bin"), this);
         connect(close, &QAction::triggered, this, &Bin::requestBinClose);
-        settingsAction->addAction(close);
+        settingsMenu->addAction(close);
     } else {
         m_jobsAction = new QAction(this);
         m_jobsAction->setVisible(false);
-        m_jobsMenu = new QMenu(this);
+        m_jobsMenu = new MenuModel(this);
         connect(&pCore->taskManager, &TaskManager::jobCount, this, &Bin::updateJobCount);
         m_cancelJobs = new QAction(i18n("Cancel All Jobs"), this);
         m_cancelJobs->setCheckable(false);
@@ -416,23 +363,13 @@ Bin::Bin(std::shared_ptr<ProjectItemModel> model, QWidget *parent, bool isMainBi
     }
     m_headerInfo = QByteArray::fromBase64(WunjoSettings::treeviewheaders().toLatin1());
     if (m_isMainBin) {
-        m_propertiesPanel = new QScrollArea(this);
-        m_propertiesPanel->setFrameShape(QFrame::NoFrame);
-        m_propertiesPanel->setAccessibleName(i18n("Bin Clip Properties"));
+        m_propertiesPanel = new QuickPanel(Core::sharedQmlEngine(), EditorWorkspace::panelParent(parent));
+        m_propertiesPanel->loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("ClipPropertiesHost"));
     }
-    // Insert listview
-    m_itemView = new ProjectBinView(false, this);
-    m_layout->addWidget(m_itemView);
-    // Info widget for failed jobs, other errors
-    m_infoMessage = new KMessageWidget(this);
-    m_layout->addWidget(m_infoMessage);
-    m_infoMessage->setCloseButtonVisible(false);
+    replaceView(false);
     m_messageTimer.setSingleShot(true);
     m_messageTimer.setInterval(3000);
-    connect(&m_messageTimer, &QTimer::timeout, m_infoMessage, &KMessageWidget::animatedHide);
-    connect(m_infoMessage, &KMessageWidget::hideAnimationFinished, this, &Bin::slotResetInfoMessage);
-    // m_infoMessage->setWordWrap(true);
-    m_infoMessage->hide();
+    connect(&m_messageTimer, &QTimer::timeout, this, &Bin::slotResetInfoMessage);
     connect(this, &Bin::requesteInvalidRemoval, this, &Bin::slotQueryRemoval);
     connect(m_itemModel.get(), &QAbstractItemModel::rowsInserted, this, &Bin::updateClipsCount);
     connect(m_itemModel.get(), &QAbstractItemModel::rowsRemoved, this, &Bin::updateClipsCount);
@@ -445,7 +382,7 @@ Bin::Bin(std::shared_ptr<ProjectItemModel> model, QWidget *parent, bool isMainBi
     m_controls->addControl(m_createFolderAction);
     m_controls->addControl(m_deleteAction);
     m_controls->addControl(m_tagAction);
-    m_controls->addControl(settingsAction, settingsAction->menu(), ProjectBinControls::Menu);
+    m_controls->addControl(settingsAction, settingsMenu, ProjectBinControls::Menu);
     m_controls->addControl(m_filterAction, m_filterMenu, ProjectBinControls::SplitMenu);
     if (close) {
         m_controls->addControl(close);
@@ -453,18 +390,16 @@ Bin::Bin(std::shared_ptr<ProjectItemModel> model, QWidget *parent, bool isMainBi
     if (m_jobsAction) {
         m_controls->addControl(m_jobsAction, m_jobsMenu, ProjectBinControls::Menu);
     }
+}
 
-    m_controlsView->setInitialProperties({{QStringLiteral("controls"), QVariant::fromValue(m_controls)}});
-    m_controlsView->loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("ProjectBinToolbar"));
-    if (auto *root = m_controlsView->rootObject()) {
-        const auto updateHeight = [this, root] { m_controlsView->setFixedHeight(qCeil(root->implicitHeight())); };
-        connect(root, &QQuickItem::implicitHeightChanged, this, updateHeight);
-        updateHeight();
-    }
+void Bin::clearProperties()
+{
+    delete m_properties.data();
 }
 
 Bin::~Bin()
 {
+    unload();
     if (m_isMainBin) {
         disconnect(&pCore->taskManager, &TaskManager::jobCount, this, &Bin::updateJobCount);
         pCore->taskManager.slotCancelJobs(true);
@@ -472,49 +407,71 @@ Bin::~Bin()
         if (m_proxyModel) {
             m_proxyModel->selectionModel()->blockSignals(true);
         }
-        setEnabled(false);
         m_propertiesPanel = nullptr;
         abortOperations();
         m_itemModel->clean(true);
     } else {
         blockSignals(true);
-        setEnabled(false);
         if (m_proxyModel) {
             m_proxyModel->selectionModel()->blockSignals(true);
         }
     }
 }
 
-KDDockWidgets::QtWidgets::DockWidget *Bin::clipPropertiesDock()
+EditorDock *Bin::clipPropertiesDock()
 {
     return m_propertiesDock;
 }
 
 void Bin::abortOperations()
 {
-    m_infoMessage->hide();
+    slotResetInfoMessage();
     blockSignals(true);
     if (m_propertiesPanel) {
-        QList<ClipPropertiesController *> children = m_propertiesPanel->findChildren<ClipPropertiesController *>();
-        while (!children.isEmpty()) {
-            QWidget *w = children.takeFirst();
-            delete w;
-        }
+        clearProperties();
     }
     delete m_itemView;
     m_itemView = nullptr;
     blockSignals(false);
 }
 
-bool Bin::eventFilter(QObject *obj, QEvent *event)
+bool Bin::handlePanelEvent(QEvent *event)
+{
+    if (!m_itemView || !m_itemView->rootObject()) {
+        return false;
+    }
+    if (event->type() == QEvent::ContextMenu) {
+        auto *menu = static_cast<QContextMenuEvent *>(event);
+        if (!m_viewport->contains(m_viewport->mapFromGlobal(menu->globalPos()))) {
+            return false;
+        }
+        contextMenuEvent(menu);
+        return true;
+    }
+    if (event->isPointerEvent()) {
+        auto *pointer = static_cast<QPointerEvent *>(event);
+        if (pointer->pointCount() && !m_viewport->contains(m_viewport->mapFromScene(pointer->point(0).position()))) {
+            if (event->type() == QEvent::MouseButtonRelease) {
+                m_itemView->forwardEvent(event);
+            } else if (event->type() == QEvent::MouseMove) {
+                QEvent leave(QEvent::Leave);
+                m_itemView->forwardEvent(&leave);
+            }
+            return false;
+        }
+    }
+    return processViewEvent(event) || m_itemView->forwardEvent(event);
+}
+
+bool Bin::processViewEvent(QEvent *event)
 {
     if (m_itemView && m_itemView->isEditing()) {
-        return QWidget::eventFilter(obj, event);
+        return false;
     }
     if (m_itemView && (event->type() == QEvent::MouseButtonRelease || event->type() == QEvent::MouseButtonDblClick)) {
         const auto *mouse = static_cast<QMouseEvent *>(event);
-        if (!m_itemView->inViewport(mouse->pos())) {
-            return QWidget::eventFilter(obj, event);
+        if (!m_itemView->inViewport(m_viewport->mapFromScene(mouse->position()).toPoint())) {
+            return false;
         }
     }
     if (event->type() == QEvent::MouseButtonRelease) {
@@ -525,11 +482,10 @@ bool Bin::eventFilter(QObject *obj, QEvent *event)
             // Force raise
             pCore->window()->raiseMonitor(true);
         }
-        bool success = QWidget::eventFilter(obj, event);
         if (m_gainedFocus) {
             auto *mouseEvent = static_cast<QMouseEvent *>(event);
             if (m_itemView) {
-                QModelIndex idx = m_itemView->indexAt(mouseEvent->pos());
+                QModelIndex idx = m_itemView->indexAt(m_viewport->mapFromScene(mouseEvent->position()).toPoint());
                 m_gainedFocus = false;
                 if (idx.isValid() && m_proxyModel) {
                     std::shared_ptr<AbstractProjectItem> item = m_itemModel->getBinItemByIndex(m_proxyModel->mapToSource(idx));
@@ -551,17 +507,17 @@ bool Bin::eventFilter(QObject *obj, QEvent *event)
             // make sure we discard the focus indicator
             m_gainedFocus = false;
         }
-        return success;
+        return false;
     }
     if (event->type() == QEvent::MouseButtonDblClick) {
         auto *mouseEvent = static_cast<QMouseEvent *>(event);
         if (m_itemView) {
-            QModelIndex idx = m_itemView->indexAt(mouseEvent->pos());
+            QModelIndex idx = m_itemView->indexAt(m_viewport->mapFromScene(mouseEvent->position()).toPoint());
             if (!idx.isValid()) {
                 // User double clicked on empty area
                 slotAddClip();
             } else {
-                slotItemDoubleClicked(idx, mouseEvent->pos(), mouseEvent->modifiers());
+                slotItemDoubleClicked(idx, m_viewport->mapFromScene(mouseEvent->position()).toPoint(), mouseEvent->modifiers());
             }
         } else {
             qCDebug(WUNJO_LOG) << " +++++++ NO VIEW-------!!";
@@ -579,30 +535,15 @@ bool Bin::eventFilter(QObject *obj, QEvent *event)
             return true;
         }
     }
-    return QWidget::eventFilter(obj, event);
+    return false;
 }
 
 void Bin::refreshIcons()
 {
-    const QList<QMenu *> allMenus = this->findChildren<QMenu *>();
-    for (int i = 0; i < allMenus.count(); i++) {
-        QMenu *m = allMenus.at(i);
-        QIcon ic = m->icon();
-        if (ic.isNull() || ic.name().isEmpty()) {
-            continue;
+    for (auto *menu : {m_filterMenu, m_jobsMenu, m_menu, m_folderContextMenu, m_clipsActionsMenu}) {
+        if (menu && !menu->menuAction()->icon().name().isEmpty()) {
+            menu->menuAction()->setIcon(QIcon::fromTheme(menu->menuAction()->icon().name()));
         }
-        QIcon newIcon = QIcon::fromTheme(ic.name());
-        m->setIcon(newIcon);
-    }
-    const QList<QToolButton *> allButtons = this->findChildren<QToolButton *>();
-    for (int i = 0; i < allButtons.count(); i++) {
-        QToolButton *m = allButtons.at(i);
-        QIcon ic = m->icon();
-        if (ic.isNull() || ic.name().isEmpty()) {
-            continue;
-        }
-        QIcon newIcon = QIcon::fromTheme(ic.name());
-        m->setIcon(newIcon);
     }
 }
 
@@ -611,7 +552,7 @@ void Bin::slotSaveHeaders()
     if ((m_itemView != nullptr) && m_listType == BinTreeView) {
         // save current treeview state (column width)
         auto *view = m_itemView;
-        m_headerInfo = view->header()->saveState();
+        m_headerInfo = view->header()->save();
         WunjoSettings::setTreeviewheaders(m_headerInfo.toBase64());
     }
 }
@@ -642,7 +583,7 @@ void Bin::slotZoomView(bool zoomIn)
         return;
     }
     int progress = (zoomIn) ? 1 : -1;
-    m_slider->setValue(m_slider->value() + progress);
+    slotSetIconSize(m_zoom + progress);
 }
 
 void Bin::slotAddClip()
@@ -715,20 +656,20 @@ void Bin::slotDeleteClip()
     }
     if (!sequences.isEmpty()) {
         if (sequences.count() == m_itemModel->sequenceCount()) {
-            KMessageBox::error(this, i18n("You cannot delete all sequences of a project"));
+            Prompt::error(ownerWindow(), i18n("You cannot delete all sequences of a project"));
             return;
         }
-        if (KMessageBox::warningContinueCancel(this, i18n("Deleting sequences cannot be undone")) != KMessageBox::Continue) {
+        if (Prompt::confirm(ownerWindow(), i18n("Deleting sequences cannot be undone")) != Prompt::Primary) {
             return;
         }
         for (auto seq : std::as_const(sequences)) {
             pCore->projectManager()->closeTimeline(seq, true);
         }
     }
-    if (included && (KMessageBox::warningContinueCancel(this, i18n("This will delete all selected clips from the timeline")) != KMessageBox::Continue)) {
+    if (included && (Prompt::confirm(ownerWindow(), i18n("This will delete all selected clips from the timeline")) != Prompt::Primary)) {
         return;
     }
-    if (usedFolder && (KMessageBox::warningContinueCancel(this, i18n("This will delete all folder content")) != KMessageBox::Continue)) {
+    if (usedFolder && (Prompt::confirm(ownerWindow(), i18n("This will delete all folder content")) != Prompt::Primary)) {
         return;
     }
     if (!sequences.isEmpty()) {
@@ -751,7 +692,7 @@ void Bin::slotDeleteClip()
         }
     }
     if (!notDeleted.isEmpty()) {
-        KMessageBox::errorList(this, i18n("Some items could not be deleted. Maybe there are instances on locked tracks?"), notDeleted);
+        Prompt::errorList(ownerWindow(), i18n("Some items could not be deleted. Maybe there are instances on locked tracks?"), notDeleted);
     }
     pCore->pushUndo(undo, redo, i18n("Delete bin Clips"));
 }
@@ -798,20 +739,20 @@ void Bin::slotReloadClip()
                         KIO::FileCopyJob *copyjob = KIO::file_copy(QUrl::fromLocalFile(path), QUrl::fromLocalFile(backupFile));
                         if (copyjob->exec()) {
                             if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) {
-                                KMessageBox::error(this, i18n("Unable to write to file %1", path));
+                                Prompt::error(ownerWindow(), i18n("Unable to write to file %1", path));
                             } else {
                                 QTextStream out(&f);
                                 out << doc.toString();
                                 f.close();
-                                KMessageBox::information(
-                                    this,
+                                Prompt::information(
+                                    ownerWindow(),
                                     i18n("Your project file was modified by Wunjo.\nTo make sure you do not lose data, a backup copy called %1 was created.",
                                          backupFile));
                             }
                         }
                     }
                 } else {
-                    KMessageBox::error(this, i18n("Unable to parse file %1", path));
+                    Prompt::error(ownerWindow(), i18n("Unable to parse file %1", path));
                 }
             }
             currentItem->reloadProducer(false, false, true);
@@ -847,9 +788,10 @@ void Bin::replaceSingleClip(const QString clipId, const QString &newUrl)
             if (replacementProd->is_valid()) {
                 int replacementDuration = replacementProd->get_length();
                 if (replacementDuration < currentDuration) {
-                    if (KMessageBox::warningContinueCancel(
-                            this, i18n("You are replacing a clip with a shorter one, this might cause issues in timeline.\nReplacement is %1 frames shorter.",
-                                       (currentDuration - replacementDuration))) != KMessageBox::Continue) {
+                    if (Prompt::confirm(
+                            ownerWindow(),
+                            i18n("You are replacing a clip with a shorter one, this might cause issues in timeline.\nReplacement is %1 frames shorter.",
+                                 (currentDuration - replacementDuration))) != Prompt::Primary) {
                         return;
                         ;
                     }
@@ -857,7 +799,7 @@ void Bin::replaceSingleClip(const QString clipId, const QString &newUrl)
                     currentItem->limitMaxDuration(replacementDuration - 1);
                 }
             } else {
-                KMessageBox::error(this, i18n("The selected file %1 is invalid.", newUrl));
+                Prompt::error(ownerWindow(), i18n("The selected file %1 is invalid.", newUrl));
                 return;
             }
         }
@@ -894,18 +836,18 @@ void Bin::slotReplaceClipInTimeline()
     }
     if (selectedItem == nullptr || secondaryItem == nullptr || selectedItem->itemType() != AbstractProjectItem::ClipItem ||
         secondaryItem->itemType() != AbstractProjectItem::ClipItem) {
-        KMessageBox::information(this, i18n("You need to select 2 clips (the replacement clip and the original clip) for timeline replacement."));
+        Prompt::information(ownerWindow(), i18n("You need to select 2 clips (the replacement clip and the original clip) for timeline replacement."));
         return;
     }
     // Check that we don't try to embed a sequence onto itself
     auto selected = std::static_pointer_cast<ProjectClip>(selectedItem);
     if (selected->timelineInstances().isEmpty()) {
-        KMessageBox::information(this, i18n("The current clip <b>%1</b> is not inserted in the active timeline.", selected->clipName()));
+        Prompt::information(ownerWindow(), i18n("The current clip <b>%1</b> is not inserted in the active timeline.", selected->clipName()));
         return;
     }
     auto secondary = std::static_pointer_cast<ProjectClip>(secondaryItem);
     if (secondary->clipType() == ClipType::Timeline && secondary->getSequenceUuid() == pCore->currentTimelineId()) {
-        KMessageBox::information(this, i18n("You cannot insert the sequence <b>%1</b> into itself.", secondary->clipName()));
+        Prompt::information(ownerWindow(), i18n("You cannot insert the sequence <b>%1</b> into itself.", secondary->clipName()));
         return;
     }
     std::pair<bool, bool> hasAV = {selected->hasAudio(), selected->hasVideo()};
@@ -923,52 +865,27 @@ void Bin::slotReplaceClipInTimeline()
     }
     qDebug() << "ANALYSIS RESULT:\nMASTER: " << hasAV << "\nSECONDARY: " << secondaryHasAV << "\nRESULT: " << replacementAV;
     if (replacementAV.first == false && replacementAV.second == false) {
-        KMessageBox::information(this,
-                                 i18n("The selected clips %1 and %2 don't match, cannot replace audio nor video", selected->clipName(), secondary->clipName()));
+        Prompt::information(ownerWindow(),
+                            i18n("The selected clips %1 and %2 don't match, cannot replace audio nor video", selected->clipName(), secondary->clipName()));
         return;
     }
     int sourceDuration = selected->frameDuration();
     int replaceDuration = secondary->frameDuration();
-    QDialog d(this);
-    QDialogButtonBox *buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    auto *l = new QVBoxLayout;
-    d.setLayout(l);
-    if (replaceDuration != sourceDuration) {
-        // Display respective clip duration in case of mismatch
-        l->addWidget(new QLabel(i18n("Replacing instances of clip <b>%1</b> (%2)<br/>in active timeline\nwith clip <b>%3</b> (%4)", selected->clipName(),
-                                     selected->getStringDuration(), secondary->clipName(), secondary->getStringDuration()),
-                                &d));
-    } else {
-        l->addWidget(new QLabel(
-            i18n("Replacing instances of clip <b>%1</b><br/>in active timeline\nwith clip <b>%2</b>", selected->clipName(), secondary->clipName()), &d));
+    const QString message =
+        sourceDuration == replaceDuration
+            ? i18n("Replacing instances of clip <b>%1</b><br/>in active timeline\nwith clip <b>%2</b>", selected->clipName().toHtmlEscaped(),
+                   secondary->clipName().toHtmlEscaped())
+            : i18n("Replacing instances of clip <b>%1</b> (%2)<br/>in active timeline\nwith clip <b>%3</b> (%4)", selected->clipName().toHtmlEscaped(),
+                   selected->getStringDuration(), secondary->clipName().toHtmlEscaped(), secondary->getStringDuration());
+    ClipJobDialog draft({{QStringLiteral("message"), message},
+                         {QStringLiteral("audio"), replacementAV.first},
+                         {QStringLiteral("video"), replacementAV.second},
+                         {QStringLiteral("difference"), replaceDuration - sourceDuration}});
+    ProjectDialog::exec(Core::sharedQmlEngine(), ownerWindow(), QStringLiteral("ReplaceInstancesWindow"), &draft);
+    if (draft.result()) {
+        pCore->projectManager()->replaceTimelineInstances(selected->clipId(), secondary->clipId(), draft.result()->value(QStringLiteral("audio")).toBool(),
+                                                          draft.result()->value(QStringLiteral("video")).toBool());
     }
-    QCheckBox *cbAudio = new QCheckBox(i18n("Replace audio"), this);
-    cbAudio->setEnabled(replacementAV.first);
-    cbAudio->setChecked(replacementAV.first);
-    QCheckBox *cbVideo = new QCheckBox(i18n("Replace video"), this);
-    cbVideo->setEnabled(replacementAV.second);
-    cbVideo->setChecked(replacementAV.second && !replacementAV.first);
-    l->addWidget(cbAudio);
-    l->addWidget(cbVideo);
-    if (sourceDuration != replaceDuration) {
-        KMessageWidget *km = new KMessageWidget(this);
-        km->setCloseButtonVisible(false);
-        if (sourceDuration > replaceDuration) {
-            km->setMessageType(KMessageWidget::Warning);
-            km->setText(i18n("Replacement clip is shorter than source clip.<br><b>Some clips in timeline might not be replaced</b>"));
-        } else {
-            km->setMessageType(KMessageWidget::Information);
-            km->setText(i18n("Replacement clip duration is longer that your source clip"));
-        }
-        l->addWidget(km);
-    }
-    l->addWidget(buttonBox);
-    d.connect(buttonBox, &QDialogButtonBox::rejected, &d, &QDialog::reject);
-    d.connect(buttonBox, &QDialogButtonBox::accepted, &d, &QDialog::accept);
-    if (d.exec() != QDialog::Accepted || (!cbVideo->isCheckable() && !cbAudio->isChecked())) {
-        return;
-    }
-    pCore->projectManager()->replaceTimelineInstances(selected->clipId(), secondary->clipId(), cbAudio->isChecked(), cbVideo->isChecked());
 }
 
 void Bin::slotReplaceClip()
@@ -994,7 +911,7 @@ void Bin::slotReplaceClip()
         if (currentItem) {
             openClipInMonitor(std::shared_ptr<ProjectClip>());
             auto filter = FileFilter::Builder().setCategories({FileFilter::AllSupported}).toQFilter();
-            QString fileName = QFileDialog::getOpenFileName(this, i18nc("@title:window", "Open Replacement for %1", currentItem->clipName()),
+            QString fileName = FilePicker::open(i18nc("@title:window", "Open Replacement for %1", currentItem->clipName()),
                                                             QFileInfo(currentItem->url()).absolutePath(), filter);
             if (!fileName.isEmpty()) {
                 QMap<QString, QString> sourceProps;
@@ -1044,11 +961,11 @@ void Bin::slotReplaceClip()
                                                    "clip in the active timeline ?");
                                 }
                                 if (replaceAV.first == false && replaceAV.second == false) {
-                                    KMessageBox::information(this, i18n("You cannot replace a clip with a different type of clip (audio/video not matching)."));
+                                    Prompt::information(ownerWindow(),
+                                                        i18n("You cannot replace a clip with a different type of clip (audio/video not matching)."));
                                     return;
                                 }
-                                if (KMessageBox::questionTwoActions(QApplication::activeWindow(), message, {}, KGuiItem(i18n("Replace in timeline")),
-                                                                    KStandardGuiItem::cancel()) == KMessageBox::SecondaryAction) {
+                                if (Prompt::choose(nullptr, message, {}, i18n("Replace in timeline"), i18n("Cancel")) == Prompt::Secondary) {
                                     return;
                                 }
                                 // Replace only one component.
@@ -1070,23 +987,23 @@ void Bin::slotReplaceClip()
                                 (void)ClipCreator::createClipFromFile(fileName, folder, m_itemModel, undo, redo, callBack);
                                 pCore->pushUndo(undo, redo, i18nc("@action", "Add clip"));
                             } else if ((hasAV.first && !replacementHasAV.first) || (hasAV.second && !replacementHasAV.second)) {
-                                KMessageBox::information(this, i18n("You cannot replace a clip with a different type of clip (audio/video not matching)."));
+                                Prompt::information(ownerWindow(), i18n("You cannot replace a clip with a different type of clip (audio/video not matching)."));
                             }
                             return;
                         }
                         int replacementDuration = replacementProd->get_length();
                         if (replacementDuration < currentDuration) {
-                            if (KMessageBox::warningContinueCancel(
-                                    this,
+                            if (Prompt::confirm(
+                                    ownerWindow(),
                                     i18n("You are replacing a clip with a shorter one, this might cause issues in timeline.\nReplacement is %1 frames shorter.",
-                                         (currentDuration - replacementDuration))) != KMessageBox::Continue) {
+                                         (currentDuration - replacementDuration))) != Prompt::Primary) {
                                 continue;
                             }
                             // Ensure all instances use a correct duration
                             currentItem->limitMaxDuration(replacementDuration - 1);
                         }
                     } else {
-                        KMessageBox::error(this, i18n("The selected file %1 is invalid.", fileName));
+                        Prompt::error(ownerWindow(), i18n("The selected file %1 is invalid.", fileName));
                         continue;
                     }
                 }
@@ -1240,7 +1157,7 @@ void Bin::slotDuplicateClip()
 void Bin::cleanDocument()
 {
     blockSignals(true);
-    setEnabled(false);
+    rootObject()->setEnabled(false);
     // Cleanup references in the clip properties dialog
     Q_EMIT requestShowClipProperties(nullptr);
 
@@ -1258,12 +1175,8 @@ void Bin::cleanDocument()
         m_itemModel->clean();
     }
     if (m_propertiesPanel) {
-        m_propertiesPanel->setProperty("clipId", QString());
-        QList<ClipPropertiesController *> children = m_propertiesPanel->findChildren<ClipPropertiesController *>();
-        while (!children.isEmpty()) {
-            QWidget *w = children.takeFirst();
-            delete w;
-        }
+        m_propertiesPanel->rootObject()->setProperty("clipId", QString());
+        clearProperties();
     }
     isLoading = false;
     shouldCheckProfile = false;
@@ -1282,9 +1195,9 @@ const QString Bin::setDocument(WunjoDoc *project, const QString &id)
     m_doc = project;
     QString folderName;
     updateJobCount(0);
-    int iconHeight = int(QFontInfo(font()).pixelSize() * 3.5);
+    int iconHeight = int(QFontInfo(QGuiApplication::font()).pixelSize() * 3.5);
     m_baseIconSize = QSize(int(iconHeight * pCore->getCurrentDar()), iconHeight);
-    setEnabled(true);
+    rootObject()->setEnabled(true);
     blockSignals(false);
     if (m_proxyModel) {
         m_proxyModel->selectionModel()->blockSignals(false);
@@ -1316,7 +1229,7 @@ const QString Bin::setDocument(WunjoDoc *project, const QString &id)
             pCore->mediaBrowser()->setUrl(QUrl::fromLocalFile(url));
         }
     }
-    QAction *disableEffects = pCore->window()->actionCollection()->action(QStringLiteral("disable_bin_effects"));
+    QAction *disableEffects = pCore->commands().action(QStringLiteral("disable_bin_effects"));
     if (disableEffects) {
         if (binEffectsDisabled != disableEffects->isChecked()) {
             QSignalBlocker effectBk(disableEffects);
@@ -1346,101 +1259,52 @@ void Bin::rebuildFilters(int tagsCount)
 {
     m_filterMenu->clear();
 
-    // Add clear entry
-    QAction *clearFilter = new QAction(QIcon::fromTheme(QStringLiteral("edit-clear")), i18n("Clear Filters"), this);
-    m_filterMenu->addAction(clearFilter);
+    m_filterMenu->addAction(QIcon::fromTheme(QStringLiteral("edit-clear")), i18n("Clear Filters"));
 
-    // Add tag filters
+    // Actions belong to the menu so a rebuild also clears the action groups.
+    const auto addFilter = [](MenuModel *menu, QActionGroup &group, const QString &label, const QVariant &value, const QIcon &icon = {}) {
+        auto *action = menu->addAction(icon, label);
+        action->setActionGroup(&group);
+        action->setData(value);
+        action->setCheckable(true);
+        return action;
+    };
+
     m_filterMenu->addSeparator();
-
-    QAction *tagFilter = new QAction(i18n("No Tags"), &m_filterTagGroup);
-    tagFilter->setData(QStringLiteral("#"));
-    tagFilter->setCheckable(true);
-    m_filterMenu->addAction(tagFilter);
-
-    for (int i = 1; i <= tagsCount; i++) {
-        QAction *tag = pCore->window()->actionCollection()->action(QStringLiteral("tag_%1").arg(i));
-        if (tag) {
-            QAction *tagFilter = new QAction(tag->icon(), tag->text(), &m_filterTagGroup);
-            tagFilter->setData(tag->data());
-            tagFilter->setCheckable(true);
-            m_filterMenu->addAction(tagFilter);
+    addFilter(m_filterMenu, m_filterTagGroup, i18n("No Tags"), QStringLiteral("#"));
+    for (int i = 1; i <= tagsCount; ++i) {
+        if (auto *tag = pCore->commands().action(QStringLiteral("tag_%1").arg(i))) {
+            addFilter(m_filterMenu, m_filterTagGroup, tag->text(), tag->data(), tag->icon());
         }
     }
 
-    // Add rating filters
     m_filterMenu->addSeparator();
-
+    const auto star = QIcon::fromTheme(QStringLiteral("favorite"));
     for (int i = 0; i < 6; ++i) {
-        auto *rateFilter = new QAction(QIcon::fromTheme(QStringLiteral("favorite")), i18np("%1 Star", "%1 Stars", i), &m_filterRateGroup);
-        rateFilter->setData(QStringLiteral(".%1").arg(2 * i));
-        rateFilter->setCheckable(true);
-        m_filterMenu->addAction(rateFilter);
+        addFilter(m_filterMenu, m_filterRateGroup, i18np("%1 Star", "%1 Stars", i), QStringLiteral(".%1").arg(2 * i), star);
     }
-    // Add usage filter
-    m_filterMenu->addSeparator();
-    auto *usageMenu = new QMenu(i18n("Filter by Usage"), m_filterMenu);
-    m_filterMenu->addMenu(usageMenu);
 
-    auto *usageFilter = new QAction(i18n("All Clips"), &m_filterUsageGroup);
-    usageFilter->setData(ProjectSortProxyModel::All);
-    usageFilter->setCheckable(true);
-    usageFilter->setChecked(true);
-    usageMenu->addAction(usageFilter);
-    usageFilter = new QAction(i18n("Unused Clips"), &m_filterUsageGroup);
-    usageFilter->setData(ProjectSortProxyModel::Unused);
-    usageFilter->setCheckable(true);
-    usageMenu->addAction(usageFilter);
-    usageFilter = new QAction(i18n("Used Clips"), &m_filterUsageGroup);
-    usageFilter->setData(ProjectSortProxyModel::Used);
-    usageFilter->setCheckable(true);
-    usageMenu->addAction(usageFilter);
+    m_filterMenu->addSeparator();
+    auto *usage = m_filterMenu->addMenu(i18n("Filter by Usage"));
+    addFilter(usage, m_filterUsageGroup, i18n("All Clips"), ProjectSortProxyModel::All)->setChecked(true);
+    addFilter(usage, m_filterUsageGroup, i18n("Unused Clips"), ProjectSortProxyModel::Unused);
+    addFilter(usage, m_filterUsageGroup, i18n("Used Clips"), ProjectSortProxyModel::Used);
 
-    // Add type filters
     m_filterMenu->addSeparator();
-    auto *typeMenu = new QMenu(i18n("Filter by Type"), m_filterMenu);
-    m_filterMenu->addMenu(typeMenu);
-    m_filterMenu->addSeparator();
-    auto *typeFilter = new QAction(QIcon::fromTheme(QStringLiteral("video-x-generic")), i18n("AV Clip"), &m_filterTypeGroup);
-    typeFilter->setData(ClipType::AV);
-    typeFilter->setCheckable(true);
-    typeMenu->addAction(typeFilter);
-    typeFilter = new QAction(QIcon::fromTheme(QStringLiteral("video-x-matroska")), i18n("Mute Video"), &m_filterTypeGroup);
-    typeFilter->setData(ClipType::Video);
-    typeFilter->setCheckable(true);
-    typeMenu->addAction(typeFilter);
-    typeFilter = new QAction(QIcon::fromTheme(QStringLiteral("audio-x-generic")), i18n("Audio"), &m_filterTypeGroup);
-    typeFilter->setData(ClipType::Audio);
-    typeFilter->setCheckable(true);
-    typeMenu->addAction(typeFilter);
-    typeFilter = new QAction(QIcon::fromTheme(QStringLiteral("image-jpeg")), i18n("Image"), &m_filterTypeGroup);
-    typeFilter->setData(ClipType::Image);
-    typeFilter->setCheckable(true);
-    typeMenu->addAction(typeFilter);
-    typeFilter = new QAction(QIcon::fromTheme(QStringLiteral("wunjo-add-slide-clip")), i18n("Slideshow"), &m_filterTypeGroup);
-    typeFilter->setData(ClipType::SlideShow);
-    typeFilter->setCheckable(true);
-    typeMenu->addAction(typeFilter);
-    typeFilter = new QAction(QIcon::fromTheme(QStringLiteral("video-mlt-playlist")), i18n("Playlist"), &m_filterTypeGroup);
-    typeFilter->setData(ClipType::Playlist);
-    typeFilter->setCheckable(true);
-    typeMenu->addAction(typeFilter);
-    typeFilter = new QAction(QIcon::fromTheme(QStringLiteral("video-mlt-playlist")), i18n("Sequences"), &m_filterTypeGroup);
-    typeFilter->setData(ClipType::Timeline);
-    typeFilter->setCheckable(true);
-    typeMenu->addAction(typeFilter);
-    typeFilter = new QAction(QIcon::fromTheme(QStringLiteral("draw-text")), i18n("Title"), &m_filterTypeGroup);
-    typeFilter->setData(ClipType::Text);
-    typeFilter->setCheckable(true);
-    typeMenu->addAction(typeFilter);
-    typeFilter = new QAction(QIcon::fromTheme(QStringLiteral("draw-text")), i18n("Title Template"), &m_filterTypeGroup);
-    typeFilter->setData(ClipType::TextTemplate);
-    typeFilter->setCheckable(true);
-    typeMenu->addAction(typeFilter);
-    typeFilter = new QAction(QIcon::fromTheme(QStringLiteral("wunjo-add-color-clip")), i18n("Color"), &m_filterTypeGroup);
-    typeFilter->setData(ClipType::Color);
-    typeFilter->setCheckable(true);
-    typeMenu->addAction(typeFilter);
+    auto *types = m_filterMenu->addMenu(i18n("Filter by Type"));
+    const auto addType = [&](ClipType::ProducerType type, const QString &label, const QString &icon) {
+        addFilter(types, m_filterTypeGroup, label, type, QIcon::fromTheme(icon));
+    };
+    addType(ClipType::AV, i18n("AV Clip"), QStringLiteral("video-x-generic"));
+    addType(ClipType::Video, i18n("Mute Video"), QStringLiteral("video-x-matroska"));
+    addType(ClipType::Audio, i18n("Audio"), QStringLiteral("audio-x-generic"));
+    addType(ClipType::Image, i18n("Image"), QStringLiteral("image-jpeg"));
+    addType(ClipType::SlideShow, i18n("Slideshow"), QStringLiteral("wunjo-add-slide-clip"));
+    addType(ClipType::Playlist, i18n("Playlist"), QStringLiteral("video-mlt-playlist"));
+    addType(ClipType::Timeline, i18n("Sequences"), QStringLiteral("video-mlt-playlist"));
+    addType(ClipType::Text, i18n("Title"), QStringLiteral("draw-text"));
+    addType(ClipType::TextTemplate, i18n("Title Template"), QStringLiteral("draw-text"));
+    addType(ClipType::Color, i18n("Color"), QStringLiteral("wunjo-add-color-clip"));
 }
 
 void Bin::slotApplyFilters(bool fromFilterButton)
@@ -1501,14 +1365,14 @@ void Bin::createClip(const QDomElement &xml)
             if (copyjob->exec()) {
                 QFile f(path);
                 if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) {
-                    KMessageBox::error(this, i18n("Unable to write to file %1", path));
+                    Prompt::error(ownerWindow(), i18n("Unable to write to file %1", path));
                 } else {
                     QTextStream out(&f);
                     out << doc.toString();
                     f.close();
-                    KMessageBox::information(
-                        this, i18n("Your project file was modified by Wunjo.\nTo make sure you do not lose data, a backup copy called %1 was created.",
-                                   backupFile));
+                    Prompt::information(
+                        ownerWindow(),
+                        i18n("Your project file was modified by Wunjo.\nTo make sure you do not lose data, a backup copy called %1 was created.", backupFile));
                 }
             }
         }
@@ -1874,7 +1738,7 @@ void Bin::slotInitView(QAction *action)
         if (m_listType == BinTreeView) {
             // save current treeview state (column width)
             auto *view = m_itemView;
-            m_headerInfo = view->header()->saveState();
+            m_headerInfo = view->header()->save();
             m_showDate->setEnabled(true);
             m_showDesc->setEnabled(true);
             m_showRating->setEnabled(true);
@@ -1882,10 +1746,7 @@ void Bin::slotInitView(QAction *action)
         }
         m_listType = static_cast<BinViewType>(viewType);
     }
-    if (m_itemView) {
-        delete m_itemView;
-    }
-    m_itemView = new ProjectBinView(m_listType == BinIconView, this);
+    replaceView(m_listType == BinIconView);
     const bool tree = m_listType == BinTreeView;
     m_showDate->setEnabled(tree);
     m_showDesc->setEnabled(tree);
@@ -1894,13 +1755,11 @@ void Bin::slotInitView(QAction *action)
     connect(m_itemView, &ProjectBinView::performDrag, this, &Bin::performDrag, Qt::QueuedConnection);
     connect(m_itemView, &ProjectBinView::focusView, this, &Bin::slotGotFocus);
     connect(m_itemView, &ProjectBinView::displayBinFrame, this, &Bin::showBinFrame);
-    m_itemView->installEventFilter(this);
-    m_iconSize = m_baseIconSize * ((m_listType == BinIconView ? qMax(1, m_slider->value()) : m_slider->value()) / 4.0);
+    m_iconSize = m_baseIconSize * ((m_listType == BinIconView ? qMax(1, m_zoom) : m_zoom) / 4.0);
     m_itemView->setIconSize(m_iconSize);
     QPixmap pix(m_iconSize);
     pix.fill(Qt::lightGray);
     m_blankThumb.addPixmap(pix);
-    m_itemView->addAction(m_renameAction);
     m_renameAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     m_proxyModel = std::make_unique<ProjectSortProxyModel>(this);
     // Connect models
@@ -1928,7 +1787,6 @@ void Bin::slotInitView(QAction *action)
         }
     });
     connect(m_proxyModel.get(), &ProjectSortProxyModel::selectModel, this, &Bin::selectProxyModel);
-    connect(m_proxyModel.get(), &QAbstractItemModel::layoutAboutToBeChanged, this, &Bin::slotSetSorting);
     m_itemView->setProjectModel(m_proxyModel.get());
     m_itemView->setHasMedia(hasUserClip());
     connect(m_itemView, &ProjectBinView::itemClicked, this, [this](const QModelIndex &ix) {
@@ -1938,55 +1796,22 @@ void Bin::slotInitView(QAction *action)
             pCore->window()->raiseMonitor(true);
         }
     });
-    m_proxyModel->setDynamicSortFilter(true);
-    m_proxyModel->slotSetSearchString(m_controls->searchText());
-    applyMediaTypeFilter();
-    if (tree && !m_controls->searchText().isEmpty()) {
-        m_itemView->expandAll();
-    }
-    m_layout->insertWidget(2, m_itemView);
     // Reset drag type to normal
     m_itemModel->setDragType(PlaylistState::Disabled);
 
     // setup some default view specific parameters
     if (m_listType == BinTreeView) {
         auto *view = m_itemView;
-        if (!m_headerInfo.isEmpty()) {
-            view->header()->restoreState(m_headerInfo);
-        } else {
-            view->header()->resizeSections(QHeaderView::ResizeToContents);
-            view->header()->resizeSection(0, qMax(230, m_iconSize.width() + 95));
-            // Date Column
-            view->setColumnHidden(1, true);
-            // Description Column
-            view->setColumnHidden(2, true);
-            // Rating column
-            view->setColumnHidden(7, true);
-        }
-        // Type column
-        view->setColumnHidden(3, true);
-        // Tags column
-        view->setColumnHidden(4, true);
-        // Duration column
-        view->setColumnHidden(5, true);
-        // ID column
-        view->setColumnHidden(6, true);
-        // Rating column
-        view->header()->resizeSection(7, QFontInfo(font()).pixelSize() * 4);
-        // Usage column
-        view->setColumnHidden(8, true);
-        m_showDate->setChecked(!view->isColumnHidden(1));
-        m_showDesc->setChecked(!view->isColumnHidden(2));
-        m_showRating->setChecked(!view->isColumnHidden(7));
+        auto *header = view->header();
+        header->restore(m_headerInfo, m_iconSize.width(), QFontInfo(QGuiApplication::font()).pixelSize());
+        m_showDate->setChecked(header->isVisible(ProjectBinViewModel::Date));
+        m_showDesc->setChecked(header->isVisible(ProjectBinViewModel::Description));
+        m_showRating->setChecked(header->isVisible(ProjectBinViewModel::Rating));
         if (m_sortGroup->checkedAction()) {
-            view->header()->setSortIndicator(m_sortGroup->checkedAction()->data().toInt(),
-                                             m_sortDescend->isChecked() ? Qt::DescendingOrder : Qt::AscendingOrder);
+            header->setSort(m_sortGroup->checkedAction()->data().toInt(), m_sortDescend->isChecked() ? Qt::DescendingOrder : Qt::AscendingOrder);
         }
-        view->header()->setSectionResizeMode(QHeaderView::Interactive);
-        m_proxyModel->sort(view->header()->sortIndicatorSection(), view->header()->sortIndicatorOrder());
-        connect(view->header(), &QHeaderView::sectionResized, this, &Bin::slotSaveHeaders);
-        connect(view->header(), &QHeaderView::sectionClicked, this, &Bin::slotSaveHeaders);
-        connect(view->header(), &QHeaderView::sortIndicatorChanged, this, [this](int ix, Qt::SortOrder order) {
+        connect(header, &ProjectBinColumns::columnsChanged, this, &Bin::slotSaveHeaders);
+        connect(header, &ProjectBinColumns::sortChanged, this, [this](int ix, Qt::SortOrder order) {
             QSignalBlocker bk(m_sortDescend);
             QSignalBlocker bk2(m_sortGroup);
             m_sortDescend->setChecked(order == Qt::DescendingOrder);
@@ -2021,11 +1846,16 @@ void Bin::slotInitView(QAction *action)
             }
         }
     }
-    m_itemView->setFocus();
+    m_itemView->focusPanel();
 }
 
 void Bin::slotSetIconSize(int size)
 {
+    size = qBound(0, size, 10);
+    if (m_zoom != size) {
+        m_zoom = size;
+        Q_EMIT zoomChanged();
+    }
     if (!m_itemView) {
         return;
     }
@@ -2044,10 +1874,10 @@ void Bin::contextMenuEvent(QContextMenuEvent *event)
     bool clickInView = false;
 
     if (m_itemView) {
-        QRect viewRect(m_itemView->mapToGlobal(QPoint(0, 0)), m_itemView->mapToGlobal(QPoint(m_itemView->width(), m_itemView->height())));
-        if (viewRect.contains(event->globalPos())) {
+        const QPointF position = m_viewport->mapFromGlobal(event->globalPos());
+        if (m_viewport->contains(position)) {
             clickInView = true;
-            QModelIndex idx = m_itemView->indexAt(m_itemView->viewport()->mapFromGlobal(event->globalPos()));
+            QModelIndex idx = m_itemView->indexAt(position.toPoint());
             if (idx.isValid()) {
                 // User right clicked on a clip
                 std::shared_ptr<AbstractProjectItem> currentItem = m_itemModel->getBinItemByIndex(m_proxyModel->mapToSource(idx));
@@ -2068,22 +1898,14 @@ void Bin::contextMenuEvent(QContextMenuEvent *event)
     m_readyCallBack = [](const QString &) {};
     event->setAccepted(true);
     if (enableClipActions) {
-        if (isFolder) {
-            m_folderContextMenu->exec(event->globalPos());
-        } else {
-            m_menu->exec(event->globalPos());
-        }
-    } else {
-        // Clicked in empty area, will show main menu.
-        // Before that `createFolderAction` is inserted - it allows to distinguish between showing that item by clicking on empty area and by clicking on "Add
-        // Clip" menu.
-        m_addClipMenu->insertAction(m_addClip, m_createFolderAction);
-
-        m_addClipMenu->exec(event->globalPos());
-
-        // Clear up this action to not show it on "Add Clip" menu from toolbar icon.
-        m_addClipMenu->removeAction(m_createFolderAction);
+        QuickMenu::popup(isFolder ? m_folderContextMenu : m_menu, rootObject(), event->globalPos());
+        return;
     }
+
+    // Only an empty-area context menu offers folder creation.
+    m_addClipMenu->insertAction(m_addClip, m_createFolderAction);
+    connect(m_addClipMenu, &MenuModel::aboutToHide, this, [this] { m_addClipMenu->removeAction(m_createFolderAction); }, Qt::SingleShotConnection);
+    QuickMenu::popup(m_addClipMenu, rootObject(), event->globalPos());
 }
 
 void Bin::slotItemDoubleClicked(const QModelIndex &ix, const QPoint &pos, uint modifiers)
@@ -2098,7 +1920,7 @@ void Bin::slotItemDoubleClicked(const QModelIndex &ix, const QPoint &pos, uint m
     if (m_listType == BinIconView) {
         if (item->childCount() > 0 || item->itemType() == AbstractProjectItem::FolderItem) {
             m_itemView->setRootIndex(ix);
-            parentWidget()->setWindowTitle(item->name());
+            EditorWorkspace::dock(this)->setTitle(item->name());
             m_upAction->setVisible(true);
             m_upAction->setEnabled(true);
             // If item is a sequence, we still want to trigger the open sequence action
@@ -2109,7 +1931,7 @@ void Bin::slotItemDoubleClicked(const QModelIndex &ix, const QPoint &pos, uint m
             if (!m_isMainBin && item->itemType() == AbstractProjectItem::FolderItem) {
                 // Double click a folder in secondary bin will set it as bin root
                 m_itemView->setRootIndex(ix);
-                parentWidget()->setWindowTitle(item->name());
+                EditorWorkspace::dock(this)->setTitle(item->name());
                 m_upAction->setVisible(true);
                 m_upAction->setEnabled(true);
                 return;
@@ -2151,7 +1973,7 @@ void Bin::slotItemDoubleClicked(const QModelIndex &ix, const QPoint &pos, uint m
                 const QUuid uuid = clip->getSequenceUuid();
                 pCore->projectManager()->openTimeline(clip->binId(), -1, uuid);
             } else if (clip->clipType() == ClipType::Text || clip->clipType() == ClipType::TextTemplate) {
-                // m_propertiesPanel->setEnabled(false);
+                // m_propertiesPanel->rootObject()->setEnabled(false);
                 showTitleWidget(clip);
             } else {
                 slotSwitchClipProperties(clip);
@@ -2165,7 +1987,7 @@ void Bin::slotEditClip()
     if (m_propertiesPanel == nullptr) {
         return;
     }
-    QString panelId = m_propertiesPanel->property("clipId").toString();
+    QString panelId = m_propertiesPanel->rootObject()->property("clipId").toString();
     QModelIndex current = m_proxyModel->selectionModel()->currentIndex();
     std::shared_ptr<AbstractProjectItem> item = m_itemModel->getBinItemByIndex(m_proxyModel->mapToSource(current));
     if (item->clipId() != panelId) {
@@ -2216,18 +2038,18 @@ void Bin::slotSwitchClipProperties(const std::shared_ptr<ProjectClip> &clip)
         return;
     }
     if (clip == nullptr) {
-        m_propertiesPanel->setEnabled(false);
+        m_propertiesPanel->rootObject()->setEnabled(false);
         return;
     }
     if (clip->clipType() == ClipType::SlideShow) {
-        m_propertiesPanel->setEnabled(false);
+        m_propertiesPanel->rootObject()->setEnabled(false);
         showSlideshowWidget(clip);
     } else if (clip->clipType() == ClipType::QText) {
-        m_propertiesPanel->setEnabled(false);
+        m_propertiesPanel->rootObject()->setEnabled(false);
         QString parentFolder = getCurrentFolder();
         ClipCreationDialog::createQTextClip(parentFolder, this, clip.get());
     } else {
-        m_propertiesPanel->setEnabled(true);
+        m_propertiesPanel->rootObject()->setEnabled(true);
         Q_EMIT requestShowClipProperties(clip);
         m_propertiesDock->open();
         m_propertiesDock->setAsCurrentTab();
@@ -2248,11 +2070,11 @@ QAction *Bin::addBinAction(const QString &name, const QString &text, const QIcon
     if (!icon.isNull()) {
         action->setIcon(icon);
     }
-    pCore->window()->addAction(name, action, {}, category);
+    pCore->commands().add(name, action, {}, category);
     return action;
 }
 
-void Bin::setupAddClipAction(QMenu *addClipMenu, ClipType::ProducerType type, const QString &name, const QString &text, const QIcon &icon)
+void Bin::setupAddClipAction(MenuModel *addClipMenu, ClipType::ProducerType type, const QString &name, const QString &text, const QIcon &icon)
 {
     QAction *action = addBinAction(name, text, icon, QStringLiteral("addclip"));
     action->setData(static_cast<QVariant>(type));
@@ -2271,43 +2093,30 @@ void Bin::showClipProperties(const std::shared_ptr<ProjectClip> &clip, bool forc
         return;
     }
     if ((clip == nullptr) || !clip->statusReady() || clip->itemType() == AbstractProjectItem::FolderItem) {
-        QList<ClipPropertiesController *> children = m_propertiesPanel->findChildren<ClipPropertiesController *>();
-        while (!children.isEmpty()) {
-            QWidget *w = children.takeFirst();
-            delete w;
-        }
-        m_propertiesPanel->setProperty("clipId", QString());
-        m_propertiesPanel->setEnabled(false);
+        clearProperties();
+        m_propertiesPanel->rootObject()->setProperty("clipId", QString());
+        m_propertiesPanel->rootObject()->setEnabled(false);
         Q_EMIT setupTargets(false, {});
         return;
     }
-    m_propertiesPanel->setEnabled(true);
-    QString panelId = m_propertiesPanel->property("clipId").toString();
+    m_propertiesPanel->rootObject()->setEnabled(true);
+    QString panelId = m_propertiesPanel->rootObject()->property("clipId").toString();
     if (!forceRefresh && panelId == clip->AbstractProjectItem::clipId()) {
         // the properties panel is already displaying current clip, do nothing
         return;
     }
     // Cleanup widget for new content
-    QList<ClipPropertiesController *> children = m_propertiesPanel->findChildren<ClipPropertiesController *>();
-    while (!children.isEmpty()) {
-        QWidget *w = children.takeFirst();
-        delete w;
-    }
-    m_propertiesPanel->setProperty("clipId", clip->AbstractProjectItem::clipId());
+    clearProperties();
+    m_propertiesPanel->rootObject()->setProperty("clipId", clip->AbstractProjectItem::clipId());
     // Setup timeline targets
     Q_EMIT setupTargets(clip->hasVideo(), clip->activeStreams());
-    auto *lay = static_cast<QVBoxLayout *>(m_propertiesPanel->layout());
-    if (lay == nullptr) {
-        lay = new QVBoxLayout(m_propertiesPanel);
-        m_propertiesPanel->setLayout(lay);
-    }
-    ClipPropertiesController *panel = clip->buildProperties(m_propertiesPanel);
+    m_properties = clip->buildProperties(m_propertiesPanel->rootObject());
+    auto *panel = m_properties.data();
     connect(panel, &ClipPropertiesController::updateClipProperties, this, &Bin::slotEditClipCommand);
     connect(panel, &ClipPropertiesController::seekToFrame, pCore->getMonitor(Wunjo::ClipMonitor), static_cast<void (Monitor::*)(int)>(&Monitor::slotSeek));
     connect(panel, &ClipPropertiesController::editClip, this, &Bin::slotEditClip);
     connect(panel, &ClipPropertiesController::editAnalysis, this, &Bin::slotAddClipExtraData);
 
-    lay->addWidget(panel);
 }
 
 void Bin::slotEditClipCommand(const QString &id, const QMap<QString, QString> &oldProps, const QMap<QString, QString> &newProps)
@@ -2517,14 +2326,17 @@ void Bin::setupGeneratorMenu()
         return;
     }
 
-    auto *addMenu = qobject_cast<QMenu *>(pCore->window()->factory()->container(QStringLiteral("generators"), pCore->window()));
+    m_menu->clear();
+    m_extractAudioAction = nullptr;
+    m_clipsActionsMenu = nullptr;
+    m_inTimelineAction = nullptr;
+    auto *addMenu = pCore->window()->commandMenu(QStringLiteral("generators"));
     if (addMenu) {
-        QMenu *menu = m_addClipMenu;
-        menu->addMenu(addMenu);
+        m_addClipMenu->addMenu(addMenu);
         addMenu->setEnabled(!addMenu->isEmpty());
     }
 
-    addMenu = qobject_cast<QMenu *>(pCore->window()->factory()->container(QStringLiteral("extract_audio"), pCore->window()));
+    addMenu = pCore->window()->commandMenu(QStringLiteral("extract_audio"));
     if (addMenu) {
         m_menu->addMenu(addMenu);
         addMenu->setEnabled(!addMenu->isEmpty());
@@ -2532,7 +2344,7 @@ void Bin::setupGeneratorMenu()
         m_extractAudioAction->setEnabled(false);
     }
 
-    addMenu = qobject_cast<QMenu *>(pCore->window()->factory()->container(QStringLiteral("clip_actions"), pCore->window()));
+    addMenu = pCore->window()->commandMenu(QStringLiteral("clip_actions"));
     if (addMenu) {
         m_menu->addMenu(addMenu);
         addMenu->setEnabled(!addMenu->isEmpty());
@@ -2540,7 +2352,7 @@ void Bin::setupGeneratorMenu()
         m_clipsActionsMenu->setEnabled(false);
     }
 
-    addMenu = qobject_cast<QMenu *>(pCore->window()->factory()->container(QStringLiteral("clip_in_timeline"), pCore->window()));
+    addMenu = pCore->window()->commandMenu(QStringLiteral("clip_in_timeline"));
     if (addMenu) {
         m_inTimelineAction = m_menu->addMenu(addMenu);
     }
@@ -2570,7 +2382,7 @@ void Bin::setupGeneratorMenu()
         m_menu->addAction(m_proxyAction);
     }
 
-    addMenu = qobject_cast<QMenu *>(pCore->window()->factory()->container(QStringLiteral("clip_timeline"), pCore->window()));
+    addMenu = pCore->window()->commandMenu(QStringLiteral("clip_timeline"));
     if (addMenu) {
         m_menu->addMenu(addMenu);
         addMenu->setEnabled(false);
@@ -2580,14 +2392,16 @@ void Bin::setupGeneratorMenu()
     m_menu->addAction(m_renameAction);
     m_menu->addAction(m_deleteAction);
     m_menu->insertSeparator(m_deleteAction);
-    // Connect monitor
+
+    // Monitors are initialized after the main bin. Rebuilding XMLGUI must
+    // never register the import and playback handlers a second time.
     Monitor *monitor = pCore->getMonitor(Wunjo::ClipMonitor);
-    connect(monitor, &Monitor::addClipToProject, this, &Bin::slotAddClipToProject);
-    connect(monitor, &Monitor::refreshCurrentClip, this, &Bin::slotOpenCurrent);
+    connect(monitor, &Monitor::addClipToProject, this, &Bin::slotAddClipToProject, Qt::UniqueConnection);
+    connect(monitor, &Monitor::refreshCurrentClip, this, &Bin::slotOpenCurrent, Qt::UniqueConnection);
     if (m_isMainBin) {
-        connect(m_itemModel.get(), &ProjectItemModel::resetPlayOrLoopZone, monitor, &Monitor::resetPlayOrLoopZone, Qt::DirectConnection);
+        connect(m_itemModel.get(), &ProjectItemModel::resetPlayOrLoopZone, monitor, &Monitor::resetPlayOrLoopZone, Qt::ConnectionType(Qt::DirectConnection | Qt::UniqueConnection));
     }
-    connect(this, &Bin::openClip, this, &Bin::openClipInMonitor, Qt::QueuedConnection);
+    connect(this, &Bin::openClip, this, &Bin::openClipInMonitor, Qt::ConnectionType(Qt::QueuedConnection | Qt::UniqueConnection));
 }
 
 void Bin::openClipInMonitor(std::shared_ptr<ProjectClip> clip, int in, int out, const QUuid &uuid, int seekFrame)
@@ -2605,10 +2419,9 @@ void Bin::openClipInMonitor(std::shared_ptr<ProjectClip> clip, int in, int out, 
     pCore->textEditWidget()->openClip(clip);
 }
 
-QMenu *Bin::addClipMenu() const
+MenuModel *Bin::addClipMenu(QObject *parent) const
 {
-    auto *menu = new QMenu(const_cast<Bin *>(this));
-    menu->setTitle(i18n("Add Clip"));
+    auto *menu = new MenuModel(i18n("Add Clip"), parent);
     menu->addActions(m_addClipMenu->actions());
     return menu;
 }
@@ -2625,7 +2438,7 @@ void Bin::setSuggestedDuration(int duration)
 
 void Bin::setupMenu()
 {
-    auto *addClipMenu = new QMenu(this);
+    auto *addClipMenu = new MenuModel(this);
 
     m_addClip =
         addBinAction(QStringLiteral("add_clip"), i18n("Add Clip or Folder…"), QIcon::fromTheme(QStringLiteral("wunjo-add-clip")), QStringLiteral("addclip"));
@@ -2643,6 +2456,10 @@ void Bin::setupMenu()
                        QIcon::fromTheme(QStringLiteral("wunjo-add-text-clip")));
     setupAddClipAction(addClipMenu, ClipType::TextTemplate, QStringLiteral("add_text_template_clip"), i18n("Add Template Title…"),
                        QIcon::fromTheme(QStringLiteral("wunjo-add-text-clip")));
+    if (WunjoSettings::producerslist().contains(QStringLiteral("qtext"))) {
+        setupAddClipAction(addClipMenu, ClipType::QText, QStringLiteral("add_qtext_clip"), i18n("Add Text Clip…"),
+                           QIcon::fromTheme(QStringLiteral("wunjo-add-text-clip")));
+    }
     setupAddClipAction(addClipMenu, ClipType::Animation, QStringLiteral("add_animation_clip"), i18n("Create Animation…"),
                        QIcon::fromTheme(QStringLiteral("motion_path_animations")));
     setupAddClipAction(addClipMenu, ClipType::Timeline, QStringLiteral("add_playlist_clip"), i18n("Add Sequence…"),
@@ -2691,7 +2508,7 @@ void Bin::setupMenu()
     connect(m_duplicateAction, &QAction::triggered, this, &Bin::slotDuplicateClip);
 
     m_proxyAction = new QAction(i18n("Proxy Clip"), pCore->window());
-    pCore->window()->addAction(QStringLiteral("proxy_clip"), m_proxyAction);
+    pCore->commands().add(QStringLiteral("proxy_clip"), m_proxyAction);
     m_proxyAction->setData(QStringList() << QString::number(static_cast<int>(AbstractTask::PROXYJOB)));
     m_proxyAction->setCheckable(true);
     m_proxyAction->setChecked(false);
@@ -2710,7 +2527,6 @@ void Bin::setupMenu()
     m_renameAction = KStandardAction::renameFile(this, SLOT(slotRenameItem()), this);
     m_renameAction->setEnabled(false);
     if (m_itemView) {
-        m_itemView->addAction(m_renameAction);
         m_renameAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     }
 
@@ -2735,14 +2551,15 @@ void Bin::setupMenu()
                "Creates a folder in the current position in the project bin. Allows for better organization of source files. Folders can be nested."));
     connect(m_createFolderAction, &QAction::triggered, this, &Bin::slotAddFolder);
 
-    m_upAction = KStandardAction::up(this, SLOT(slotBack()), pCore->window()->actionCollection());
+    QObject *actionOwner = m_isMainBin ? static_cast<QObject *>(pCore->commands().actionCollection()) : this;
+    m_upAction = KStandardAction::up(this, SLOT(slotBack()), actionOwner);
 
     m_addClipMenu = addClipMenu;
-    m_addClipMenu->setTitle(i18n("Add Clip"));
-    m_menu = new QMenu(this);
-    connect(m_menu, &QMenu::aboutToShow, this, &Bin::updateTimelineOccurrences);
+    m_addClipMenu->menuAction()->setText(i18n("Add Clip"));
+    m_menu = new MenuModel(this);
+    connect(m_menu, &MenuModel::aboutToShow, this, &Bin::updateTimelineOccurrences);
 
-    m_folderContextMenu = new QMenu(this);
+    m_folderContextMenu = new MenuModel(this);
     m_folderContextMenu->addAction(m_openInBin);
     m_folderContextMenu->addSeparator();
     m_folderContextMenu->addAction(m_proxyAction);
@@ -2756,13 +2573,13 @@ void Bin::setupMenu()
     m_folderContextMenu->addSeparator();
     m_folderContextMenu->addAction(m_deleteAction);
 
-    connect(m_folderContextMenu, &QMenu::aboutToShow, this, &Bin::updateTimelineOccurrences);
+    connect(m_folderContextMenu, &MenuModel::aboutToShow, this, &Bin::updateTimelineOccurrences);
 }
 
-void Bin::buildPropertiesDock(KDDockWidgets::QtWidgets::DockWidget *parentDock)
+void Bin::buildPropertiesDock(EditorDock *parentDock)
 {
     m_propertiesDock =
-        pCore->window()->addDock(i18n("Clip Properties"), QStringLiteral("clip_properties"), m_propertiesPanel, KDDockWidgets::Location_OnLeft, parentDock);
+        pCore->window()->addDock(i18n("Clip Properties"), QStringLiteral("clip_properties"), EditorWorkspace::surface(m_propertiesPanel), KDDockWidgets::Location_OnLeft, parentDock);
     m_propertiesDock->close();
 }
 
@@ -2779,51 +2596,36 @@ void Bin::doDisplaySimpleMessage(const QString &text, KMessageWidget::MessageTyp
 void Bin::doDisplayMessage(const QString &text, KMessageWidget::MessageType type, const QList<QAction *> &actions, bool showCloseButton,
                            BinMessage::BinCategory messageCategory)
 {
-    // Remove existing actions if any
-    QList<QAction *> acts = m_infoMessage->actions();
-    while (!acts.isEmpty()) {
-        QAction *a = acts.takeFirst();
-        m_infoMessage->removeAction(a);
-        delete a;
-    }
+    slotResetInfoMessage();
     m_currentMessage = messageCategory;
     if (m_currentMessage == BinMessage::TimedMessage) {
         m_messageTimer.start();
     } else {
         m_messageTimer.stop();
     }
-    m_infoMessage->setText(text);
-    m_infoMessage->setWordWrap(text.length() > 35);
+    QVariantList options;
     for (QAction *action : actions) {
-        m_infoMessage->addAction(action);
-        connect(action, &QAction::triggered, this, &Bin::slotMessageActionTriggered);
+        m_messageActions.append(action);
+        options.append(QVariant::fromValue(action));
+        connect(action, &QAction::triggered, this, [this, action]() {
+            if (m_messageActions.contains(action)) {
+                slotResetInfoMessage();
+            }
+        });
     }
-    m_infoMessage->setCloseButtonVisible(showCloseButton || actions.isEmpty());
-    m_infoMessage->setMessageType(type);
-    m_infoMessage->animatedShow();
+    rootObject()->setProperty("notice", QVariantMap{{QStringLiteral("text"), text},
+                                                    {QStringLiteral("actions"), options},
+                                                    {QStringLiteral("closable"), showCloseButton || actions.isEmpty()},
+                                                    {QStringLiteral("error"), type == KMessageWidget::Error},
+                                                    {QStringLiteral("warning"), type == KMessageWidget::Warning},
+                                                    {QStringLiteral("positive"), type == KMessageWidget::Positive}});
 }
 
 void Bin::doDisplayMessage(const QString &text, KMessageWidget::MessageType type, const QString logInfo)
 {
-    // Remove existing actions if any
-    m_currentMessage = BinMessage::BinCategory::InformationMessage;
-    QList<QAction *> acts = m_infoMessage->actions();
-    while (!acts.isEmpty()) {
-        QAction *a = acts.takeFirst();
-        m_infoMessage->removeAction(a);
-        delete a;
-    }
-    m_infoMessage->setText(text);
-    m_infoMessage->setWordWrap(text.length() > 35);
-    QAction *ac = new QAction(i18n("Show log"), this);
-    m_infoMessage->addAction(ac);
-    connect(ac, &QAction::triggered, this, [this, logInfo](bool) {
-        KMessageBox::error(this, logInfo, i18n("Detailed log"));
-        slotMessageActionTriggered();
-    });
-    m_infoMessage->setCloseButtonVisible(false);
-    m_infoMessage->setMessageType(type);
-    m_infoMessage->animatedShow();
+    auto *log = new QAction(i18n("Show log"), this);
+    connect(log, &QAction::triggered, this, [this, logInfo]() { Prompt::error(ownerWindow(), logInfo, i18n("Detailed log")); });
+    doDisplayMessage(text, type, {log}, false, BinMessage::InformationMessage);
 }
 
 void Bin::refreshClip(const QString &id)
@@ -2850,7 +2652,7 @@ void Bin::slotCreateProjectClip()
         ClipCreationDialog::createColorClip(m_doc, parentFolder, m_itemModel, m_readyCallBack, m_suggestedDuration);
         break;
     case ClipType::SlideShow:
-        ClipCreationDialog::createSlideshowClip(m_doc, parentFolder, m_itemModel, m_readyCallBack, m_suggestedDuration);
+        ClipCreationDialog::createSlideshowClip(m_doc->timecode(), parentFolder, m_itemModel, {}, m_readyCallBack);
         break;
     case ClipType::Text:
         ClipCreationDialog::createTitleClip(m_doc, parentFolder, QString(), m_itemModel, m_readyCallBack, m_suggestedDuration);
@@ -2881,7 +2683,7 @@ struct SequenceOptions {
     std::pair<int, int> tracks;
 };
 
-std::optional<SequenceOptions> chooseSequenceOptions(QWidget *owner, WunjoDoc *project, const QString &name, int audioTracks, int videoTracks)
+std::optional<SequenceOptions> chooseSequenceOptions(QWindow *anchor, WunjoDoc *project, const QString &name, int audioTracks, int videoTracks)
 {
     QQmlComponent component(Core::sharedQmlEngine());
     component.loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("NewSequenceDialog"));
@@ -2896,7 +2698,6 @@ std::optional<SequenceOptions> chooseSequenceOptions(QWidget *owner, WunjoDoc *p
         return std::nullopt;
     }
 
-    auto *anchor = owner ? owner->windowHandle() : nullptr;
     window->setTransientParent(anchor);
     window->setModality(anchor ? Qt::WindowModal : Qt::ApplicationModal);
     if (anchor) {
@@ -2905,17 +2706,7 @@ std::optional<SequenceOptions> chooseSequenceOptions(QWidget *owner, WunjoDoc *p
         QObject::connect(anchor, &QObject::destroyed, window, &QWindow::close);
     }
     QObject::connect(project, &QObject::destroyed, window, &QWindow::close);
-    QEventLoop loop;
-    QObject::connect(window, &QWindow::visibleChanged, &loop, [&loop](bool visible) {
-        if (!visible) {
-            loop.quit();
-        }
-    });
-    window->show();
-    window->requestActivate();
-    if (window->isVisible()) {
-        loop.exec();
-    }
+    ProjectDialog::exec(window);
     if (!window->property("accepted").toBool()) {
         return std::nullopt;
     }
@@ -2949,8 +2740,7 @@ QString sequenceParentFolder(Bin &bin, const std::shared_ptr<ProjectItemModel> &
 
 void Bin::buildSequenceClip(int aTracks, int vTracks)
 {
-    auto *owner = QApplication::activeWindow();
-    const auto options = chooseSequenceOptions(owner ? owner : window(), m_doc, nextSequenceName(m_doc), aTracks, vTracks);
+    const auto options = chooseSequenceOptions(ownerWindow(), m_doc, nextSequenceName(m_doc), aTracks, vTracks);
     if (options) {
         ClipCreationDialog::createPlaylistClip(options->name, options->tracks, sequenceParentFolder(*this, m_itemModel), m_itemModel);
     }
@@ -2958,9 +2748,8 @@ void Bin::buildSequenceClip(int aTracks, int vTracks)
 
 const QString Bin::buildSequenceClipWithUndo(Fun &undo, Fun &redo, int aTracks, int vTracks, QString suggestedName)
 {
-    auto *owner = QApplication::activeWindow();
     const QString name = suggestedName.isEmpty() ? nextSequenceName(m_doc) : suggestedName;
-    const auto options = chooseSequenceOptions(owner ? owner : window(), m_doc, name, aTracks, vTracks);
+    const auto options = chooseSequenceOptions(ownerWindow(), m_doc, name, aTracks, vTracks);
     if (!options) {
         return {};
     }
@@ -3412,7 +3201,7 @@ void Bin::editMasterEffect(const std::shared_ptr<AbstractProjectItem> &clip)
 void Bin::slotGotFocus()
 {
     m_gainedFocus = true;
-    pCore->lastActiveBin = parentWidget()->objectName();
+    pCore->lastActiveBin = dockName();
 }
 
 void Bin::blockBin(bool block)
@@ -3702,11 +3491,11 @@ void Bin::focusBinView()
         return;
     }
     if (m_itemView) {
-        m_itemView->setFocus();
+        m_itemView->focusPanel();
         std::shared_ptr<ProjectClip> currentItem = getFirstSelectedClip();
         editMasterEffect(currentItem);
     } else {
-        setFocus();
+        focusPanel();
     }
 }
 
@@ -3724,7 +3513,7 @@ void Bin::slotOpenClipExtern()
         break;
     case ClipType::Image: {
         if (pCore->packageType() != LinuxPackageType::Flatpak && WunjoSettings::defaultimageapp().isEmpty()) {
-            QUrl url = KUrlRequesterDialog::getUrl(QUrl(), this, i18n("Enter path for your image editing application"));
+            QUrl url = FilePicker::openUrl(i18n("Enter path for your image editing application"), {}, {});
             if (!url.isEmpty()) {
                 WunjoSettings::setDefaultimageapp(url.toLocalFile());
                 WunjoSettingsDialog *d = WunjoSettingsDialog::instance();
@@ -3736,12 +3525,12 @@ void Bin::slotOpenClipExtern()
         if (pCore->packageType() == LinuxPackageType::Flatpak || !WunjoSettings::defaultimageapp().isEmpty()) {
             errorString = pCore->openExternalApp(WunjoSettings::defaultimageapp(), {clip->url()}, ClipType::Image);
         } else {
-            KMessageBox::error(QApplication::activeWindow(), i18n("Please set a default application to open image files"));
+            Prompt::error(nullptr, i18n("Please set a default application to open image files"));
         }
     } break;
     case ClipType::Audio: {
         if (pCore->packageType() != LinuxPackageType::Flatpak && WunjoSettings::defaultaudioapp().isEmpty()) {
-            QUrl url = KUrlRequesterDialog::getUrl(QUrl(), this, i18n("Enter path for your audio editing application"));
+            QUrl url = FilePicker::openUrl(i18n("Enter path for your audio editing application"), {}, {});
             if (!url.isEmpty()) {
                 WunjoSettings::setDefaultaudioapp(url.toLocalFile());
                 WunjoSettingsDialog *d = WunjoSettingsDialog::instance();
@@ -3753,14 +3542,14 @@ void Bin::slotOpenClipExtern()
         if (pCore->packageType() == LinuxPackageType::Flatpak || !WunjoSettings::defaultaudioapp().isEmpty()) {
             errorString = pCore->openExternalApp(WunjoSettings::defaultaudioapp(), {clip->url()}, ClipType::Audio);
         } else {
-            KMessageBox::error(QApplication::activeWindow(), i18n("Please set a default application to open audio files"));
+            Prompt::error(nullptr, i18n("Please set a default application to open audio files"));
         }
     } break;
     case ClipType::AV:
         [[fallthrough]];
     case ClipType::Video: {
         if (WunjoSettings::defaultvideoapp().isEmpty()) {
-            QUrl url = KUrlRequesterDialog::getUrl(QUrl(), this, i18n("Enter path for your video editing application"));
+            QUrl url = FilePicker::openUrl(i18n("Enter path for your video editing application"), {}, {});
             if (!url.isEmpty()) {
                 WunjoSettings::setDefaultvideoapp(url.toLocalFile());
                 WunjoSettingsDialog *d = WunjoSettingsDialog::instance();
@@ -3772,7 +3561,7 @@ void Bin::slotOpenClipExtern()
         if (!WunjoSettings::defaultvideoapp().isEmpty()) {
             errorString = pCore->openExternalApp(WunjoSettings::defaultvideoapp(), {clip->url()}, ClipType::Video);
         } else {
-            KMessageBox::error(QApplication::activeWindow(), i18n("Please set a default application to open video files"));
+            Prompt::error(nullptr, i18n("Please set a default application to open video files"));
         }
     } break;
     case ClipType::Animation: {
@@ -3782,7 +3571,7 @@ void Bin::slotOpenClipExtern()
         break;
     }
     if (!errorString.isEmpty()) {
-        KMessageBox::detailedError(QApplication::activeWindow(), i18n("Cannot open file %1", clip->url()), errorString);
+        Prompt::error(nullptr, i18n("Cannot open file %1", clip->url()), {}, errorString);
     }
 }
 
@@ -3790,12 +3579,7 @@ void Bin::slotOpenClipExtern()
 void Bin::showTitleWidget(const std::shared_ptr<ProjectClip> &clip, int timelineClipId, const QUuid &sequenceUuid)
 {
     QString path = clip->getProducerProperty(QStringLiteral("resource"));
-    QDir titleFolder(m_doc->projectDataFolder() + QStringLiteral("/titles"));
-    titleFolder.mkpath(QStringLiteral("."));
-    QList<int> clips = clip->timelineInstances();
-    // Temporarily hide this title clip in timeline so that it does not appear when requesting background frame
-    pCore->temporaryUnplug(clips, true);
-    TitleWidget dia_ui(QUrl(), titleFolder.absolutePath(), pCore->monitorManager()->projectMonitor(), pCore->window());
+    TitleEditor editor(m_doc->projectDataFolder() + QStringLiteral("/titles"), pCore->monitorManager()->projectMonitor());
     QDomDocument doc;
     QString xmldata = clip->getProducerProperty(QStringLiteral("xmldata"));
     if (xmldata.isEmpty() && QFile::exists(path)) {
@@ -3805,41 +3589,31 @@ void Bin::showTitleWidget(const std::shared_ptr<ProjectClip> &clip, int timeline
     } else {
         doc.setContent(xmldata);
     }
-    dia_ui.setXml(path, doc, clip->clipId());
-    int res = dia_ui.exec();
-    if (res == QDialog::Accepted) {
-        pCore->temporaryUnplug(clips, false);
+    if (!editor.setXml(path, doc)) {
+        pCore->displayMessage(i18n("Cannot open title clip"), ErrorMessage);
+        return;
+    }
+    const auto clips = clip->timelineInstances();
+    pCore->temporaryUnplug(clips, true);
+    const auto res = editor.exec(ownerWindow(), true, timelineClipId != -1);
+    pCore->temporaryUnplug(clips, false);
+    if (res == TitleEditor::Accepted) {
         QMap<QString, QString> newprops;
-        newprops.insert(QStringLiteral("xmldata"), dia_ui.xml().toString());
-        if (dia_ui.duration() != clip->duration().frames(pCore->getCurrentFps())) {
+        newprops.insert(QStringLiteral("xmldata"), editor.xml().toString());
+        if (editor.duration() != clip->duration().frames(pCore->getCurrentFps())) {
             // duration changed, we need to update duration
-            newprops.insert(QStringLiteral("out"), clip->framesToTime(dia_ui.duration() - 1));
+            newprops.insert(QStringLiteral("out"), clip->framesToTime(editor.duration() - 1));
             int currentLength = clip->getProducerDuration();
-            if (currentLength != dia_ui.duration()) {
-                newprops.insert(QStringLiteral("wunjo:duration"), clip->framesToTime(dia_ui.duration()));
+            if (currentLength != editor.duration()) {
+                newprops.insert(QStringLiteral("wunjo:duration"), clip->framesToTime(editor.duration()));
             }
         }
         if (clip->clipName().contains(i18n("(copy)"))) {
             // We edited a duplicated title clip, update name from new content text
-            newprops.insert(QStringLiteral("wunjo:clipname"), dia_ui.titleSuggest());
-            if (!path.isEmpty()) {
-                newprops.insert(QStringLiteral("resource"), QString());
-            }
+            newprops.insert(QStringLiteral("wunjo:clipname"), editor.titleSuggest());
         }
         if (!path.isEmpty()) {
-            // we are editing an external file, asked if we want to detach from that file or save the result to that title file.
-            if (KMessageBox::questionTwoActions(pCore->window(),
-                                                i18n("You are editing an external title clip (%1). Do you want to save your changes to the title "
-                                                     "file or save the changes for this project only?",
-                                                     path),
-                                                i18n("Save Title"), KGuiItem(i18n("Save to title file")),
-                                                KGuiItem(i18n("Save in project only"))) == KMessageBox::PrimaryAction) {
-                // save to external file
-                dia_ui.saveTitle(QUrl::fromLocalFile(path));
-                return;
-            } else {
-                newprops.insert(QStringLiteral("resource"), QString());
-            }
+            newprops.insert(QStringLiteral("resource"), QString());
         }
         QMap<QString, QString> previousProps = clip->currentProperties(newprops);
         // trigger producer reload
@@ -3849,63 +3623,46 @@ void Bin::showTitleWidget(const std::shared_ptr<ProjectClip> &clip, int timeline
         slotEditClipCommand(clip->AbstractProjectItem::clipId(), previousProps, newprops);
         // when edit is triggered from the timeline, project monitor refresh is necessary after an edit is made
         pCore->refreshProjectMonitorOnce();
-    } else {
-        pCore->temporaryUnplug(clips, false);
-        if (res == QDialog::Accepted + 1) {
-            // Ready, create clip xml
-            std::unordered_map<QString, QString> properties;
-            properties[QStringLiteral("xmldata")] = dia_ui.xml().toString();
-            QString titleSuggestion = dia_ui.titleSuggest();
-            // If the title was opened for editing from a timeline clip, offer to replace that timeline
-            // clip with the newly created title as well (BUG: 498136).
-            const QString originalBinId = clip->AbstractProjectItem::clipId();
-            ClipCreator::createTitleClip(
-                properties, dia_ui.duration(), titleSuggestion.isEmpty() ? i18n("Title clip") : titleSuggestion, clip->parent()->clipId(), m_itemModel,
-                [this, timelineClipId, sequenceUuid, originalBinId](const QString &newBinId) {
-                    if (timelineClipId == -1 || newBinId.isEmpty() || newBinId == QLatin1String("-1")) {
-                        // Edited from the Project Bin (not the timeline): keep previous behavior, no replacement.
-                        return;
-                    }
-                    if (KMessageBox::questionTwoActions(pCore->window(), i18n("Replace the title clip in the timeline with the new one?"),
-                                                        i18n("Replace Title Clip"), KGuiItem(i18n("Replace")), KGuiItem(i18n("Keep Existing")),
-                                                        QStringLiteral("replace_timeline_title_on_add_new")) != KMessageBox::PrimaryAction) {
-                        return;
-                    }
-                    std::shared_ptr<TimelineItemModel> timeline = m_doc->getTimeline(sequenceUuid);
-                    if (!timeline) {
-                        return;
-                    }
-                    std::shared_ptr<ProjectClip> newClip = m_itemModel->getClipByBinID(newBinId);
-                    const int maxDuration = newClip ? newClip->frameDuration() : 0;
-                    // Re-point only the single edited timeline clip; preserves position, in/out, effects; undoable.
-                    timeline->processTimelineReplacement({timelineClipId}, originalBinId, newBinId, maxDuration, false, true);
-                });
-        }
+    } else if (res == TitleEditor::NewClip) {
+        if (!editor.replaceTimeline()) timelineClipId = -1;
+        // Ready, create clip xml
+        std::unordered_map<QString, QString> properties;
+        properties[QStringLiteral("xmldata")] = editor.xml().toString();
+        QString titleSuggestion = editor.titleSuggest();
+        // If the title was opened for editing from a timeline clip, offer to replace that timeline
+        // clip with the newly created title as well (BUG: 498136).
+        const QString originalBinId = clip->AbstractProjectItem::clipId();
+        ClipCreator::createTitleClip(properties, editor.duration(), titleSuggestion.isEmpty() ? i18n("Title clip") : titleSuggestion, clip->parent()->clipId(),
+                                     m_itemModel, [this, timelineClipId, sequenceUuid, originalBinId](const QString &newBinId) {
+                                         if (timelineClipId == -1 || newBinId.isEmpty() || newBinId == QLatin1String("-1")) {
+                                             // Edited from the Project Bin (not the timeline): keep previous behavior, no replacement.
+                                             return;
+                                         }
+                                         std::shared_ptr<TimelineItemModel> timeline = m_doc->getTimeline(sequenceUuid);
+                                         if (!timeline) {
+                                             return;
+                                         }
+                                         std::shared_ptr<ProjectClip> newClip = m_itemModel->getClipByBinID(newBinId);
+                                         const int maxDuration = newClip ? newClip->frameDuration() : 0;
+                                         // Re-point only the single edited timeline clip; preserves position, in/out, effects; undoable.
+                                         timeline->processTimelineReplacement({timelineClipId}, originalBinId, newBinId, maxDuration, false, true);
+                                     });
     }
 }
 
 void Bin::slotResetInfoMessage()
 {
-    m_errorLog.clear();
     m_currentMessage = BinMessage::BinCategory::NoMessage;
-    // We cannot delete actions here because of concurrency, it might delete actions meant for the upcoming message
-    /*QList<QAction *> actions = m_infoMessage->actions();
-    for (int i = 0; i < actions.count(); ++i) {
-        m_infoMessage->removeAction(actions.at(i));
-    }*/
-}
-
-void Bin::slotSetSorting()
-{
-    if (m_listType == BinIconView) {
-        m_proxyModel->setFilterKeyColumn(0);
-        return;
+    m_messageTimer.stop();
+    if (rootObject()) {
+        rootObject()->setProperty("notice", QVariantMap{});
     }
-    auto *view = m_itemView;
-    if (view) {
-        int ix = view->header()->sortIndicatorSection();
-        m_proxyModel->setFilterKeyColumn(ix);
+    for (const auto &action : std::as_const(m_messageActions)) {
+        if (action && (action->parent() == this || !action->parent())) {
+            action->deleteLater();
+        }
     }
+    m_messageActions.clear();
 }
 
 void Bin::slotShowColumn(bool show)
@@ -3916,7 +3673,7 @@ void Bin::slotShowColumn(bool show)
     }
     auto *view = m_itemView;
     if (view) {
-        view->setColumnHidden(act->data().toInt(), !show);
+        view->header()->setVisible(act->data().toInt(), show);
     }
 }
 
@@ -3932,20 +3689,22 @@ void Bin::slotQueryRemoval(const QString &id, const QString &url, const QString 
     if (!errorMessage.isEmpty()) {
         message.append("\n" + errorMessage);
     }
-    m_invalidClipDialog = new InvalidDialog(i18n("Invalid clip"), message, true, this);
-    m_invalidClipDialog->addClip(id, url);
-    int result = m_invalidClipDialog->exec();
-    if (result == QDialog::Accepted) {
-        const QStringList ids = m_invalidClipDialog->getIds();
+    InvalidDialog dialog(message);
+    m_invalidClipDialog = &dialog;
+    dialog.addClip(id, url);
+    ProjectDialog::exec(Core::sharedQmlEngine(), ownerWindow(), QStringLiteral("InvalidClipsWindow"), &dialog);
+    m_invalidClipDialog = nullptr;
+    if (dialog.result()) {
+        const auto ids = dialog.getIds();
         Fun undo = []() { return true; };
         Fun redo = []() { return true; };
         for (const QString &i : ids) {
             auto item = m_itemModel->getClipByBinID(i);
-            m_itemModel->requestBinClipDeletion(item, undo, redo);
+            if (item) {
+                m_itemModel->requestBinClipDeletion(item, undo, redo);
+            }
         }
     }
-    delete m_invalidClipDialog;
-    m_invalidClipDialog = nullptr;
 }
 
 void Bin::slotAddClipExtraData(const QString &id, const QString &key, const QString &clipData)
@@ -3985,42 +3744,24 @@ void Bin::slotUpdateClipProperties(const QString &id, const QMap<QString, QStrin
 
 void Bin::showSlideshowWidget(const std::shared_ptr<ProjectClip> &clip)
 {
-    QString folder = QFileInfo(clip->url()).absolutePath();
-    qCDebug(WUNJO_LOG) << " ** * CLIP ABS PATH: " << clip->url() << " = " << folder;
-    SlideshowClip *dia = new SlideshowClip(m_doc->timecode(), folder, clip.get(), this);
-    if (dia->exec() == QDialog::Accepted) {
-        // edit clip properties
-        QMap<QString, QString> properties;
-        properties.insert(QStringLiteral("out"), clip->framesToTime(m_doc->getFramePos(dia->clipDuration()) * dia->imageCount() - 1));
-        properties.insert(QStringLiteral("wunjo:duration"), clip->framesToTime(m_doc->getFramePos(dia->clipDuration()) * dia->imageCount()));
-        properties.insert(QStringLiteral("wunjo:clipname"), dia->clipName());
-        properties.insert(QStringLiteral("ttl"), QString::number(m_doc->getFramePos(dia->clipDuration())));
-        properties.insert(QStringLiteral("loop"), QString::number(static_cast<int>(dia->loop())));
-        properties.insert(QStringLiteral("crop"), QString::number(static_cast<int>(dia->crop())));
-        properties.insert(QStringLiteral("fade"), QString::number(static_cast<int>(dia->fade())));
-        properties.insert(QStringLiteral("luma_duration"), QString::number(m_doc->getFramePos(dia->lumaDuration())));
-        properties.insert(QStringLiteral("luma_file"), dia->lumaFile());
-        properties.insert(QStringLiteral("softness"), QString::number(dia->softness()));
-        properties.insert(QStringLiteral("animation"), dia->animation());
-        properties.insert(QStringLiteral("low-pass"), QString::number(dia->lowPass()));
-
-        QMap<QString, QString> oldProperties;
-        oldProperties.insert(QStringLiteral("out"), clip->getProducerProperty(QStringLiteral("out")));
-        oldProperties.insert(QStringLiteral("wunjo:duration"), clip->getProducerProperty(QStringLiteral("wunjo:duration")));
-        oldProperties.insert(QStringLiteral("wunjo:clipname"), clip->name());
-        oldProperties.insert(QStringLiteral("ttl"), clip->getProducerProperty(QStringLiteral("ttl")));
-        oldProperties.insert(QStringLiteral("loop"), clip->getProducerProperty(QStringLiteral("loop")));
-        oldProperties.insert(QStringLiteral("crop"), clip->getProducerProperty(QStringLiteral("crop")));
-        oldProperties.insert(QStringLiteral("fade"), clip->getProducerProperty(QStringLiteral("fade")));
-        oldProperties.insert(QStringLiteral("luma_duration"), clip->getProducerProperty(QStringLiteral("luma_duration")));
-        oldProperties.insert(QStringLiteral("luma_file"), clip->getProducerProperty(QStringLiteral("luma_file")));
-        oldProperties.insert(QStringLiteral("softness"), clip->getProducerProperty(QStringLiteral("softness")));
-        oldProperties.insert(QStringLiteral("animation"), clip->getProducerProperty(QStringLiteral("animation")));
-        oldProperties.insert(QStringLiteral("low-pass"), clip->getProducerProperty(QStringLiteral("low-pass")));
-
-        slotEditClipCommand(clip->AbstractProjectItem::clipId(), oldProperties, properties);
+    QMap<QString, QString> previous;
+    for (const auto &key : {QStringLiteral("out"), QStringLiteral("wunjo:duration"), QStringLiteral("ttl"), QStringLiteral("loop"), QStringLiteral("crop"),
+                            QStringLiteral("fade"), QStringLiteral("luma_duration"), QStringLiteral("luma_file"), QStringLiteral("softness"),
+                            QStringLiteral("animation"), QStringLiteral("low-pass")}) {
+        previous.insert(key, clip->getProducerProperty(key));
     }
-    delete dia;
+    previous.insert(QStringLiteral("wunjo:clipname"), clip->name());
+    SlideshowDialog dialog(m_doc->timecode(), clip->url(), pCore->getLumasForProfile(), previous);
+    ProjectDialog::exec(Core::sharedQmlEngine(), ownerWindow(), QStringLiteral("SlideshowWindow"), &dialog);
+    if (!dialog.accepted()) {
+        return;
+    }
+
+    auto updated = dialog.properties();
+    updated.insert(QStringLiteral("out"), clip->framesToTime(dialog.duration() - 1));
+    updated.insert(QStringLiteral("wunjo:duration"), clip->framesToTime(dialog.duration()));
+    updated.insert(QStringLiteral("wunjo:clipname"), dialog.name());
+    slotEditClipCommand(clip->AbstractProjectItem::clipId(), previous, updated);
 }
 
 void Bin::setBinEffectsEnabled(bool enabled, bool refreshMonitor)
@@ -4048,11 +3789,8 @@ void Bin::refreshProxySettings()
     auto *masterCommand = new QUndoCommand();
     masterCommand->setText(m_doc->useProxy() ? i18n("Enable proxies") : i18n("Disable proxies"));
     // en/disable proxy option in clip properties
-    if (m_propertiesPanel) {
-        const QList<ClipPropertiesController *> children = m_propertiesPanel->findChildren<ClipPropertiesController *>();
-        for (ClipPropertiesController *w : children) {
-            Q_EMIT w->enableProxy(m_doc->useProxy());
-        }
+    if (m_properties) {
+        Q_EMIT m_properties->enableProxy(m_doc->useProxy());
     }
     bool isFolder = false;
     const QModelIndexList indexes = m_proxyModel->selectionModel()->selectedIndexes();
@@ -4125,7 +3863,7 @@ bool Bin::hasUserClip() const
 
 void Bin::reloadAllProducers(bool reloadThumbs)
 {
-    if (m_itemModel->getRootFolder() == nullptr || m_itemModel->getRootFolder()->childCount() == 0 || !isEnabled()) {
+    if (m_itemModel->getRootFolder() == nullptr || m_itemModel->getRootFolder()->childCount() == 0 || !rootObject()->isEnabled()) {
         return;
     }
     QList<std::shared_ptr<ProjectClip>> clipList = m_itemModel->getRootFolder()->childClips();
@@ -4176,7 +3914,7 @@ void Bin::reloadAllProducers(bool reloadThumbs)
 
 void Bin::checkAudioThumbs()
 {
-    if (m_itemModel->getRootFolder() == nullptr || m_itemModel->getRootFolder()->childCount() == 0 || !isEnabled()) {
+    if (m_itemModel->getRootFolder() == nullptr || m_itemModel->getRootFolder()->childCount() == 0 || !rootObject()->isEnabled()) {
         return;
     }
     if (!WunjoSettings::audiothumbnails()) {
@@ -4192,11 +3930,6 @@ void Bin::checkAudioThumbs()
             AudioLevelsTask::start(ObjectId(WunjoObjectType::BinClip, clip->clipId().toInt(), QUuid()), clip.get(), false);
         }
     }
-}
-
-void Bin::slotMessageActionTriggered()
-{
-    m_infoMessage->animatedHide();
 }
 
 void Bin::getBinStats(uint *used, uint *unused, qint64 *usedSize, qint64 *unusedSize)
@@ -4248,27 +3981,6 @@ void Bin::updateJobCount(int count)
         m_jobsAction->setVisible(count > 0);
         m_jobsAction->setText(i18np("%1 job", "%1 jobs", count));
         m_jobsAction->setToolTip(i18np("%1 pending job", "%1 pending jobs", count));
-    }
-}
-
-void Bin::applyMediaTypeFilter()
-{
-    if (!m_proxyModel) {
-        return;
-    }
-    switch (m_controls->mediaType()) {
-    case ProjectBinControls::Video:
-        m_proxyModel->slotSetTypeFilters({ClipType::AV, ClipType::Video, ClipType::Playlist, ClipType::Timeline, ClipType::SlideShow, ClipType::Animation});
-        break;
-    case ProjectBinControls::Image:
-        m_proxyModel->slotSetTypeFilters({ClipType::Image});
-        break;
-    case ProjectBinControls::Audio:
-        m_proxyModel->slotSetTypeFilters({ClipType::Audio});
-        break;
-    case ProjectBinControls::All:
-        m_proxyModel->slotSetTypeFilters({});
-        break;
     }
 }
 
@@ -4479,11 +4191,6 @@ void Bin::rebuildAudioThumb(const QString &binId)
     }
 }
 
-QSize Bin::sizeHint() const
-{
-    return QSize(350, pCore->window()->height() / 2);
-}
-
 void Bin::slotBack()
 {
     QModelIndex currentRootIx = m_itemView->rootIndex();
@@ -4505,12 +4212,12 @@ void Bin::slotBack()
         QModelIndex parentId = getIndexForId(parentItem->clipId(), parentItem->itemType() == AbstractProjectItem::FolderItem);
         if (parentId.isValid()) {
             m_itemView->setRootIndex(m_proxyModel->mapFromSource(parentId));
-            parentWidget()->setWindowTitle(parentItem->name());
+            EditorWorkspace::dock(this)->setTitle(parentItem->name());
         }
     } else {
         m_itemView->setRootIndex(QModelIndex());
         m_upAction->setEnabled(false);
-        parentWidget()->setWindowTitle(i18nc("@title:window", "Project Bin"));
+        EditorWorkspace::dock(this)->setTitle(i18nc("@title:window", "Project Bin"));
     }
 }
 
@@ -4531,20 +4238,10 @@ void Bin::checkProjectAudioTracks(QString clipId, int minimumTracksCount)
         QAction *ac2 = new QAction(QIcon::fromTheme(QStringLiteral("document-edit")), i18n("Edit Streams"), this);
         connect(ac2, &QAction::triggered, this, [this, clipId]() {
             selectClipById(clipId);
-            if (m_propertiesPanel) {
-                const QList<ClipPropertiesController *> children = m_propertiesPanel->findChildren<ClipPropertiesController *>();
-                for (ClipPropertiesController *w : children) {
-                    if (w->parentWidget() && w->parentWidget()->parentWidget()) {
-                        // Raise panel
-                        auto dock = static_cast<KDDockWidgets::QtWidgets::DockWidget *>(w->parentWidget()->parentWidget());
-                        if (dock) {
-                            dock->open();
-                            dock->setAsCurrentTab();
-                        }
-                    }
-                    // Show audio tab
-                    w->activatePage(2);
-                }
+            if (m_properties && m_propertiesDock) {
+                m_propertiesDock->open();
+                m_propertiesDock->setAsCurrentTab();
+                m_properties->activatePage(2);
             }
         });
         QAction *ac3 = new QAction(QIcon::fromTheme(QStringLiteral("dialog-ok")), i18n("Don't ask again"), this);
@@ -4555,7 +4252,7 @@ void Bin::checkProjectAudioTracks(QString clipId, int minimumTracksCount)
                          KMessageWidget::Information, list, true, BinMessage::BinCategory::StreamsMessage);
     } else if (m_currentMessage == BinMessage::BinCategory::StreamsMessage) {
         // Clip streams number ok for the project, hide message
-        m_infoMessage->animatedHide();
+        slotResetInfoMessage();
     }
 }
 
@@ -4647,7 +4344,7 @@ void Bin::loadBinProperties(const QStringList &foldersToExpand, int zoomLevel)
         }
     }
     if (zoomLevel > -1) {
-        m_slider->setValue(zoomLevel);
+        slotSetIconSize(zoomLevel);
     }
 }
 
@@ -4712,122 +4409,51 @@ void Bin::savePlaylist(const QString &binId, const QString &savePath, const QVec
 
 void Bin::requestSelectionTranscoding(bool forceReplace)
 {
-    if (m_transcodingDialog == nullptr) {
-        m_transcodingDialog = new TranscodeSeek(false, true, this);
-        connect(m_transcodingDialog, &QDialog::accepted, this, [&]() {
-            bool replace = m_transcodingDialog->replace_original->isChecked();
-            if (!forceReplace) {
-                WunjoSettings::setTranscodingReplace(replace);
-            }
-            QMap<QString, QStringList> ids = m_transcodingDialog->ids();
-            QMapIterator<QString, QStringList> i(ids);
-            while (i.hasNext()) {
-                i.next();
-                std::shared_ptr<ProjectClip> clip = m_itemModel->getClipByBinID(i.key());
-                if (!clip) {
-                    continue;
-                }
-                ObjectId oid(WunjoObjectType::BinClip, i.key().toInt(), QUuid());
-                if (clip->clipType() == ClipType::Timeline) {
-                    // Ensure we use the correct out point
-                    TranscodeTask::start(oid, i.value().first(), m_transcodingDialog->preParams(), m_transcodingDialog->params(i.key()),
-                                         m_transcodingDialog->info(i.key()), 0, clip->frameDuration(), replace, clip.get(), false, false);
-                } else {
-                    if (replace) {
-                        // Abort audio and proxy tasks as they will run after transcoding
-                        pCore->taskManager.discardJobs(ObjectId(WunjoObjectType::BinClip, i.key().toInt(), QUuid()), AbstractTask::AUDIOTHUMBJOB, true);
-                        pCore->taskManager.discardJobs(ObjectId(WunjoObjectType::BinClip, i.key().toInt(), QUuid()), AbstractTask::PROXYJOB, true);
-                    }
-                    TranscodeTask::start(oid, i.value().first(), m_transcodingDialog->preParams(), m_transcodingDialog->params(i.key()),
-                                         m_transcodingDialog->info(i.key()), -1, -1, replace, clip.get(), false, false);
-                }
-            }
-            m_transcodingDialog->deleteLater();
-            m_transcodingDialog = nullptr;
-        });
-        connect(m_transcodingDialog, &QDialog::rejected, this, [&]() {
-            m_transcodingDialog->deleteLater();
-            m_transcodingDialog = nullptr;
-        });
+    std::unique_ptr<TranscodeChoice> pending;
+    if (!m_selectionTranscode) {
+        pending = std::make_unique<TranscodeChoice>(true, forceReplace, true);
+        m_selectionTranscode = pending.get();
     }
-    std::vector<QString> ids = selectedClipsIds();
+    const auto ids = selectedClipsIds();
     for (const auto &id : ids) {
-        std::shared_ptr<ProjectClip> clip = m_itemModel->getClipByBinID(id);
-        if (clip) {
-            TranscodeSeek::TranscodeInfo info;
-            info.type = clip->clipType();
-            info.url = info.type == ClipType::Timeline || info.type == ClipType::Text ? clip->clipName() : clip->clipUrl();
-            info.fps_info = clip->fpsInfo();
-            if (clip->statusReady()) {
-                info.vCodec = clip->videoCodecProperty(QStringLiteral("pix_fmt"));
-            }
-            const QString clipService = clip->getProducerProperty(QStringLiteral("mlt_service"));
-            QString suffix;
-            if (clipService.startsWith(QLatin1String("avformat"))) {
-                int integerFps = qRound(double(info.fps_info.first) / info.fps_info.second);
-                suffix = QStringLiteral("-%1fps").arg(integerFps);
-            }
-            m_transcodingDialog->addUrl(id, info, suffix, QString());
+        const auto clip = m_itemModel->getClipByBinID(id);
+        if (!clip) {
+            continue;
         }
+        TranscodeSeek::TranscodeInfo info;
+        info.type = clip->clipType();
+        info.url = info.type == ClipType::Timeline || info.type == ClipType::Text ? clip->clipName() : clip->clipUrl();
+        info.fps_info = clip->fpsInfo();
+        if (clip->statusReady()) {
+            info.vCodec = clip->videoCodecProperty(QStringLiteral("pix_fmt"));
+        }
+        QString suffix;
+        if (info.fps_info.second > 0 && clip->getProducerProperty(QStringLiteral("mlt_service")).startsWith(QLatin1String("avformat"))) {
+            const int fps = qRound(double(info.fps_info.first) / info.fps_info.second);
+            suffix = QStringLiteral("-%1fps").arg(fps);
+        }
+        m_selectionTranscode->addClip(id, info, suffix);
     }
-    m_transcodingDialog->show();
+    if (!pending || pending->clips().isEmpty()) {
+        return;
+    }
+    ProjectDialog::open(Core::sharedQmlEngine(), ownerWindow(), pCore->currentDoc(), QStringLiteral("TranscodeSeekWindow"), std::move(pending),
+                        [bin = QPointer<Bin>(this), forceReplace]() {
+                            if (!bin || !bin->m_selectionTranscode) {
+                                return;
+                            }
+                            const auto *choice = bin->m_selectionTranscode.data();
+                            bin->m_selectionTranscode.clear();
+                            if (choice->result() && !forceReplace) {
+                                WunjoSettings::setTranscodingReplace(choice->result()->value(QStringLiteral("replace")).toBool());
+                            }
+                            bin->finishTranscodingRequest(*choice, false, false);
+                        });
 }
 
 void Bin::requestTranscoding(const QString &id, TranscodeSeek::TranscodeInfo info, bool checkProfile, const QString &suffix, const QString &message)
 {
-    if (m_transcodingDialog == nullptr) {
-        m_transcodingDialog = new TranscodeSeek(false, false, this);
-        m_transcodingDialog->replace_original->setVisible(false);
-        connect(m_transcodingDialog, &QDialog::accepted, this, [&, checkProfile]() {
-            QMap<QString, QStringList> ids = m_transcodingDialog->ids();
-            if (!ids.isEmpty()) {
-                QString firstId = ids.firstKey();
-                QMapIterator<QString, QStringList> i(ids);
-                while (i.hasNext()) {
-                    i.next();
-                    std::shared_ptr<ProjectClip> clip = m_itemModel->getClipByBinID(i.key());
-                    if (clip == nullptr) {
-                        TranscodeTask::start(ObjectId(WunjoObjectType::NoItem, i.key().toInt(), QUuid()), i.value().first(),
-                                             m_transcodingDialog->preParams(), m_transcodingDialog->params(i.key()), m_transcodingDialog->info(i.key()), -1, -1,
-                                             true, clip.get(), false, i.key() == firstId ? checkProfile : false);
-                        continue;
-                    }
-                    TranscodeTask::start(ObjectId(WunjoObjectType::BinClip, i.key().toInt(), QUuid()), i.value().first(), m_transcodingDialog->preParams(),
-                                         m_transcodingDialog->params(i.key()), m_transcodingDialog->info(i.key()), -1, -1, true, clip.get(), false,
-                                         i.key() == firstId ? checkProfile : false);
-                }
-            }
-            m_transcodingDialog->deleteLater();
-            m_transcodingDialog = nullptr;
-        });
-        connect(m_transcodingDialog, &QDialog::rejected, this, [&, checkProfile]() {
-            QMap<QString, QStringList> ids = m_transcodingDialog->ids();
-            QString firstId;
-            if (!ids.isEmpty()) {
-                firstId = ids.firstKey();
-                QMapIterator<QString, QStringList> i(ids);
-                while (i.hasNext()) {
-                    i.next();
-                    std::shared_ptr<ProjectClip> clip = m_itemModel->getClipByBinID(i.key());
-                    if (clip == nullptr) {
-                        continue;
-                    }
-                    ClipType::ProducerType cType = clip->clipType();
-                    // Start audio / proxy jobs for the clip
-                    if (WunjoSettings::audiothumbnails() && (cType == ClipType::AV || cType == ClipType::Audio || clip->hasAudio())) {
-                        AudioLevelsTask::start(ObjectId(WunjoObjectType::BinClip, i.key().toInt(), QUuid()), clip.get(), false);
-                    }
-                    clip->checkProxy(false);
-                }
-            }
-            m_transcodingDialog->deleteLater();
-            m_transcodingDialog = nullptr;
-            if (checkProfile && !firstId.isEmpty()) {
-                pCore->bin()->slotCheckProfile(firstId);
-            }
-        });
-    }
-    std::shared_ptr<ProjectClip> clip = m_itemModel->getClipByBinID(id);
+    const auto clip = m_itemModel->getClipByBinID(id);
     if (clip) {
         if (info.type == ClipType::Unknown) {
             info.type = clip->clipType();
@@ -4839,9 +4465,77 @@ void Bin::requestTranscoding(const QString &id, TranscodeSeek::TranscodeInfo inf
             info.url = clip->clipUrl();
             info.fps_info = ProjectClip::fpsInfo(clip->originalProducer());
         }
-        m_transcodingDialog->addUrl(id, info, suffix, message);
     }
-    m_transcodingDialog->show();
+    if (info.url.isEmpty()) {
+        return;
+    }
+    if (m_importTranscode) {
+        m_importTranscode->addClip(id, info, suffix, message);
+        return;
+    }
+    auto pending = std::make_unique<TranscodeChoice>(false, true, false);
+    pending->addClip(id, info, suffix, message);
+    m_importTranscode = pending.get();
+    ProjectDialog::open(Core::sharedQmlEngine(), ownerWindow(), pCore->currentDoc(), QStringLiteral("TranscodeSeekWindow"), std::move(pending),
+                        [bin = QPointer<Bin>(this), checkProfile]() {
+                            if (!bin || !bin->m_importTranscode) {
+                                return;
+                            }
+                            const auto *choice = bin->m_importTranscode.data();
+                            bin->m_importTranscode.clear();
+                            bin->finishTranscodingRequest(*choice, true, checkProfile);
+                        });
+}
+
+void Bin::finishTranscodingRequest(const TranscodeChoice &choice, bool importing, bool checkProfile)
+{
+    if (!choice.result()) {
+        if (importing) {
+            resumeImportedClips(choice, checkProfile);
+        }
+        return;
+    }
+    choice.rememberProfile();
+    const bool replace = importing || choice.result()->value(QStringLiteral("replace")).toBool();
+    const auto &clips = choice.clips();
+    for (auto it = clips.cbegin(); it != clips.cend(); ++it) {
+        const auto clip = m_itemModel->getClipByBinID(it.key());
+        if (!clip && !importing) {
+            continue;
+        }
+        const ObjectId owner(clip ? WunjoObjectType::BinClip : WunjoObjectType::NoItem, it.key().toInt(), QUuid());
+        const bool timeline = !importing && clip->clipType() == ClipType::Timeline;
+        if (!importing && replace && !timeline) {
+            pCore->taskManager.discardJobs(owner, AbstractTask::AUDIOTHUMBJOB, true);
+            pCore->taskManager.discardJobs(owner, AbstractTask::PROXYJOB, true);
+        }
+        auto info = it->info;
+        if (info.fps_info.first <= 0 || info.fps_info.second <= 0) {
+            info.fps_info = pCore->getProjectFpsInfo();
+        }
+        const auto encoding = choice.encoding(info);
+        TranscodeTask::start(owner, it->suffix, encoding.beforeInput, encoding.parameters, info, timeline ? 0 : -1, timeline ? clip->frameDuration() : -1,
+                             replace, clip.get(), false, checkProfile && it == clips.cbegin());
+    }
+}
+
+void Bin::resumeImportedClips(const TranscodeChoice &choice, bool checkProfile)
+{
+    const auto &clips = choice.clips();
+    for (auto it = clips.cbegin(); it != clips.cend(); ++it) {
+        const auto clip = m_itemModel->getClipByBinID(it.key());
+        if (!clip) {
+            continue;
+        }
+        const auto type = clip->clipType();
+        if (WunjoSettings::audiothumbnails() && (type == ClipType::AV || type == ClipType::Audio || clip->hasAudio())) {
+            AudioLevelsTask::start(ObjectId(WunjoObjectType::BinClip, it.key().toInt(), QUuid()), clip.get(), false);
+        }
+        clip->checkProxy(false);
+    }
+    if (checkProfile && !clips.isEmpty()) {
+        pCore->bin()->slotCheckProfile(clips.firstKey());
+    }
 }
 
 void Bin::addFilterToClip(const QString &sourceClipId, const QString &filterId, stringMap params)
@@ -4861,8 +4555,8 @@ bool Bin::addProjectClipInFolder(const QString &path, const QString &sourceClipI
     }
     Fun undo = []() { return true; };
     Fun redo = []() { return true; };
-    std::pair<ClipJobManager::JobCompletionAction, QString> jobAction = ClipJobManager::getJobAction(jobId);
-    if (jobAction.first == ClipJobManager::JobCompletionAction::ReplaceOriginal) {
+    std::pair<ClipJobSettings::JobCompletionAction, QString> jobAction = ClipJobSettings::getJobAction(jobId);
+    if (jobAction.first == ClipJobSettings::JobCompletionAction::ReplaceOriginal) {
         // Simply replace source clip with stabilized version
         replaceSingleClip(sourceClipId, path);
         return true;
@@ -4870,7 +4564,7 @@ bool Bin::addProjectClipInFolder(const QString &path, const QString &sourceClipI
     // Check if folder exists
     QString folderId = QStringLiteral("-1");
     std::shared_ptr<ProjectFolder> baseFolder = nullptr;
-    if (jobAction.first == ClipJobManager::JobCompletionAction::SubFolder) {
+    if (jobAction.first == ClipJobSettings::JobCompletionAction::SubFolder) {
         baseFolder = m_itemModel->getFolderByBinId(sourceFolder);
     }
     if (baseFolder == nullptr) {
@@ -4899,7 +4593,7 @@ bool Bin::addProjectClipInFolder(const QString &path, const QString &sourceClipI
     }
     std::function<void(const QString &)> callBack = [this, sourceClipId, jobAction, path](const QString &binId) {
         if (!binId.isEmpty()) {
-            if (jobAction.first != ClipJobManager::JobCompletionAction::ReplaceOriginal) {
+            if (jobAction.first != ClipJobSettings::JobCompletionAction::ReplaceOriginal) {
                 // Clip was added to Bin, select it if replaced clip is still selected
                 QModelIndex ix = m_proxyModel->selectionModel()->currentIndex();
                 if (ix.isValid()) {
@@ -5019,76 +4713,47 @@ void Bin::processMultiStream(const QString &clipId, QList<int> videoStreams, QLi
         width++;
     }
 
-    QScopedPointer<QDialog> dialog(new QDialog(qApp->activeWindow()));
-    dialog->setWindowTitle(QStringLiteral("Multi Stream Clip"));
-    QDialogButtonBox *buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    QWidget *mainWidget = new QWidget(dialog.data());
-    auto *mainLayout = new QVBoxLayout;
-    dialog->setLayout(mainLayout);
-    mainLayout->addWidget(mainWidget);
-    QPushButton *okButton = buttonBox->button(QDialogButtonBox::Ok);
-    okButton->setDefault(true);
-    okButton->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Return));
-    dialog->connect(buttonBox, &QDialogButtonBox::accepted, dialog.data(), &QDialog::accept);
-    dialog->connect(buttonBox, &QDialogButtonBox::rejected, dialog.data(), &QDialog::reject);
-    okButton->setText(i18n("Import selected clips"));
-
-    QLabel *lab1 = new QLabel(i18n("Additional streams for clip\n %1", binClip->clipName()), mainWidget);
-    mainLayout->addWidget(lab1);
-    QList<QGroupBox *> groupList;
-    QList<QComboBox *> comboList;
-    // We start loading the list at 1, video index 0 should already be loaded
-    for (int j = 1; j < videoStreams.count(); ++j) {
+    QVariantList streams;
+    QStringList audioNames;
+    for (int index : std::as_const(audioStreams)) {
+        audioNames << i18n("Audio stream %1", index);
+    }
+    // The first video stream is already in the bin. Keep original stream numbers even if a preview fails.
+    for (int j = 1; j < videoStreams.size(); ++j) {
         auto clone = ProjectClip::cloneProducer(producer);
-        clone->set("video_index", videoStreams.at(j));
-        clone->set("vstream", j);
-        if (clone == nullptr || !clone->is_valid()) {
+        if (!clone || !clone->is_valid()) {
             continue;
         }
-        // TODO this keyframe should be cached
-        QImage thumb = KThumb::getFrame(clone.get(), 0, width, 60);
-        QGroupBox *streamFrame = new QGroupBox(i18n("Video stream %1", videoStreams.at(j)), mainWidget);
-        mainLayout->addWidget(streamFrame);
-        streamFrame->setProperty("vindex", videoStreams.at(j));
-        groupList << streamFrame;
-        streamFrame->setCheckable(true);
-        streamFrame->setChecked(true);
-        auto *vh = new QVBoxLayout(streamFrame);
-        QLabel *iconLabel = new QLabel(mainWidget);
-        mainLayout->addWidget(iconLabel);
-        iconLabel->setPixmap(QPixmap::fromImage(thumb));
-        vh->addWidget(iconLabel);
-        if (audioStreams.count() > 1) {
-            auto *cb = new QComboBox(mainWidget);
-            mainLayout->addWidget(cb);
-            for (int k = 0; k < audioStreams.count(); ++k) {
-                cb->addItem(i18n("Audio stream %1", audioStreams.at(k)), audioStreams.at(k));
-            }
-            comboList << cb;
-            cb->setCurrentIndex(qMin(j, audioStreams.count() - 1));
-            vh->addWidget(cb);
-        }
-        mainLayout->addWidget(streamFrame);
+        clone->set("video_index", videoStreams.at(j));
+        clone->set("vstream", j);
+        QBuffer buffer;
+        buffer.open(QIODevice::WriteOnly);
+        KThumb::getFrame(clone.get(), 0, width, 60).save(&buffer, "PNG");
+        streams.append(QVariantMap{{QStringLiteral("stream"), j},
+                                   {QStringLiteral("name"), i18n("Video stream %1", videoStreams.at(j))},
+                                   {QStringLiteral("preview"), QUrl::fromEncoded(QByteArray("data:image/png;base64,").append(buffer.data().toBase64()))}});
     }
-    mainLayout->addStretch(10);
-    mainLayout->addWidget(buttonBox);
-    if (dialog->exec() == QDialog::Accepted) {
-        // import selected streams
-        int importedStreams = 0;
-        for (int i = 0; i < groupList.count(); ++i) {
-            if (groupList.at(i)->isChecked()) {
-                int vindex = groupList.at(i)->property("vindex").toInt();
-                int ax = qMin(i + 1, comboList.size() - 1);
-                int aindex = -1;
-                if (ax >= 0) {
-                    // only check audio index if we have several audio streams
-                    aindex = comboList.at(ax)->itemData(comboList.at(ax)->currentIndex()).toInt();
-                }
-                addStream(vindex, i + 1, aindex, ax, undo, redo);
-                importedStreams++;
-            }
+    if (streams.isEmpty()) {
+        return;
+    }
+    ClipJobDialog draft({{QStringLiteral("clip"), binClip->clipName()}, {QStringLiteral("streams"), streams}, {QStringLiteral("audio"), audioNames}});
+    ProjectDialog::exec(Core::sharedQmlEngine(), ownerWindow(), QStringLiteral("StreamSelectionWindow"), &draft);
+    if (!draft.result()) {
+        return;
+    }
+    const auto choices = draft.result()->value(QStringLiteral("choices")).toList();
+    int imported = 0;
+    for (const auto &choice : choices) {
+        const auto row = choice.toMap();
+        const int video = row.value(QStringLiteral("video")).toInt();
+        const int audio = row.value(QStringLiteral("audio")).toInt();
+        if (video > 0 && video < videoStreams.size()) {
+            addStream(videoStreams.at(video), video, audioStreams.value(audio, -1), audio, undo, redo);
+            ++imported;
         }
-        pCore->pushUndo(undo, redo, i18np("Add additional stream for clip", "Add additional streams for clip", importedStreams));
+    }
+    if (imported > 0) {
+        pCore->pushUndo(undo, redo, i18np("Add additional stream for clip", "Add additional streams for clip", imported));
     }
 }
 
@@ -5311,10 +4976,8 @@ void Bin::transcodeUsedClips()
 {
     if (m_doc->isModified()) {
         // Recommend saving before the transcode operation
-        if (KMessageBox::questionTwoActions(QApplication::activeWindow(),
-                                            i18nc("@label:textbox", "We recommend that you save the project before the transcode operation"), {},
-                                            KGuiItem(i18nc("@action:button", "Save Project")),
-                                            KGuiItem(i18nc("@action:button", "Transcode Without Saving"))) == KMessageBox::PrimaryAction) {
+        if (Prompt::choose(nullptr, i18nc("@label:textbox", "We recommend that you save the project before the transcode operation"), {},
+                           i18nc("@action:button", "Save Project"), i18nc("@action:button", "Transcode Without Saving")) == Prompt::Primary) {
             if (!pCore->projectManager()->saveFile()) {
                 return;
             }
@@ -5508,7 +5171,7 @@ const QString Bin::rootFolderId() const
 
 const QString Bin::binInfoToString() const
 {
-    KDDockWidgets::QtWidgets::DockWidget *dock = qobject_cast<KDDockWidgets::QtWidgets::DockWidget *>(parentWidget());
+    EditorDock *dock = EditorWorkspace::dock(this);
     QString binInfo;
     if (dock) {
         binInfo = QStringLiteral("%1:%2:%3").arg(dock->objectName(), rootFolderId(), m_listType == BinIconView ? QLatin1String("1") : QLatin1String("0"));
@@ -5549,9 +5212,9 @@ const QString Bin::loadInfo(const QStringList binInfo, const QStringList existin
             folderName = binName;
         }
     }
-    KDDockWidgets::QtWidgets::DockWidget *dock = qobject_cast<KDDockWidgets::QtWidgets::DockWidget *>(parentWidget());
+    EditorDock *dock = EditorWorkspace::dock(this);
     if (dock) {
-        dock->setWindowTitle(folderName);
+        dock->setTitle(folderName);
     }
     return folderName;
 }
@@ -5564,8 +5227,8 @@ void Bin::slotOpenNewBin()
 
 void Bin::focusSearch()
 {
-    if (auto *root = m_controlsView->rootObject()) {
-        m_controlsView->setFocus(Qt::ShortcutFocusReason);
+    if (auto *root = rootObject()) {
+        focusPanel(Qt::ShortcutFocusReason);
         QMetaObject::invokeMethod(root, "focusSearch");
     }
 }
@@ -5612,8 +5275,8 @@ bool Bin::performDrag(const QModelIndexList indexes)
         delete mData;
         return false;
     }
-    auto *drag = new QDrag(this);
-    mData->setData(QStringLiteral("text/binId"), parentWidget()->objectName().toLatin1());
+    auto *drag = new QDrag(dragSource());
+    mData->setData(QStringLiteral("text/binId"), dockName().toLatin1());
     drag->setMimeData(mData);
     QModelIndex ix = mapped.constFirst();
     QIcon icon = ix.data(AbstractProjectItem::DataThumbnail).value<QIcon>();

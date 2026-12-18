@@ -6,18 +6,23 @@
 #include "documentchecker.h"
 #include "bin/binplaylist.hpp"
 #include "bin/projectclip.h"
-#include "dcresolvedialog.h"
+#include "core.h"
+#include "mainwindow.h"
+#include "missingclipscontroller.h"
+#include "missingstorage.h"
+#include "project/dialogs/projectdialog.h"
 #include "effects/effectsrepository.hpp"
 #include "wunjosettings.h"
-#include "titler/titlewidget.h"
+#include "titler/titledocument.h"
 #include "transitions/transitionsrepository.hpp"
 #include "xml/xml.hpp"
 
 #include <KLocalizedString>
-#include <KUrlRequester>
-#include <KUrlRequesterDialog>
+#include <QFontInfo>
+#include <algorithm>
 
 #include <QCryptographicHash>
+#include <QSet>
 #include <QStandardPaths>
 
 QDebug operator<<(QDebug qd, const DocumentChecker::DocumentResource &item)
@@ -102,31 +107,20 @@ const QMap<QString, QString> DocumentChecker::getAssetPairs() const
 
 bool DocumentChecker::resolveProblemsWithGUI()
 {
-    if (m_items.size() == 0) {
-        return true;
-    }
-
-    bool onlySilent = true;
-    for (auto &item : std::as_const(m_items)) {
-        if (item.status != MissingStatus::Fixed || item.type != MissingType::AssetFile) {
-            // we don't need to warn about automatic asset file fixes
-            onlySilent = false;
-            break;
-        }
-    }
-
-    if (onlySilent) {
+    // Automatically repaired asset files do not require a decision.
+    if (std::all_of(m_items.cbegin(), m_items.cend(), [](const DocumentResource &item) {
+            return item.status == MissingStatus::Fixed && item.type == MissingType::AssetFile;
+        })) {
         return true;
     }
     Q_EMIT pCore->GUISetupDone();
-    DCResolveDialog *d = new DCResolveDialog(m_items, m_url);
-    // d->show(getInfoMessages());
-    if (d->exec() == QDialog::Rejected) {
+    MissingClipsController controller(m_items, m_url);
+    ProjectDialog::exec(Core::sharedQmlEngine(), pCore->window()->editorWindow(), QStringLiteral("MissingClipsWindow"), &controller);
+    if (!controller.accepted()) {
         return false;
     }
 
-    QList<DocumentResource> items = d->getItems();
-
+    const auto items = controller.items();
     QDomNodeList producers = m_doc.elementsByTagName(QStringLiteral("producer"));
     QDomNodeList chains = m_doc.elementsByTagName(QStringLiteral("chain"));
 
@@ -178,7 +172,7 @@ bool DocumentChecker::resolveProblemsWithGUI()
     return true;
 }
 
-bool DocumentChecker::hasErrorInProject()
+bool DocumentChecker::hasErrorInProject(bool allowDialogs)
 {
     Q_EMIT pCore->loadingMessageNewStage(i18n("Checking for missing items…"), 0);
     m_items.clear();
@@ -209,18 +203,10 @@ bool DocumentChecker::hasErrorInProject()
             if (!storageFolder.isEmpty()) {
                 storageFolder = ensureAbsolutePath(storageFolder);
                 if (!QFile::exists(storageFolder)) {
-                    // Storage folder not found, warn user and allow selecting a new one
-                    KUrlRequesterDialog dlg(
-                        QUrl::fromLocalFile(projectDir.absolutePath()),
-                        i18n("The project's storage folder <b>%1</b> was not found. Please enter an updated location to store files for this project.",
-                             projectDir.absolutePath()),
-                        qApp->activeWindow());
-                    dlg.urlRequester()->setAcceptMode(QFileDialog::AcceptOpen);
-                    dlg.urlRequester()->setMode(KFile::ExistingOnly | KFile::Directory);
-                    dlg.exec();
-                    QUrl updatedProjectFolder = dlg.selectedUrl();
-                    if (!updatedProjectFolder.isEmpty()) {
-                        projectDir = QDir(updatedProjectFolder.toLocalFile());
+                    if (allowDialogs && pCore->window()) {
+                        MissingStorage storage(storageFolder, projectDir);
+                        ProjectDialog::exec(Core::sharedQmlEngine(), pCore->window()->editorWindow(), QStringLiteral("MissingStorageWindow"), &storage);
+                        projectDir = storage.directory();
                     }
 
                     if (projectDir.mkpath(m_documentid)) {
@@ -266,7 +252,24 @@ bool DocumentChecker::hasErrorInProject()
 
     m_safeImages.clear();
     m_safeFonts.clear();
-    QStringList remoteResources;
+    QSet<QPair<QString, QString>> remoteResources;
+    const auto recordRemote = [this, &remoteResources](const QDomElement &element, const QString &resource) {
+        if (!resource.startsWith(QStringLiteral("http://"), Qt::CaseInsensitive) && !resource.startsWith(QStringLiteral("https://"), Qt::CaseInsensitive)) {
+            return;
+        }
+        // Several producers may reference one clip, and two separate clips may share a URL.
+        const QString clipId = Xml::getXmlProperty(element, QStringLiteral("wunjo:id"));
+        const auto key = qMakePair(clipId, resource);
+        if (!remoteResources.contains(key)) {
+            remoteResources.insert(key);
+            DocumentResource item;
+            item.type = MissingType::Clip;
+            item.status = MissingStatus::Remote;
+            item.clipId = clipId;
+            item.originalFilePath = resource;
+            m_items.push_back(item);
+        }
+    };
 
     const int taskCount = documentProducers.count() + documentChains.count() + documentTractors.count();
     Q_EMIT pCore->loadingMessageNewStage(i18n("Checking for missing items…"), taskCount);
@@ -285,16 +288,7 @@ bool DocumentChecker::hasErrorInProject()
         const QString id = e.attribute(QLatin1String("id"));
         int kid = Xml::getXmlProperty(e, "wunjo:id").toInt();
         const QString resource = Xml::getXmlProperty(e, "resource");
-        if (!resource.isEmpty() && (resource.toLower().startsWith(QStringLiteral("http://")) || resource.toLower().startsWith(QStringLiteral("https://"))) &&
-            !remoteResources.contains(resource)) {
-            // Trying to load resource from the web, warn user
-            DocumentResource item;
-            item.type = MissingType::Clip;
-            item.status = MissingStatus::Remote;
-            item.originalFilePath = resource;
-            m_items.push_back(item);
-            remoteResources << resource;
-        }
+        recordRemote(e, resource);
         if (!m_binIds.contains(id)) {
             if (timelinePreviewIds.contains(id)) {
                 // Timeline preview clip
@@ -323,16 +317,7 @@ bool DocumentChecker::hasErrorInProject()
         const QString id = e.attribute(QLatin1String("id"));
         const QString resource = Xml::getXmlProperty(e, QStringLiteral("resource"));
 
-        if (!resource.isEmpty() && (resource.toLower().startsWith(QStringLiteral("http://")) || resource.toLower().startsWith(QStringLiteral("https://"))) &&
-            !remoteResources.contains(resource)) {
-            // Trying to load resource from the web, warn user
-            DocumentResource item;
-            item.type = MissingType::Clip;
-            item.status = MissingStatus::Remote;
-            item.originalFilePath = resource;
-            m_items.push_back(item);
-            remoteResources << resource;
-        }
+        recordRemote(e, resource);
         if (!m_binIds.contains(id)) {
             // This is a timeline producer, ensure it has a bin entry and uuid_control
             timelineProducers.insert(kid, {id, resource});
@@ -757,8 +742,12 @@ bool DocumentChecker::ensureProducerIsNotPlaceholder(QDomElement &producer)
 
 void DocumentChecker::removeProxy(const QDomNodeList &items, const QString &clipId, bool recreate)
 {
+    if (clipId.isEmpty()) {
+        return;
+    }
+    // A restored XML clip changes from chain to producer and leaves this live node list.
     QDomElement e;
-    for (int i = 0; i < items.count(); ++i) {
+    for (int i = items.count() - 1; i >= 0; --i) {
         e = items.item(i).toElement();
         QString parentId = getWunjoClipId(e);
         if (parentId != clipId) {
@@ -777,13 +766,13 @@ void DocumentChecker::removeProxy(const QDomNodeList &items, const QString &clip
         const QString originalPath = Xml::getXmlProperty(e, QStringLiteral("wunjo:originalurl"));
         if (originalPath.isEmpty()) {
             // The clip proxy process was not completed, leave resource untouched
-            return;
+            continue;
         }
         QString service = Xml::getXmlProperty(e, QStringLiteral("mlt_service"));
         if (service == QLatin1String("timewarp")) {
             prefix = Xml::getXmlProperty(e, QStringLiteral("warp_speed"));
             prefix.append(QLatin1Char(':'));
-            Xml::setXmlProperty(e, QStringLiteral("warp_resource"), prefix + originalPath);
+            Xml::setXmlProperty(e, QStringLiteral("warp_resource"), originalPath);
         } else if (!originalService.isEmpty()) {
             if (originalService == QLatin1String("xml")) {
                 e.setTagName(QStringLiteral("producer"));
@@ -939,7 +928,7 @@ QString DocumentChecker::getMissingProducers(QDomElement &e, const QDomNodeList 
         return QString();
     } else if (service == QLatin1String("kdenlivetitle")) {
         // TODO: Check if clip template is missing (xmltemplate) or hash changed
-        QPair<QStringList, QStringList> titlesList = TitleWidget::extractAndFixImageAndFontsList(e, m_root);
+        QPair<QStringList, QStringList> titlesList = TitleDocument::extractAndFixImageAndFontsList(e, m_root);
         checkMissingImagesAndFonts(titlesList.first, titlesList.second, Xml::getXmlProperty(e, QStringLiteral("wunjo:id")));
         return QString();
     }
@@ -1238,10 +1227,6 @@ QString DocumentChecker::searchPathRecursively(const QDir &dir, const QString &f
     bool patternSlideshow = true;
     QDir searchDir(dir);
     QStringList filesAndDirs;
-    qApp->processEvents();
-    /*if (m_abortSearch) {
-        return QString();
-    }*/
     if (type == ClipType::SlideShow) {
         if (fileName.contains(QLatin1Char('%'))) {
             searchDir.setNameFilters({fileName.section(QLatin1Char('%'), 0, -2) + QLatin1Char('*')});
@@ -1284,11 +1269,6 @@ QString DocumentChecker::searchPathRecursively(const QDir &dir, const QString &f
 
 QString DocumentChecker::searchDirRecursively(const QDir &dir, const QString &matchHash, const QString &fullName)
 {
-    qApp->processEvents();
-    /*if (m_abortSearch) {
-        return QString();
-    }*/
-    // Q_EMIT showScanning(i18n("Scanning %1", dir.absolutePath()));
     QString fileName = QFileInfo(fullName).fileName();
     // Check main dir
     QString fileHash = ProjectClip::getFolderHash(dir, fileName).toHex();
@@ -1304,9 +1284,6 @@ QString DocumentChecker::searchDirRecursively(const QDir &dir, const QString &ma
             return subFolder.absoluteFilePath(fileName);
         }
     }
-    /*if (m_abortSearch) {
-        return QString();
-    }*/
     // Search inside subfolders
     for (const QString &sub : subDirs) {
         QDir subFolder(dir.absoluteFilePath(sub));
@@ -1332,10 +1309,6 @@ QString DocumentChecker::searchFileRecursively(const QDir &dir, const QString &m
     QByteArray fileHash;
     QStringList filesAndDirs = dir.entryList(QDir::Files | QDir::Readable);
     for (int i = 0; i < filesAndDirs.size() && foundFileName.isEmpty(); ++i) {
-        qApp->processEvents();
-        /*if (m_abortSearch) {
-            return QString();
-        }*/
         QFile file(dir.absoluteFilePath(filesAndDirs.at(i)));
         if (QString::number(file.size()) == matchSize) {
             if (file.open(QIODevice::ReadOnly)) {
@@ -1608,7 +1581,7 @@ void DocumentChecker::fixTitleFont(const QDomNodeList &producers, const QString 
         // Fix clip
         if (service == QLatin1String("kdenlivetitle")) {
             QString xml = Xml::getXmlProperty(e, QStringLiteral("xmldata"));
-            QStringList fonts = TitleWidget::extractFontList(xml);
+            QStringList fonts = TitleDocument::extractFontList(xml);
             if (fonts.contains(oldFont)) {
                 xml.replace(QStringLiteral("font=\"%1\"").arg(oldFont), QStringLiteral("font=\"%1\"").arg(newFont));
                 Xml::setXmlProperty(e, QStringLiteral("xmldata"), xml);
@@ -1753,6 +1726,9 @@ void DocumentChecker::fixClip(const QDomNodeList &items, const QString &clipId, 
 
 void DocumentChecker::removeClip(const QDomNodeList &producers, const QDomNodeList &chains, const QDomNodeList &playlists, const QString &clipId)
 {
+    if (clipId.isEmpty()) {
+        return;
+    }
     QDomElement e;
     // remove the clips producer
     for (int i = 0; i < producers.count(); ++i) {
@@ -1968,28 +1944,6 @@ QString DocumentChecker::readableNameForMissingStatus(MissingStatus type)
     default:
         return i18n("Unknown");
     }
-}
-
-// TODO: remove?
-QStringList DocumentChecker::getInfoMessages()
-{
-    QStringList messages;
-    if (itemsContain(MissingType::Luma) || itemsContain(MissingType::AssetFile) || itemsContain(MissingType::Clip)) {
-        messages.append(i18n("The project file contains missing clips or files."));
-    }
-    if (itemsContain(MissingType::Proxy)) {
-        messages.append(i18n("Missing proxies can be recreated on opening."));
-    }
-    // TODO
-    /*if (!m_missingSources.isEmpty()) {
-        messages.append(i18np("The project file contains a missing clip, you can still work with its proxy.",
-                              "The project file contains %1 missing clips, you can still work with their proxies.", m_missingSources.count()));
-    }
-    if (!m_changedClips.isEmpty()) {
-        messages.append(i18np("The project file contains one modified clip, it will be reloaded.",
-                              "The project file contains %1 modified clips, they will be reloaded.", m_changedClips.count()));
-    }*/
-    return messages;
 }
 
 bool DocumentChecker::itemsContain(MissingType type, const QString &path, MissingStatus status)

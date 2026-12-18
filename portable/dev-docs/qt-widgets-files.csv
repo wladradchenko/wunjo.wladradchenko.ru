@@ -1,0 +1,96 @@
+﻿Файл;Сборка редактора Linux;Классы с наследованием;Обнаруженные имена в C++;Места вызовов;Действие
+renderer/main.cpp;Отдельно или вне цели;;QApplication;;Совместимый режим для внешнего MLT
+src/assets/assetpanel.cpp;Да;;KDualAction;;Проверить родителя, фокус, меню и фактическую зависимость по месту использования
+src/assets/assetpanel.hpp;Да;;KDualAction;;Проверить родителя, фокус, меню и фактическую зависимость по месту использования
+src/assets/view/widgets/keyframecontainer.cpp;Да;;KStandardAction;;Проверить родителя, фокус, меню и фактическую зависимость по месту использования
+src/bin/bin.cpp;Да;;KDDockWidgets, KMessageWidget, KSelectAction, KStandardAction;;Заменить тип сообщения и проверить получателей
+src/bin/bin.h;Да;;KMessageWidget, KSelectAction;;Заменить тип сообщения и проверить получателей
+src/bin/clipcreator.cpp;Да;;QApplication, qApp;;Проверить применимость QGuiApplication или QCoreApplication
+src/bin/mediabrowser.cpp;Да;;KActionCollection, KCompletion, KDirLister, KDirModel, KDirSortFilterProxyModel, KFile, KFilePlacesModel, KUrlCompletion;;Проверить файловые операции на целевых системах. Свойства и переименование открываются в Qt Quick
+src/bin/mediabrowser.h;Да;;KFilePlacesModel, KUrlCompletion;;Проверить родителя, фокус, меню и фактическую зависимость по месту использования
+src/bin/mediabrowsermodel.cpp;Да;;KDirLister, KDirModel, KDirSortFilterProxyModel;;Проверить родителя, фокус, меню и фактическую зависимость по месту использования
+src/bin/mediabrowsermodel.h;Да;;KDirModel, KDirSortFilterProxyModel;;Проверить родителя, фокус, меню и фактическую зависимость по месту использования
+src/bin/mediafiledialog.cpp;Да;;KIO::FileUndoManager;;Операции с файлами и отмена через KIO. Проверить сетевые адреса
+src/bin/model/subtitlemodel.cpp;Да;;QApplication;;Проверить применимость QGuiApplication или QCoreApplication
+src/bin/playlistclip.cpp;Да;;QApplication;;Проверить применимость QGuiApplication или QCoreApplication
+src/bin/projectclip.cpp;Да;;KMessageWidget, QApplication, qApp;;Заменить тип сообщения и проверить получателей
+src/bin/projectitemmodel.cpp;Да;;qApp;;Проверить применимость QGuiApplication или QCoreApplication
+src/bin/sequenceclip.cpp;Да;;QApplication;;Проверить применимость QGuiApplication или QCoreApplication
+src/capture/mediacapture.cpp;Да;;QApplication, qApp;;Проверить применимость QGuiApplication или QCoreApplication
+src/chat/chatpaneldata.cpp;Да;;KActionCollection;;Проверить родителя, фокус, меню и фактическую зависимость по месту использования
+src/core.cpp;Да;;KActionCollection, KDDockWidgets, KMessageWidget, QApplication, qApp;;Заменить тип сообщения и проверить получателей
+src/core.h;Да;;QTextEdit;;Проверить родителя, фокус, меню и фактическую зависимость по месту использования
+src/dialogs/settings/miscsettings.cpp;Да;;KDDockWidgets;;Проверить родителя, фокус, меню и фактическую зависимость по месту использования
+src/dialogs/splash.cpp;Да;;qApp;;Проверить применимость QGuiApplication или QCoreApplication
+src/dialogs/textbasededit.cpp;Да;;qApp;;Проверить родителя, фокус, меню и фактическую зависимость по месту использования
+src/dialogs/wizard.cpp;Да;;qApp;;Проверить применимость QGuiApplication или QCoreApplication
+src/doc/documentchecker.cpp;Да;;qApp;;Проверить применимость QGuiApplication или QCoreApplication
+src/doc/documentvalidator.cpp;Да;;QApplication;;Проверить применимость QGuiApplication или QCoreApplication
+src/doc/wunjodoc.cpp;Да;;KJobWidgets, KMessageWidget;;Заменить тип сообщения и проверить получателей
+src/effects/effectstack/view/collapsibleeffectview.cpp;Да;;KDualAction;;Проверить родителя, фокус, меню и фактическую зависимость по месту использования
+src/effects/effectstack/view/collapsibleeffectview.hpp;Да;;KDualAction;;Проверить родителя, фокус, меню и фактическую зависимость по месту использования
+src/jobs/audiolevels/audiolevelstask.cpp;Да;;KMessageWidget;;Заменить тип сообщения и проверить получателей
+src/jobs/audiolevels/generators.cpp;Да;;KMessageWidget;;Заменить тип сообщения и проверить получателей
+src/jobs/cliploadtask.cpp;Да;;KMessageWidget, qApp;;Заменить тип сообщения и проверить получателей
+src/jobs/customjobtask.cpp;Да;;KMessageWidget;;Заменить тип сообщения и проверить получателей
+src/jobs/cuttask.cpp;Да;;KMessageWidget;;Заменить тип сообщения и проверить получателей
+src/jobs/filtertask.cpp;Да;;KMessageWidget;;Заменить тип сообщения и проверить получателей
+src/jobs/masktask.cpp;Да;;KMessageWidget;;Заменить тип сообщения и проверить получателей
+src/jobs/melttask.cpp;Да;;KMessageWidget, qApp;;Заменить тип сообщения и проверить получателей
+src/jobs/proxytask.cpp;Да;;KMessageWidget;;Заменить тип сообщения и проверить получателей
+src/jobs/scenesplittask.cpp;Да;;KMessageWidget;;Заменить тип сообщения и проверить получателей
+src/jobs/speedtask.cpp;Да;;KMessageWidget, QApplication;;Заменить тип сообщения и проверить получателей
+src/jobs/stabilizetask.cpp;Да;;KMessageWidget;;Заменить тип сообщения и проверить получателей
+src/jobs/taskmanager.cpp;Да;;KMessageWidget;;Заменить тип сообщения и проверить получателей
+src/jobs/transcodetask.cpp;Да;;KMessageWidget;;Заменить тип сообщения и проверить получателей
+src/jogshuttle/jogshuttle.cpp;Да;;QApplication;;Проверить применимость QGuiApplication или QCoreApplication
+src/layouts/commandfile.cpp;Да;;KActionCollection;;Поддерживать формат настроек KDE. Окно KXmlGuiWindow не требуется
+src/layouts/commandlayout.cpp;Да;;KActionCollection, KXMLGUIFactory;;Поддерживать формат настроек KDE. Окно KXmlGuiWindow не требуется
+src/layouts/commandsettings.cpp;Да;;KActionCategory, KActionCollection;;Импорт локальных схем XML и INI. Проверить системные сочетания на каждой платформе
+src/layouts/dockarea.cpp;Да;;KDDockWidgets;;Qt Quick. Проверить позиционирование на нескольких мониторах
+src/layouts/dockarea.h;Да;;KDDockWidgets;;Проверить родителя, фокус, меню и фактическую зависимость по месту использования
+src/layouts/editorcommands.cpp;Да;;KActionCategory, KActionCollection;;KXMLGUIClient хранит совместимость с ui.rc и сочетаниями KDE. Класс не наследует QWidget
+src/layouts/editorcommands.h;Да;EditorCommands;KActionCategory, KXMLGUIClient;;KXMLGUIClient хранит совместимость с ui.rc и сочетаниями KDE. Класс не наследует QWidget
+src/layouts/editordialogs.cpp;Да;;qApp;;Оповещения используют KNotifyConfig из KNotifications. Окна открываются в Qt Quick
+src/layouts/editordock.h;Да;;KDDockWidgets;;Доки и области KDDockWidgets используют только Qt Quick
+src/layouts/editorshell.cpp;Да;DockStyle;KDDockWidgets;;Главное окно Qt Quick. Проверить размещение на нескольких дисплеях
+src/layouts/layoutmanagement.cpp;Да;;KActionCategory, KDDockWidgets, KMessageWidget, KSelectAction;;Заменить тип сообщения и проверить получателей
+src/layouts/layoutmanagement.h;Да;;KActionCategory, KSelectAction;;Проверить родителя, фокус, меню и фактическую зависимость по месту использования
+src/library/librarywidget.cpp;Да;;KDirLister, KDirModel, KDirSortFilterProxyModel;;Файловые операции KIO привязаны к QWindow
+src/main.cpp;Да;Application;KDDockWidgets, KStyleManager, QApplication, QStyle, QStyleFactory, qApp;;Application наследует QApplication для совместимости с модулями MLT. Оформление Qt Quick использует общую палитру
+src/mainwindow.cpp;Да;;KActionCategory, KActionCollection, KDDockWidgets, KDualAction, KMessageWidget, KSelectAction, KStandardAction, QApplication, QStyle, qApp;;Команды редактора и доки Qt Quick. Размер значка берётся из системного стиля
+src/mainwindow.h;Да;;KActionCategory, KActionCollection, KDDockWidgets, KDualAction, KSelectAction;;MainWindow наследует QObject. Коллекции и категории команд KDE сохранены
+src/mainwindowscripting.cpp;Да;;KActionCollection, KActionMenu, KDualAction, KStandardAction;;Проверять команды автоматизации при изменении редактора
+src/mltconnection.cpp;Да;;qApp;;Проверить применимость QGuiApplication или QCoreApplication
+src/mltcontroller/clipcontroller.cpp;Да;;QApplication;;Проверить применимость QGuiApplication или QCoreApplication
+src/monitor/editortoolbar.cpp;Да;;KSelectAction;;Список команд поступает из CommandLayout. KSelectAction передаёт варианты выбора
+src/monitor/monitor.cpp;Да;;KDualAction, KSelectAction, QApplication, QStyle, qApp;;Проверить поверхность вывода, меню и полноэкранный режим
+src/monitor/monitor.h;Да;;KDualAction, KSelectAction;;Проверить поверхность вывода, меню и полноэкранный режим
+src/monitor/monitormanager.cpp;Да;;KDualAction, KSelectAction;;Проверить поверхность вывода, меню и полноэкранный режим
+src/monitor/monitormanager.h;Да;;KDualAction;;Проверить поверхность вывода, меню и полноэкранный режим
+src/monitor/videowidget.cpp;Да;;QApplication, QStyle, qApp;;Проверить поверхность вывода, меню и полноэкранный режим
+src/monitor/view/qmliconprovider.cpp;Да;;QStyle;;Проверить поверхность вывода, меню и полноэкранный режим
+src/otio/otioexport.cpp;Да;;QApplication;;Проверить применимость QGuiApplication или QCoreApplication
+src/otio/otioimport.cpp;Да;;QApplication;;Проверить применимость QGuiApplication или QCoreApplication
+src/plugins/pluginmanifest.cpp;Да;;QApplication, qApp;;Проверить применимость QGuiApplication или QCoreApplication
+src/profiles/profilemodel.cpp;Да;;KMessageWidget;;Заменить тип сообщения и проверить получателей
+src/project/clipstabilize.cpp;Да;;KMessageWidget;;Заменить тип сообщения и проверить получателей
+src/project/dialogs/noteswidget.cpp;Да;;KStandardAction;;Проверить родителя, фокус, меню и фактическую зависимость по месту использования
+src/project/notesplugin.cpp;Да;;KDDockWidgets;;Проверить родителя, фокус, меню и фактическую зависимость по месту использования
+src/project/projectmanager.cpp;Да;;KActionCollection, KDDockWidgets, KMessageWidget, KRecentFilesAction, KStandardAction, qApp;;Заменить тип сообщения и проверить получателей
+src/project/projectmanager.h;Да;;KRecentFilesAction;;Проверить родителя, фокус, меню и фактическую зависимость по месту использования
+src/theme.cpp;Да;;QApplication, qApp;;Общая палитра приложения и акцент Qt Quick
+src/timeline2/model/builders/meltBuilder.cpp;Да;;QApplication;;Проверить применимость QGuiApplication или QCoreApplication
+src/timeline2/model/timelinefunctions.cpp;Да;;KMessageWidget, QApplication, qApp;;Заменить тип сообщения и проверить получателей
+src/timeline2/model/timelinemodel.cpp;Да;;QApplication;;Проверить применимость QGuiApplication или QCoreApplication
+src/timeline2/view/timelinecontroller.cpp;Да;;KGuiItem, QApplication;;Проверить родителя, фокус, меню и фактическую зависимость по месту использования
+src/timeline2/view/timelinecontroller.h;Да;;KActionCollection, QApplication;;Проверить родителя, фокус, меню и фактическую зависимость по месту использования
+src/timeline2/view/timelinetabs.cpp;Да;;KActionCollection;;Проверить родителя, фокус, меню и фактическую зависимость по месту использования
+src/widgets/kdemenus.cpp;Да;;QMenu;;Чтение нативных подменю KDE для отображения в QML
+src/widgets/kdemenus.h;Да;;QMenu;;Адаптер подменю KDE для модели команд Qt Quick
+tests/TestMain.cpp;Отдельно или вне цели;;QApplication;;Проверить тестовый запуск отдельно от редактора
+tests/otiotest.cpp;Отдельно или вне цели;;QApplication, qApp;;Проверить тестовый запуск отдельно от редактора
+tests/quickpaneltest.cpp;Отдельно или вне цели;;KActionCollection, QApplication, QMenu;;Отдельно проверять синхронизацию QMenu из XMLGUI с моделью Qt Quick
+tests/quickworkspace/main.cpp;Отдельно или вне цели;;KDDockWidgets;;Отдельный тест Qt Quick, совпадение по имени библиотеки KDDockWidgets
+tests/quickworkspacetest.cpp;Отдельно или вне цели;;KDDockWidgets;;Отдельный тест Qt Quick, совпадение по имени библиотеки KDDockWidgets
+tests/timelinepreviewtest.cpp;Отдельно или вне цели;;QApplication, qApp;;Проверить тестовый запуск отдельно от редактора

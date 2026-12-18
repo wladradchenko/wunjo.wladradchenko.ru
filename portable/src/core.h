@@ -35,6 +35,7 @@ class EffectStackModel;
 class WunjoDoc;
 class LibraryWidget;
 class MainWindow;
+class EditorCommands;
 class MediaCapture;
 class MediaBrowser;
 class MixerManager;
@@ -123,6 +124,7 @@ public:
 
     /** @brief Returns a pointer to the main window. */
     MainWindow *window();
+    EditorCommands &commands() const { return *m_commands; }
 
     /** @brief Open a file using an external app. */
     QString openExternalApp(QString appPath, const QStringList args, ClipType::ProducerType clipType);
@@ -395,6 +397,7 @@ private:
     /** @brief Same as getAudioDevice, but without shared_ptr for Q_PROPERTY */
     MediaCapture *audioCapture();
 
+    std::unique_ptr<EditorCommands> m_commands;
     MainWindow *m_mainWindow{nullptr};
     ProjectManager *m_projectManager{nullptr};
     MonitorManager *m_monitorManager{nullptr};

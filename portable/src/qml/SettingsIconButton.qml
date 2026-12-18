@@ -9,6 +9,7 @@ ToolButton {
     id: button
     required property string symbol
     required property string label
+    property int symbolSize: 16
     implicitWidth: 32
     implicitHeight: 32
     Accessible.name: label
@@ -18,8 +19,8 @@ ToolButton {
     contentItem: Item {
         Kirigami.Icon {
             anchors.centerIn: parent
-            width: 16
-            height: 16
+            width: button.symbolSize
+            height: button.symbolSize
             source: button.symbol
             color: button.palette.windowText
             isMask: true

@@ -54,12 +54,6 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "None"
 SPDX-License-Identifier = "CC0-1.0"
 
-[[annotations]]
-path = "data/knewstuff/**.knsrc"
-precedence = "aggregate"
-SPDX-FileCopyrightText = "Kdenlive translators"
-SPDX-License-Identifier = "GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL"
-
 # Every icon in this directory was drawn for Wunjo Make; they carry
 # "Generator: Wunjo" or "Generator: Gravit". Two of them keep an upstream file
 # name — application-x-kdenlivetitle and video-mlt-playlist — because those name

@@ -65,7 +65,7 @@ Control {
                         ToolTip.visible: hovered
                         ToolTip.text: control.hint
                         onClicked: {
-                            root.controls.activate(control.index, false, mapToItem(root, 0, height))
+                            root.controls.activate(control.index, false, mapToGlobal(0, height))
                             checked = Qt.binding(function() { return control.on })
                         }
                     }
@@ -79,7 +79,7 @@ Control {
                         icon.width: 11
                         display: AbstractButton.IconOnly
                         Accessible.name: KI18n.i18n("Show menu for %1", control.label)
-                        onClicked: root.controls.activate(control.index, true, control.mapToItem(root, 0, height))
+                        onClicked: root.controls.activate(control.index, true, control.mapToGlobal(0, height))
                     }
                 }
             }

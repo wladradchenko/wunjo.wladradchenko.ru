@@ -21,10 +21,8 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "projectitemmodel.h"
 #include "projectsubclip.h"
 #include "timeline2/model/timelineitemmodel.hpp"
-#include <KIO/RenameDialog>
 #include <KImageCache>
 #include <KLocalizedString>
-#include <KMessageBox>
 #include <QApplication>
 #include <QCryptographicHash>
 #include <QDir>
@@ -278,7 +276,7 @@ void SequenceClip::markAudioDirty()
 
 void SequenceClip::removeSequenceWarpResources()
 {
-    if (m_timewarpProducers.size() > 0 && pCore->window() && pCore->bin()->isEnabled()) {
+    if (m_timewarpProducers.size() > 0 && pCore->window() && pCore->bin()->rootObject()->isEnabled()) {
         bool ok;
         QDir sequenceFolder = pCore->currentDoc()->getCacheDir(CacheTmpWorkFiles, &ok);
         if (ok) {

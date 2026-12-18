@@ -6,7 +6,11 @@
 #pragma once
 
 #include <QMutex>
-#include <QTabWidget>
+#include "widgets/quickpanel.h"
+#include <QUuid>
+#include <QSize>
+
+class QAction;
 #include <memory>
 
 class TimelineWidget;
@@ -14,28 +18,24 @@ class TimelineItemModel;
 class AssetParameterModel;
 class EffectStackModel;
 class MonitorProxy;
-class QMenu;
+class MenuModel;
 
-/** @class TimelineContainer
-    @brief This is a class that extends QTabWidget to provide additional functionality related to timeline tabs
- */
-class TimelineContainer : public QWidget
-{
-
-public:
-    TimelineContainer(QWidget *parent);
-
-protected:
-    QSize sizeHint() const override;
-};
-
-class TimelineTabs : public QTabWidget
+class TimelineTabs : public QuickPanel
 {
     Q_OBJECT
-
+    Q_PROPERTY(QVariantList sequences READ sequences NOTIFY sequencesChanged)
+    Q_PROPERTY(int selected READ currentIndex NOTIFY selectionChanged)
 public:
+    QVariantList sequences() const;
+    int currentIndex() const { return m_current; }
+    int count() const { return m_pages.size(); }
+    Q_INVOKABLE void setCurrentIndex(int index);
+    Q_INVOKABLE void moveSequence(int from, int to);
+    Q_INVOKABLE void addSequence();
+    Q_INVOKABLE void onTabBarDoubleClicked(int index);
+
     /** @brief Construct the tabs as well as the widget for the main timeline */
-    TimelineTabs(QWidget *parent = nullptr);
+    TimelineTabs(QObject *parent = nullptr);
     ~TimelineTabs() override;
 
     /** @brief Returns a pointer to the current timeline */
@@ -44,8 +44,8 @@ public:
     bool raiseTimeline(const QUuid &uuid);
     void disconnectTimeline(TimelineWidget *timeline);
     /** @brief Store timeline menus */
-    void setTimelineMenu(QMenu *compositionMenu, QMenu *timelineMenu, QMenu *guideMenu, QMenu *timelineRulerMenu, QAction *editGuideAction, QMenu *headerMenu,
-                         QMenu *thumbsMenu, QMenu *subtitleClipMenu, QMenu *addClipMenu);
+    void setTimelineMenu(MenuModel *compositionMenu, MenuModel *timelineMenu, MenuModel *guideMenu, MenuModel *timelineRulerMenu, QAction *editGuideAction, MenuModel *headerMenu,
+                         MenuModel *thumbsMenu, MenuModel *subtitleClipMenu, MenuModel *addClipMenu);
     /** @brief Mark a tab as modified */
     void setModified(const QUuid &uuid, bool modified);
     /** @brief Returns the uuid list for opened timeline tabs. */
@@ -60,9 +60,13 @@ public:
 
 protected:
     /** @brief Helper function to connect a timeline's signals/slots*/
+    TimelineWidget *timelineAt(int index) const;
     void connectTimeline(TimelineWidget *timeline);
 
 Q_SIGNALS:
+    void sequencesChanged();
+    void selectionChanged();
+    void currentChanged(int index);
     /** @brief Change the level of zoom
         This is an input signal, forwarded to the timelines
      */
@@ -92,23 +96,34 @@ public Q_SLOTS:
     void slotPreviousSequence();
 
 private Q_SLOTS:
-    void onTabBarDoubleClicked(int index);
     /** @brief Save an image of the timeline
      */
     void saveTimelinePreview(const QString &path);
 
 private:
+    struct Page
+    {
+        TimelineWidget *timeline;
+        QString name;
+        bool modified{false};
+    };
+    QList<Page> m_pages;
+    int m_current{-1};
+    QQuickItem *m_viewport{nullptr};
+    bool handlePanelEvent(QEvent *event) override;
+    void removeTab(int index);
+    QString tabText(int index) const;
     TimelineWidget *m_activeTimeline;
-    QMenu *m_timelineClipMenu{nullptr};
-    QMenu *m_timelineCompositionMenu;
-    QMenu *m_timelineMenu;
-    QMenu *m_timelineRulerMenu;
-    QMenu *m_guideMenu;
-    QMenu *m_headerMenu;
-    QMenu *m_thumbsMenu;
+    MenuModel *m_timelineClipMenu{nullptr};
+    MenuModel *m_timelineCompositionMenu;
+    MenuModel *m_timelineMenu;
+    MenuModel *m_timelineRulerMenu;
+    MenuModel *m_guideMenu;
+    MenuModel *m_headerMenu;
+    MenuModel *m_thumbsMenu;
     QAction *m_editGuideAction;
-    QMenu *m_timelineSubtitleClipMenu;
-    QMenu *m_timelineAddClipMenu;
+    MenuModel *m_timelineSubtitleClipMenu;
+    MenuModel *m_timelineAddClipMenu{nullptr};
     QMutex m_lock;
     int getTimelineIndex(const QUuid &uuid);
 };

@@ -7,21 +7,22 @@
 
 #pragma once
 
-#include <QDialog>
+#include "project/dialogs/clipjobdialog.h"
 
-class QListWidget;
-
-class InvalidDialog : public QDialog
+class InvalidDialog final : public ClipJobDialog
 {
     Q_OBJECT
-
+    Q_PROPERTY(QStringList paths READ paths NOTIFY clipsChanged)
 public:
-    explicit InvalidDialog(const QString &caption, const QString &message, bool infoOnly, QWidget *parent = nullptr);
-    ~InvalidDialog() override;
-
+    explicit InvalidDialog(const QString &message);
     void addClip(const QString &id, const QString &path);
-    QStringList getIds() const;
+    QStringList paths() const { return m_paths; }
+    QStringList getIds() const { return m_ids; }
+
+Q_SIGNALS:
+    void clipsChanged();
 
 private:
-    QListWidget *m_clipList;
+    QStringList m_ids;
+    QStringList m_paths;
 };

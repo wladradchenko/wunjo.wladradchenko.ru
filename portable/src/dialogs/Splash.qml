@@ -673,8 +673,8 @@ Window {
                     anchors.leftMargin: 10
                     anchors.right: notesButton.left
                     text: KI18n.i18n("Wunjo was upgraded. If you like it, consider <a href=\"%1\">getting involved</a> or help <a href=\"%2\">funding</a>.",
-                               "https://wunjo.online/get-involved/?mtm_campaign=wunjo_inapp&mtm_kwd=splash_upgraded_contribute&mtm_content=" + splash.version,
-                               "https://wunjo.online/fund/?mtm_campaign=wunjo_inapp&mtm_kwd=splash_upgraded_donate&mtm_content=" + splash.version)
+                               "https://github.com/wladradchenko/wunjo.wladradchenko.ru/discussions",
+                               "https://www.patreon.com/wladradchenko")
                     wrapMode: Text.Wrap
                     onLinkActivated: (link)=> splash.openLink(link)
                     textFormat: Text.RichText
@@ -724,7 +724,7 @@ Window {
                         icon.name: "user-group-new"
                         text: KI18n.i18n("Contribute…")
                         enabled: splash.actionsEnabled
-                        onClicked: splash.openLink("https://wunjo.online/get-involved?mtm_campaign=wunjo_inapp&mtm_kwd=splash_donatebar_contribute&mtm_content=" + splash.version)
+                        onClicked: splash.openLink("https://github.com/wladradchenko/wunjo.wladradchenko.ru/discussions")
                     }
 
                     ToolButton {

@@ -10,10 +10,11 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include <KLocalizedString>
 
-#include <QMessageBox>
-#include <QPushButton>
+#include "dialogs/userprompt.h"
 
-SpendGuard::SpendGuard(QWidget *window)
+#include <QWindow>
+
+SpendGuard::SpendGuard(QWindow *window)
     : QObject(window)
     , m_window(window)
 {
@@ -75,26 +76,19 @@ int SpendGuard::request(const Spend &spend)
     const QString plugin = PluginManager::instance().plugin(spend.pluginId).name();
     QString text = QStringLiteral("<b>%1</b><br/>%2").arg(spend.title.toHtmlEscaped(), PluginEffects::linkify(spend.sentence));
     text.append(QStringLiteral("<br/><br/>") + i18n("The assistant asks to run it").toHtmlEscaped());
-    auto *box = new QMessageBox(QMessageBox::Question, plugin.isEmpty() ? spend.pluginId : plugin, text, QMessageBox::NoButton, m_window);
-    box->setTextFormat(Qt::RichText);
-    box->setAttribute(Qt::WA_DeleteOnClose);
-    QPushButton *yes = box->addButton(i18n("Generate"), QMessageBox::AcceptRole);
-    QPushButton *no = box->addButton(QMessageBox::Cancel);
-    // a stray Enter must not spend money
-    box->setDefaultButton(no);
-    connect(box, &QMessageBox::finished, this, [this, id, spend, box, yes]() {
-        m_open.remove(spend.target);
-        if (box->clickedButton() != yes) {
-            m_states.insert(id, QJsonObject{{QStringLiteral("request"), id}, {QStringLiteral("state"), QStringLiteral("declined")}});
-            return;
-        }
-        if (spend.stillValid && !spend.stillValid()) {
-            settle(id, QString(), QStringLiteral("user"), Spend());
-            return;
-        }
-        settle(id, spend.run(QStringLiteral("user")), QStringLiteral("user"), spend);
-    });
-    box->open();
+    Prompt::requestPermission(m_window.data(), this, plugin.isEmpty() ? spend.pluginId : plugin, text, i18n("Generate"),
+                              [this, id, spend](bool approved) {
+                                  m_open.remove(spend.target);
+                                  if (!approved) {
+                                      m_states.insert(id, QJsonObject{{QStringLiteral("request"), id}, {QStringLiteral("state"), QStringLiteral("declined")}});
+                                      return;
+                                  }
+                                  if (spend.stillValid && !spend.stillValid()) {
+                                      settle(id, QString(), QStringLiteral("user"), Spend());
+                                      return;
+                                  }
+                                  settle(id, spend.run(QStringLiteral("user")), QStringLiteral("user"), spend);
+                              });
     return id;
 }
 
@@ -118,25 +112,20 @@ int SpendGuard::askAllowance(const QString &pluginId, int credits)
     }
     m_states.insert(id, QJsonObject{{QStringLiteral("request"), id}, {QStringLiteral("state"), QStringLiteral("waiting")}});
     m_open.insert(target, id);
-    auto *box = new QMessageBox(QMessageBox::Question, manifest.name(),
-                                i18n("The assistant asks to spend up to %1 credits without asking each time", credits), QMessageBox::NoButton, m_window);
-    box->setAttribute(Qt::WA_DeleteOnClose);
-    QPushButton *yes = box->addButton(i18n("Allow"), QMessageBox::AcceptRole);
-    QPushButton *no = box->addButton(QMessageBox::Cancel);
-    box->setDefaultButton(no);
-    connect(box, &QMessageBox::finished, this, [this, id, target, pluginId, credits, box, yes]() {
-        m_open.remove(target);
-        if (box->clickedButton() != yes) {
-            m_states.insert(id, QJsonObject{{QStringLiteral("request"), id}, {QStringLiteral("state"), QStringLiteral("declined")}});
-            return;
-        }
-        // a new allowance replaces the old one rather than adding to it
-        m_allowance.insert(pluginId, credits);
-        Q_EMIT allowanceChanged();
-        m_states.insert(id, QJsonObject{{QStringLiteral("request"), id}, {QStringLiteral("state"), QStringLiteral("accepted")},
-                                        {QStringLiteral("left"), credits}});
-    });
-    box->open();
+    const QString message = i18n("The assistant asks to spend up to %1 credits without asking each time", credits);
+    Prompt::requestPermission(
+        m_window.data(), this, manifest.name(), message, i18n("Allow"), [this, id, target, pluginId, credits](bool approved) {
+            m_open.remove(target);
+            if (!approved) {
+                m_states.insert(id, QJsonObject{{QStringLiteral("request"), id}, {QStringLiteral("state"), QStringLiteral("declined")}});
+                return;
+            }
+            // a new allowance replaces the old one rather than adding to it
+            m_allowance.insert(pluginId, credits);
+            Q_EMIT allowanceChanged();
+            m_states.insert(
+                id, QJsonObject{{QStringLiteral("request"), id}, {QStringLiteral("state"), QStringLiteral("accepted")}, {QStringLiteral("left"), credits}});
+        });
     return id;
 }
 

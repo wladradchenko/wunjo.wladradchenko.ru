@@ -6,23 +6,25 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "scenesplittask.h"
 #include "bin/bin.h"
+#include "clipjobprocess.h"
 #include "bin/projectclip.h"
 #include "bin/projectfolder.h"
 #include "bin/projectitemmodel.h"
 #include "core.h"
 #include "wunjosettings.h"
-#include "ui_scenecutdialog_ui.h"
+#include "dialogs/markerdialogbase.h"
+#include "mainwindow.h"
+#include "project/dialogs/clipjobdialog.h"
+#include "project/dialogs/projectdialog.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QPointer>
-#include <QProcess>
 #include <QTemporaryFile>
 #include <QThread>
 
 #include <KLocalizedString>
-#include <project/projectmanager.h>
+#include <KMessageWidget>
 
 SceneSplitTask::SceneSplitTask(const ObjectId &owner, double threshold, int markersCategory, bool rangeMarkers, bool addSubclips, int minDuration,
                                QObject *object)
@@ -41,61 +43,33 @@ SceneSplitTask::SceneSplitTask(const ObjectId &owner, double threshold, int mark
 void SceneSplitTask::start(QObject *object, bool force)
 {
     Q_UNUSED(object)
-    QPointer<QDialog> d = new QDialog;
-    Ui::SceneCutDialog_UI view;
-    view.setupUi(d);
-    view.threshold->setValue(WunjoSettings::scenesplitthreshold());
-    view.add_markers->setChecked(WunjoSettings::scenesplitmarkers());
-    view.range_markers->setChecked(WunjoSettings::scenesplitrangemarkers());
-    view.range_markers->setEnabled(WunjoSettings::scenesplitmarkers());
-    view.cut_scenes->setChecked(WunjoSettings::scenesplitsubclips());
-    // Set  up categories
-    view.marker_category->setMarkerModel(pCore->projectManager()->getGuideModel().get());
-    d->setWindowTitle(i18nc("@title:window", "Scene Detection"));
-    if (d->exec() != QDialog::Accepted) {
+    SceneDetectionDialog dialog(MarkerDialogBase::categories());
+    ProjectDialog::exec(Core::sharedQmlEngine(), pCore->window()->editorWindow(), QStringLiteral("SceneDetectionWindow"), &dialog);
+    if (!dialog.result()) {
         return;
     }
-    int threshold = view.threshold->value();
-    bool addMarkers = view.add_markers->isChecked();
-    bool rangeMarkers = view.range_markers->isChecked();
-    bool addSubclips = view.cut_scenes->isChecked();
-    int markersCategory = addMarkers ? view.marker_category->currentCategory() : -1;
-    int minDuration = view.minDuration->value();
+    const auto &values = *dialog.result();
+    const int threshold = values.value(QStringLiteral("threshold")).toInt();
+    const bool rangeMarkers = values.value(QStringLiteral("ranges")).toBool();
+    const bool addSubclips = values.value(QStringLiteral("subclips")).toBool();
+    const int category = values.value(QStringLiteral("category")).toInt();
+    const int minDuration = values.value(QStringLiteral("minDuration")).toInt();
     WunjoSettings::setScenesplitthreshold(threshold);
-    WunjoSettings::setScenesplitmarkers(addMarkers);
+    WunjoSettings::setScenesplitmarkers(values.value(QStringLiteral("markers")).toBool());
     WunjoSettings::setScenesplitrangemarkers(rangeMarkers);
     WunjoSettings::setScenesplitsubclips(addSubclips);
 
-    std::vector<QString> binIds = pCore->activeBin()->selectedClipsIds(true);
-    for (auto &id : binIds) {
-        SceneSplitTask *task = nullptr;
-        ObjectId owner;
-        if (id.contains(QLatin1Char('/'))) {
-            QStringList binData = id.split(QLatin1Char('/'));
-            if (binData.size() < 3) {
-                // Invalid subclip data
-                qDebug() << "=== INVALID SUBCLIP DATA: " << id;
-                continue;
-            }
-            owner = ObjectId(WunjoObjectType::BinClip, binData.first().toInt(), QUuid());
-            auto binClip = pCore->projectItemModel()->getClipByBinID(binData.first());
-            task = new SceneSplitTask(owner, threshold / 100., markersCategory, rangeMarkers, addSubclips, minDuration, binClip.get());
-
-        } else {
-            owner = ObjectId(WunjoObjectType::BinClip, id.toInt(), QUuid());
-            auto binClip = pCore->projectItemModel()->getClipByBinID(id);
-            task = new SceneSplitTask(owner, threshold / 100., markersCategory, rangeMarkers, addSubclips, minDuration, binClip.get());
+    const auto binIds = pCore->activeBin()->selectedClipsIds(true);
+    for (const auto &id : binIds) {
+        const auto clipId = id.section(QLatin1Char('/'), 0, 0);
+        const ObjectId owner(WunjoObjectType::BinClip, clipId.toInt(), QUuid());
+        const auto clip = pCore->projectItemModel()->getClipByBinID(clipId);
+        if (!clip || pCore->taskManager.hasPendingJob(owner, AbstractTask::ANALYSECLIPJOB)) {
+            continue;
         }
-        // See if there is already a task for this MLT service and resource.
-        if (task && pCore->taskManager.hasPendingJob(owner, AbstractTask::ANALYSECLIPJOB)) {
-            delete task;
-            task = nullptr;
-        }
-        if (task) {
-            // Otherwise, start a new audio levels generation thread.
-            task->m_isForce = force;
-            pCore->taskManager.startTask(owner.itemId, task);
-        }
+        auto *task = new SceneSplitTask(owner, threshold / 100., category, rangeMarkers, addSubclips, minDuration, clip.get());
+        task->m_isForce = force;
+        pCore->taskManager.startTask(owner.itemId, task);
     }
 }
 
@@ -109,9 +83,11 @@ void SceneSplitTask::run()
     m_progress = 0;
     m_running = true;
     auto binClip = pCore->projectItemModel()->getClipByBinID(QString::number(m_owner.itemId));
+    if (!binClip) {
+        return;
+    }
     const QString source = binClip->url();
     ClipType::ProducerType type = binClip->clipType();
-    bool result;
     if (type != ClipType::AV && type != ClipType::Video) {
         // This job can only process video files
         QMetaObject::invokeMethod(pCore.get(), "displayBinMessage", Qt::QueuedConnection, Q_ARG(QString, i18n("Cannot analyse this clip type.")),
@@ -129,8 +105,6 @@ void SceneSplitTask::run()
     }
     m_jobDuration = int(binClip->duration().seconds());
     int producerDuration = binClip->frameDuration();
-    // QStringList parameters =
-    // {QStringLiteral("-loglevel"),QStringLiteral("info"),QStringLiteral("-i"),source,QStringLiteral("-filter:v"),QStringLiteral("scdet"),QStringLiteral("-f"),QStringLiteral("null"),QStringLiteral("-")};
     QStringList parameters = {QStringLiteral("-y"),
                               QStringLiteral("-loglevel"),
                               QStringLiteral("info"),
@@ -144,31 +118,11 @@ void SceneSplitTask::run()
                               QStringLiteral("null"),
                               QStringLiteral("-")};
 
-    m_jobProcess = new QProcess();
-    // m_jobProcess->setStandardErrorFile("/tmp/test_settings.txt");
-    m_jobProcess->setProcessChannelMode(QProcess::MergedChannels);
-    qDebug() << "=== READY TO START JOB:" << parameters;
-    QObject::connect(this, &SceneSplitTask::jobCanceled, m_jobProcess, &QProcess::kill, Qt::DirectConnection);
-    QObject::connect(m_jobProcess, &QProcess::readyReadStandardOutput, this, &SceneSplitTask::processLogInfo);
-    QObject::connect(m_jobProcess, &QProcess::readyReadStandardError, this, &SceneSplitTask::processLogErr);
-    m_jobProcess->start(WunjoSettings::ffmpegpath(), parameters);
-    // m_jobProcess->closeReadChannel(QProcess::StandardError);
-    m_jobProcess->waitForStarted();
-    // QString data;
-    /*while(m_jobProcess->waitForReadyRead()) {
-        //data.append(m_jobProcess->readAll());
-        qDebug()<<"???? READ: \n"<<m_jobProcess->readAll();
-    }*/
-    m_jobProcess->waitForFinished(-1);
-    result = m_jobProcess->exitStatus() == QProcess::NormalExit;
-    m_jobProcess->deleteLater();
-
-    // remove temporary playlist if it exists
+    const bool result = runClipJobProcess(*this, WunjoSettings::ffmpegpath(), parameters, [this](const QString &log) { processLogInfo(log); });
     m_progress = 100;
     QMetaObject::invokeMethod(m_object, "updateJobProgress");
     if (result && !m_isCanceled) {
         qDebug() << "========================\n\nGOR RESULTS: " << m_results << "\n\n=========";
-        auto binClip = pCore->projectItemModel()->getClipByBinID(QString::number(m_owner.itemId));
         if (m_markersType >= 0) {
             // Build json data for markers
             QJsonArray list;
@@ -237,22 +191,14 @@ void SceneSplitTask::run()
                                           Q_ARG(QString, dataMap), Q_ARG(bool, true));
             }
         }
-    } else {
-        // Proxy process crashed
+    } else if (!m_isCanceled) {
         QMetaObject::invokeMethod(pCore.get(), "displayBinLogMessage", Qt::QueuedConnection, Q_ARG(QString, i18n("Failed to analyse clip.")),
                                   Q_ARG(int, int(KMessageWidget::Warning)), Q_ARG(QString, m_logDetails));
     }
 }
 
-void SceneSplitTask::processLogErr()
+void SceneSplitTask::processLogInfo(const QString &buffer)
 {
-    const QString buffer = QString::fromUtf8(m_jobProcess->readAllStandardError());
-    qDebug() << "ERROR: ----\n" << buffer;
-}
-
-void SceneSplitTask::processLogInfo()
-{
-    const QString buffer = QString::fromUtf8(m_jobProcess->readAllStandardOutput());
     m_logDetails.append(buffer);
     int progress = 0;
     // Parse FFmpeg output
