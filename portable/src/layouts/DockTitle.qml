@@ -10,6 +10,7 @@ import org.kde.ki18n
 DockTitleBase {
     id: bar
     SystemPalette { id: colors }
+    property bool alignHeader: false
     readonly property QtObject floatButton: detach
     readonly property QtObject closeButton: close
     readonly property bool overlay: !!editorShell?.isOverlay(titleBarCpp)
@@ -19,6 +20,7 @@ DockTitleBase {
     clip: true
     RowLayout {
         anchors.fill: parent
+        anchors.topMargin: bar.alignHeader ? 8 : 0
         anchors.leftMargin: 10
         anchors.rightMargin: 3
         spacing: 2

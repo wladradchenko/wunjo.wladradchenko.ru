@@ -9,7 +9,7 @@ Rectangle {
     property Dock.GroupView groupCpp
     readonly property QtObject titleBarCpp: groupCpp?.titleBar ?? null
     readonly property bool hasCustomMouseEventRedirector: false
-    readonly property int nonContentsHeight: titleBar.height + 2 + (tabs.vertical ? 0 : tabs.height)
+    readonly property int nonContentsHeight: headerInset + titleBar.height + 2 + (tabs.vertical ? 0 : tabs.height)
     readonly property int tabBarHeight: tabs.vertical ? 0 : tabs.height
     anchors.fill: parent
     SystemPalette { id: colors }
@@ -50,10 +50,45 @@ Rectangle {
         value: group
     }
 
+    // Use the actual corners, including when the project restores an unnamed
+    // layout. Detached panels and sidebar overlays keep their own title bars.
+    // KDDockWidgets emits geometry changes while it resizes neighbours.
+    // Wait for the entire splitter move before changing header height.
+    property int topEdge: 0
+    function updateCorner() {
+        const origin = docked ? mapToItem(frame.contentItem, 0, 0) : Qt.point(-1, -1)
+        topEdge = origin.y !== 0 || width <= 0 ? 0
+                : origin.x === 0 ? (width >= 128 ? Qt.LeftEdge : 0)
+                : origin.x + width === frame.width ? (width >= 158 ? Qt.RightEdge : 0)
+                : Qt.TopEdge
+    }
+    onDockedChanged: Qt.callLater(updateCorner)
+    onWidthChanged: Qt.callLater(updateCorner)
+    Component.onCompleted: Qt.callLater(updateCorner)
+    Connections {
+        target: group.parent
+        function onXChanged() { Qt.callLater(group.updateCorner) }
+        function onYChanged() { Qt.callLater(group.updateCorner) }
+    }
+    Binding {
+        target: group.topEdge === Qt.LeftEdge && !group.frame?.transientParent ? group.frame : null
+        property: "topLeftGroup"
+        when: !!target
+        value: group
+    }
+    Binding {
+        target: group.topEdge === Qt.RightEdge && !group.frame?.transientParent ? group.frame : null
+        property: "topRightGroup"
+        when: !!target
+        value: group
+    }
+    readonly property int headerInset: topEdge === Qt.LeftEdge || topEdge === Qt.RightEdge ? frame?.sideHeaderHeight ?? 0 : 0
+
     DockTitle {
         id: titleBar
+        alignHeader: group.topEdge === Qt.TopEdge && !!group.frame?.splitHeader
         x: 1
-        y: 1
+        y: 1 + group.headerInset
         width: Math.max(0, group.width - 2)
     }
     DockTabs {
@@ -63,7 +98,7 @@ Rectangle {
         x: trailing ? group.width - width - 1 : 1
         y: vertical ? titleBar.y + titleBar.height : group.height - height - 1
         width: vertical ? 38 : Math.max(0, group.width - 2)
-        implicitHeight: vertical ? Math.max(0, group.height - titleBar.height - 2) : 32
+        implicitHeight: vertical ? Math.max(0, group.height - group.headerInset - titleBar.height - 2) : 32
         vertical: count > 1 && (names.includes("project_bin") || names.includes("chat")
                                || names.includes("effect_stack") || names.includes("clip_properties"))
         function updatePanels() { names = editorShell.panelNames(group.groupCpp) }

@@ -21,6 +21,16 @@ ApplicationWindow {
     onFrameSwapped: if (restoringLayout) restoringLayout = false
     property Item binGroup
     property Item inspectorGroup
+    property Item topLeftGroup
+    property Item topRightGroup
+    // Let the native dividers and the middle docks use the entire window.
+    // Reserve a separate toolbar row when a layout has no room between the sides.
+    readonly property bool canSplitHeader: !!topLeftGroup && !!topRightGroup && !extraBar.visible
+        && width - topLeftGroup.width - topRightGroup.width >= 160
+    property bool splitHeader: false
+    onCanSplitHeaderChanged: Qt.callLater(updateHeader)
+    function updateHeader() { splitHeader = canSplitHeader }
+    readonly property real sideHeaderHeight: splitHeader ? headerSlot.height : 0
     property Item overlayGroup
     property int overlayEdge
     Rectangle {
@@ -86,13 +96,17 @@ ApplicationWindow {
     palette.disabled.windowText: disabledColors.windowText
     palette.disabled.buttonText: disabledColors.buttonText
     color: palette.window
-    header: Column {
+    header: Item {
+        height: window.splitHeader ? 0 : headerSlot.height + (extraBar.visible ? extraBar.height : 0)
         Item {
+            id: headerSlot
             objectName: "workspaceHeader"
             width: parent.width
             height: children.length ? Math.max(32, children[0].implicitHeight) : 0
         }
         Item {
+            id: extraBar
+            y: headerSlot.height
             objectName: "workspaceToolbar"
             width: parent.width
             height: children.length ? children[0].implicitHeight : 0

@@ -22,11 +22,11 @@ ToolButton {
     onClicked: menu.visible ? menu.close() : menu.open()
     Keys.onDownPressed: menu.open()
     implicitHeight: Math.max(32, implicitContentHeight + 10)
-    implicitWidth: Math.ceil(implicitContentWidth) + leftPadding + rightPadding
+    implicitWidth: Math.ceil(caption.implicitWidth) + 24 + leftPadding + rightPadding
     leftPadding: 10
     rightPadding: 30
     verticalPadding: 3
-    ToolTip.visible: hovered && caption.truncated && !down
+    ToolTip.visible: hovered && (!caption.visible || caption.truncated) && !down
     ToolTip.text: displayText
     contentItem: RowLayout {
         spacing: 8
@@ -39,6 +39,7 @@ ToolButton {
         }
         Label {
             id: caption
+            visible: bar.width >= bar.implicitWidth
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             text: bar.displayText

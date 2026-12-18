@@ -717,6 +717,32 @@ TEST_CASE("Quick docks preserve project edits, column settings and panel state",
     window->show();
     REQUIRE(QTest::qWaitForWindowExposed(window));
 
+    // Side controls share the top row with the monitor only while both
+    // edge panels leave enough room for a middle dock.
+    {
+        auto *slot = window->findChild<QQuickItem *>(u"workspaceHeader"_s);
+        REQUIRE(slot);
+        QQuickItem controls(slot);
+        controls.setImplicitHeight(44);
+        auto *header = slot->parentItem();
+        REQUIRE(header);
+        REQUIRE(QTest::qWaitFor([&] { return header->height() == 44; }));
+        QQuickItem left, right;
+        left.setWidth(300);
+        right.setWidth(320);
+        window->setProperty("topLeftGroup", QVariant::fromValue(&left));
+        window->setProperty("topRightGroup", QVariant::fromValue(&right));
+        REQUIRE(QTest::qWaitFor([&] { return header->height() == 0; }));
+        CHECK(window->property("sideHeaderHeight").toInt() == 44);
+        right.setWidth(window->width() - left.width() - 30);
+        REQUIRE(QTest::qWaitFor([&] { return header->height() == 44; }));
+        CHECK(window->property("sideHeaderHeight").toInt() == 0);
+        right.setWidth(320);
+        REQUIRE(QTest::qWaitFor([&] { return header->height() == 0; }));
+        window->setProperty("topRightGroup", QVariant::fromValue<QQuickItem *>(nullptr));
+        REQUIRE(QTest::qWaitFor([&] { return header->height() == 44; }));
+    }
+
     auto *registry = KDDockWidgets::DockRegistry::self();
     auto *area = registry->mainWindowByName(u"WunjoKDDock"_s);
     REQUIRE(area);
