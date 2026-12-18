@@ -13,9 +13,13 @@ Item {
     required property var panel
     property bool following: true
 
+    function scrollToLatest() {
+        if (following) list.positionViewAtEnd()
+    }
+
     function followLatest() {
         following = true
-        Qt.callLater(list.positionViewAtEnd)
+        Qt.callLater(scrollToLatest)
     }
 
     function focusCard(cardId: string) {
@@ -23,37 +27,92 @@ Item {
         Qt.callLater(() => {
             list.forceLayout()
             const row = list.itemAtIndex(list.count - 1)
-            if (row?.toolId === cardId && row.item)
+            if (row?.toolId === cardId && row.item) {
                 row.item.focusPrompt()
+                if (row.height > list.height) {
+                    following = false
+                    list.positionViewAtIndex(list.count - 1, ListView.Beginning)
+                }
+            }
         })
     }
 
-    Column {
-        anchors.centerIn: parent
-        spacing: 10
-        width: Math.min(300, root.width - 18)
-        visible: list.count === 0 && !root.panel.thinking && !root.panel.draft
-                 && root.width > 175 && root.height > implicitHeight + 16
-        Kirigami.Icon {
+    Flickable {
+        id: start
+        objectName: "chatQuickActions"
+        anchors.fill: parent
+        visible: list.count === 0 && !root.panel.thinking && !root.panel.busy && !root.panel.draft && !root.panel.attachments.length
+        readonly property var timeline: root.panel.projectMonitor?.timeline
+        readonly property var context: timeline?.chatContext ?? ({})
+        readonly property bool editing: !context.selected && !!root.panel.binPanel?.hasMedia
+        contentHeight: cards.implicitHeight + 28
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar { width: 6 }
+        onContextChanged: contentY = 0
+        Column {
+            id: cards
+            y: 16
             anchors.horizontalCenter: parent.horizontalCenter
-            width: 22
-            height: 22
-            source: "tools-wizard"
-            color: root.palette.link
-            isMask: true
-        }
-        Label {
-            width: parent.width
-            text: KI18n.i18n("Say what you want done. The assistant works in the editor and mirrors what it does back into the chat.")
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.Wrap
-            color: root.panel.secondary
+            width: Math.max(0, Math.min(350, start.width - 14))
+            spacing: 8
+            Label {
+                width: parent.width
+                bottomPadding: 5
+                text: start.context.name || (start.context.selected ? KI18n.i18n("Artificial Intelligence")
+                      : start.editing ? KI18n.i18n("What would you like to edit?") : KI18n.i18n("What would you like to create?"))
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                maximumLineCount: 2
+                elide: Text.ElideMiddle
+                font.weight: Font.DemiBold
+                font.pixelSize: 16
+                HoverHandler { id: titleHover }
+                ToolTip.visible: titleHover.hovered && truncated
+                ToolTip.text: text
+            }
+            component Choice: SettingsActionButton {
+                id: choice
+                width: cards.width
+                display: width < 171 ? AbstractButton.TextOnly : AbstractButton.TextBesideIcon
+                horizontalPadding: width < 171 ? 6 : 10
+                font.pixelSize: width < 171 ? 12 : 14
+                alignToStart: true
+                implicitHeight: Math.max(40, implicitContentHeight + 14)
+                background: Rectangle {
+                    radius: 7
+                    color: choice.down || choice.hovered ? Qt.alpha(choice.palette.link, 0.10) : choice.palette.window
+                    border.color: choice.visualFocus || choice.hovered ? choice.palette.link : root.panel.divider
+                }
+            }
+            Choice {
+                objectName: "chatEditDraft"
+                visible: start.editing
+                text: KI18n.i18n("Make a 15-second video")
+                icon.name: "edit-cut"
+                palette.buttonText: root.palette.link
+                onClicked: root.panel.prepareEdit(KI18n.i18n("Make a 15-second video from the clips in this project."))
+            }
+            Repeater {
+                model: (start.context.choices ?? []).filter(item => !start.editing || item.command?.objectName !== "add_clip")
+                       .slice(0, start.editing ? 3 : 4)
+                delegate: Choice {
+                    required property var modelData
+                    required property int index
+                    objectName: "chatChoice" + index
+                    text: modelData.external ? KI18n.i18n("Learn more about %1", modelData.label) : modelData.label
+                    icon.name: modelData.symbol
+                    enabled: !!modelData.command?.enabled && !!modelData.command?.visible
+                    onClicked: start.timeline?.triggerChatAction(modelData.command, this)
+                }
+            }
         }
     }
 
     ListView {
         id: list
         objectName: "chatThread"
+        visible: !start.visible
         anchors.fill: parent
         anchors.rightMargin: bar.visible ? 14 : 0
         spacing: 10
@@ -61,8 +120,8 @@ Item {
         boundsBehavior: Flickable.StopAtBounds
         model: root.panel.messages
         onCountChanged: root.followLatest()
-        onContentHeightChanged: if (root.following && !moving) Qt.callLater(positionViewAtEnd)
-        onHeightChanged: if (root.following) Qt.callLater(positionViewAtEnd)
+        onContentHeightChanged: if (root.following && !moving) Qt.callLater(root.scrollToLatest)
+        onHeightChanged: if (root.following) Qt.callLater(root.scrollToLatest)
         onMovementStarted: root.following = false
         onMovementEnded: root.following = atYEnd
         ScrollBar.vertical: ScrollBar {

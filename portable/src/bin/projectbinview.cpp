@@ -500,6 +500,7 @@ bool ProjectBinView::isEditing() const
 
 void ProjectBinView::setHasMedia(bool hasMedia)
 {
+    m_panel->rootObject()->setProperty("hasMedia", hasMedia);
     if (auto *root = rootObject()) {
         root->setProperty("hasMedia", hasMedia);
     }
@@ -564,6 +565,12 @@ void ProjectBinView::mousePressEvent(QMouseEvent *event)
     auto *selection = m_model ? m_model->selectionModel() : nullptr;
     if (selection && event->button() == Qt::RightButton && source.isValid() && !selection->isSelected(source)) {
         m_viewModel->select(row, Qt::NoModifier);
+    }
+    if (selection && event->button() == Qt::LeftButton && !source.isValid() && event->modifiers() == Qt::NoModifier && inViewport(position)) {
+        // A click in unused space clears the source and its properties. Scroll
+        // bars and column headers are outside the view's content area.
+        selection->clear();
+        return;
     }
     if (selection && event->button() == Qt::LeftButton && source.isValid()) {
         // Let QML handle the disclosure triangle before starting a clip drag.

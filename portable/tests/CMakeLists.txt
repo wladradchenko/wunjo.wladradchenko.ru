@@ -71,7 +71,12 @@ endforeach()
 find_package(Qt${QT_MAJOR_VERSION}Test REQUIRED CONFIG)
 target_link_libraries(quickpaneltest wunjoLibplugin Qt${QT_MAJOR_VERSION}::Test)
 qt_add_resources(quickpaneltest "quickpanel_marks" PREFIX "/pics" BASE "${CMAKE_SOURCE_DIR}/data/pics"
-    FILES "${CMAKE_SOURCE_DIR}/data/pics/logo-mark-black.svg" "${CMAKE_SOURCE_DIR}/data/pics/logo-mark-white.svg")
+    FILES "${CMAKE_SOURCE_DIR}/data/pics/welcome.webp"
+        "${CMAKE_SOURCE_DIR}/data/pics/welcome-falls.webp"
+        "${CMAKE_SOURCE_DIR}/data/pics/welcome-portrait.webp"
+        "${CMAKE_SOURCE_DIR}/data/pics/welcome-coast.webp"
+        "${CMAKE_SOURCE_DIR}/data/pics/welcome-night.webp"
+        "${CMAKE_SOURCE_DIR}/data/pics/logo-mark-black.svg" "${CMAKE_SOURCE_DIR}/data/pics/logo-mark-white.svg")
 qt_add_resources(quickpaneltest "asset_help" PREFIX "/data" BASE "${CMAKE_SOURCE_DIR}/data" FILES "${CMAKE_SOURCE_DIR}/data/asset-help.json")
 target_link_libraries(statusmessagestest wunjoLibplugin)
 if (TARGET quickworkspacetest)

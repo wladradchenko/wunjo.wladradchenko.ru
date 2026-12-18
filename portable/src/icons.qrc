@@ -11,6 +11,11 @@
              follows the text rather than staying mint. -->
         <file alias="logo-mark-black.svg">../data/pics/logo-mark-black.svg</file>
         <file alias="logo-mark-white.svg">../data/pics/logo-mark-white.svg</file>
+        <file alias="welcome.webp">../data/pics/welcome.webp</file>
+        <file alias="welcome-falls.webp">../data/pics/welcome-falls.webp</file>
+        <file alias="welcome-portrait.webp">../data/pics/welcome-portrait.webp</file>
+        <file alias="welcome-coast.webp">../data/pics/welcome-coast.webp</file>
+        <file alias="welcome-night.webp">../data/pics/welcome-night.webp</file>
         <file alias="splash-background.webp">../data/pics/splash-background.webp</file>
     </qresource>
 </RCC>

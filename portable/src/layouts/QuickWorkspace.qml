@@ -19,6 +19,8 @@ ApplicationWindow {
     // Native video surfaces must stay hidden while docks are reparented.
     property bool restoringLayout: false
     onFrameSwapped: if (restoringLayout) restoringLayout = false
+    property Item binGroup
+    property Item inspectorGroup
     property Item overlayGroup
     property int overlayEdge
     Rectangle {

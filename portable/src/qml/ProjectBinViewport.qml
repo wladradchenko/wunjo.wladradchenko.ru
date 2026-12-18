@@ -315,7 +315,7 @@ FocusScope {
             focus: true
             model: root.entries
             cellWidth: Math.max(1, Math.floor(width / columnCount))
-            cellHeight: Math.max(42, Math.round((cellWidth - 10) * 9 / 16)) + Math.ceil(gridFont.height) + 17
+            cellHeight: Math.max(42, Math.round((cellWidth - 10) * 9 / 16)) + Math.ceil(gridFont.height) * 2 + 10
             FontMetrics { id: gridFont }
             delegate: MediaEntry {
                 width: grid.cellWidth
@@ -590,6 +590,11 @@ FocusScope {
                 textFormat: Text.PlainText
                 color: entry.selected ? (entry.gridLayout ? colors.accent : colors.highlightedText) : colors.text
                 font.weight: entry.gridLayout ? Font.Normal : Font.DemiBold
+                font.pixelSize: entry.gridLayout ? 13 : 14
+                fontSizeMode: entry.gridLayout && entry.folder ? Text.HorizontalFit : Text.FixedSize
+                minimumPixelSize: 11
+                maximumLineCount: entry.gridLayout ? 2 : 1
+                wrapMode: entry.gridLayout ? Text.Wrap : Text.NoWrap
                 elide: Text.ElideMiddle
             }
             Label {

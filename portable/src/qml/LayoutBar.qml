@@ -104,8 +104,8 @@ ToolButton {
         verticalPadding: 6
         background: Rectangle {
             radius: 5
-            color: tab.active ? Qt.alpha(bar.palette.link, 0.15)
-                 : tab.highlighted || tab.hovered ? Qt.alpha(bar.palette.windowText, 0.08) : "transparent"
+            color: tab.active ? Qt.alpha(menu.palette.link, 0.15)
+                 : tab.highlighted || tab.hovered ? Qt.alpha(menu.palette.windowText, 0.08) : "transparent"
         }
         contentItem: RowLayout {
             spacing: 10
@@ -114,7 +114,7 @@ ToolButton {
                 Layout.preferredHeight: 16
                 source: bar.symbols[tab.modelData.id] ?? "view-grid"
                 isMask: true
-                color: tab.active ? bar.palette.link : bar.palette.windowText
+                color: tab.active ? menu.palette.link : menu.palette.windowText
             }
             Label {
                 Layout.fillWidth: true
@@ -122,7 +122,7 @@ ToolButton {
                 text: tab.text
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
-                color: tab.active ? bar.palette.link : bar.palette.windowText
+                color: tab.active ? menu.palette.link : menu.palette.windowText
             }
             Kirigami.Icon {
                 Layout.preferredWidth: 15
@@ -130,7 +130,7 @@ ToolButton {
                 visible: tab.active
                 source: "dialog-ok"
                 isMask: true
-                color: bar.palette.link
+                color: menu.palette.link
             }
         }
     }

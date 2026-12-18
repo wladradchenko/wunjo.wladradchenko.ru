@@ -6,6 +6,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 // KLocalizedQmlContext include has to be before mlt includes,
 // because it breaks due to some macros in MLT
 #include "layouts/editorcommands.h"
+#include "dialogs/settings/wunjosettingsdialog.h"
 #include <KActionCollection>
 #include <KLocalizedQmlContext>
 
@@ -245,7 +246,7 @@ void Core::buildSplash(bool firstRun, bool showWelcome, bool showCrashRecovery, 
         QStringList profileNames = WunjoSettings::recentProfileNames();
         if (profileIds.isEmpty()) {
             // Insert default profile
-            if (!WunjoSettings::default_profile().isEmpty()) {
+            if (!WunjoSettings::default_profile().isEmpty() && WunjoSettings::default_profile() != QLatin1String("atsc_1080p_25")) {
                 profileIds = {WunjoSettings::default_profile()};
                 profileNames = {WunjoSettings::default_profile()};
             } else {
@@ -279,6 +280,30 @@ void Core::buildSplash(bool firstRun, bool showWelcome, bool showCrashRecovery, 
             disconnect(this, &Core::loadingMessageNewStage, m_splash, nullptr);
             disconnect(this, &Core::closeSplash, this, nullptr);
             m_splash->deleteLater();
+        });
+        connect(m_splash, &Splash::openTool, this, [this](const QString &target, const QString &plugin, const QString &generator) {
+            // The splash runs before the editor exists. Use the normal project startup
+            // path, including recovery, before raising the requested panel or form.
+            connect(this, &Core::mainWindowReady, this, [this, target, plugin, generator]() {
+                m_projectManager->slotLoadOnOpen();
+                if (!currentDoc() || closing) {
+                    return;
+                }
+                if (target == QLatin1String("chat")) {
+                    if (auto *chat = commands().action(QStringLiteral("raise_chat"))) {
+                        chat->trigger();
+                    }
+                } else if (!generator.isEmpty()) {
+                    m_mainWindow->openGeneratorCard(plugin, generator);
+                } else {
+                    m_mainWindow->showPluginSettings(plugin);
+                    if (!target.isEmpty()) {
+                        if (auto *dialog = WunjoSettingsDialog::instance()) {
+                            dialog->filterPlugins(target);
+                        }
+                    }
+                }
+            }, Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
         });
         connect(m_splash, &Splash::openFile, this, [this](QString url) {
             // Ensure this can only be called once

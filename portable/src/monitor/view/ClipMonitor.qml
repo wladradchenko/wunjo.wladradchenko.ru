@@ -26,6 +26,9 @@ Item {
     // default size, but scalable by user
     height: 300; width: 400
     required property K.MonitorProxy controller
+    property var workspace
+    readonly property bool preview: !!workspace?.embedded && !workspace.fullscreen
+    readonly property bool revealLabels: !preview || barOverArea.containsMouse
     property int viewType: K.SceneType.MonitorSceneDefault
     property string markerText
     property int itemType: 0
@@ -159,6 +162,17 @@ Item {
             x: root.center.x - width / 2 - root.offsetx
             y: root.center.y - height / 2 - root.offsety
 
+            // Keep dragging, the ruler and the controls independent of the
+            // double tap. The same scene is used in the bin and its own dock.
+            TapHandler {
+                acceptedButtons: Qt.LeftButton
+                enabled: !contextMenu.visible && !sceneToolBar.containsMouse && !audioView.isAudioClip
+                onDoubleTapped: {
+                    root.controller.activateClipMonitor(true)
+                    K.Core.triggerAction("monitor_fullscreen")
+                }
+            }
+
             K.MonitorOverlay {
                 anchors.fill: frame
                 inspect: root.controller.speed === 0 && root.zoom <= 1 && root.duration > 0
@@ -241,7 +255,7 @@ Item {
                 width: Math.max(0, Math.min(implicitWidth, parent.width - 16))
                 height: 26
                 visible: root.clipName.length > 0 && (contextMenu.visible || hovered
-                         || (root.controller.speed === 0 && (frame.y > height + 6 || showName.running || barOverArea.containsMouse)))
+                         || (root.controller.speed === 0 && (barOverArea.containsMouse || (!root.preview && (frame.y > height + 6 || showName.running)))))
                 icon.name: root.controller.lastClips.length > 1 ? "go-down" : ""
                 icon.width: 13
                 icon.height: 13
@@ -337,7 +351,7 @@ Item {
                     bottom: parent.bottom
                     bottomMargin: root.overlayMargin
                 }
-                visible: root.showMarkers && root.controller.position == root.controller.zoneIn && root.duration > 0
+                visible: root.revealLabels && root.showMarkers && root.controller.position == root.controller.zoneIn && root.duration > 0
                 text: root.controller.zoneIn == root.controller.zoneOut ? KI18n.i18n("In/Out Point") : KI18n.i18n("In Point")
                 color: "white"
                 background: Rectangle {
@@ -360,7 +374,7 @@ Item {
                     bottom: parent.bottom
                     bottomMargin: root.overlayMargin
                 }
-                visible: root.showMarkers && root.controller.position == root.controller.zoneOut && root.controller.zoneOut > root.controller.zoneIn
+                visible: root.revealLabels && root.showMarkers && root.controller.position == root.controller.zoneOut && root.controller.zoneOut > root.controller.zoneIn
                 text: KI18n.i18n("Out Point")
                 color: "white"
                 background: Rectangle {

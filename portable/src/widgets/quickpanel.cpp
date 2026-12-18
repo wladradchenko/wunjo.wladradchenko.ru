@@ -36,7 +36,12 @@ void QuickPanel::loadFromModule(const QString &uri, const QString &name)
         connect(m_root, &QQuickItem::visibleChanged, this, &QuickPanel::updateVisibility);
         connect(m_root, &QQuickItem::windowChanged, this, &QuickPanel::watchWindow);
         connect(slot, &QObject::destroyed, m_root, &QObject::deleteLater);
-        auto fit = [slot, item = m_root.data()] { item->setSize(slot->size()); };
+        auto fit = [slot, item = m_root.data()] {
+            // A temporarily embedded panel follows its visual host, not its parked dock.
+            if (item->parentItem() == slot) {
+                item->setSize(slot->size());
+            }
+        };
         connect(slot, &QQuickItem::widthChanged, m_root, fit);
         connect(slot, &QQuickItem::heightChanged, m_root, fit);
         fit();

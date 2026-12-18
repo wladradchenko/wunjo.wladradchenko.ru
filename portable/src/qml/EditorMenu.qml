@@ -9,8 +9,12 @@ Menu {
 
     // The overlay can attach after construction. Follow the host even when
     // the popup is moved into a floating dock with a different window.
+    readonly property var hostPalette: parent?.Window.window?.palette
+    readonly property MenuPalette contrast: MenuPalette {
+        accentColor: surface.hostPalette?.link ?? "transparent"
+    }
     Binding on palette {
-        when: !!surface.parent?.Window.window
-        value: surface.parent?.Window.window?.palette
+        when: !!surface.hostPalette
+        value: surface.hostPalette?.window.hslLightness > 0.5 ? surface.contrast : surface.hostPalette
     }
 }

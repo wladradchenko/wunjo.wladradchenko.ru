@@ -1026,7 +1026,9 @@ void VideoWidget::purgeCache()
 void VideoWidget::mouseDoubleClickEvent(QMouseEvent *event)
 {
     QQuickView::mouseDoubleClickEvent(event);
-    if (event->isAccepted()) {
+    // The default clip scene handles double taps on the picture itself.
+    if (event->isAccepted() || (m_id == Wunjo::ClipMonitor && rootObject()
+                                && rootObject()->property("viewType") == SceneType::MonitorSceneDefault)) {
         return;
     }
     if ((rootObject() == nullptr) || rootObject()->property("viewType") != SceneType::MonitorSceneGeometry) {

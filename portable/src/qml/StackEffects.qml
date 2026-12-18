@@ -2,12 +2,14 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import org.kde.ki18n
 import online.wunjo.make as Wunjo
 
 Column {
     id: effects
     required property var host
     required property var builtins
+    property var effectList
     property var rows: []
     property int rowCount: 0
     property int draggedRow: -1
@@ -49,6 +51,14 @@ Column {
     Wunjo.StackSlot {
         controller: effects.builtins
         width: effects.width
+    }
+    Wunjo.SettingsActionButton {
+        objectName: "addFirstEffect"
+        width: effects.width
+        visible: !effects.rows.length && !!effects.effectList
+        icon.name: "list-add"
+        text: KI18n.i18n("Add Effect")
+        onClicked: effects.effectList.trigger()
     }
     Repeater {
         id: cards

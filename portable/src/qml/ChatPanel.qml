@@ -11,6 +11,10 @@ Control {
     implicitWidth: 320
     required property var backend
     required property var messages
+    property var projectMonitor
+    property var binPanel
+    readonly property var frame: Window.window
+    readonly property bool inspecting: visible && !!frame?.inspectorGroup?.chatInspecting
     property string title
     property int page: ChatPanel.Conversation
     enum Page { Conversation, History, Skills, Loops, Models }
@@ -55,6 +59,10 @@ Control {
     function showConversation() {
         page = ChatPanel.Conversation
         thread.followLatest()
+    }
+
+    function prepareEdit(text: string) {
+        if (!composer.draft.length) composer.insertTranscript(text)
     }
 
     function insertTranscript(text: string) {

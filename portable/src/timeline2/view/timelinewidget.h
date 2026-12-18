@@ -21,6 +21,7 @@ class QActionGroup;
 class TimelineWidget : public QuickPanel
 {
     Q_OBJECT
+    Q_PROPERTY(QVariantMap chatContext READ chatContext NOTIFY monitorActionsChanged)
     Q_PROPERTY(QVariantList monitorActions READ monitorActions NOTIFY monitorActionsChanged)
 
 public:
@@ -52,7 +53,9 @@ public:
     const QUuid &getUuid() const;
     bool hasSubtitles() const;
     QVariantList monitorActions() const;
-    Q_INVOKABLE void triggerMonitorAction(int index, QQuickItem *anchor);
+    QVariantMap chatContext() const { return m_chatContext; }
+    Q_INVOKABLE void triggerChatAction(QAction *action, QQuickItem *anchor);
+    Q_INVOKABLE void triggerMonitorAction(int index, QQuickItem *anchor, const QList<int> &shown = {});
 
 protected:
 
@@ -112,6 +115,9 @@ private:
     void addGeneratorEntries(MenuModel *menu);
     void addClipPlugins(MenuModel *menu, int cid, bool video, bool audio, bool multiple);
     void refreshMonitorActions();
+    bool monitorContextCurrent();
+    QVariantMap m_chatContext;
+    void updateChatContext(const QString &target, const QString &name);
     MenuModel *m_monitorMenu{nullptr};
     QList<int> m_monitorSelection;
     int m_monitorMainItem{-1};

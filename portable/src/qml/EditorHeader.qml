@@ -19,38 +19,59 @@ Item {
         transientParent: bar.Window.window
     }
     implicitHeight: Math.max(44, switcher.implicitHeight + 10, project.implicitHeight + 8)
-    Rectangle {
-        anchors.bottom: parent.bottom
-        width: parent.width
-        height: 1
-        color: Qt.alpha(palette.windowText, 0.09)
-    }
     RowLayout {
         anchors.fill: parent
         anchors.leftMargin: 1
         anchors.rightMargin: 10
-        spacing: 6
+        spacing: 4
+        ToolButton {
+            id: logo
+            objectName: "applicationMenuButton"
+            visible: bar.menusVisible
+            Layout.preferredWidth: 38
+            Layout.preferredHeight: 38
+            hoverEnabled: true
+            Accessible.name: KI18n.i18n("Wunjo Make")
+            onClicked: Qt.callLater(bar.shell.openMenu)
+            background: Rectangle {
+                anchors.centerIn: parent
+                width: 32
+                height: 32
+                radius: 7
+                color: logo.down ? Qt.alpha(logo.palette.link, 0.16)
+                     : logo.hovered || logo.visualFocus ? Qt.alpha(logo.palette.windowText, 0.08) : "transparent"
+            }
+            contentItem: Item {
+                Kirigami.Icon {
+                    anchors.centerIn: parent
+                    width: 21
+                    height: 21
+                    source: "qrc:/pics/logo-mark-white.svg"
+                    isMask: true
+                    color: logo.down ? logo.palette.link : logo.palette.windowText
+                }
+            }
+        }
         ToolButton {
             id: project
-            objectName: "applicationMenuButton"
+            objectName: "projectMenuButton"
             visible: bar.menusVisible
             Layout.maximumWidth: bar.width * 0.33
             Layout.minimumWidth: 62
-            horizontalPadding: 8
+            horizontalPadding: 6
+            hoverEnabled: true
             text: Window.window?.title ?? ""
             Accessible.name: text
             ToolTip.text: text
             ToolTip.visible: hovered && caption.truncated
             onClicked: Qt.callLater(bar.shell.openMenu)
+            background: Rectangle {
+                radius: 7
+                color: project.down ? Qt.alpha(project.palette.link, 0.16)
+                     : project.hovered || project.visualFocus ? Qt.alpha(project.palette.windowText, 0.08) : "transparent"
+            }
             contentItem: RowLayout {
                 spacing: 9
-                Kirigami.Icon {
-                    Layout.preferredWidth: 21
-                    Layout.preferredHeight: 21
-                    source: "qrc:/pics/logo-mark-white.svg"
-                    isMask: true
-                    color: project.palette.windowText
-                }
                 Label {
                     id: caption
                     Layout.fillWidth: true

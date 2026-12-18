@@ -5,6 +5,7 @@
 
 #include "layouts/editorcommands.h"
 #include <KLocalizedQmlContext>
+#include <QDesktopServices>
 #include <QEvent>
 
 #include "../model/builders/meltBuilder.hpp"
@@ -27,6 +28,7 @@
 #include "monitor/monitorproxy.h"
 #include "monitormanager.h"
 #include "plugins/plugineffects.h"
+#include "plugins/plugincatalog.h"
 #include "plugins/pluginmanager.h"
 #include "project/dialogs/guideslist.h"
 #include "timelinewidget.h"
@@ -263,6 +265,7 @@ void TimelineWidget::setModel(const std::shared_ptr<TimelineItemModel> &model, M
     connect(refresh, &QTimer::timeout, this, &TimelineWidget::refreshMonitorActions);
     connect(rootObject(), SIGNAL(mainItemIdChanged()), refresh, SLOT(start()));
     connect(&timelineController, &TimelineController::selectionChanged, refresh, qOverload<>(&QTimer::start));
+    connect(&PluginCatalog::instance(), &PluginCatalog::changed, refresh, qOverload<>(&QTimer::start));
     connect(&PluginManager::instance(), &PluginManager::pluginsChanged, refresh, qOverload<>(&QTimer::start));
     if (auto *faces = pCore->commands().action(QStringLiteral("ai_detect_faces"))) {
         connect(faces, &QAction::toggled, refresh, qOverload<>(&QTimer::start));
@@ -426,6 +429,7 @@ void TimelineWidget::addClipPlugins(MenuModel *aiMenu, int cid, bool video, bool
         }
         // generators belong on any clip's menu too: right-clicking a clip
         // is as good a way as any to ask for something new
+        const auto clipActionCount = entries.size();
         entries += cardEntries(plugin);
         if (entries.isEmpty()) {
             continue;
@@ -436,6 +440,7 @@ void TimelineWidget::addClipPlugins(MenuModel *aiMenu, int cid, bool video, bool
         }
         if (QAction *entry = PluginEffects::addToMenu(aiMenu, plugin, entries)) {
             mark(entry);
+            entry->setProperty("clipActionCount", clipActionCount);
         }
     }
 }
@@ -455,6 +460,7 @@ void TimelineWidget::refreshMonitorActions()
     int cid = ids.contains(m_monitorMainItem) ? m_monitorMainItem : ids.value(0, -1);
     const bool clipsOnly = !ids.isEmpty() && std::all_of(ids.cbegin(), ids.cend(), [this](int id) { return model()->isClip(id); });
     QString filter;
+    QString name;
     if (clipsOnly) {
         // Linked video and audio are a single edit. Respect which half was clicked.
         const bool pair = ids.size() == 2 && model()->getClipSplitPartner(cid) == (cid == ids.first() ? ids.last() : ids.first());
@@ -462,6 +468,9 @@ void TimelineWidget::refreshMonitorActions()
             cid = model()->getClipSplitPartner(cid);
         }
         const bool multiple = ids.size() > 1 && !pair;
+        if (!multiple) {
+            name = model()->getClipName(cid);
+        }
         auto targets = clipTargets(model(), cid);
         if (multiple) {
             for (int id : ids) {
@@ -502,7 +511,106 @@ void TimelineWidget::refreshMonitorActions()
             dialog->filterPlugins(filter);
         }
     });
+    updateChatContext(filter, name);
     Q_EMIT monitorActionsChanged();
+}
+
+namespace {
+QString actionCaption(QAction *action)
+{
+    const auto title = KLocalizedString::removeAcceleratorMarker(action->text());
+    // Only the built-in mask command has a known explanatory suffix.
+    if (action->objectName() == QLatin1String("ai_object_mask")) {
+        return title.section(QLatin1Char('('), 0, 0).section(QChar(0xff08), 0, 0).trimmed();
+    }
+    return title;
+}
+} // namespace
+
+void TimelineWidget::updateChatContext(const QString &target, const QString &name)
+{
+    using namespace Qt::StringLiterals;
+    QVariantList choices;
+    const bool selected = !m_monitorSelection.isEmpty();
+    auto append = [&choices](QAction *action, const QString &icon, bool external = false) {
+        if (action && action->isEnabled() && action->isVisible() && !action->isSeparator() && choices.size() < 4) {
+            choices.append(QVariantMap{{u"command"_s, QVariant::fromValue(action)}, {u"label"_s, actionCaption(action)},
+                                       {u"symbol"_s, icon}, {u"external"_s, external}});
+        }
+    };
+
+    // Keep one command per plugin before offering a second. Use only the
+    // leading clip entries on a selection, never generators or update links.
+    auto actions = m_monitorMenu->actions();
+    auto *settings = actions.takeLast();
+    QList<QAction *> first, more, builtins;
+    for (auto *action : std::as_const(actions)) {
+        const auto key = action->objectName();
+        if (key == u"add_clip") {
+            append(action, u"list-add"_s);
+        } else if (selected && key != u"ai_plugin_dynamic") {
+            builtins.append(action);
+        } else {
+            auto *menu = MenuModel::submenu(action);
+            const auto commands = menu ? menu->actions() : QList<QAction *>{action};
+            const int count = selected ? action->property("clipActionCount").toInt() : commands.size();
+            for (int i = 0; i < count && i < commands.size() && !commands[i]->isSeparator(); ++i) {
+                (i ? more : first).append(commands[i]);
+            }
+        }
+    }
+    for (auto *command : std::as_const(first)) {
+        append(command, u"tools-wizard"_s);
+    }
+    for (auto *action : std::as_const(builtins)) {
+        append(action, action->objectName() == u"audio_recognition" ? u"waveform"_s : u"tools-wizard"_s);
+    }
+    for (auto *command : std::as_const(more)) {
+        append(command, u"tools-wizard"_s);
+    }
+    if (choices.size() < 3 && (!selected || !target.isEmpty())) {
+        QSet<QString> installed;
+        for (const auto &plugin : PluginManager::instance().installedPlugins()) {
+            installed.insert(plugin.id());
+        }
+        for (const auto &entry : PluginCatalog::instance().entries()) {
+            const auto url = QUrl(entry.url);
+            const auto topic = selected ? target : u"generator"_s;
+            if (installed.contains(entry.id) || !entry.topics.contains(topic) || !entry.fitsThisApp()
+                || (!entry.os.isEmpty() && !entry.os.contains(PluginManifest::currentOs())) || url.scheme() != u"https") {
+                continue;
+            }
+            auto *link = new QAction(entry.name, m_monitorMenu);
+            connect(link, &QAction::triggered, m_monitorMenu, [url] { QDesktopServices::openUrl(url); });
+            append(link, u"plugins"_s, true);
+            break;
+        }
+    }
+    if (choices.size() < 3) {
+        append(settings, u"plugins"_s);
+    }
+    m_chatContext = {{u"selected"_s, selected}, {u"name"_s, name}, {u"choices"_s, choices}};
+}
+
+bool TimelineWidget::monitorContextCurrent()
+{
+    return m_monitorMenu && rootObject() && model() && pCore->currentDoc() && !pCore->currentDoc()->closing
+        && pCore->window()->getCurrentTimeline() == this && m_monitorSelection == timelineController.selection()
+        && m_monitorMainItem == rootObject()->property("mainItemId").toInt();
+}
+
+void TimelineWidget::triggerChatAction(QAction *action, QQuickItem *anchor)
+{
+    if (!anchor || !action || !monitorContextCurrent() || !action->isEnabled() || !action->isVisible()) {
+        return;
+    }
+    const auto rows = m_chatContext.value(QStringLiteral("choices")).toList();
+    for (const auto &row : rows) {
+        if (row.toMap().value(QStringLiteral("command")).value<QAction *>() == action) {
+            action->trigger();
+            return;
+        }
+    }
 }
 
 QVariantList TimelineWidget::monitorActions() const
@@ -512,12 +620,7 @@ QVariantList TimelineWidget::monitorActions() const
         const auto actions = m_monitorMenu->actions();
         for (auto *action : actions) {
             const QString title = KLocalizedString::removeAcceleratorMarker(action->text());
-            // Only the built-in mask command has a known explanatory suffix.
-            // Parentheses in third-party plugin names can be significant.
-            QString caption = title;
-            if (action->objectName() == QLatin1String("ai_object_mask")) {
-                caption = title.section(QLatin1Char('('), 0, 0).section(QChar(0xff08), 0, 0).trimmed();
-            }
+            const QString caption = actionCaption(action);
             rows.append(QVariantMap{{QStringLiteral("command"), QVariant::fromValue(action)},
                                     {QStringLiteral("label"), caption.isEmpty() ? title : caption},
                                     {QStringLiteral("fullLabel"), title},
@@ -528,14 +631,25 @@ QVariantList TimelineWidget::monitorActions() const
     return rows;
 }
 
-void TimelineWidget::triggerMonitorAction(int index, QQuickItem *anchor)
+void TimelineWidget::triggerMonitorAction(int index, QQuickItem *anchor, const QList<int> &shown)
 {
-    if (!anchor || !m_monitorMenu || !model() || !pCore->currentDoc() || pCore->currentDoc()->closing
-        || pCore->window()->getCurrentTimeline() != this
-        || m_monitorSelection != timelineController.selection() || m_monitorMainItem != rootObject()->property("mainItemId").toInt()) {
+    if (!anchor || !monitorContextCurrent()) {
         return;
     }
-    auto *action = m_monitorMenu->actions().value(index);
+    const auto actions = m_monitorMenu->actions();
+    if (index < 0 && !shown.isEmpty()) {
+        // Reuse the original actions and submenus without changing the full
+        // menu used when the monitor has no room for a shortcut row.
+        auto *overflow = new MenuModel(m_monitorMenu);
+        for (int i = 0; i < actions.size(); ++i) {
+            if (!shown.contains(i)) {
+                overflow->addAction(actions.at(i));
+            }
+        }
+        QuickMenu::popupTemporary(overflow, anchor, anchor->mapToGlobal({0, anchor->height()}));
+        return;
+    }
+    auto *action = actions.value(index);
     auto *menu = index < 0 ? m_monitorMenu : MenuModel::submenu(action);
     if (menu) {
         QuickMenu::popup(menu, anchor, anchor->mapToGlobal({0, anchor->height()}));

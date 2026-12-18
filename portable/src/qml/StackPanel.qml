@@ -3,10 +3,12 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import org.kde.ki18n
 import online.wunjo.make as Wunjo
 
 Item {
     id: panel
+    property var effectList
     required property var host
     required property var toolbar
     required property var transition
@@ -59,6 +61,18 @@ Item {
                     viewport.scrollTo(bottom - viewport.height)
             }
         }
+    }
+
+    Binding {
+        target: panel.stack?.item ?? null
+        property: "effectList"
+        when: !!target
+        value: panel.effectList
+    }
+    Wunjo.PanelHint {
+        visible: !panel.current?.shown
+        symbol: "view-filter"
+        message: KI18n.i18n("Select a clip or track on the timeline to see its effects.")
     }
 
     DropArea {

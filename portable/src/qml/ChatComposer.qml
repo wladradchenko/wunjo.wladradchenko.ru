@@ -198,7 +198,7 @@ ColumnLayout {
                     flat: true
                     Layout.preferredWidth: root.width < 265 ? actions.size : implicitWidth
                     implicitHeight: actions.size
-                    horizontalPadding: 3
+                    horizontalPadding: display === AbstractButton.IconOnly ? 0 : 10
                     display: root.width < 265 ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
                     Accessible.name: KI18n.i18n("Commands and settings")
                     ComposerHint { button: commandsButton; x: 0 }

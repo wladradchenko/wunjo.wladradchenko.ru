@@ -12,6 +12,10 @@ EditorPopup {
     id: popup
     required property var panel
     property bool choosingMode: false
+    readonly property MenuPalette contrast: MenuPalette { accentColor: popup.panel.palette.link }
+    readonly property bool lightTheme: panel.palette.window.hslLightness > 0.5
+    readonly property var colors: lightTheme ? contrast : panel.palette
+    readonly property color secondary: lightTheme ? Qt.alpha(colors.windowText, 0.72) : panel.secondary
     padding: 6
     focus: true
     modal: true
@@ -31,8 +35,8 @@ EditorPopup {
     background: Rectangle {
         objectName: "commandsBackground"
         radius: 12
-        color: popup.panel.popupColor
-        border.color: Qt.alpha(popup.panel.palette.windowText, 0.17)
+        color: popup.lightTheme ? popup.colors.window : popup.panel.popupColor
+        border.color: Qt.alpha(popup.colors.windowText, 0.17)
     }
 
     component Entry: ItemDelegate {
@@ -54,7 +58,7 @@ EditorPopup {
         ToolTip.delay: 500
         background: Rectangle {
             radius: 7
-            color: action.hovered || action.visualFocus || action.checked ? Qt.alpha(popup.panel.palette.link, 0.15) : "transparent"
+            color: action.hovered || action.visualFocus || action.checked ? Qt.alpha(popup.colors.link, 0.15) : "transparent"
         }
         contentItem: RowLayout {
             spacing: 10
@@ -62,27 +66,28 @@ EditorPopup {
                 Layout.preferredWidth: 16
                 Layout.preferredHeight: 16
                 source: action.symbol
-                color: popup.panel.palette.windowText
+                color: popup.colors.windowText
                 isMask: true
             }
             Label {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 text: action.text
+                color: popup.colors.windowText
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
             }
             Label {
                 visible: !!text
                 text: action.command
-                color: popup.panel.secondary
+                color: popup.secondary
             }
             Kirigami.Icon {
                 visible: action.submenu
                 Layout.preferredWidth: 16
                 Layout.preferredHeight: 16
                 source: "go-next"
-                color: popup.panel.secondary
+                color: popup.secondary
                 isMask: true
             }
         }
@@ -133,7 +138,7 @@ EditorPopup {
                     Layout.fillWidth: true
                     Layout.margins: 6
                     Layout.preferredHeight: 1
-                    color: popup.panel.divider
+                    color: popup.lightTheme ? popup.colors.mid : popup.panel.divider
                 }
                 Entry {
                     symbol: "list-add"

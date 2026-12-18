@@ -5,6 +5,11 @@ import org.kde.kirigami as Kirigami
 
 Item {
     id: workspace
+    anchors.fill: parent
+    property var sourceProxy
+    property bool stillImage: false
+    property bool embedded: false
+    readonly property bool stillPreview: embedded && stillImage && !fullscreen
     required property var video
     property var timeline
     property var tabs
@@ -134,6 +139,7 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        height: children.length ? children[0].implicitHeight : 38
+        visible: !workspace.stillPreview
+        height: !visible ? 0 : children.length ? children[0].implicitHeight : 38
     }
 }

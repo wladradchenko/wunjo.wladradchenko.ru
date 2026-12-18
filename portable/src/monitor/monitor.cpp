@@ -145,12 +145,26 @@ Monitor::Monitor(Wunjo::MonitorId id, MonitorManager *manager, QObject *parent)
     connect(m_glMonitor, &QWindow::heightChanged, this, [this]() { m_glMonitor->updateImagePosition(); });
     // The restored playhead may be set before the native video surface is shown.
     connect(m_glMonitor, &QWindow::visibleChanged, this, [this](bool visible) {
+        if (!visible && !m_glMonitor->isVisible() && m_id == Wunjo::ClipMonitor && isActive()
+            && m_workspace->rootObject() && m_workspace->rootObject()->property("embedded").toBool()
+            && m_monitorManager->projectMonitorVisible()) {
+            // Space should control the project after collapsing its source preview.
+            m_monitorManager->activateMonitor(Wunjo::ProjectMonitor, false);
+        }
         if (visible && m_glMonitor->isVisible()) {
-            refreshMonitorIfActive(false);
+            if (m_id == Wunjo::ClipMonitor && m_controller && m_workspace->rootObject()->property("embedded").toBool()
+                && !m_monitorManager->projectMonitor()->isPlaying()) {
+                slotRefreshMonitor(true);
+            } else {
+                refreshMonitorIfActive(false);
+            }
         }
     }, Qt::QueuedConnection);
     m_controls = new QuickPanel(Core::sharedQmlEngine(), workspace->findChild<QQuickItem *>(QStringLiteral("controlsHost")));
     workspace->setProperty("clipMonitor", id == Wunjo::ClipMonitor);
+    if (id == Wunjo::ClipMonitor) {
+        workspace->setProperty("sourceProxy", QVariant::fromValue(m_glMonitor->getControllerProxy()));
+    }
     m_controls->setInitialProperties({{QStringLiteral("workspace"), QVariant::fromValue(workspace)}});
     m_controls->loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("MonitorControls"));
     auto *controls = m_controls->rootObject();
@@ -2022,6 +2036,7 @@ bool Monitor::slotOpenClip(const std::shared_ptr<ProjectClip> &controller, int i
     m_controller = controller;
     // Ensure no frame stays in the scope's queue
     m_toolbar->setOption("levels", QVariantList{});
+    m_workspace->rootObject()->setProperty("stillImage", m_controller && m_controller->clipType() == ClipType::Image);
     m_workspace->rootObject()->setProperty("allowZoom", m_controller && m_controller->clipType() != ClipType::Audio);
     m_glMonitor->getControllerProxy()->setAudioStream(QString());
     m_snaps.reset(new SnapModel());
@@ -2720,6 +2735,7 @@ void Monitor::loadQmlScene(SceneType::MonitorSceneType type, const QVariant &sce
     }
     QQuickItem *root = m_glMonitor->rootObject();
     if (type == SceneType::MonitorSceneDefault && m_id == Wunjo::ClipMonitor && root) {
+        root->setProperty("workspace", QVariant::fromValue(m_workspace->rootObject()));
         root->setProperty("sourceSize", m_controller && m_controller->hasVideo() ? m_controller->frameSize() : QSize());
     }
     switch (type) {

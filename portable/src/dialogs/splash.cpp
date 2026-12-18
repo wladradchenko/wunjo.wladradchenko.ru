@@ -5,6 +5,7 @@
 
 #include "splash.hpp"
 #include "core.h"
+#include "plugins/pluginmanager.h"
 #include "wunjosettings.h"
 #include "theme.h"
 #include "project/projectmanager.h"
@@ -39,16 +40,32 @@ Splash::Splash(const QString version, const QStringList urls, const QStringList 
         fileDates.append(locale.toString(info.lastModified(), "dd/MM/yy HH:mm"));
     }
     if (firstRun) {
-        // Default to dark palette on first run
         switchPalette(true);
     } else {
-        // Initialize SchemeManager to ensure correct color scheme on start
         KColorSchemeManager::instance();
     }
 
     if (showWelcome) {
+        // Only advertise generator forms that can be opened in this installation.
+        QVariantList tools;
+        for (const auto &plugin : PluginManager::instance().installedPlugins()) {
+            if (plugin.isAgent()) {
+                continue;
+            }
+            const auto generators = plugin.generators();
+            if (generators.isEmpty()) {
+                tools.append(QVariantMap{{QStringLiteral("plugin"), plugin.id()}, {QStringLiteral("name"), plugin.name()},
+                                         {QStringLiteral("targets"), plugin.targets()}});
+            }
+            for (const auto &card : generators) {
+                tools.append(QVariantMap{{QStringLiteral("plugin"), plugin.id()}, {QStringLiteral("generator"), card.id},
+                                         {QStringLiteral("name"), i18n(card.title.toUtf8().constData())}, {QStringLiteral("group"), plugin.name()},
+                                         {QStringLiteral("targets"), plugin.targets()}});
+            }
+        }
         bool isPalFps = ProjectManager::getDefaultProjectFormat().endsWith(QLatin1String("_25"));
         m_engine->setInitialProperties({{"version", version},
+                                        {"tools", tools},
                                         {"fileNames", fileNames},
                                         {"fileDates", fileDates},
                                         {"urls", urls},
@@ -65,6 +82,8 @@ Splash::Splash(const QString version, const QStringList urls, const QStringList 
                                : QUrl(QStringLiteral("qrc:/qt/qml/online/wunjo/make/Simplesplash.qml")));
     m_rootObject = m_engine->rootObjects().at(0);
     if (showWelcome) {
+        connect(m_rootObject, SIGNAL(openTool(QString,QString,QString)), this, SIGNAL(openTool(QString,QString,QString)));
+        connect(m_rootObject, SIGNAL(openTool(QString,QString,QString)), this, SIGNAL(releaseLock()));
         connect(m_rootObject, SIGNAL(openBlank()), this, SIGNAL(openBlank()));
         connect(m_rootObject, SIGNAL(openOtherFile()), this, SIGNAL(openOtherFile()));
         connect(m_rootObject, SIGNAL(closeApp()), this, SIGNAL(closeApp()));

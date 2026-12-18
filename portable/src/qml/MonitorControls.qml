@@ -127,7 +127,7 @@ ColumnLayout {
             symbol: "view-more-symbolic"
             label: KI18n.i18n("More Options…")
             background: ActionBackground { control: more }
-            onClicked: root.timeline?.triggerMonitorAction(-1, more)
+            onClicked: root.timeline?.triggerMonitorAction(-1, more, shortcuts.shown)
         }
     }
     PanelNotice {

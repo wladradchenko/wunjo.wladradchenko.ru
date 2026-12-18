@@ -14,12 +14,41 @@ Rectangle {
     anchors.fill: parent
     SystemPalette { id: colors }
     color: colors.window
-    border.color: Qt.alpha(colors.windowText, 0.045)
     onGroupCppChanged: {
         if (groupCpp)
             groupCpp.setStackLayout(stack)
     }
     onNonContentsHeightChanged: groupCpp?.geometryUpdated()
+
+    // Restoring a saved workspace clears the layout id. The actual tab
+    // groups determine whether the source monitor belongs inside the bin.
+    readonly property var frame: Window.window
+    readonly property bool docked: visible && !!frame && !frame.transientParent && !titleBar.overlay && !frame.restoringLayout
+    readonly property bool withBin: tabs.names.includes("project_bin")
+    readonly property bool withInspector: !withBin && tabs.names.includes("chat")
+    readonly property bool chatInspecting: docked && withInspector && tabs.names.includes("effect_stack")
+                                            && tabs.names[tabs.currentTabIndex] === "chat"
+    readonly property bool combined: docked && withBin && tabs.names.includes("clipmonitor")
+    readonly property bool binActive: combined && tabs.names[tabs.currentTabIndex] === "project_bin"
+    // Older saved layouts can have the former preview tab selected. Leave
+    // explicit requests to expand the monitor after restoration untouched.
+    onCombinedChanged: if (combined) Qt.callLater(restoreBin)
+    function restoreBin() {
+        if (combined && tabs.names[tabs.currentTabIndex] === "clipmonitor")
+            tabs.tabBarCpp?.setCurrentIndex(tabs.names.indexOf("project_bin"))
+    }
+    Binding {
+        target: group.docked && group.withBin ? group.frame : null
+        property: "binGroup"
+        when: !!target
+        value: group
+    }
+    Binding {
+        target: group.docked && group.withInspector ? group.frame : null
+        property: "inspectorGroup"
+        when: !!target
+        value: group
+    }
 
     DockTitle {
         id: titleBar
@@ -29,6 +58,7 @@ Rectangle {
     }
     DockTabs {
         id: tabs
+        combinePreview: group.combined
         readonly property bool trailing: vertical && !names.includes("project_bin")
         x: trailing ? group.width - width - 1 : 1
         y: vertical ? titleBar.y + titleBar.height : group.height - height - 1

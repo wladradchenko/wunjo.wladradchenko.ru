@@ -28,6 +28,7 @@
 #include "layouts/commandlayout.h"
 #include "layouts/commandsettings.h"
 
+#include <QJSValue>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -250,6 +251,7 @@ TEST_CASE("Monitor shortcuts keep long names in the overflow menu and preserve c
             width: 800
             height: implicitHeight
             property int lastCommand: -2
+            property var excluded: []
             property bool expanded: true
             workspace: QtObject {
                 property bool showShortcuts: controls.expanded
@@ -260,7 +262,10 @@ TEST_CASE("Monitor shortcuts keep long names in the overflow menu and preserve c
                         { label: "An exceptionally long translated plugin command without a short title", command: command },
                         { label: "Plugins", command: command }
                     ]
-                    function triggerMonitorAction(index, anchor) { controls.lastCommand = index }
+                    function triggerMonitorAction(index, anchor, shown) {
+                        controls.lastCommand = index
+                        controls.excluded = shown ?? []
+                    }
                 }
             }
         }
@@ -293,10 +298,14 @@ TEST_CASE("Monitor shortcuts keep long names in the overflow menu and preserve c
     CHECK(controls->property("lastCommand").toInt() == 2);
     REQUIRE(click(u"monitorMoreActions"_s));
     CHECK(controls->property("lastCommand").toInt() == -1);
+    auto excluded = [&] { return controls->property("excluded").value<QJSValue>().toVariant().toList(); };
+    CHECK(excluded() == QVariantList{0, 2});
     controls->setWidth(180);
     REQUIRE(QTest::qWaitFor([&]() { return row->width() <= 180; }));
     REQUIRE(click(u"monitorAction0"_s));
     CHECK(controls->property("lastCommand").toInt() == 2);
+    REQUIRE(click(u"monitorMoreActions"_s));
+    CHECK(excluded() == QVariantList{2});
     controls->setProperty("expanded", false);
     CHECK_FALSE(row->isVisible());
 }
@@ -504,7 +513,7 @@ TEST_CASE("XMLGUI action lists stay in sync with the Quick model", "[quickpanel]
     CHECK(group->isEmpty());
 }
 
-TEST_CASE("Nested popups follow their host window palette after attachment", "[quickpanel][palette]")
+TEST_CASE("Menus contrast with light windows and follow dark palettes after attachment", "[quickpanel][palette]")
 {
     QQmlEngine engine;
     QQmlComponent component(&engine);
@@ -522,9 +531,12 @@ TEST_CASE("Nested popups follow their host window palette after attachment", "[q
             EditorPopup { id: popup }
             EditorMenu { id: menu }
             function matchesWindow() {
-                return [dialog, popup, menu].every(item =>
-                    Qt.colorEqual(item.palette.window, host.palette.window)
-                    && Qt.colorEqual(item.palette.windowText, host.palette.windowText))
+                const dark = host.palette.window.hslLightness < 0.5
+                return Qt.colorEqual(menu.palette.window, dark ? host.palette.window : "#202020")
+                    && Qt.colorEqual(menu.palette.windowText, dark ? host.palette.windowText : "#ffffff")
+                    && [dialog, popup].every(item =>
+                        Qt.colorEqual(item.palette.window, host.palette.window)
+                        && Qt.colorEqual(item.palette.windowText, host.palette.windowText))
             }
             function changeTheme() {
                 host.palette.window = "#fafafa"
@@ -1163,4 +1175,86 @@ TEST_CASE("Command search focuses the query on reopen and closes before dispatch
     QTest::keyClick(search.get(), Qt::Key_Return);
     CHECK(search->property("chosen").toString() == u"Save"_s);
     CHECK_FALSE(search->isVisible());
+}
+
+TEST_CASE("Welcome search opens one installed generator, without starting another project", "[quickpanel][welcome]")
+{
+    QQmlEngine engine;
+    KLocalization::setupLocalizedContext(&engine);
+    QQmlComponent component(&engine);
+    component.loadFromModule(u"online.wunjo.make"_s, u"Splash"_s);
+    INFO(component.errorString().toStdString());
+    const QVariantMap card{{u"plugin"_s, u"example"_s}, {u"generator"_s, u"scene"_s}, {u"name"_s, u"Test Generator"_s}};
+    const QVariantMap initial{{u"firstRun"_s, false}, {u"actionsEnabled"_s, true}, {u"tools"_s, QVariantList{card}},
+                              {u"urls"_s, QStringList{u"clip.wmproj"_s}}, {u"fileNames"_s, QStringList{u"clip.wmproj"_s}}};
+    std::unique_ptr<QQuickWindow> window(qobject_cast<QQuickWindow *>(component.createWithInitialProperties(initial)));
+    REQUIRE(window);
+    window->resize(740, 520);
+    REQUIRE(QTest::qWaitForWindowExposed(window.get()));
+    auto *search = window->findChild<QQuickItem *>(u"welcomeSearch"_s);
+    REQUIRE(search);
+    QSignalSpy opened(window.get(), SIGNAL(openTool(QString, QString, QString)));
+    QSignalSpy project(window.get(), SIGNAL(openFile(QString)));
+    search->forceActiveFocus();
+    search->setProperty("text", u"no such entry"_s);
+    QTest::keyClick(window.get(), Qt::Key_Return);
+    REQUIRE(opened.isEmpty());
+    search->setProperty("text", u"test GENERATOR"_s);
+    QTest::keyClick(window.get(), Qt::Key_Down);
+    REQUIRE(window->activeFocusItem() != search);
+    QTest::keyClick(window.get(), Qt::Key_Return);
+    QTest::keyClick(window.get(), Qt::Key_Return);
+    REQUIRE(opened.size() == 1);
+    CHECK(opened.first().at(1).toString() == u"example"_s);
+    CHECK(opened.first().at(2).toString() == u"scene"_s);
+    CHECK(project.isEmpty());
+}
+
+TEST_CASE("Welcome tiles route to an installed generator or the matching plugin category", "[quickpanel][welcome]")
+{
+    QQmlEngine engine;
+    KLocalization::setupLocalizedContext(&engine);
+    QQmlComponent component(&engine);
+    component.loadFromModule(u"online.wunjo.make"_s, u"Splash"_s);
+    const QVariantMap initial{{u"firstRun"_s, false}, {u"actionsEnabled"_s, true}};
+    std::unique_ptr<QQuickWindow> window(qobject_cast<QQuickWindow *>(component.createWithInitialProperties(initial)));
+    REQUIRE(window);
+    window->resize(window->minimumSize());
+    REQUIRE(QTest::qWaitForWindowExposed(window.get()));
+    auto *tile = window->findChild<QQuickItem *>(u"welcomeVideo"_s);
+    REQUIRE(tile);
+    QSignalSpy opened(window.get(), SIGNAL(openTool(QString, QString, QString)));
+    SECTION("No installed generator")
+    {
+        REQUIRE(QMetaObject::invokeMethod(tile, "click"));
+        REQUIRE(opened.size() == 1);
+        CHECK(opened.first() == QVariantList{u"generator"_s, QString(), QString()});
+    }
+    SECTION("Generator is available")
+    {
+        const QVariantMap card{{u"plugin"_s, u"example"_s}, {u"generator"_s, u"text-to-video"_s}, {u"name"_s, u"Example"_s}};
+        REQUIRE(window->setProperty("tools", QVariantList{card}));
+        REQUIRE(QMetaObject::invokeMethod(tile, "click"));
+        REQUIRE(opened.size() == 1);
+        CHECK(opened.first() == QVariantList{QString(), u"example"_s, u"text-to-video"_s});
+    }
+}
+
+TEST_CASE("First launch keeps the vertical format and track defaults", "[quickpanel][welcome]")
+{
+    QQmlEngine engine;
+    KLocalization::setupLocalizedContext(&engine);
+    QQmlComponent component(&engine);
+    component.loadFromModule(u"online.wunjo.make"_s, u"Splash"_s);
+    INFO(component.errorString().toStdString());
+    std::unique_ptr<QQuickWindow> window(qobject_cast<QQuickWindow *>(component.createWithInitialProperties({{u"actionsEnabled"_s, true}})));
+    REQUIRE(window);
+    REQUIRE(QTest::qWaitForWindowExposed(window.get()));
+    auto *button = window->findChild<QQuickItem *>(u"portraitProfile"_s);
+    REQUIRE(button);
+    QSignalSpy started(window.get(), SIGNAL(firstStart(QString, QString, bool, int, int)));
+    QTest::mouseClick(window.get(), Qt::LeftButton, {}, button->mapToScene(button->boundingRect().center()).toPoint());
+    REQUIRE(QMetaObject::invokeMethod(window.get(), "beginSetup"));
+    REQUIRE(started.size() == 1);
+    CHECK(started.first() == QVariantList{u"1080x1920x709x1x1x9x16"_s, u"25"_s, false, 2, 2});
 }

@@ -12,6 +12,7 @@ DockTabsBase {
     id: bar
     property var names: []
     property bool vertical: false
+    property bool combinePreview: false
     readonly property real length: vertical ? height : width
     readonly property real extent: vertical ? strip.height : strip.width
     readonly property real available: Math.max(0, length - (hideButton.visible ? 30 : 0))
@@ -41,7 +42,7 @@ DockTabsBase {
     }
     function revealSelection() {
         const item = getTabAtIndex(currentTabIndex)
-        if (!item) {
+        if (!item || !item.visible) {
             scrollTo(offset)
             return
         }
@@ -82,6 +83,7 @@ DockTabsBase {
                     required property string title
                     readonly property int tabIndex: index
                     readonly property bool active: index === bar.currentTabIndex
+                    visible: !bar.combinePreview || bar.names[index] !== "clipmonitor"
                     readonly property real length: Math.max(0, Math.min(190, bar.available - 2 * bar.buttonSize, Math.ceil(caption.implicitWidth) + 22))
                     width: bar.vertical ? bar.width : length
                     height: bar.vertical ? 38 : bar.height

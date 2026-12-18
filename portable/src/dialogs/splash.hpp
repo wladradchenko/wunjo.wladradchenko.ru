@@ -44,6 +44,7 @@ private Q_SLOTS:
 
 Q_SIGNALS:
     void openBlank();
+    void openTool(QString target, QString plugin, QString generator);
     void openOtherFile();
     void closeApp();
     void openFile(QString);

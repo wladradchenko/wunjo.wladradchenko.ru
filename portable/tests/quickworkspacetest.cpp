@@ -85,6 +85,54 @@ void checkPanel(QuickPanel *panel, QQuickWindow *window)
     REQUIRE(panel->rootObject()->size() == panel->rootObject()->parentItem()->size());
 }
 
+void checkBinPreview(QQuickWindow *window, QQuickItem *bin)
+{
+    // A project can restore a tab group without selecting a named layout.
+    QQmlComponent component(Core::sharedQmlEngine());
+    component.setData(R"(
+        import QtQuick
+        Item {
+            property bool binActive: true
+            Item {
+                objectName: "sourceMonitor"
+                property bool embedded: false
+                property bool stillImage: false
+                property bool allowZoom: true
+                property QtObject sourceProxy: QtObject {
+                    property int clipId: -1
+                    property string clipName: "Preview.mp4"
+                }
+            }
+        }
+    )", QUrl());
+    std::unique_ptr<QQuickItem> group(qobject_cast<QQuickItem *>(component.create()));
+    REQUIRE(group);
+    auto *monitor = group->findChild<QQuickItem *>(u"sourceMonitor"_s);
+    auto *preview = bin->findChild<QQuickItem *>(u"binPreview"_s);
+    REQUIRE(monitor);
+    REQUIRE(preview);
+    auto *proxy = monitor->property("sourceProxy").value<QObject *>();
+    REQUIRE(proxy);
+    REQUIRE(window->setProperty("binGroup", QVariant::fromValue(group.get())));
+    REQUIRE(bin->setProperty("monitor", QVariant::fromValue(monitor)));
+    CHECK(bin->property("combined").toBool());
+    CHECK_FALSE(preview->isVisible());
+    proxy->setProperty("clipId", 3);
+    CHECK(preview->isVisible());
+    CHECK(monitor->property("embedded").toBool());
+    CHECK(preview->isAncestorOf(monitor));
+    group->setProperty("binActive", false);
+    CHECK_FALSE(preview->isVisible());
+    CHECK(monitor->parentItem() == group.get());
+    group->setProperty("binActive", true);
+    CHECK(preview->isAncestorOf(monitor));
+    proxy->setProperty("clipId", -1);
+    CHECK_FALSE(preview->isVisible());
+    CHECK(monitor->parentItem() == group.get());
+    bin->setProperty("monitor", QVariant());
+    window->setProperty("binGroup", QVariant::fromValue<QQuickItem *>(nullptr));
+}
+
 void checkEscapePriority(QQuickWindow *window, QQuickItem *panel)
 {
     QSignalSpy escape(window, SIGNAL(escapePressed()));
@@ -198,6 +246,13 @@ void checkBin(ProjectBinPanel *bin, ProjectSortProxyModel &proxy)
     pointer(QEvent::MouseButtonPress, cell.center());
     pointer(QEvent::MouseButtonRelease, cell.center());
     REQUIRE(clicks.size() == 1);
+    auto *view = grid->rootObject();
+    QTest::mouseClick(view->window(), Qt::LeftButton, Qt::NoModifier, view->mapToScene(cell.center()).toPoint());
+    REQUIRE(proxy.selectionModel()->isSelected(first));
+    pointer(QEvent::MouseButtonPress, gap);
+    pointer(QEvent::MouseButtonRelease, gap);
+    CHECK_FALSE(proxy.selectionModel()->hasSelection());
+    CHECK(clicks.size() == 1);
     tree = bin->replaceView(false);
     tree->setIconSize({96, 54});
     tree->setProjectModel(&proxy);
@@ -743,6 +798,7 @@ TEST_CASE("Quick docks preserve project edits, column settings and panel state",
     checkPanel(bin, window);
     REQUIRE(bin->dockName() == u"project_bin"_s);
     checkBin(bin, proxy);
+    checkBinPreview(window, bin->rootObject());
     checkEscapePriority(window, bin->rootObject());
     auto *browser = new MediaBrowser(surfaces.value(u"media_browser"_s));
     checkPanel(browser, window);
@@ -751,8 +807,26 @@ TEST_CASE("Quick docks preserve project edits, column settings and panel state",
     checkPanel(chat, window);
     auto *thread = chat->rootObject()->findChild<QQuickItem *>(u"chatThread"_s);
     REQUIRE(thread);
+    auto *quick = chat->rootObject()->findChild<QQuickItem *>(u"chatQuickActions"_s);
+    auto *draft = chat->rootObject()->findChild<QQuickItem *>(u"chatEditDraft"_s);
+    REQUIRE(quick);
+    REQUIRE(draft);
+    REQUIRE(quick->isVisible());
+    CHECK_FALSE(draft->isVisible());
+    REQUIRE(chat->rootObject()->setProperty("binPanel", QVariant::fromValue(bin->rootObject())));
+    REQUIRE(bin->rootObject()->setProperty("hasMedia", true));
+    REQUIRE(QTest::qWaitFor([&] { return draft->isVisible() && draft->width() > 0; }));
+    REQUIRE(QMetaObject::invokeMethod(draft, "click"));
+    CHECK_FALSE(chat->rootObject()->property("draft").toString().isEmpty());
+    CHECK_FALSE(quick->isVisible());
     REQUIRE(thread->isVisible());
     CHECK(thread->property("count").toInt() == 0);
+    REQUIRE(chat->rootObject()->setProperty("draft", QString()));
+    const QVariantMap selection{{u"selected"_s, true}, {u"name"_s, u"Scene.mp4"_s}};
+    const QVariantMap chatTimeline{{u"chatContext"_s, selection}};
+    REQUIRE(chat->rootObject()->setProperty("projectMonitor", QVariantMap{{u"timeline"_s, chatTimeline}}));
+    CHECK(quick->isVisible());
+    CHECK_FALSE(draft->isVisible());
     CHECK_FALSE(chat->rootObject()->findChild<QObject *>(u"setupModel"_s));
     REQUIRE(chat->rootObject()->setProperty("draft", u"Where does the interview start?"_s));
     auto *subtitles = new SubtitleEdit(surfaces.value(u"subtitles"_s));

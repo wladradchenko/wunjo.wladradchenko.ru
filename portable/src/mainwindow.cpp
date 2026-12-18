@@ -390,6 +390,9 @@ void MainWindow::init()
     auto *clipSurface = EditorWorkspace::surface(m_clipMonitor->workspace());
     auto *projectSurface = EditorWorkspace::surface(m_projectMonitor->workspace());
     m_clipMonitorDock = addDock(i18n("Clip Monitor"), QStringLiteral("clipmonitor"), clipSurface, KDDockWidgets::Location_OnRight, m_projectBinDock);
+    auto *binPanel = pCore->bin()->rootObject();
+    binPanel->setProperty("monitor", QVariant::fromValue(m_clipMonitor->workspace()->rootObject()));
+    binPanel->setProperty("expandCommand", QVariant::fromValue(m_commands.action(QStringLiteral("raise_clipmonitor"))));
     m_projectMonitorDock = addDock(i18n("Project Monitor"), QStringLiteral("projectmonitor"), projectSurface, KDDockWidgets::Location_OnRight, m_clipMonitorDock);
 
     m_clipMonitorDock->addDockWidgetAsTab(dockLib);
@@ -463,6 +466,10 @@ void MainWindow::init()
                 }
                 bool isClip = model && model->getOwnerId().type == WunjoObjectType::TimelineClip;
                 bool isTrack = model && model->getOwnerId().type == WunjoObjectType::TimelineTrack;
+                // Keep contextual chat commands on screen for ordinary clip selection.
+                if (isClip && m_chatWidget && m_chatWidget->rootObject()->property("inspecting").toBool()) {
+                    return;
+                }
                 if ((isClip && WunjoSettings::raisepropsclips()) || (isTrack && WunjoSettings::raisepropstracks())) {
                     m_effectStackDock->setAsCurrentTab();
                 }
@@ -547,6 +554,9 @@ void MainWindow::init()
 
     // Assistant chat (UI skeleton; the Claude/MCP backend plugs in later)
     m_chatWidget = new ChatWidget(EditorWorkspace::panelParent(this));
+    m_chatWidget->rootObject()->setProperty("projectMonitor", QVariant::fromValue(m_projectMonitor->workspace()->rootObject()));
+    m_chatWidget->rootObject()->setProperty("binPanel", QVariant::fromValue(binPanel));
+    m_assetPanel->setField("effectList", QVariant::fromValue(m_commands.action(QStringLiteral("raise_effect_list"))));
     m_spendGuard = new SpendGuard(editorWindow());
     m_chatWidget->setSpendGuard(m_spendGuard);
     m_chatDock = addDock(i18n("Chat"), QStringLiteral("chat"), EditorWorkspace::surface(m_chatWidget), KDDockWidgets::Location_None, m_projectBinDock);
@@ -4457,6 +4467,11 @@ void MainWindow::slotUpdateMonitorOverlays(int id, int code)
 void MainWindow::raiseMonitor(bool clipMonitor, bool raise)
 {
     if (clipMonitor) {
+        // A bin click already has a visible source monitor in the editing layout.
+        // Explicit requests to raise the monitor still open its own dock.
+        if (!raise && pCore->bin()->rootObject()->property("combined").toBool()) {
+            return;
+        }
         if (raise) {
             m_clipMonitorDock->open();
         }

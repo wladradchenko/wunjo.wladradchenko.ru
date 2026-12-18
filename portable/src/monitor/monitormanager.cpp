@@ -8,6 +8,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "monitormanager.h"
 #include "core.h"
+#include "bin/bin.h"
 #include "wunjosettings.h"
 #include "mainwindow.h"
 #include "timeline2/view/timelinewidget.h"
@@ -180,6 +181,12 @@ bool MonitorManager::activateMonitor(Wunjo::MonitorId name, bool raiseMonitor, b
         return true;
     }
     if (m_clipMonitor == nullptr || m_projectMonitor == nullptr) {
+        return false;
+    }
+    // First selection queues the producer before the embedded surface is shown.
+    // The surface activates itself when ready. A collapsed preview stays idle.
+    if (name == Wunjo::ClipMonitor && !clipMonitorVisible() && pCore->bin() && pCore->bin()->rootObject()
+        && pCore->bin()->rootObject()->property("combined").toBool()) {
         return false;
     }
     bool stopCurrent = m_activeMonitor != nullptr;

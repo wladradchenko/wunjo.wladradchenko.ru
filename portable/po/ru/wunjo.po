@@ -33,6 +33,111 @@ msgstr ""
 "n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2;\n"
 "X-Generator: Lokalize 23.08.5\n"
 
+#: src/dialogs/Splash.qml
+#, kde-format
+msgid "Overview"
+msgstr "Обзор"
+
+#: src/dialogs/Splash.qml
+#, kde-format
+msgid "My Projects"
+msgstr "Мои проекты"
+
+#: src/dialogs/Splash.qml
+#, kde-format
+msgid "Popular tasks"
+msgstr "Популярные задачи"
+
+#: src/dialogs/Splash.qml
+#, kde-format
+msgid "Search projects, tasks and plugins"
+msgstr "Поиск по проектам, задачам и плагинам"
+
+#: src/dialogs/Splash.qml
+#, kde-format
+msgid "Browse plugins"
+msgstr "Выбрать плагин"
+
+#: src/dialogs/Splash.qml
+#, kde-format
+msgid "Open editor"
+msgstr "Открыть редактор"
+
+#: src/dialogs/Splash.qml
+#, kde-format
+msgid "Open chat"
+msgstr "Открыть чат"
+
+#: src/dialogs/Splash.qml
+#, kde-format
+msgid "Describe your edit in your own words"
+msgstr "Опишите монтаж своими словами"
+
+#: src/dialogs/Splash.qml
+#, kde-format
+msgid "Create a video from a description"
+msgstr "Создайте ролик по описанию"
+
+#: src/dialogs/Splash.qml
+#, kde-format
+msgid "Describe the scene you want to create"
+msgstr "Опишите кадр для новой сцены"
+
+#: src/dialogs/Splash.qml
+#, kde-format
+msgid "Turn text into speech"
+msgstr "Превратите текст в речь"
+
+#: src/dialogs/Splash.qml
+#, kde-format
+msgid "Create music for your video"
+msgstr "Создайте музыку для своего видео"
+
+#: src/qml/PluginsSettings.qml
+#, kde-format
+msgid "Choose a plugin from the list or add one from a file."
+msgstr "Выберите плагин из списка или добавьте его из файла."
+
+#: src/qml/PluginsSettings.qml
+#, kde-format
+msgid "Add a generator plugin from a .wmplugin or .zip file."
+msgstr "Для генерации добавьте плагин из файла .wmplugin или .zip."
+
+#: src/qml/ClipPropertiesHost.qml
+#, kde-format
+msgid "Select a file in the Project Bin to see its properties."
+msgstr "Выберите клип в панели «Файлы проекта», чтобы увидеть его свойства."
+
+#: src/qml/StackPanel.qml
+#, kde-format
+msgid "Select a clip or track on the timeline to see its effects."
+msgstr "Выберите клип или дорожку на монтажном столе, чтобы увидеть эффекты."
+
+#: src/qml/ChatMessages.qml
+#, kde-format
+msgid "What would you like to edit?"
+msgstr "Что смонтировать?"
+
+#: src/qml/ChatMessages.qml
+#, kde-format
+msgid "What would you like to create?"
+msgstr "Что создать?"
+
+#: src/qml/ChatMessages.qml
+#, kde-format
+msgid "Make a 15-second video"
+msgstr "Собрать ролик на 15 с"
+
+#: src/qml/ChatMessages.qml
+#, kde-format
+msgid "Make a 15-second video from the clips in this project."
+msgstr "Собери ролик на 15 секунд из клипов этого проекта."
+
+#: src/qml/ChatMessages.qml
+#, kde-format
+msgid "Learn more about %1"
+msgstr "Подробнее о %1"
+
 #: src/qml/CommandSearch.qml
 #, kde-format
 msgid "Find Action…"

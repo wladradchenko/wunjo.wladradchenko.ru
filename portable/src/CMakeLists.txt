@@ -149,6 +149,9 @@ ecm_target_qml_sources(wunjoLib
     qml/MonitorWorkspace.qml
     qml/EditorPalette.qml
     qml/EditorDialog.qml
+    qml/PanelHint.qml
+    qml/MenuPalette.qml
+    qml/WelcomeCover.qml
     qml/EditorMenu.qml
     qml/EditorPopup.qml
     qml/EditorComboBox.qml

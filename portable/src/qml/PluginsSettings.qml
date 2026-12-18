@@ -12,6 +12,8 @@ Control {
     id: root
     required property var backend
     property string selectedTarget: ""
+    readonly property bool choosingGenerator: selectedTarget === "generator"
+        && !backend.entries.some(entry => entry.id === backend.currentPage)
     property var menuEntry: null
     SystemPalette { id: colors }
     background: Rectangle { color: colors.window }
@@ -85,6 +87,7 @@ Control {
                         {key: "", text: KI18n.i18n("All")},
                         {key: "video", text: KI18n.i18n("Video")},
                         {key: "audio", text: KI18n.i18n("Audio")},
+                        {key: "generator", text: KI18n.i18n("Generators")},
                         {key: "face", text: KI18n.i18n("Face")},
                         {key: "agent", text: KI18n.i18n("Agent")}
                     ]
@@ -107,6 +110,7 @@ Control {
             SettingsActionButton {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
+                visible: !root.choosingGenerator
                 text: KI18n.i18n("Add plugin…")
                 icon.name: "list-add"
                 onClicked: archivePicker.open()
@@ -191,7 +195,7 @@ Control {
                 }
                 Label {
                     anchors.centerIn: parent
-                    visible: !pluginList.count
+                    visible: !pluginList.count && (!root.choosingGenerator || search.text.length > 0)
                     text: KI18n.i18n("No plugins found")
                     color: colors.placeholderText
                 }
@@ -213,6 +217,7 @@ Control {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 sourceComponent: {
+                    if (root.choosingGenerator) return generatorsPage
                     switch (root.backend.currentPage) {
                     case "built-in:speech": return speechPage
                     case "built-in:object-detection": return objectDetectionPage
@@ -224,6 +229,46 @@ Control {
         }
     }
 
+    // With no installed generator, avoid showing the settings of an unrelated
+    // speech recognizer or object detector while the catalogue is loading.
+    Component {
+        id: generatorsPage
+        Item {
+            ColumnLayout {
+                anchors.centerIn: parent
+                width: Math.min(400, parent.width - 24)
+                spacing: 12
+                Kirigami.Icon {
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.preferredWidth: 28
+                    Layout.preferredHeight: 28
+                    source: "plugins"
+                    isMask: true
+                    color: root.palette.link
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: KI18n.i18n("Generators")
+                    horizontalAlignment: Text.AlignHCenter
+                    font.weight: Font.DemiBold
+                    wrapMode: Text.Wrap
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: pluginList.count ? KI18n.i18n("Choose a plugin from the list or add one from a file.")
+                                           : KI18n.i18n("Add a generator plugin from a .wmplugin or .zip file.")
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                }
+                SettingsActionButton {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: KI18n.i18n("Add plugin…")
+                    icon.name: "list-add"
+                    onClicked: archivePicker.open()
+                }
+            }
+        }
+    }
     Component { id: speechPage; SpeechSettings { backend: root.backend.speech } }
     Component { id: objectDetectionPage; ObjectDetectionSettings { backend: root.backend.objectDetection } }
     Component {
