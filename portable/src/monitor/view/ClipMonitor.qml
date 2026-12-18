@@ -46,6 +46,7 @@ Item {
     property bool showClipJobs: false
     // Always display audio thumbs under video
     property bool showToolbar: false
+    property size sourceSize: Qt.size(0, 0)
     property string clipName: controller.clipName
     property int duration: 300 // last selectable frame of the timecode display
     property double timeScale: 1
@@ -80,13 +81,8 @@ Item {
     signal editCurrentMarker()
 
     onClipNameChanged: {
-        // Animate clip name
-        labelContainer.opacity = 1
-        contextMenu.opacity = 1
-        if (!clipNameLabel.hovered) {
-            showAnimate.restart()
-        }
-
+        thumbTimer.restart()
+        showName.restart()
         // adjust monitor image size if audio thumb is displayed
         if (K.WunjoSettings.alwaysShowMonitorAudio && audioView.visible) {
             controller.rulerHeight = audioView.height
@@ -165,6 +161,8 @@ Item {
 
             K.MonitorOverlay {
                 anchors.fill: frame
+                inspect: root.controller.speed === 0 && root.zoom <= 1 && root.duration > 0
+                dimensions: root.sourceSize
                 color: K.WunjoSettings.overlayColor
                 overlayType: root.overlayType
             }
@@ -227,87 +225,42 @@ Item {
                         required property var modelData
                         text: modelData
                         font: K.UiUtils.fixedFont
-                        onTriggered: {
-                            root.controller.selectClip(index)
-                            //showAnimate.restart()
-                        }
+                        onTriggered: root.controller.selectClip(index)
                     }
                     // Update model when needed
                     onObjectAdded: (index, object) => contextMenu.insertItem(index, object)
                     onObjectRemoved: (index, object) => contextMenu.removeItem(object)
                 }
             }
-            Rectangle {
-                id: labelContainer
-                width: childrenRect.width
-                height: childrenRect.height
-                anchors {
-                    top: parent.top
-                    horizontalCenter: parent.horizontalCenter
+            Timer { id: showName; interval: 3000 }
+            ToolButton {
+                id: clipNameLabel
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.top: parent.top
+                anchors.topMargin: 4
+                width: Math.max(0, Math.min(implicitWidth, parent.width - 16))
+                height: 26
+                visible: root.clipName.length > 0 && (contextMenu.visible || hovered
+                         || (root.controller.speed === 0 && (frame.y > height + 6 || showName.running || barOverArea.containsMouse)))
+                icon.name: root.controller.lastClips.length > 1 ? "go-down" : ""
+                icon.width: 13
+                icon.height: 13
+                icon.color: "white"
+                palette.buttonText: "white"
+                text: root.clipName
+                font.pixelSize: 12
+                verticalPadding: 2
+                ToolTip.visible: hovered && width < implicitWidth
+                ToolTip.text: text
+                background: Rectangle {
+                    radius: 5
+                    color: clipNameLabel.hovered || contextMenu.visible ? "#dd303135" : "#bb151619"
+                    border.color: clipNameLabel.hovered ? activePalette.accent : "transparent"
                 }
-                color: clipNameLabel.hovered || contextMenu.visible ? "#CC222277" : "#88222277"
-                border.color: clipNameLabel.hovered ? "#000000" : "transparent"
-                border.width: 1
-                radius: 2
-                visible: root.controller.clipName != ""
-                ToolButton {
-                    id: clipNameLabel
-                    hoverEnabled: true
-                    icon.name: root.controller.lastClips.length > 1 ? "arrow-down" : ""
-                    text: root.controller.clipName
-                    enabled: labelContainer.opacity > 0.5
-                    onTextChanged: {
-                        if (thumbTimer.running) {
-                            thumbTimer.stop()
-                        }
-                        thumbTimer.start()
-                    }
-                    bottomPadding: 0
-                    topPadding: 0
-                    topInset: 0
-                    bottomInset: 0
-                    SequentialAnimation {
-                        id: showAnimate
-                        running: false
-                        NumberAnimation {
-                            target: labelContainer; duration: 3000
-                        }
-                        onStarted: {
-                            contextMenu.opacity = 1
-                        }
-                        onFinished: {
-                            if (contextMenu.visible) {
-                                contextMenu.close()
-                            }
-                            fadeAnimate.start()
-                        }
-                    }
-                    ParallelAnimation {
-                        id: fadeAnimate
-                        running: false
-                        NumberAnimation {
-                            target: labelContainer; property: "opacity";
-                            to: 0; duration: 1000
-                        }
-                    }
-                    onClicked: {
-                        if (root.controller.lastClips.length > 1) {
-                            if (contextMenu.visible) {
-                                contextMenu.close()
-                            } else {
-                                contextMenu.popup()
-                            }
-                        }
-                    }
-                    onHoveredChanged: {
-                        if (hovered) {
-                            showAnimate.stop()
-                            opacity = 1
-                        } else {
-                            if (!contextMenu.visible) {
-                                showAnimate.restart()
-                            }
-                        }
+                onClicked: {
+                    if (root.controller.lastClips.length > 1) {
+                        if (contextMenu.visible) contextMenu.close()
+                        else contextMenu.popup()
                     }
                 }
             }
@@ -538,32 +491,6 @@ Item {
             }
         }
     }
-    /*MouseArea {
-        id: barPosArea
-        anchors.fill: parent
-        acceptedButtons: Qt.NoButton
-        propagateComposedEvents: true
-        hoverEnabled: true
-        property bool inLowerThird: (containsMouse && mouseY > height / 2) || audioView.containsMouse
-        onInLowerThirdChanged: {
-            console.log('LOWER AREA CONTAINS MOUSE: ', inLowerThird)
-        }
-        //cursorShape: cursorArea.containsMouse ? Qt.OpenHandCursor : Qt.ArrowCursor
-        onEntered: {
-            // Show clip name
-            if (labelContainer.opacity == 0) {
-                labelContainer.opacity = 1
-                contextMenu.opacity = 1
-                if (!clipNameLabel.hovered) {
-                    showAnimate.restart()
-                }
-            }
-            controller.setWidgetKeyBinding(KI18n.xi18nc("@info:whatsthis", "<shortcut>Click</shortcut> to play, <shortcut>Double click</shortcut> for fullscreen, <shortcut>Hover right</shortcut> for toolbar, <shortcut>Wheel</shortcut> or <shortcut>arrows</shortcut> to seek, <shortcut>Ctrl wheel</shortcut> to zoom"));
-        }
-        onExited: {
-            controller.setWidgetKeyBinding();
-        }
-    }*/
     Item {
         id: clipJobInfo
         x: sceneToolBar.visible && sceneToolBar.rightSide == false ? sceneToolBar.width + 10 : 10

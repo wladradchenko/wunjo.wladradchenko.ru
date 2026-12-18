@@ -20,6 +20,7 @@
 
 #include "core.h"
 #include "doc/wunjodoc.h"
+#include "dialogs/settings/wunjosettingsdialog.h"
 #include "effects/effectsrepository.hpp"
 #include "wunjosettings.h"
 #include "mainwindow.h"
@@ -32,6 +33,7 @@
 
 #include <KLocalizedString>
 
+#include <algorithm>
 #include <QAction>
 #include <QActionGroup>
 #include <QFontDatabase>
@@ -46,6 +48,40 @@
 #include <QUuid>
 
 namespace {
+void configureFaces(QAction *aiAction, const std::shared_ptr<TimelineItemModel> &model, int cid, const QString &binId)
+{
+    // Point the checkable property action at this clip, and at
+    // the part of it that is on the timeline: analysis is per
+    // bin clip, but a ten-minute source trimmed to five seconds
+    // must not spend minutes on footage that was cut out before
+    // it reaches the piece the user is looking at.
+    QSignalBlocker blocker(aiAction);
+    const int clipIn = model->getClipIn(cid);
+    const int clipOut = clipIn + model->getClipPlaytime(cid);
+    aiAction->setData(QVariantList{binId, clipIn, clipOut});
+    const bool faceDetectOn = FaceDataStore::instance().isEnabled(binId);
+    aiAction->setChecked(faceDetectOn);
+    aiAction->setText(faceDetectOn ? i18n("Disable Face Detection") : i18n("Enable Face Detection"));
+}
+
+struct ClipTargets {
+    bool video;
+    bool audio;
+};
+
+ClipTargets clipTargets(const std::shared_ptr<TimelineItemModel> &model, int cid)
+{
+    const int track = model->getClipTrackId(cid);
+    if (track < 0) {
+        return {false, false};
+    }
+    if (model->isAudioTrack(track)) {
+        return {false, true};
+    }
+    const auto source = pCore->projectItemModel()->getClipByBinID(model->getClipBinId(cid));
+    return {true, source && (source->hasAudioAndVideo() || source->clipType() == ClipType::Audio)};
+}
+
 /** @brief A menu entry per card of @p plugin, each opening it in the chat. */
 QList<PluginEffects::MenuEntry> cardEntries(const PluginManifest &plugin)
 {
@@ -221,6 +257,16 @@ void TimelineWidget::setModel(const std::shared_ptr<TimelineItemModel> &model, M
     connect(rootObject(), SIGNAL(markerActivated(int)), pCore->guidesList(), SLOT(markerActivated(int)));
     connect(rootObject(), SIGNAL(updateTimelineMousePos(int, int)), pCore->window(), SLOT(slotUpdateMousePosition(int, int)));
     timelineController.setRoot(rootObject());
+    // Selection and the primary item can change in the same pointer event.
+    auto *refresh = new QTimer(this);
+    refresh->setSingleShot(true);
+    connect(refresh, &QTimer::timeout, this, &TimelineWidget::refreshMonitorActions);
+    connect(rootObject(), SIGNAL(mainItemIdChanged()), refresh, SLOT(start()));
+    connect(&timelineController, &TimelineController::selectionChanged, refresh, qOverload<>(&QTimer::start));
+    connect(&PluginManager::instance(), &PluginManager::pluginsChanged, refresh, qOverload<>(&QTimer::start));
+    if (auto *faces = pCore->commands().action(QStringLiteral("ai_detect_faces"))) {
+        connect(faces, &QAction::toggled, refresh, qOverload<>(&QTimer::start));
+    }
     rootObject()->setVisible(false);
     loading = false;
     timelineController.checkDuration();
@@ -249,11 +295,9 @@ void TimelineWidget::showClipMenu(int cid, bool aiOnly)
     }
     // Hide not applicable effects
     QList<QAction *> effects = m_favEffects->actions();
-    int tid = model()->getClipTrackId(cid);
-    bool isAudioTrack = false;
-    if (tid > -1) {
-        isAudioTrack = model()->isAudioTrack(tid);
-    }
+    const auto targets = clipTargets(model(), cid);
+    const bool isAudioTrack = !targets.video;
+    const bool clipHasAudio = targets.audio;
     m_favCompositions->setEnabled(!isAudioTrack);
     for (auto ac : std::as_const(effects)) {
         const QString &id = ac->data().toString();
@@ -266,12 +310,6 @@ void TimelineWidget::showClipMenu(int cid, bool aiOnly)
     // AI submenu: video tools only on clips with video, audio tools only on
     // clips that carry sound
     const QString binId = model()->getClipBinId(cid);
-    bool clipHasAudio = isAudioTrack;
-    if (!clipHasAudio) {
-        if (auto binClip = pCore->projectItemModel()->getClipByBinID(binId)) {
-            clipHasAudio = binClip->hasAudioAndVideo() || binClip->clipType() == ClipType::Audio;
-        }
-    }
     const QList<QAction *> menuActions = m_timelineClipMenu->actions();
     for (QAction *action : menuActions) {
         if (auto *aiMenu = MenuModel::submenu(action); aiMenu && action->objectName() == QLatin1String("ai_menu")) {
@@ -286,122 +324,10 @@ void TimelineWidget::showClipMenu(int cid, bool aiOnly)
                 }
                 aiAction->setVisible(!isAudioTrack);
                 if (aiAction->objectName() == QLatin1String("ai_detect_faces")) {
-                    // Point the checkable property action at this clip, and at
-                    // the part of it that is on the timeline: analysis is per
-                    // bin clip, but a ten-minute source trimmed to five seconds
-                    // must not spend minutes on footage that was cut out before
-                    // it reaches the piece the user is looking at.
-                    QSignalBlocker blocker(aiAction);
-                    const int clipIn = model()->getClipIn(cid);
-                    const int clipOut = clipIn + model()->getClipPlaytime(cid);
-                    aiAction->setData(QVariantList{binId, clipIn, clipOut});
-                    const bool faceDetectOn = FaceDataStore::instance().isEnabled(binId);
-                    aiAction->setChecked(faceDetectOn);
-                    aiAction->setText(faceDetectOn ? i18n("Disable Face Detection") : i18n("Enable Face Detection"));
+                    configureFaces(aiAction, model(), cid, binId);
                 }
             }
-            // Append user plugins that apply to this clip. Rebuilt every popup
-            // so newly imported (or removed) plugins appear without a restart;
-            // video plugins are hidden on audio-only clips and vice versa.
-            //
-            // The submenu is one object shared by every timeline tab — each
-            // TimelineWidget copies the actions of the clip menu, not the menu
-            // behind "Artificial Intelligence". So what a closed tab (or another
-            // open project) appended is still in it, and a list kept per widget
-            // cannot remove it: every timeline that ever showed this menu left a
-            // block of its own behind. Clear by the mark instead of by owner.
-            PluginEffects::clearMenuEntries(aiMenu, QStringLiteral("ai_plugin_dynamic"));
-            auto mark = [](QAction *action) {
-                action->setObjectName(QStringLiteral("ai_plugin_dynamic"));
-                return action;
-            };
-            // Which plugins work on this clip. A plugin that works on both the
-            // picture and the sound answers to either list.
-            QSet<QString> fitsClip;
-            if (!isAudioTrack) {
-                for (const PluginManifest &plugin : PluginManager::instance().pluginsForTarget(QStringLiteral("video"))) {
-                    fitsClip.insert(plugin.id());
-                }
-            }
-            if (clipHasAudio) {
-                for (const PluginManifest &plugin : PluginManager::instance().pluginsForTarget(QStringLiteral("audio"))) {
-                    fitsClip.insert(plugin.id());
-                }
-            }
-            // An audio effect belongs on the sound, and the sound of an A/V
-            // clip is a clip of its own on an audio track: the video half
-            // refuses audio effects outright, so picking one from the video
-            // half did nothing at all. Follow the group across to the audio
-            // side and hang it there instead.
-            auto stackFor = [this](const QString &effectId, int clipId) {
-                if (!EffectsRepository::get()->isAudioEffect(effectId) || model()->isAudioTrack(model()->getClipTrackId(clipId))) {
-                    return model()->getClipEffectStackModel(clipId);
-                }
-                const std::unordered_set<int> siblings = model()->getGroupElements(clipId);
-                for (int other : siblings) {
-                    if (other != clipId && model()->isClip(other) && model()->isAudioTrack(model()->getClipTrackId(other))) {
-                        return model()->getClipEffectStackModel(other);
-                    }
-                }
-                return model()->getClipEffectStackModel(clipId);
-            };
-            // One entry per plugin: a row when it offers one thing, a submenu
-            // of what fits this clip when it offers several.
-            bool separated = false;
-            const QList<PluginManifest> plugins = PluginManager::instance().installedPlugins();
-            for (const PluginManifest &plugin : plugins) {
-                if (plugin.isAgent()) {
-                    continue;
-                }
-                QList<PluginEffects::MenuEntry> entries;
-                if (fitsClip.contains(plugin.id())) {
-                    // A plugin that brings an effect works through it: the entry
-                    // drops that effect on the clip, where it is set up and
-                    // keyframed. Only a plugin without one runs its script here.
-                    const QList<PluginEffect> effects = PluginEffects::menuEffects(plugin);
-                    if (!effects.isEmpty() && plugin.appliesEffectsTogether()) {
-                        entries.append(PluginEffects::MenuEntry{plugin.name(), [this, plugin, cid]() {
-                                            PluginEffects::applyAll(model()->getClipEffectStackModel(cid), plugin, QString());
-                                        }});
-                    } else if (!effects.isEmpty()) {
-                        for (const PluginEffect &effect : effects) {
-                            // A plugin that works on both kinds of clip still
-                            // brings each effect for one of them: a sound effect
-                            // needs a clip that has sound, a picture effect a clip
-                            // on a video track (a voiceover belongs on silent
-                            // footage too).
-                            const bool audioEffect = EffectsRepository::get()->isAudioEffect(effect.id);
-                            if ((audioEffect && !clipHasAudio) || (!audioEffect && isAudioTrack)) {
-                                continue;
-                            }
-                            // the effect list's own, translated name
-                            entries.append(PluginEffects::MenuEntry{EffectsRepository::get()->getName(effect.id), [this, plugin, effect, cid, stackFor]() {
-                                                // an effect that works inside a region brings that region along
-                                                PluginEffects::apply(stackFor(effect.id, cid), plugin, effect, QString());
-                                            }});
-                        }
-                    } else {
-                        const QString pluginId = plugin.id();
-                        const QString target = plugin.target();
-                        entries.append(PluginEffects::MenuEntry{plugin.name(), [this, pluginId, target, cid]() {
-                                                                    PluginManager::instance().runPlugin(pluginId, buildPluginClipInput(target, cid));
-                                                                }});
-                    }
-                }
-                // generators belong on any clip's menu too: right-clicking a clip
-                // is as good a way as any to ask for something new
-                entries += cardEntries(plugin);
-                if (entries.isEmpty()) {
-                    continue;
-                }
-                if (!separated) {
-                    mark(aiMenu->addSeparator());
-                    separated = true;
-                }
-                if (QAction *entry = PluginEffects::addToMenu(aiMenu, plugin, entries)) {
-                    mark(entry);
-                }
-            }
+            addClipPlugins(aiMenu, cid, !isAudioTrack, clipHasAudio, false);
             // Both entry points share the per-clip filtering and the live plugin list.
             if (aiOnly && !aiMenu->isEmpty()) {
                 QuickMenu::popup(aiMenu, rootObject(), m_clickPos);
@@ -411,6 +337,211 @@ void TimelineWidget::showClipMenu(int cid, bool aiOnly)
         }
     }
     QuickMenu::popup(m_timelineClipMenu, rootObject(), m_clickPos);
+}
+
+void TimelineWidget::addClipPlugins(MenuModel *aiMenu, int cid, bool video, bool clipHasAudio, bool multiple)
+{
+    // Append user plugins that apply to this clip. Rebuilt every popup
+    // so newly imported (or removed) plugins appear without a restart;
+    // video plugins are hidden on audio-only clips and vice versa.
+    //
+    // The submenu is one object shared by every timeline tab — each
+    // TimelineWidget copies the actions of the clip menu, not the menu
+    // behind "Artificial Intelligence". So what a closed tab (or another
+    // open project) appended is still in it, and a list kept per widget
+    // cannot remove it: every timeline that ever showed this menu left a
+    // block of its own behind. Clear by the mark instead of by owner.
+    PluginEffects::clearMenuEntries(aiMenu, QStringLiteral("ai_plugin_dynamic"));
+    auto mark = [](QAction *action) {
+        action->setObjectName(QStringLiteral("ai_plugin_dynamic"));
+        return action;
+    };
+    // An audio effect belongs on the sound, and the sound of an A/V
+    // clip is a clip of its own on an audio track: the video half
+    // refuses audio effects outright, so picking one from the video
+    // half did nothing at all. Follow the group across to the audio
+    // side and hang it there instead.
+    auto stackFor = [this](const QString &effectId, int clipId) {
+        if (!EffectsRepository::get()->isAudioEffect(effectId) || model()->isAudioTrack(model()->getClipTrackId(clipId))) {
+            return model()->getClipEffectStackModel(clipId);
+        }
+        const std::unordered_set<int> siblings = model()->getGroupElements(clipId);
+        for (int other : siblings) {
+            if (other != clipId && model()->isClip(other) && model()->isAudioTrack(model()->getClipTrackId(other))) {
+                return model()->getClipEffectStackModel(other);
+            }
+        }
+        return model()->getClipEffectStackModel(clipId);
+    };
+    // One entry per plugin: a row when it offers one thing, a submenu
+    // of what fits this clip when it offers several.
+    bool separated = aiMenu->isEmpty();
+    auto plugins = PluginManager::instance().installedPlugins();
+    const auto fits = [video, clipHasAudio](const PluginManifest &plugin) {
+        return (video && plugin.hasTarget(QStringLiteral("video"))) || (clipHasAudio && plugin.hasTarget(QStringLiteral("audio")));
+    };
+    // Keep the existing context menu order. In the monitor, put tools for
+    // the selected material ahead of generators that only create new clips.
+    if (aiMenu == m_monitorMenu) {
+        std::stable_partition(plugins.begin(), plugins.end(), fits);
+    }
+    for (const PluginManifest &plugin : plugins) {
+        if (plugin.isAgent()) {
+            continue;
+        }
+        QList<PluginEffects::MenuEntry> entries;
+        if (fits(plugin)) {
+            // A plugin that brings an effect works through it: the entry
+            // drops that effect on the clip, where it is set up and
+            // keyframed. Only a plugin without one runs its script here.
+            const QList<PluginEffect> effects = PluginEffects::menuEffects(plugin);
+            if (!multiple && !effects.isEmpty() && plugin.appliesEffectsTogether()) {
+                entries.append(PluginEffects::MenuEntry{plugin.name(), [this, plugin, cid]() {
+                                    PluginEffects::applyAll(model()->getClipEffectStackModel(cid), plugin, QString());
+                                }});
+            } else if (!multiple && !effects.isEmpty()) {
+                for (const PluginEffect &effect : effects) {
+                    // A plugin that works on both kinds of clip still
+                    // brings each effect for one of them: a sound effect
+                    // needs a clip that has sound, a picture effect a clip
+                    // on a video track (a voiceover belongs on silent
+                    // footage too).
+                    const bool audioEffect = EffectsRepository::get()->isAudioEffect(effect.id);
+                    if ((audioEffect && !clipHasAudio) || (!audioEffect && !video)) {
+                        continue;
+                    }
+                    // the effect list's own, translated name
+                    entries.append(PluginEffects::MenuEntry{EffectsRepository::get()->getName(effect.id), [this, plugin, effect, cid, stackFor]() {
+                                        // an effect that works inside a region brings that region along
+                                        PluginEffects::apply(stackFor(effect.id, cid), plugin, effect, QString());
+                                    }});
+                }
+            } else if (effects.isEmpty() && (!multiple || (plugin.inputMultiple() && (plugin.target() == QLatin1String("video") ? video : clipHasAudio)))) {
+                const QString pluginId = plugin.id();
+                const QString target = plugin.target();
+                entries.append(PluginEffects::MenuEntry{plugin.name(), [this, pluginId, target, cid]() {
+                                                            PluginManager::instance().runPlugin(pluginId, buildPluginClipInput(target, cid));
+                                                        }});
+            }
+        }
+        // generators belong on any clip's menu too: right-clicking a clip
+        // is as good a way as any to ask for something new
+        entries += cardEntries(plugin);
+        if (entries.isEmpty()) {
+            continue;
+        }
+        if (!separated) {
+            mark(aiMenu->addSeparator());
+            separated = true;
+        }
+        if (QAction *entry = PluginEffects::addToMenu(aiMenu, plugin, entries)) {
+            mark(entry);
+        }
+    }
+}
+
+void TimelineWidget::refreshMonitorActions()
+{
+    if (!rootObject() || !model() || !pCore->currentDoc() || pCore->currentDoc()->closing || pCore->window()->getCurrentTimeline() != this) {
+        return;
+    }
+    if (m_monitorMenu) {
+        m_monitorMenu->deleteLater();
+    }
+    m_monitorMenu = new MenuModel(this);
+    m_monitorSelection = timelineController.selection();
+    m_monitorMainItem = rootObject()->property("mainItemId").toInt();
+    const auto &ids = m_monitorSelection;
+    int cid = ids.contains(m_monitorMainItem) ? m_monitorMainItem : ids.value(0, -1);
+    const bool clipsOnly = !ids.isEmpty() && std::all_of(ids.cbegin(), ids.cend(), [this](int id) { return model()->isClip(id); });
+    QString filter;
+    if (clipsOnly) {
+        // Linked video and audio are a single edit. Respect which half was clicked.
+        const bool pair = ids.size() == 2 && model()->getClipSplitPartner(cid) == (cid == ids.first() ? ids.last() : ids.first());
+        if (pair && !ids.contains(m_monitorMainItem) && !clipTargets(model(), cid).video) {
+            cid = model()->getClipSplitPartner(cid);
+        }
+        const bool multiple = ids.size() > 1 && !pair;
+        auto targets = clipTargets(model(), cid);
+        if (multiple) {
+            for (int id : ids) {
+                const auto other = clipTargets(model(), id);
+                targets.video &= other.video;
+                targets.audio &= other.audio;
+            }
+        }
+        if (targets.video || targets.audio) {
+            filter = targets.video ? QStringLiteral("video") : QStringLiteral("audio");
+        }
+        addClipPlugins(m_monitorMenu, cid, targets.video, targets.audio, multiple);
+        if (!multiple && targets.video) {
+            m_monitorMenu->addAction(pCore->commands().action(QStringLiteral("ai_object_mask")));
+            if (auto *faces = pCore->commands().action(QStringLiteral("ai_detect_faces"))) {
+                auto *toggle = m_monitorMenu->addAction(faces->icon(), faces->text());
+                configureFaces(toggle, model(), cid, model()->getClipBinId(cid));
+                connect(toggle, &QAction::triggered, this, [this, faces, cid]() {
+                    if (model()->isClip(cid)) {
+                        configureFaces(faces, model(), cid, model()->getClipBinId(cid));
+                        faces->trigger();
+                    }
+                });
+            }
+        }
+        if (!multiple && targets.audio) {
+            m_monitorMenu->addAction(pCore->commands().action(QStringLiteral("audio_recognition")));
+        }
+    } else {
+        addGeneratorEntries(m_monitorMenu);
+        if (ids.isEmpty()) {
+            m_monitorMenu->addAction(pCore->commands().action(QStringLiteral("add_clip")));
+        }
+    }
+    m_monitorMenu->addAction(QIcon::fromTheme(QStringLiteral("plugins")), i18n("Plugins"), this, [filter]() {
+        pCore->window()->showPluginSettings({});
+        if (auto *dialog = WunjoSettingsDialog::instance()) {
+            dialog->filterPlugins(filter);
+        }
+    });
+    Q_EMIT monitorActionsChanged();
+}
+
+QVariantList TimelineWidget::monitorActions() const
+{
+    QVariantList rows;
+    if (m_monitorMenu) {
+        const auto actions = m_monitorMenu->actions();
+        for (auto *action : actions) {
+            const QString title = KLocalizedString::removeAcceleratorMarker(action->text());
+            // Only the built-in mask command has a known explanatory suffix.
+            // Parentheses in third-party plugin names can be significant.
+            QString caption = title;
+            if (action->objectName() == QLatin1String("ai_object_mask")) {
+                caption = title.section(QLatin1Char('('), 0, 0).section(QChar(0xff08), 0, 0).trimmed();
+            }
+            rows.append(QVariantMap{{QStringLiteral("command"), QVariant::fromValue(action)},
+                                    {QStringLiteral("label"), caption.isEmpty() ? title : caption},
+                                    {QStringLiteral("fullLabel"), title},
+                                    {QStringLiteral("symbol"), action->icon().name()},
+                                    {QStringLiteral("submenu"), MenuModel::submenu(action) != nullptr}});
+        }
+    }
+    return rows;
+}
+
+void TimelineWidget::triggerMonitorAction(int index, QQuickItem *anchor)
+{
+    if (!anchor || !m_monitorMenu || !model() || !pCore->currentDoc() || pCore->currentDoc()->closing
+        || pCore->window()->getCurrentTimeline() != this
+        || m_monitorSelection != timelineController.selection() || m_monitorMainItem != rootObject()->property("mainItemId").toInt()) {
+        return;
+    }
+    auto *action = m_monitorMenu->actions().value(index);
+    auto *menu = index < 0 ? m_monitorMenu : MenuModel::submenu(action);
+    if (menu) {
+        QuickMenu::popup(menu, anchor, anchor->mapToGlobal({0, anchor->height()}));
+    } else if (action && action->isEnabled() && action->isVisible()) {
+        action->trigger();
+    }
 }
 
 QJsonObject TimelineWidget::buildPluginClipInput(const QString &target, int cid)

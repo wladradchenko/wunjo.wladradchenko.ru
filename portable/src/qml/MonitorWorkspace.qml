@@ -1,10 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 import QtQuick
 import QtQuick.Controls
+import org.kde.kirigami as Kirigami
 
 Item {
     id: workspace
     required property var video
+    property var timeline
+    property var tabs
+    property bool clipMonitor: false
+    property bool fixedSize: false
+    readonly property bool showShortcuts: height >= 274 && !fullscreen && !fixedSize
+    readonly property bool spacious: width >= 480 && height >= 320 && !fullscreen && !fixedSize
+    readonly property int inset: spacious && !scrollable ? 10 : 0
+    readonly property string caption: tabs?.sequences.length > 1 ? tabs.sequences[tabs.selected]?.name ?? "" : ""
     property bool fullscreen: false
     property bool allowZoom: true
     property real zoom: 1
@@ -54,13 +63,40 @@ Item {
         anchors.fill: surface
         color: workspace.video?.color ?? "black"
     }
+    Row {
+        id: header
+        visible: workspace.spacious && workspace.caption.length > 0 && !workspace.scrollable
+        x: workspace.inset + 3
+        height: visible ? 28 : 0
+        spacing: 7
+        Kirigami.Icon {
+            anchors.verticalCenter: parent.verticalCenter
+            width: 15
+            height: 15
+            source: "video-mlt-playlist"
+            isMask: true
+            color: caption.color
+        }
+        Label {
+            id: caption
+            anchors.verticalCenter: parent.verticalCenter
+            text: workspace.caption
+            textFormat: Text.PlainText
+            opacity: 0.75
+            width: Math.max(0, workspace.width - 52)
+            elide: Text.ElideMiddle
+            HoverHandler { id: hover }
+            ToolTip.visible: truncated && hover.hovered
+            ToolTip.text: text
+        }
+    }
     WindowContainer {
         id: surface
         readonly property rect overlap: workspace.covered
         visible: width > 0 && height > 0 && !workspace.moving
-        anchors.leftMargin: workspace.edge === Qt.LeftEdge ? Math.min(vertical.x, overlap.x + overlap.width) : 0
-        anchors.topMargin: workspace.edge === Qt.TopEdge ? Math.min(horizontal.y, overlap.y + overlap.height) : 0
-        anchors.rightMargin: workspace.edge === Qt.RightEdge && overlap.width ? Math.max(0, vertical.x - Math.max(0, overlap.x)) : 0
+        anchors.leftMargin: workspace.inset + (workspace.edge === Qt.LeftEdge ? Math.min(vertical.x, overlap.x + overlap.width) : 0)
+        anchors.topMargin: Math.max(header.height, workspace.inset, workspace.edge === Qt.TopEdge ? Math.min(horizontal.y, overlap.y + overlap.height) : 0)
+        anchors.rightMargin: workspace.inset + (workspace.edge === Qt.RightEdge && overlap.width ? Math.max(0, vertical.x - Math.max(0, overlap.x)) : 0)
         anchors.bottomMargin: workspace.edge === Qt.BottomEdge && overlap.height ? Math.max(0, horizontal.y - Math.max(0, overlap.y)) : 0
         window: workspace.fullscreen ? null : workspace.video
         anchors.top: parent.top

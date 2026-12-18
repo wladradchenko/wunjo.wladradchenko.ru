@@ -235,6 +235,72 @@ TEST_CASE("Monitor messages release their height when dismissed and reset their 
     CHECK(controls->implicitHeight() == 38);
 }
 
+TEST_CASE("Monitor shortcuts keep long names in the overflow menu and preserve command indices", "[quickpanel][monitor]")
+{
+    QQmlEngine engine;
+    KLocalization::setupLocalizedContext(&engine);
+    QQuickWindow window;
+    window.resize(800, 140);
+    QQmlComponent component(&engine);
+    component.setData(R"(
+        import QtQuick
+        import online.wunjo.make
+        MonitorControls {
+            id: controls
+            width: 800
+            height: implicitHeight
+            property int lastCommand: -2
+            property bool expanded: true
+            workspace: QtObject {
+                property bool showShortcuts: controls.expanded
+                property var timeline: QtObject {
+                    property var command: ({ enabled: true, visible: true })
+                    property var monitorActions: [
+                        { label: "Cut Finder", command: command, submenu: true },
+                        { label: "An exceptionally long translated plugin command without a short title", command: command },
+                        { label: "Plugins", command: command }
+                    ]
+                    function triggerMonitorAction(index, anchor) { controls.lastCommand = index }
+                }
+            }
+        }
+    )", QUrl());
+    INFO(component.errorString().toStdString());
+    std::unique_ptr<QQuickItem> controls(qobject_cast<QQuickItem *>(component.create()));
+    REQUIRE(controls);
+    controls->setParentItem(window.contentItem());
+    auto *slot = controls->findChild<QQuickItem *>(u"monitorToolbar"_s);
+    auto *row = controls->findChild<QQuickItem *>(u"monitorShortcuts"_s);
+    REQUIRE(slot);
+    REQUIRE(row);
+    QQuickItem toolbar(slot);
+    toolbar.setImplicitHeight(40);
+    window.show();
+    REQUIRE(QTest::qWaitForWindowExposed(&window));
+    REQUIRE(row->isVisible());
+    CHECK(row->width() < 450);
+    CHECK(qAbs(row->x() + row->width() / 2 - 400) <= 1);
+    auto click = [&](const QString &name) {
+        for (auto *button : row->childItems()) {
+            if (button->objectName() == name && button->isVisible()) {
+                QTest::mouseClick(&window, Qt::LeftButton, {}, button->mapToScene(button->boundingRect().center()).toPoint());
+                return true;
+            }
+        }
+        return false;
+    };
+    REQUIRE(click(u"monitorAction1"_s));
+    CHECK(controls->property("lastCommand").toInt() == 2);
+    REQUIRE(click(u"monitorMoreActions"_s));
+    CHECK(controls->property("lastCommand").toInt() == -1);
+    controls->setWidth(180);
+    REQUIRE(QTest::qWaitFor([&]() { return row->width() <= 180; }));
+    REQUIRE(click(u"monitorAction0"_s));
+    CHECK(controls->property("lastCommand").toInt() == 2);
+    controls->setProperty("expanded", false);
+    CHECK_FALSE(row->isVisible());
+}
+
 TEST_CASE("Media selection keeps mixed files and folders, PNG export and Cancel separate", "[quickpanel][files]")
 {
     QTemporaryDir temp;

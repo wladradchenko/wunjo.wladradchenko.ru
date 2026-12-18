@@ -25,7 +25,6 @@ EditorToolBar::EditorToolBar(QObject *parent, bool monitor)
     if (monitor) {
         refreshFormat();
         connect(pCore.get(), &Core::updateProjectTimecode, this, &EditorToolBar::refreshFormat);
-        connect(rootObject(), SIGNAL(changeResolution(int)), this, SIGNAL(resolutionChanged(int)));
         connect(rootObject(), SIGNAL(seek(int)), this, SIGNAL(seekRequested(int)));
     }
 }

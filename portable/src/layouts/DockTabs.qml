@@ -145,10 +145,10 @@ DockTabsBase {
     SettingsIconButton {
         id: hideButton
         objectName: "autoHideTabs"
-        x: bar.vertical ? (bar.width - width) / 2 : bar.width - width
-        y: bar.vertical ? bar.height - height : (bar.height - height) / 2
+        x: bar.width - width
+        y: (bar.height - height) / 2
         z: bar.mouseAreaZ + 1
-        visible: Window.window && !Window.window.transientParent
+        visible: !bar.vertical && Window.window && !Window.window.transientParent
         implicitWidth: 28
         implicitHeight: 28
         symbolSize: 15

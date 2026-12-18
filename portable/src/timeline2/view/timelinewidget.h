@@ -21,6 +21,7 @@ class QActionGroup;
 class TimelineWidget : public QuickPanel
 {
     Q_OBJECT
+    Q_PROPERTY(QVariantList monitorActions READ monitorActions NOTIFY monitorActionsChanged)
 
 public:
     TimelineWidget(const QUuid uuid, QQuickItem *viewport);
@@ -50,6 +51,8 @@ public:
     void connectSubtitleModel(bool firstConnect);
     const QUuid &getUuid() const;
     bool hasSubtitles() const;
+    QVariantList monitorActions() const;
+    Q_INVOKABLE void triggerMonitorAction(int index, QQuickItem *anchor);
 
 protected:
 
@@ -107,6 +110,11 @@ private:
      *  or a submenu of its cards. */
     void refreshMarkerMenu();
     void addGeneratorEntries(MenuModel *menu);
+    void addClipPlugins(MenuModel *menu, int cid, bool video, bool audio, bool multiple);
+    void refreshMonitorActions();
+    MenuModel *m_monitorMenu{nullptr};
+    QList<int> m_monitorSelection;
+    int m_monitorMainItem{-1};
     MenuModel *m_favEffects;
     MenuModel *m_favCompositions;
     QAction *m_editGuideAction;
@@ -127,6 +135,7 @@ private:
     QJsonObject buildPluginClipInput(const QString &target, int cid);
 
 Q_SIGNALS:
+    void monitorActionsChanged();
     void focusProjectMonitor();
     void zoneMoved(const QPoint &zone);
 };

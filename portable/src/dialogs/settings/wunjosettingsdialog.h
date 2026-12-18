@@ -33,6 +33,7 @@ public:
     void show();
     void showPage(Wunjo::ConfigPage page, int option);
     void showPluginTab(const QString &pluginId);
+    void filterPlugins(const QString &target);
     void checkProfile();
     void updateExternalApps();
 

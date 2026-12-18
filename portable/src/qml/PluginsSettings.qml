@@ -16,6 +16,16 @@ Control {
     SystemPalette { id: colors }
     background: Rectangle { color: colors.window }
 
+    Connections {
+        target: root.backend
+        function onFilterRequested(target) {
+            root.selectedTarget = target
+            search.clear()
+            root.backend.setFilter("", target)
+            pluginList.positionViewAtBeginning()
+        }
+    }
+
     function activate(entry) {
         if (entry.url)
             backend.openRecommended(entry.url)

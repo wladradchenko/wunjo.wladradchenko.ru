@@ -30,7 +30,6 @@ public:
     void setOption(const char *key, const QVariant &value);
 
 Q_SIGNALS:
-    void resolutionChanged(int index);
     void seekRequested(int frame);
     void displayChanged(const QString &text);
 

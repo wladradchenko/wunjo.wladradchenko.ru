@@ -137,6 +137,16 @@ void WunjoSettingsDialog::showPluginTab(const QString &pluginId)
     m_plugins->showPluginTab(pluginId);
 }
 
+void WunjoSettingsDialog::filterPlugins(const QString &target)
+{
+    Q_EMIT m_plugins->filterRequested(target);
+    if (target == u"video") {
+        m_plugins->setActiveTab(1);
+    } else if (target == u"audio") {
+        m_plugins->setActiveTab(0);
+    }
+}
+
 void WunjoSettingsDialog::checkProfile()
 {
     m_project->reloadProfiles();

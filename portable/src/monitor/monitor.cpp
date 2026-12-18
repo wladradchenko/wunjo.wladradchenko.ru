@@ -143,27 +143,24 @@ Monitor::Monitor(Wunjo::MonitorId id, MonitorManager *manager, QObject *parent)
     connect(workspace, SIGNAL(scrolled(double,double,int)), this, SLOT(updateOffsets(double,double,int)));
     connect(m_glMonitor, &QWindow::widthChanged, this, [this]() { m_glMonitor->updateImagePosition(); });
     connect(m_glMonitor, &QWindow::heightChanged, this, [this]() { m_glMonitor->updateImagePosition(); });
+    // The restored playhead may be set before the native video surface is shown.
+    connect(m_glMonitor, &QWindow::visibleChanged, this, [this](bool visible) {
+        if (visible && m_glMonitor->isVisible()) {
+            refreshMonitorIfActive(false);
+        }
+    }, Qt::QueuedConnection);
     m_controls = new QuickPanel(Core::sharedQmlEngine(), workspace->findChild<QQuickItem *>(QStringLiteral("controlsHost")));
+    workspace->setProperty("clipMonitor", id == Wunjo::ClipMonitor);
+    m_controls->setInitialProperties({{QStringLiteral("workspace"), QVariant::fromValue(workspace)}});
     m_controls->loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("MonitorControls"));
     auto *controls = m_controls->rootObject();
     auto *toolbarSlot = controls->findChild<QQuickItem *>(QStringLiteral("monitorToolbar"));
     m_toolbar = new EditorToolBar(toolbarSlot, true);
-    m_toolbar->addControl(QStringLiteral("resolution"));
-    m_toolbar->addControl(QStringLiteral("separator"));
-    static const QList<int> scales{0, 1, 2, 4, 8, 16};
-    const auto syncResolution = [this]() {
-        m_toolbar->setOption("resolution", qMax(0, int(scales.indexOf(WunjoSettings::previewScaling()))));
-    };
-    syncResolution();
-    connect(m_toolbar, &EditorToolBar::resolutionChanged, this, [this](int index) {
-        WunjoSettings::setPreviewScaling(scales.value(index));
-        Q_EMIT m_monitorManager->scalingChanged();
-        Q_EMIT m_monitorManager->updatePreviewScaling();
-        m_monitorManager->refreshMonitors();
-    });
-    connect(manager, &MonitorManager::updatePreviewScaling, this, [this, syncResolution]() {
-        m_glMonitor->updateScaling();
-        syncResolution();
+    m_toolbar->setOption("workspace", QVariant::fromValue(workspace));
+    connect(manager, &MonitorManager::updatePreviewScaling, this, [this]() {
+        if (m_glMonitor->updateScaling()) {
+            m_glMonitor->requestRefresh();
+        }
     });
 
     if (id == Wunjo::ClipMonitor) {
@@ -264,6 +261,7 @@ Monitor::Monitor(Wunjo::MonitorId id, MonitorManager *manager, QObject *parent)
         m_monitorManager->activateMonitor(m_id);
         manager->getAction(QStringLiteral("mark_out"))->trigger();
     });
+    m_toolbar->addControl(QStringLiteral("time"));
     // Per monitor rewind action
     QAction *rewind = new QAction(QIcon::fromTheme(QStringLiteral("media-seek-backward")), i18n("Rewind"), this);
     m_toolbar->addCommand(rewind);
@@ -292,6 +290,7 @@ Monitor::Monitor(Wunjo::MonitorId id, MonitorManager *manager, QObject *parent)
     // Per monitor forward action
     QAction *forward = new QAction(QIcon::fromTheme(QStringLiteral("media-seek-forward")), i18n("Forward"), this);
     m_toolbar->addCommand(forward);
+    m_toolbar->addControl(QStringLiteral("duration"));
     connect(forward, &QAction::triggered, this, [this]() { Monitor::slotForward(); });
 
     m_configMenu = new MenuModel(i18n("More Options…"), this);
@@ -376,10 +375,7 @@ Monitor::Monitor(Wunjo::MonitorId id, MonitorManager *manager, QObject *parent)
 
     m_toolbar->addCommand(manager->getAction(QStringLiteral("monitor_editmode")));
 
-    m_toolbar->addControl(QStringLiteral("separator"));
-    m_toolbar->addControl(QStringLiteral("time"));
     m_toolbar->addCommand(options);
-    m_toolbar->addControl(QStringLiteral("separator"));
     m_toolbar->addControl(QStringLiteral("meter"));
     m_toolbar->setOption("showMeter", (WunjoSettings::monitoraudio() & m_id) != 0);
     m_toolbar->publish();
@@ -766,6 +762,10 @@ void Monitor::setupMenu(MenuModel *goMenu, MenuModel *overlayMenu, QAction *play
         return;
     }
 
+    auto *quality = m_configMenu->addMenu(i18n("Preview Resolution"));
+    for (const auto &scale : {"no", "1", "2", "4", "8", "16"}) {
+        quality->addAction(pCore->commands().action(QStringLiteral("scale_%1_preview").arg(QLatin1String(scale))));
+    }
     m_playMenu->addAction(playZone);
     m_playMenu->addAction(playZoneFromCursor);
     m_playMenu->addAction(loopZone);
@@ -879,6 +879,7 @@ void Monitor::slotForceSize(QAction *a)
             return;
         }
     }
+    m_workspace->rootObject()->setProperty("fixedSize", resizeType > 0);
     switch (resizeType) {
     case 100:
     case 50:
@@ -917,6 +918,10 @@ void Monitor::buildBackgroundedProducer(int pos)
         maxDuration = int(m_controller->sequenceFrameDuration(m_activeSequence) - 1);
     }
     m_toolbar->setMaximum(maxDuration);
+    m_toolbar->setOption("duration", qMax(0, maxDuration + 1));
+    if (auto *root = m_glMonitor->rootObject()) {
+        root->setProperty("sourceSize", m_controller->hasVideo() ? m_controller->frameSize() : QSize());
+    }
     m_glMonitor->setRulerInfo(maxDuration, m_controller->getFilteredMarkerModel());
     QPoint oldZone = m_glMonitor->getControllerProxy()->zone();
     if (oldZone.y() > maxDuration + 1) {
@@ -1698,6 +1703,7 @@ void Monitor::adjustRulerSize(int length, const std::shared_ptr<MarkerSortModel>
         m_glMonitor->setRulerInfo(length, markerModel);
     }
     m_toolbar->setMaximum(INT_MAX);
+    m_toolbar->setOption("duration", qMax(0, length + 1));
 
     if (markerModel) {
         QAbstractItemModel *sourceModel = markerModel->sourceModel();
@@ -2031,6 +2037,10 @@ bool Monitor::slotOpenClip(const std::shared_ptr<ProjectClip> &controller, int i
         m_glMonitor->getControllerProxy()->resetTimeZoom();
         m_audioLevels->audioChannels = 0;
         m_toolbar->setMaximum(0);
+        m_toolbar->setOption("duration", 0);
+        if (auto *root = m_glMonitor->rootObject()) {
+            root->setProperty("sourceSize", QSize());
+        }
         m_glMonitor->setRulerInfo(0, nullptr);
         m_glMonitor->getControllerProxy()->setClipProperties(-1, ClipType::Unknown, false, QString(), true);
     refreshFaceDetection();
@@ -2255,6 +2265,7 @@ void Monitor::slotPreviewResource(const QString &path, const QString &title)
     m_markerModel = nullptr;
     m_glMonitor->setProducer(path);
     m_toolbar->setMaximum(m_glMonitor->producer()->get_length() - 1);
+    m_toolbar->setOption("duration", m_glMonitor->producer()->get_length());
     m_glMonitor->getControllerProxy()->setClipProperties(-1, ClipType::Unknown, false, title, true);
     refreshFaceDetection();
     m_glMonitor->setRulerInfo(m_glMonitor->producer()->get_length() - 1);
@@ -2648,6 +2659,7 @@ void Monitor::buildSplitEffect(Mlt::Producer *original)
     delete original;
     m_splitProducer = std::make_shared<Mlt::Producer>(trac.get_producer());
     m_glMonitor->setProducer(m_splitProducer, isActive(), position());
+    m_toolbar->setOption("duration", int(m_controller->frameDuration()));
     m_glMonitor->setRulerInfo(int(m_controller->frameDuration()), m_controller->getFilteredMarkerModel());
     loadQmlScene(SceneType::MonitorSceneSplit);
 }
@@ -2707,6 +2719,9 @@ void Monitor::loadQmlScene(SceneType::MonitorSceneType type, const QVariant &sce
         m_glMonitor->setZoom(m_glMonitor->zoom(), true);
     }
     QQuickItem *root = m_glMonitor->rootObject();
+    if (type == SceneType::MonitorSceneDefault && m_id == Wunjo::ClipMonitor && root) {
+        root->setProperty("sourceSize", m_controller && m_controller->hasVideo() ? m_controller->frameSize() : QSize());
+    }
     switch (type) {
     case SceneType::MonitorSceneSplit:
         QObject::connect(root, SIGNAL(qmlMoveSplit()), this, SLOT(slotAdjustEffectCompare()), Qt::UniqueConnection);

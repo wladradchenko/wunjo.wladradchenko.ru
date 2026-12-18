@@ -36,6 +36,7 @@ TimelineTabs::TimelineTabs(QObject *parent)
 {
     setInitialProperties({{QStringLiteral("backend"), QVariant::fromValue(this)}});
     loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("TimelineWorkspace"));
+    pCore->monitorManager()->projectMonitor()->workspace()->rootObject()->setProperty("tabs", QVariant::fromValue(this));
     m_viewport = rootObject()->findChild<QQuickItem *>(QStringLiteral("sequenceViewport"));
     new PanelPointerFilter(m_viewport, [this](QEvent *event) {
         if (m_activeTimeline && (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseMove)) {
@@ -392,6 +393,7 @@ void TimelineTabs::connectTimeline(TimelineWidget *timeline)
     connect(pCore->monitorManager()->projectMonitor(), &Monitor::addTimelineEffect, m_activeTimeline->controller(),
             &TimelineController::addEffectToCurrentClip);
     QQmlEngine::setObjectOwnership(pCore->monitorManager()->projectMonitor()->getControllerProxy(), QQmlEngine::CppOwnership);
+    pCore->monitorManager()->projectMonitor()->workspace()->rootObject()->setProperty("timeline", QVariant::fromValue(timeline));
     Q_EMIT timeline->controller()->selectionChanged();
     timeline->rootObject()->setEnabled(true);
     timeline->focusTimeline();
@@ -399,6 +401,7 @@ void TimelineTabs::connectTimeline(TimelineWidget *timeline)
 
 void TimelineTabs::disconnectTimeline(TimelineWidget *timeline)
 {
+    pCore->monitorManager()->projectMonitor()->workspace()->rootObject()->setProperty("timeline", QVariant::fromValue<TimelineWidget *>(nullptr));
     timeline->rootObject()->setEnabled(false);
     disconnect(timeline, &TimelineWidget::focusProjectMonitor, pCore->monitorManager(), &MonitorManager::focusProjectMonitor);
     disconnect(this, &TimelineTabs::changeZoom, timeline, &TimelineWidget::slotChangeZoom);

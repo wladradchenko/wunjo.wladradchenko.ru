@@ -54,6 +54,7 @@ public:
     Q_INVOKABLE void deletePlugin(const QString &id);
 
 Q_SIGNALS:
+    void filterRequested(const QString &target);
     void settingsChanged();
     void entriesChanged();
     void selectionChanged();

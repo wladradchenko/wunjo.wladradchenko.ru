@@ -5,7 +5,6 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import org.kde.ki18n
-import org.kde.kirigami as Kirigami
 
 Pane {
     id: root
@@ -27,32 +26,64 @@ Pane {
         }
     }
     property int frame: 0
-    property int resolution: 0
+    property int duration: 0
+    property var workspace
     property var meter
     property var levels: []
     property int channels: 2
     signal seek(int frame)
-    signal changeResolution(int index)
     signal menuRequested(int index, point anchor)
     readonly property bool compact: width < (monitor ? 580 : 760)
-    readonly property int buttonWidth: compact ? 23 : Math.max(iconSize + 10, 31)
+    readonly property bool stacked: monitor && width < (workspace?.clipMonitor ? 456 : 392) + (showMeter ? 62 : 0)
+    readonly property int buttonWidth: compact ? (stacked && width < 250 ? 20 : 23) : Math.max(iconSize + 10, 31)
     horizontalPadding: 6
     verticalPadding: 3
-    implicitHeight: monitor ? 46 : 38
-    background: Item {
-        Rectangle {
-            anchors.centerIn: parent
-            width: root.monitor ? Math.min(parent.width, row.implicitWidth + 18) : parent.width
-            height: root.monitor ? parent.height - 6 : parent.height
-            radius: root.monitor ? 9 : 0
-            color: root.monitor ? root.palette.alternateBase : root.palette.window
-            border.color: root.monitor ? Qt.alpha(root.palette.windowText, 0.08) : "transparent"
+    implicitHeight: stacked ? 70 : monitor ? 40 : 38
+    background: Rectangle { color: root.palette.window }
+    Component {
+        id: durationLabel
+        Label {
+            objectName: "monitorDuration"
+            text: root.timecode?.formatFrame(root.duration, 0) ?? ""
+            font.pixelSize: 13
+            leftPadding: root.compact ? 4 : 9
+            rightPadding: root.compact ? 4 : 12
+            opacity: 0.65
+            HoverHandler { id: hoverDuration }
+            ToolTip.visible: hoverDuration.hovered
+            ToolTip.text: KI18n.i18n("Duration")
+        }
+    }
+    Component {
+        id: timeEditor
+        ClipTimeField {
+            id: monitorTime
+            relativeEditing: true
+            implicitWidth: root.compact ? 105 : 116
+            font.pixelSize: 13
+            horizontalAlignment: TextInput.AlignRight
+            leftPadding: 4
+            background: Rectangle {
+                radius: 5
+                color: monitorTime.activeFocus || monitorTime.hovered ? root.palette.base : "transparent"
+                border.color: monitorTime.activeFocus ? root.palette.link : "transparent"
+            }
+            backend: root.timecode
+            objectName: "monitorTimecode"
+            offset: root.offset
+            maximumFrame: root.maximum
+            font.bold: root.activeMonitor
+            Component.onCompleted: root.timeField = this
+            onOffsetChanged: refresh()
+            onBackendChanged: refresh()
+            frame: root.frame
+            onFrameEdited: n => root.seek(n)
         }
     }
     contentItem: Flickable {
         id: viewport
         clip: true
-        contentWidth: row.width
+        contentWidth: Math.max(row.width, clocks.width)
         contentHeight: height
         boundsBehavior: Flickable.StopAtBounds
         flickableDirection: Flickable.HorizontalFlick
@@ -63,10 +94,19 @@ Pane {
                                                         viewport.contentX - (event.angleDelta.x || event.angleDelta.y)))
             }
         }
+        Row {
+            id: clocks
+            x: Math.max(0, Math.round((viewport.width - width) / 2))
+            height: root.stacked ? 32 : 0
+            spacing: 3
+            Loader { active: root.stacked; sourceComponent: timeEditor }
+            Loader { anchors.verticalCenter: parent.verticalCenter; active: root.stacked; sourceComponent: durationLabel }
+        }
         RowLayout {
             id: row
+            y: clocks.height
             spacing: root.compact ? 0 : 2
-            height: viewport.height
+            height: viewport.height - clocks.height
             width: root.monitor ? implicitWidth : Math.max(implicitWidth, viewport.width)
             x: root.monitor ? Math.max(0, Math.round((viewport.width - width) / 2)) : 0
             Repeater {
@@ -80,6 +120,7 @@ Pane {
                     readonly property string caption: command?.iconText || command?.toolTip || command?.text || ""
                     function openMenu() { root.menuRequested(index, mapToItem(root, 0, height)) }
                     visible: (command?.visible ?? true) && (kind !== "meter" || root.showMeter)
+                             && (!root.stacked || (kind !== "time" && kind !== "duration" && kind !== "separator"))
                     property string symbol: modelData.symbol || root.backend.iconName(command)
                     Connections {
                         target: item.command
@@ -97,8 +138,8 @@ Pane {
                         case "render": return renderButton
                         case "separator": return divider
                         case "spacer": return spacer
-                        case "resolution": return quality
-                        case "time": return timeEditor
+                        case "duration": return root.stacked ? null : durationLabel
+                        case "time": return root.stacked ? null : timeEditor
                         case "label": return offsetLabel
                         case "meter": return levelsView
                         case "mode": case "clock": case "text": return captionButton
@@ -133,7 +174,7 @@ Pane {
                                 objectName: item.command?.objectName ?? ""
                                 implicitWidth: root.buttonWidth
                                 implicitHeight: Math.max(30, root.iconSize + 6)
-                                symbolSize: root.compact ? Math.min(16, root.iconSize) : root.iconSize
+                                symbolSize: item.kind === "split" ? 20 : root.compact ? Math.min(16, root.iconSize) : root.iconSize
                                 symbol: item.symbol
                                 label: item.caption
                                 checked: item.command?.checked ?? false
@@ -177,56 +218,6 @@ Pane {
                         Label { text: item.command?.text ?? ""; leftPadding: 8; rightPadding: 8 }
                     }
                     Component {
-                        id: quality
-                        EditorComboBox {
-                            id: resolutionBox
-                            FontMetrics { id: metrics; font: resolutionBox.font }
-                            implicitWidth: Math.max(root.compact ? 74 : 86, Math.ceil(metrics.advanceWidth("1080p")) + leftPadding + rightPadding)
-                            implicitHeight: 32
-                            leftPadding: mirrored ? 26 : 8
-                            rightPadding: mirrored ? 8 : 26
-                            contentItem: Label {
-                                text: resolutionBox.displayText
-                                font: resolutionBox.font
-                                color: resolutionBox.palette.buttonText
-                                verticalAlignment: Text.AlignVCenter
-                                horizontalAlignment: Text.AlignHCenter
-                            }
-                            indicator: Kirigami.Icon {
-                                x: resolutionBox.mirrored ? 6 : resolutionBox.width - width - 6
-                                y: (resolutionBox.height - height) / 2
-                                width: 14
-                                height: 14
-                                source: "go-down"
-                                color: resolutionBox.palette.buttonText
-                                isMask: true
-                            }
-                            popup.popupType: Popup.Window
-                            model: ["1:1", "1080p", "720p", "540p", "360p", "270p"]
-                            currentIndex: root.resolution
-                            onActivated: index => root.changeResolution(index)
-                            ToolTip.visible: hovered
-                            ToolTip.text: KI18n.i18n("Preview resolution - lower resolution means faster preview")
-                        }
-                    }
-                    Component {
-                        id: timeEditor
-                        ClipTimeField {
-                            relativeEditing: true
-                            implicitWidth: root.compact ? 120 : 132
-                            backend: root.timecode
-                            objectName: "monitorTimecode"
-                            offset: root.offset
-                            maximumFrame: root.maximum
-                            font.bold: root.activeMonitor
-                            Component.onCompleted: root.timeField = this
-                            onOffsetChanged: refresh()
-                            onBackendChanged: refresh()
-                            frame: root.frame
-                            onFrameEdited: n => root.seek(n)
-                        }
-                    }
-                    Component {
                         id: levelsView
                         MixerMeter {
                             objectName: "monitorLevels"
@@ -239,6 +230,15 @@ Pane {
                         }
                     }
                 }
+            }
+            SettingsIconButton {
+                id: quickActions
+                objectName: "compactMonitorActions"
+                visible: !!root.workspace?.timeline && !root.workspace.showShortcuts && !root.workspace.fullscreen
+                implicitWidth: root.buttonWidth
+                symbol: "tools-wizard"
+                label: KI18n.i18n("Artificial Intelligence")
+                onClicked: root.workspace.timeline.triggerMonitorAction(-1, quickActions)
             }
             Item { Layout.fillWidth: true; visible: !root.monitor }
         }

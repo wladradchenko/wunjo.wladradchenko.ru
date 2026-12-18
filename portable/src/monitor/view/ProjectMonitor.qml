@@ -129,6 +129,8 @@ Item {
 
             K.MonitorOverlay {
                 anchors.fill: frame
+                inspect: root.controller.speed === 0 && root.zoom <= 1 && root.duration > 0
+                dimensions: Qt.size(root.profile.x, root.profile.y)
                 color: K.WunjoSettings.overlayColor
                 overlayType: root.overlayType
             }
