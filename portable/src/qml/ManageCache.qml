@@ -271,7 +271,7 @@ Rectangle {
                 cancelButton.forceActiveFocus()
             messageView.contentItem.contentY = 0
         }
-        onAccepted: if (action) action()
+        onAccepted: if (action) action.call(undefined)
         onRejected: { root.backend.cancel(); root.cleanupBackups = false }
         onClosed: Qt.callLater(root.nextCleanup)
         contentItem: ScrollView {

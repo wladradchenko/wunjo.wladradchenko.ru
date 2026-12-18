@@ -41,51 +41,49 @@ Menu {
 
     Component { id: divider; MenuSeparator {} }
     Component { id: leaf; Entry {} }
-    Component {
-        id: nested
-        Menu {
-            id: branch
-            required property var command
-            required property var source
-            title: command?.text ?? ""
-            enabled: !!command?.enabled
-            popupType: Popup.Window
-            cascade: true
-            padding: root.padding
-            margins: root.margins
-            implicitWidth: Math.max(180, Math.min(470, implicitContentWidth + 2 * padding))
-            delegate: Entry {}
-            onAboutToShow: root.populate(branch)
-            onClosed: {
-                // Release stale entries before the next keyboard navigation starts.
-                while (count > 0) {
-                    const submenu = menuAt(0)
-                    if (submenu)
-                        removeMenu(submenu)
-                    else
-                        removeItem(itemAt(0))
-                }
+    Component { id: nested; Branch {} }
+    component Branch: Menu {
+        id: branch
+        required property var command
+        required property var source
+        title: command?.text ?? ""
+        enabled: !!command?.enabled
+        popupType: Popup.Window
+        cascade: true
+        padding: root.padding
+        margins: root.margins
+        implicitWidth: Math.max(180, Math.min(470, implicitContentWidth + 2 * padding))
+        delegate: Entry {}
+        onAboutToShow: root.populate(branch)
+        onClosed: {
+            // Release stale entries before the next keyboard navigation starts.
+            while (count > 0) {
+                const submenu = menuAt(0)
+                if (submenu)
+                    removeMenu(submenu)
+                else
+                    removeItem(itemAt(0))
             }
-            onOpened: {
-                // Entries were created after keyboard navigation entered the submenu.
-                if (currentIndex < 0 && !parent?.hovered) {
-                    for (let i = 0; i < count; ++i) {
-                        const candidate = itemAt(i)
-                        if (candidate instanceof MenuItem && candidate.enabled) {
-                            currentIndex = i
-                            candidate.forceActiveFocus(Qt.TabFocusReason)
-                            break
-                        }
+        }
+        onOpened: {
+            // Entries were created after keyboard navigation entered the submenu.
+            if (currentIndex < 0 && !(parent as MenuItem)?.hovered) {
+                for (let i = 0; i < count; ++i) {
+                    const candidate = itemAt(i)
+                    if (candidate instanceof MenuItem && candidate.enabled) {
+                        currentIndex = i
+                        candidate.forceActiveFocus(Qt.TabFocusReason)
+                        break
                     }
                 }
             }
-            onAboutToHide: root.presenter?.dismissed(source)
         }
+        onAboutToHide: root.presenter?.dismissed(source)
     }
 
     component Entry: MenuItem {
         id: entry
-        property var command: subMenu?.command ?? null
+        property var command: (subMenu as Branch)?.command ?? null
         property bool section: false
         property color swatch: "transparent"
         Keys.onShortcutOverride: event => {

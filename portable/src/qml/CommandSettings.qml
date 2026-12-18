@@ -13,9 +13,11 @@ Pane {
     padding: 14
     focus: true
     Keys.onEscapePressed: Window.window.close()
+    // Both editor components implement save(), reset() and dirty.
+    readonly property var activeEditor: editor.item
     function apply() {
         notice.text = ""
-        return editor.item.save()
+        return activeEditor.save()
     }
     Connections {
         target: root.backend
@@ -48,7 +50,7 @@ Pane {
                 objectName: "resetCommands"
                 text: KI18n.i18n("Defaults")
                 icon.name: "edit-undo"
-                onClicked: editor.item.reset()
+                onClicked: root.activeEditor.reset()
             }
             SettingsIconButton {
                 visible: root.shortcuts
@@ -71,7 +73,7 @@ Pane {
             SettingsActionButton {
                 objectName: "applyCommands"
                 text: KI18n.i18n("Apply")
-                enabled: editor.item?.dirty ?? false
+                enabled: root.activeEditor?.dirty ?? false
                 onClicked: root.apply()
             }
         }

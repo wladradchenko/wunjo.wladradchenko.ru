@@ -109,12 +109,18 @@ ApplicationWindow {
                         keyNavigationEnabled: true
                         model: paletteBox.presets
                         currentIndex: Math.max(0, model.indexOf(root.selectedColor.toString()))
-                        Keys.onReturnPressed: currentItem.click()
-                        Keys.onEnterPressed: currentItem.click()
-                        Keys.onSpacePressed: currentItem.click()
+                        function selectColor(index: int) {
+                            if (index < 0 || index >= count) return
+                            root.selectedColor = model[index]
+                            swatches.close()
+                        }
+                        Keys.onReturnPressed: selectColor(currentIndex)
+                        Keys.onEnterPressed: selectColor(currentIndex)
+                        Keys.onSpacePressed: selectColor(currentIndex)
                         delegate: Button {
                             id: swatch
                             required property string modelData
+                            required property int index
                             width: grid.cellWidth
                             height: grid.cellHeight
                             Accessible.name: modelData
@@ -129,10 +135,7 @@ ApplicationWindow {
                                 border.color: swatch.hovered || swatch.GridView.isCurrentItem ? colors.highlightedText : colors.mid
                                 border.width: swatch.hovered || swatch.GridView.isCurrentItem ? 2 : 1
                             }
-                            onClicked: {
-                                root.selectedColor = modelData
-                                swatches.close()
-                            }
+                            onClicked: grid.selectColor(index)
                         }
                     }
                     SettingsActionButton {

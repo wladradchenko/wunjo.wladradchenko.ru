@@ -6,9 +6,11 @@ import QtQuick.Layouts
 import org.kde.ki18n
 import org.kde.kirigami as Kirigami
 
-ColumnLayout {
+Item {
     id: root
     required property var backend
+    implicitWidth: content.implicitWidth
+    implicitHeight: content.implicitHeight
     property bool dirty: false
     property var timeline: backend.toolbar("timelineToolBar", false)
     property var main: backend.toolbar("mainToolBar", false)
@@ -20,7 +22,6 @@ ColumnLayout {
         return items
     }
     property var changes: ({})
-    spacing: 10
     function save() {
         if (!dirty) return true
         if (!backend.saveBars(timeline, main, changes)) return false
@@ -64,24 +65,13 @@ ColumnLayout {
         items.splice(pos + delta, 0, items.splice(pos, 1)[0])
         update(items, pos + delta)
     }
-    RowLayout {
-        spacing: 10
-        Label { text: KI18n.i18n("Toolbar") }
-        ComboBox {
-            id: selector
-            objectName: "toolbarSelector"
-            Layout.fillWidth: true
-            Layout.preferredHeight: 32
-            model: [KI18n.i18n("Timeline Toolbar"), KI18n.i18n("Main Toolbar")]
-            onActivated: { active.filter.clear(); available.filter.clear(); active.select(0) }
-        }
-    }
     component CommandList: ColumnLayout {
         id: column
         required property bool currentList
         required property var items
-        readonly property string selected: list.currentItem?.modelData.id ?? ""
-        readonly property int position: list.currentItem?.modelData.position ?? -1
+        readonly property var selection: list.model[list.currentIndex]
+        readonly property string selected: selection?.id ?? ""
+        readonly property int position: selection?.position ?? -1
         property alias filter: search
         Layout.fillWidth: true
         Layout.preferredWidth: 1
@@ -173,57 +163,74 @@ ColumnLayout {
             }
         }
     }
-    RowLayout {
+    ColumnLayout {
+        id: content
+        anchors.fill: parent
         spacing: 10
-        Layout.fillHeight: true
-        Layout.fillWidth: true
-        CommandList {
-            id: available
-            currentList: false
-            items: {
-                const used = new Set(root.current)
-                return ["Separator", "Spacer", ...root.all.filter(x => !used.has(x.id)).map(x => x.id)]
+        RowLayout {
+            spacing: 10
+            Label { text: KI18n.i18n("Toolbar") }
+            ComboBox {
+                id: selector
+                objectName: "toolbarSelector"
+                Layout.fillWidth: true
+                Layout.preferredHeight: 32
+                model: [KI18n.i18n("Timeline Toolbar"), KI18n.i18n("Main Toolbar")]
+                onActivated: { active.filter.clear(); available.filter.clear(); active.select(0) }
             }
         }
-        ColumnLayout {
-            spacing: 5
-            SettingsIconButton {
-                objectName: "addAction"
-                label: KI18n.i18n("Add action")
-                symbol: "go-next"
-                enabled: !!available.selected
-                onClicked: root.add()
+        RowLayout {
+            spacing: 10
+            Layout.fillHeight: true
+            Layout.fillWidth: true
+            CommandList {
+                id: available
+                currentList: false
+                items: {
+                    const used = new Set(root.current)
+                    return ["Separator", "Spacer", ...root.all.filter(x => !used.has(x.id)).map(x => x.id)]
+                }
             }
-            SettingsIconButton {
-                objectName: "removeAction"
-                label: KI18n.i18n("Remove action")
-                symbol: "go-previous"
-                enabled: !!active.selected
-                onClicked: root.remove()
+            ColumnLayout {
+                spacing: 5
+                SettingsIconButton {
+                    objectName: "addAction"
+                    label: KI18n.i18n("Add action")
+                    symbol: "go-next"
+                    enabled: !!available.selected
+                    onClicked: root.add()
+                }
+                SettingsIconButton {
+                    objectName: "removeAction"
+                    label: KI18n.i18n("Remove action")
+                    symbol: "go-previous"
+                    enabled: !!active.selected
+                    onClicked: root.remove()
+                }
+                Item { implicitHeight: 8 }
+                SettingsIconButton {
+                    objectName: "moveUp"
+                    label: KI18n.i18n("Move up")
+                    symbol: "go-up"
+                    enabled: active.position > 0 && !active.filter.text
+                    onClicked: root.move(-1)
+                }
+                SettingsIconButton {
+                    objectName: "moveDown"
+                    label: KI18n.i18n("Move down")
+                    symbol: "go-down"
+                    enabled: active.position >= 0 && active.position < root.current.length - 1 && !active.filter.text
+                    onClicked: root.move(1)
+                }
             }
-            Item { implicitHeight: 8 }
-            SettingsIconButton {
-                objectName: "moveUp"
-                label: KI18n.i18n("Move up")
-                symbol: "go-up"
-                enabled: active.position > 0 && !active.filter.text
-                onClicked: root.move(-1)
-            }
-            SettingsIconButton {
-                objectName: "moveDown"
-                label: KI18n.i18n("Move down")
-                symbol: "go-down"
-                enabled: active.position >= 0 && active.position < root.current.length - 1 && !active.filter.text
-                onClicked: root.move(1)
-            }
+            CommandList { id: active; currentList: true; items: root.current }
         }
-        CommandList { id: active; currentList: true; items: root.current }
-    }
-    RowLayout {
-        Layout.alignment: Qt.AlignRight
-        enabled: !!root.byId[active.selected]?.id
-        SettingsActionButton { text: KI18n.i18n("Change Icon…"); onClicked: icons.open() }
-        SettingsActionButton { text: KI18n.i18n("Change Text…"); onClicked: { titleField.text = root.caption(active.selected); rename.open() } }
+        RowLayout {
+            Layout.alignment: Qt.AlignRight
+            enabled: !!root.byId[active.selected]?.id
+            SettingsActionButton { text: KI18n.i18n("Change Icon…"); onClicked: icons.open() }
+            SettingsActionButton { text: KI18n.i18n("Change Text…"); onClicked: { titleField.text = root.caption(active.selected); rename.open() } }
+        }
     }
     function customize(name, value) {
         const result = Object.assign({}, changes)

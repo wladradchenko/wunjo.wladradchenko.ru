@@ -32,8 +32,10 @@ Item {
     }
     // A native video window always stacks above Quick items. Keep its viewport
     // inside the uncovered part of the monitor while a sidebar is open.
-    readonly property Item overlay: Window.window?.overlayGroup ?? null
-    readonly property int edge: Window.window?.overlayEdge ?? 0
+    // Only the main workspace supplies overlay geometry. Floating docks have their own windows.
+    readonly property var hostWindow: Window.window
+    readonly property Item overlay: hostWindow?.overlayGroup ?? null
+    readonly property int edge: hostWindow?.overlayEdge ?? 0
     readonly property rect covered: {
         if (!overlay || !overlay.visible) return Qt.rect(0, 0, 0, 0)
         for (let item = workspace; item; item = item.parent) {

@@ -254,7 +254,7 @@ ApplicationWindow {
             cancel.forceActiveFocus()
             scroll.contentItem.contentY = 0
         }
-        onAccepted: action()
+        onAccepted: action.call(undefined)
         contentItem: ScrollView {
             id: scroll
             contentWidth: availableWidth
