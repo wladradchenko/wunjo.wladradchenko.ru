@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Templates as T
 import QtQuick.Layouts
 import org.kde.ki18n
 
@@ -74,6 +75,23 @@ ColumnLayout {
         id: commands
         panel: root.panel
         parent: inputFrame
+    }
+
+    // The neighbouring monitor is a native window above the Quick overlay.
+    component ComposerHint: ToolTip {
+        required property T.AbstractButton button
+        parent: button
+        popupType: Popup.Window
+        visible: button.hovered && !button.down && !commands.visible
+        delay: 400
+        text: button.Accessible.name
+        implicitWidth: Math.min(360, Math.ceil(implicitContentWidth) + leftPadding + rightPadding + 1)
+    }
+
+    component ComposerButton: SettingsIconButton {
+        id: action
+        ToolTip.visible: false
+        ComposerHint { button: action }
     }
 
     Frame {
@@ -167,29 +185,36 @@ ColumnLayout {
                 onSubmitted: root.submit()
             }
             RowLayout {
-                Layout.leftMargin: 5
-                Layout.rightMargin: 5
-                spacing: 3
+                readonly property real size: Math.max(20, Math.min(32, Math.floor((root.width - 12) / 4)))
+                id: actions
+                Layout.leftMargin: 3
+                Layout.rightMargin: 3
+                spacing: 1
                 SettingsActionButton {
+                    id: commandsButton
                     objectName: "chatCommands"
                     icon.name: "adjustlevels"
                     text: KI18n.i18n("Commands")
                     flat: true
-                    implicitHeight: 32
-                    horizontalPadding: 8
+                    Layout.preferredWidth: root.width < 265 ? actions.size : implicitWidth
+                    implicitHeight: actions.size
+                    horizontalPadding: 3
                     display: root.width < 265 ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
                     Accessible.name: KI18n.i18n("Commands and settings")
-                    ToolTip.visible: hovered && !commands.visible
-                    ToolTip.text: Accessible.name
+                    ComposerHint { button: commandsButton; x: 0 }
                     onClicked: commands.open()
                 }
-                SettingsIconButton {
+                ComposerButton {
+                    implicitWidth: actions.size
+                    implicitHeight: actions.size
                     symbol: "mail-attachment"
                     label: KI18n.i18n("Attach files for the assistant to work on")
                     onClicked: root.panel.controller.chooseAttachments()
                 }
-                SettingsIconButton {
+                ComposerButton {
                     objectName: "chatVoice"
+                    implicitWidth: actions.size
+                    implicitHeight: actions.size
                     symbol: root.recording ? "media-playback-stop" : "audio-input-microphone"
                     enabled: !root.transcribing
                     label: root.recording ? KI18n.i18n("Stop recording") : root.transcribing ? KI18n.i18n("Transcribing…") : KI18n.i18n("Voice input (Whisper)")
@@ -201,8 +226,10 @@ ColumnLayout {
                     elide: Text.ElideRight
                     text: root.transcribing ? KI18n.i18n("Transcribing…") : root.recording ? KI18n.i18n("Stop recording") : ""
                 }
-                SettingsIconButton {
+                ComposerButton {
                     objectName: "chatSend"
+                    implicitWidth: actions.size
+                    implicitHeight: actions.size
                     symbol: root.busy ? "media-playback-stop" : "arrow-up"
                     label: root.busy ? KI18n.i18n("Stop the assistant") : KI18n.i18n("Send (Enter)")
                     palette.windowText: root.panel.palette.window

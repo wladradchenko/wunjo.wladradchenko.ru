@@ -7,7 +7,7 @@ import org.kde.kirigami as Kirigami
 Button {
     id: button
     property bool alignToStart: false
-    implicitHeight: Math.max(34, Math.ceil(metrics.height) + 10)
+    implicitHeight: Math.max(34, Math.max(Math.ceil(metrics.height), implicitContentHeight) + 10)
     icon.width: 16
     icon.height: 16
     FontMetrics { id: metrics; font: button.font }
@@ -20,10 +20,10 @@ Button {
     background: Rectangle {
         anchors.fill: parent
         anchors.margins: 1
-        radius: 4
+        radius: 6
         visible: !button.flat || button.hovered || button.down || button.visualFocus || button.checked
-        color: button.down || button.checked ? button.palette.mid : button.palette.button
-        border.color: button.visualFocus || button.hovered || button.checked ? button.palette.highlight : button.palette.mid
+        color: button.highlighted ? button.palette.highlight : button.down || button.checked ? Qt.tint(button.palette.button, Qt.alpha(button.palette.link, 0.17)) : button.palette.button
+        border.color: button.visualFocus || button.hovered || button.checked ? button.palette.link : Qt.alpha(button.palette.text, 0.1)
         opacity: button.enabled ? 1 : 0.5
     }
 
@@ -50,11 +50,12 @@ Button {
                 Layout.minimumWidth: 0
                 font: button.font
                 // Some themes supply black disabled text even on dark buttons.
-                color: button.enabled ? button.palette.buttonText : button.palette.active.buttonText
+                color: button.highlighted ? button.palette.highlightedText : button.enabled ? button.palette.buttonText : button.palette.active.buttonText
                 opacity: button.enabled ? 1 : 0.62
                 text: button.text
                 textFormat: Text.PlainText
-                elide: Text.ElideRight
+                wrapMode: Text.Wrap
+                horizontalAlignment: button.alignToStart ? Text.AlignLeft : Text.AlignHCenter
             }
         }
     }

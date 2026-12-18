@@ -15,7 +15,7 @@
     </entry>
     <entry name="binMode" type="Int">
       <label>Bin view mode.</label>
-      <default>0</default>
+      <default>1</default>
     </entry>
     <entry name="bin_zoom" type="Int">
       <label>Bin default zoom.</label>
@@ -581,7 +581,7 @@
 
     <entry name="window_background" type="Color">
       <label>Background color for OpenGL monitor.</label>
-      <default>#535353</default>
+      <default>#18181B</default>
     </entry>
 
     <entry name="showMonitorGrid" type="Bool">
@@ -1278,12 +1278,12 @@
 
     <entry name="thumbColor1" type="Color">
       <label>Color to draw even audio channels.</label>
-      <default>#7FD6A0</default>
+      <default>#16BC98</default>
     </entry>
 
     <entry name="thumbColor2" type="Color">
       <label>Color to draw odd audio channels.</label>
-      <default>#A2E0B2</default>
+      <default>#59D9B9</default>
     </entry>
 
     <entry name="videoColor" type="Color">
@@ -1486,7 +1486,7 @@
     </entry>
     <entry name="accentcolor" type="Color">
       <label>Primary accent color for main controls.</label>
-      <default>#C8EDD2</default>
+      <default>#3B82F6</default>
     </entry>
     <entry name="force_breeze" type="Bool">
       <label>Force breeze icon theme for consistent look.</label>

@@ -43,7 +43,7 @@
                 "placeholders": [
                     {
                         "isFloatingWindow": false,
-                        "itemIndex": 10,
+                        "itemIndex": 11,
                         "mainWindowUniqueName": "WunjoKDDock"
                     }
                 ],
@@ -109,7 +109,7 @@
                 "placeholders": [
                     {
                         "isFloatingWindow": false,
-                        "itemIndex": 5,
+                        "itemIndex": 6,
                         "mainWindowUniqueName": "WunjoKDDock"
                     }
                 ],
@@ -131,7 +131,7 @@
                 "placeholders": [
                     {
                         "isFloatingWindow": false,
-                        "itemIndex": 5,
+                        "itemIndex": 6,
                         "mainWindowUniqueName": "WunjoKDDock"
                     }
                 ],
@@ -153,7 +153,7 @@
                 "placeholders": [
                     {
                         "isFloatingWindow": false,
-                        "itemIndex": 5,
+                        "itemIndex": 6,
                         "mainWindowUniqueName": "WunjoKDDock"
                     }
                 ],
@@ -175,7 +175,7 @@
                 "placeholders": [
                     {
                         "isFloatingWindow": false,
-                        "itemIndex": 5,
+                        "itemIndex": 6,
                         "mainWindowUniqueName": "WunjoKDDock"
                     }
                 ],
@@ -241,7 +241,7 @@
                 "placeholders": [
                     {
                         "isFloatingWindow": false,
-                        "itemIndex": 11,
+                        "itemIndex": 4,
                         "mainWindowUniqueName": "WunjoKDDock"
                     }
                 ],
@@ -263,7 +263,7 @@
                 "placeholders": [
                     {
                         "isFloatingWindow": false,
-                        "itemIndex": 11,
+                        "itemIndex": 4,
                         "mainWindowUniqueName": "WunjoKDDock"
                     }
                 ],
@@ -307,7 +307,7 @@
                 "placeholders": [
                     {
                         "isFloatingWindow": false,
-                        "itemIndex": 5,
+                        "itemIndex": 6,
                         "mainWindowUniqueName": "WunjoKDDock"
                     }
                 ],
@@ -439,7 +439,7 @@
                 "placeholders": [
                     {
                         "isFloatingWindow": false,
-                        "itemIndex": 4,
+                        "itemIndex": 5,
                         "mainWindowUniqueName": "WunjoKDDock"
                     }
                 ],
@@ -461,7 +461,7 @@
                 "placeholders": [
                     {
                         "isFloatingWindow": false,
-                        "itemIndex": 7,
+                        "itemIndex": 8,
                         "mainWindowUniqueName": "WunjoKDDock"
                     }
                 ],
@@ -483,7 +483,7 @@
                 "placeholders": [
                     {
                         "isFloatingWindow": false,
-                        "itemIndex": 6,
+                        "itemIndex": 7,
                         "mainWindowUniqueName": "WunjoKDDock"
                     }
                 ],
@@ -505,7 +505,7 @@
                 "placeholders": [
                     {
                         "isFloatingWindow": false,
-                        "itemIndex": 8,
+                        "itemIndex": 9,
                         "mainWindowUniqueName": "WunjoKDDock"
                     }
                 ],
@@ -527,7 +527,7 @@
                 "placeholders": [
                     {
                         "isFloatingWindow": false,
-                        "itemIndex": 9,
+                        "itemIndex": 10,
                         "mainWindowUniqueName": "WunjoKDDock"
                     }
                 ],
@@ -613,10 +613,10 @@
                             "mixer"
                         ],
                         "geometry": {
-                            "height": 506,
-                            "width": 1057,
-                            "x": 351,
-                            "y": 0
+                            "x": 1144,
+                            "y": 0,
+                            "width": 420,
+                            "height": 542
                         },
                         "id": "160197",
                         "isNull": false,
@@ -630,10 +630,10 @@
                             "timeline"
                         ],
                         "geometry": {
-                            "height": 543,
-                            "width": 1057,
                             "x": 351,
-                            "y": 506
+                            "y": 542,
+                            "width": 1213,
+                            "height": 507
                         },
                         "id": "160260",
                         "isNull": false,
@@ -647,10 +647,10 @@
                             "audiospectrum"
                         ],
                         "geometry": {
-                            "height": 147,
-                            "width": 506,
-                            "x": 1408,
-                            "y": 426
+                            "x": 1564,
+                            "y": 0,
+                            "width": 350,
+                            "height": 339
                         },
                         "id": "160292",
                         "isNull": false,
@@ -683,10 +683,10 @@
                             "projectmonitor"
                         ],
                         "geometry": {
-                            "height": 426,
-                            "width": 506,
-                            "x": 1408,
-                            "y": 0
+                            "x": 351,
+                            "y": 0,
+                            "width": 793,
+                            "height": 542
                         },
                         "id": "215555",
                         "isNull": false,
@@ -700,10 +700,10 @@
                             "effect_stack"
                         ],
                         "geometry": {
-                            "height": 476,
-                            "width": 506,
-                            "x": 1408,
-                            "y": 573
+                            "x": 1564,
+                            "y": 339,
+                            "width": 350,
+                            "height": 710
                         },
                         "id": "225269",
                         "isNull": false,
@@ -829,25 +829,47 @@
                                             }
                                         },
                                         {
+                                            "guestId": "215555",
+                                            "isContainer": false,
+                                            "isVisible": true,
+                                            "sizingInfo": {
+                                                "geometry": {
+                                                    "x": 0,
+                                                    "y": 0,
+                                                    "width": 793,
+                                                    "height": 542
+                                                },
+                                                "maxSizeHint": {
+                                                    "height": 524317,
+                                                    "width": 524293
+                                                },
+                                                "minSize": {
+                                                    "width": 215,
+                                                    "height": 205
+                                                },
+                                                "percentageWithinParent": 0.6537510305028854
+                                            }
+                                        },
+                                        {
                                             "guestId": "160197",
                                             "isContainer": false,
                                             "isVisible": true,
                                             "sizingInfo": {
                                                 "geometry": {
-                                                    "height": 506,
-                                                    "width": 1057,
-                                                    "x": 0,
-                                                    "y": 0
+                                                    "x": 793,
+                                                    "y": 0,
+                                                    "width": 420,
+                                                    "height": 542
                                                 },
                                                 "maxSizeHint": {
                                                     "height": 524293,
                                                     "width": 524293
                                                 },
                                                 "minSize": {
-                                                    "height": 205,
-                                                    "width": 264
+                                                    "width": 270,
+                                                    "height": 205
                                                 },
-                                                "percentageWithinParent": 1.0
+                                                "percentageWithinParent": 0.3462489694971146
                                             }
                                         },
                                         {
@@ -961,20 +983,20 @@
                                     "orientation": 1,
                                     "sizingInfo": {
                                         "geometry": {
-                                            "height": 506,
-                                            "width": 1057,
                                             "x": 0,
-                                            "y": 0
+                                            "y": 0,
+                                            "width": 1213,
+                                            "height": 542
                                         },
                                         "maxSizeHint": {
                                             "height": 524293,
                                             "width": 524293
                                         },
                                         "minSize": {
-                                            "height": 205,
-                                            "width": 264
+                                            "width": 485,
+                                            "height": 205
                                         },
-                                        "percentageWithinParent": 0.48236415633937085
+                                        "percentageWithinParent": 0.5166825548141086
                                     }
                                 },
                                 {
@@ -985,10 +1007,10 @@
                                             "isVisible": true,
                                             "sizingInfo": {
                                                 "geometry": {
-                                                    "height": 543,
-                                                    "width": 1057,
                                                     "x": 0,
-                                                    "y": 0
+                                                    "y": 0,
+                                                    "width": 1213,
+                                                    "height": 507
                                                 },
                                                 "maxSizeHint": {
                                                     "height": 524287,
@@ -1007,10 +1029,10 @@
                                     "orientation": 1,
                                     "sizingInfo": {
                                         "geometry": {
-                                            "height": 543,
-                                            "width": 1057,
                                             "x": 0,
-                                            "y": 506
+                                            "y": 542,
+                                            "width": 1213,
+                                            "height": 507
                                         },
                                         "maxSizeHint": {
                                             "height": 524287,
@@ -1020,7 +1042,7 @@
                                             "height": 90,
                                             "width": 80
                                         },
-                                        "percentageWithinParent": 0.5176358436606292
+                                        "percentageWithinParent": 0.48331744518589137
                                     }
                                 }
                             ],
@@ -1029,56 +1051,34 @@
                             "orientation": 2,
                             "sizingInfo": {
                                 "geometry": {
-                                    "height": 1049,
-                                    "width": 1057,
                                     "x": 351,
-                                    "y": 0
+                                    "y": 0,
+                                    "width": 1213,
+                                    "height": 1049
                                 },
                                 "maxSizeHint": {
                                     "height": 1048580,
                                     "width": 524287
                                 },
                                 "minSize": {
-                                    "height": 295,
-                                    "width": 264
+                                    "width": 485,
+                                    "height": 295
                                 },
-                                "percentageWithinParent": 0.5522466039707419
+                                "percentageWithinParent": 0.6337513061650992
                             }
                         },
                         {
                             "children": [
-                                {
-                                    "guestId": "215555",
-                                    "isContainer": false,
-                                    "isVisible": true,
-                                    "sizingInfo": {
-                                        "geometry": {
-                                            "height": 426,
-                                            "width": 506,
-                                            "x": 0,
-                                            "y": 0
-                                        },
-                                        "maxSizeHint": {
-                                            "height": 524317,
-                                            "width": 524293
-                                        },
-                                        "minSize": {
-                                            "height": 230,
-                                            "width": 326
-                                        },
-                                        "percentageWithinParent": 0.40610104861773116
-                                    }
-                                },
                                 {
                                     "guestId": "160292",
                                     "isContainer": false,
                                     "isVisible": true,
                                     "sizingInfo": {
                                         "geometry": {
-                                            "height": 147,
-                                            "width": 506,
                                             "x": 0,
-                                            "y": 426
+                                            "y": 0,
+                                            "width": 350,
+                                            "height": 339
                                         },
                                         "maxSizeHint": {
                                             "height": 524293,
@@ -1088,7 +1088,7 @@
                                             "height": 118,
                                             "width": 103
                                         },
-                                        "percentageWithinParent": 0.14013346043851288
+                                        "percentageWithinParent": 0.323164918970448
                                     }
                                 },
                                 {
@@ -1097,10 +1097,10 @@
                                     "isVisible": true,
                                     "sizingInfo": {
                                         "geometry": {
-                                            "height": 476,
-                                            "width": 506,
                                             "x": 0,
-                                            "y": 573
+                                            "y": 339,
+                                            "width": 350,
+                                            "height": 710
                                         },
                                         "maxSizeHint": {
                                             "height": 524293,
@@ -1110,7 +1110,7 @@
                                             "height": 111,
                                             "width": 89
                                         },
-                                        "percentageWithinParent": 0.45376549094375596
+                                        "percentageWithinParent": 0.676835081029552
                                     }
                                 }
                             ],
@@ -1119,20 +1119,20 @@
                             "orientation": 2,
                             "sizingInfo": {
                                 "geometry": {
-                                    "height": 1049,
-                                    "width": 506,
-                                    "x": 1408,
-                                    "y": 0
+                                    "x": 1564,
+                                    "y": 0,
+                                    "width": 350,
+                                    "height": 1049
                                 },
                                 "maxSizeHint": {
                                     "height": 1572903,
                                     "width": 524293
                                 },
                                 "minSize": {
-                                    "height": 459,
-                                    "width": 326
+                                    "width": 158,
+                                    "height": 229
                                 },
-                                "percentageWithinParent": 0.26436781609195403
+                                "percentageWithinParent": 0.18286311389759666
                             }
                         }
                     ],

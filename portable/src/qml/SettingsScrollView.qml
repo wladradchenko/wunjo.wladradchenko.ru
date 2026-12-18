@@ -6,7 +6,7 @@ import QtQuick.Layouts
 Control {
     id: root
     default property alias items: body.data
-    padding: 10
+    padding: 14
     contentItem: Item {
         id: viewport
         Flickable {
@@ -21,7 +21,7 @@ Control {
             ColumnLayout {
                 id: body
                 width: parent.width
-                spacing: 10
+                spacing: 12
             }
 
             ScrollBar.vertical: ScrollBar {

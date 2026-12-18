@@ -94,6 +94,7 @@ public:
     }
     QUrl floatingWindowFilename() const override { return QUrl(u"qrc:/layouts/DockWindow.qml"_s); }
     QUrl groupFilename() const override { return QUrl(u"qrc:/layouts/DockGroup.qml"_s); }
+    QUrl dockwidgetFilename() const override { return QUrl(u"qrc:/layouts/DockSurface.qml"_s); }
     QUrl titleBarFilename() const override { return QUrl(u"qrc:/layouts/DockTitle.qml"_s); }
     QUrl separatorFilename() const override { return QUrl(u"qrc:/layouts/DockSeparator.qml"_s); }
 };
@@ -158,7 +159,7 @@ void EditorShell::bindActions(LayoutManagement *layouts, const QList<QAction *> 
     m_applicationMenu->addActions(menus);
     m_header = new QuickPanel(Core::sharedQmlEngine(), m_window->findChild<QQuickItem *>(u"workspaceHeader"_s));
     m_header->setInitialProperties({{u"shell"_s, QVariant::fromValue(this)}, {u"layouts"_s, QVariant::fromValue(layouts)},
-                                    {u"menus"_s, commands(menus)}});
+                                    {u"renderAction"_s, QVariant::fromValue(pCore->commands().action(u"project_render"_s))}});
     m_header->loadFromModule(u"online.wunjo.make"_s, u"EditorHeader"_s);
     auto &registry = pCore->commands();
     auto *footer = m_footer->rootObject();
@@ -297,16 +298,18 @@ void EditorShell::toggleAutoHide(QObject *bar)
     DockArea::toggleAutoHide(bar);
 }
 
-bool EditorShell::hasProjectBin(QObject *group) const
+QStringList EditorShell::panelNames(QObject *group) const
 {
     namespace Dock = KDDockWidgets;
     auto *view = qobject_cast<Dock::QtQuick::View *>(group);
     auto *controller = view ? view->asController<Dock::Core::Group>() : nullptr;
-    if (!controller) {
-        return false;
+    QStringList names;
+    if (controller) {
+        for (const auto *dock : controller->dockWidgets()) {
+            names << dock->uniqueName();
+        }
     }
-    const auto docks = controller->dockWidgets();
-    return std::any_of(docks.cbegin(), docks.cend(), [](const auto *dock) { return dock->uniqueName() == u"project_bin"; });
+    return names;
 }
 
 bool EditorShell::isOverlay(QObject *bar) const

@@ -13,7 +13,7 @@ import online.wunjo.make as Wunjo
 Control {
     id: root
     required property Wunjo.ProjectBinControls controls
-    padding: 4
+    padding: 6
 
     function focusSearch() {
         search.forceActiveFocus(Qt.ShortcutFocusReason)
@@ -32,7 +32,7 @@ Control {
         Flow {
             id: commands
             Layout.fillWidth: true
-            spacing: 1
+            spacing: root.width < 266 ? 0 : 1
 
             Repeater {
                 model: root.controls
@@ -52,7 +52,7 @@ Control {
                     enabled: available
 
                     ToolButton {
-                        width: control.iconName.length > 0 ? 27 : implicitWidth
+                        width: control.iconName.length > 0 ? (root.width < 266 ? 23 : 27) : implicitWidth
                         height: 26
                         padding: 4
                         icon.name: control.iconName
@@ -72,10 +72,10 @@ Control {
 
                     ToolButton {
                         visible: control.interaction === Wunjo.ProjectBinControls.SplitMenu
-                        width: 18
+                        width: root.width < 266 ? 14 : 18
                         height: 26
                         padding: 3
-                        icon.name: "arrow-down"
+                        icon.name: "go-down"
                         icon.width: 11
                         display: AbstractButton.IconOnly
                         Accessible.name: KI18n.i18n("Show menu for %1", control.label)
@@ -86,7 +86,8 @@ Control {
         }
 
         RowLayout {
-            spacing: 2
+            Layout.fillWidth: true
+            spacing: 3
 
             Repeater {
                 model: [
@@ -100,7 +101,14 @@ Control {
                     required property var modelData
                     text: modelData.title
                     padding: 4
-                    Layout.preferredHeight: 26
+                    Layout.preferredHeight: 28
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    display: root.width < 335 ? AbstractButton.IconOnly : AbstractButton.TextOnly
+                    icon.name: ["view-grid", "video", "image-x-generic", "audio-x-generic"][index]
+                    required property int index
+                    ToolTip.visible: hovered
+                    ToolTip.text: text
                     focusPolicy: Qt.ClickFocus
                     checkable: true
                     checked: root.controls.mediaType === modelData.type
@@ -111,39 +119,39 @@ Control {
                 }
             }
 
-            TextField {
-                id: search
-                Layout.fillWidth: true
-                Layout.minimumWidth: 60
-                Layout.preferredHeight: 26
-                placeholderText: KI18n.i18n("Search…")
-                Accessible.name: KI18n.i18n("Bin Search")
-                selectByMouse: true
-                text: root.controls.searchText
-                rightPadding: clearButton.visible ? clearButton.width + 2 : leftPadding
-                onTextEdited: root.controls.searchText = text
-                Keys.onShortcutOverride: function(event) {
-                    if (event.key === Qt.Key_Escape && text.length > 0)
-                        event.accepted = true
-                }
-                Keys.onEscapePressed: root.controls.searchText = ""
+        }
+        SettingsField {
+            id: search
+            Layout.fillWidth: true
+            Layout.minimumWidth: 60
+            Layout.preferredHeight: 32
+            placeholderText: KI18n.i18n("Search…")
+            Accessible.name: KI18n.i18n("Bin Search")
+            selectByMouse: true
+            text: root.controls.searchText
+            rightPadding: clearButton.visible ? clearButton.width + 2 : leftPadding
+            onTextEdited: root.controls.searchText = text
+            Keys.onShortcutOverride: function(event) {
+                if (event.key === Qt.Key_Escape && text.length > 0)
+                    event.accepted = true
+            }
+            Keys.onEscapePressed: root.controls.searchText = ""
 
-                ToolButton {
-                    id: clearButton
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 22
-                    height: parent.height
-                    visible: search.text.length > 0 && search.width >= 80
-                    icon.name: "edit-clear-locationbar-rtl"
-                    icon.width: 14
-                    padding: 2
-                    display: AbstractButton.IconOnly
-                    Accessible.name: KI18n.i18n("Clear search")
-                    onClicked: {
-                        root.controls.searchText = ""
-                        search.forceActiveFocus(Qt.MouseFocusReason)
-                    }
+            ToolButton {
+                id: clearButton
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                width: 22
+                height: parent.height
+                visible: search.text.length > 0 && search.width >= 80
+                icon.name: "edit-clear-locationbar-rtl"
+                icon.width: 14
+                padding: 2
+                display: AbstractButton.IconOnly
+                Accessible.name: KI18n.i18n("Clear search")
+                onClicked: {
+                    root.controls.searchText = ""
+                    search.forceActiveFocus(Qt.MouseFocusReason)
                 }
             }
         }

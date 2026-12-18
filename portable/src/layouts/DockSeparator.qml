@@ -6,5 +6,5 @@ DockSeparatorBase {
     objectName: "dockSeparator"
     SystemPalette { id: colors }
     HoverHandler { id: hover }
-    color: hover.hovered ? colors.highlight : Qt.tint(colors.window, Qt.alpha(colors.windowText, 0.14))
+    color: hover.hovered ? colors.accent : Qt.tint(colors.window, Qt.alpha(colors.windowText, 0.055))
 }

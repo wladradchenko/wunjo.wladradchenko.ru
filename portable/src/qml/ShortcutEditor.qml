@@ -58,8 +58,8 @@ Item {
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            radius: 5
-            color: palette.base
+            radius: 8
+            color: palette.window
             border.color: palette.mid
             ColumnLayout {
                 anchors.fill: parent
@@ -68,11 +68,11 @@ Item {
                 RowLayout {
                     Layout.leftMargin: 12
                     Layout.rightMargin: 20
-                    Layout.preferredHeight: 34
+                    Layout.minimumHeight: 36
                     spacing: 6
                     Label { Layout.fillWidth: true; text: KI18n.i18n("Action"); font.bold: true }
-                    Label { Layout.preferredWidth: root.keyWidth; text: KI18n.i18n("Shortcut"); horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight }
-                    Label { Layout.preferredWidth: root.keyWidth; text: KI18n.i18n("Alternate"); horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight }
+                    Label { Layout.preferredWidth: root.keyWidth; text: KI18n.i18n("Shortcut"); horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap }
+                    Label { Layout.preferredWidth: root.keyWidth; text: KI18n.i18n("Alternate"); horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap }
                 }
                 Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: palette.mid }
                 TreeView {
@@ -159,7 +159,7 @@ Item {
                         readonly property bool last: node.valid && node.row + 1 === tree.model.rowCount(node.parent)
                         objectName: hasChildren ? "shortcutGroup_" + model.display : "shortcutAction_" + command.id
                         implicitWidth: tree.width - 14
-                        implicitHeight: Math.max(34, implicitContentHeight + 4)
+                        implicitHeight: Math.max(38, implicitContentHeight + 8)
                         padding: 0
                         leftPadding: 10 + depth * 20
                         rightPadding: 6
@@ -175,7 +175,7 @@ Item {
                             readonly property color lineColor: Qt.alpha(entry.palette.text, 0.26)
                             readonly property int branchX: 17 + 20 * (entry.depth - 1)
                             color: entry.hovered || (tree.activeFocus && tree.currentRow === entry.row)
-                                ? Qt.alpha(entry.palette.highlight, 0.22)
+                                ? Qt.alpha(entry.palette.link, 0.12)
                                 : entry.hasChildren ? Qt.alpha(entry.palette.text, 0.05) : "transparent"
                             Rectangle {
                                 visible: entry.depth === 2 && entry.node.valid
@@ -230,7 +230,7 @@ Item {
                                 text: entry.model.display
                                 textFormat: Text.PlainText
                                 font.weight: entry.hasChildren ? Font.DemiBold : Font.Normal
-                                elide: Text.ElideRight
+                                wrapMode: Text.Wrap
                                 ToolTip.visible: truncated && entry.hovered
                                 ToolTip.delay: 500
                                 ToolTip.text: text
@@ -242,17 +242,17 @@ Item {
                                     required property int index
                                     objectName: "binding_" + entry.command.id + "_" + index
                                     Layout.preferredWidth: root.keyWidth
-                                    Layout.preferredHeight: 28
+                                    Layout.preferredHeight: Math.max(28, implicitContentHeight + 6)
                                     Layout.minimumWidth: 0
                                     horizontalPadding: 8
                                     text: index === 0 ? entry.command.primary : entry.command.alternate
                                     Accessible.name: entry.command.label + " " + (text || KI18n.i18n("Not assigned"))
                                     onClicked: recorder.edit(entry.command, index)
                                     background: Rectangle {
-                                        radius: 4
-                                        color: binding.hovered || binding.visualFocus ? Qt.alpha(binding.palette.highlight, 0.23)
+                                        radius: 6
+                                        color: binding.hovered || binding.visualFocus ? Qt.alpha(binding.palette.link, 0.17)
                                             : binding.text ? binding.palette.button : "transparent"
-                                        border.color: binding.visualFocus ? binding.palette.highlight : binding.text ? binding.palette.mid : "transparent"
+                                        border.color: binding.visualFocus ? binding.palette.link : binding.text ? binding.palette.mid : "transparent"
                                     }
                                     contentItem: Label {
                                         text: binding.text || (binding.hovered ? KI18n.i18n("Assign…") : "—")
@@ -260,7 +260,7 @@ Item {
                                         color: binding.text ? binding.palette.buttonText : binding.palette.text
                                         verticalAlignment: Text.AlignVCenter
                                         horizontalAlignment: Text.AlignHCenter
-                                        elide: Text.ElideRight
+                                        wrapMode: Text.Wrap
                                     }
                                 }
                             }
@@ -299,7 +299,7 @@ Item {
                 }
             }
             Item { Layout.fillWidth: true }
-            Label { text: KI18n.i18n("Click a shortcut to change it"); opacity: 0.72; elide: Text.ElideRight; Layout.minimumWidth: 0 }
+            Label { text: KI18n.i18n("Click a shortcut to change it"); opacity: 0.72; wrapMode: Text.Wrap; Layout.minimumWidth: 0 }
         }
     }
     EditorDialog {

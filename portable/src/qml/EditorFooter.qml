@@ -86,7 +86,7 @@ RowLayout {
         text: bar.toolLabel
         leftPadding: 8
         rightPadding: 8
-        ToolTip.text: KI18n.i18n("Active tool and editing mode")
+        ToolTip.text: truncated ? text : KI18n.i18n("Active tool and editing mode")
         ToolTip.visible: hover.hovered
         HoverHandler { id: hover }
     }

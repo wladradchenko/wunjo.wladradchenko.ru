@@ -98,7 +98,7 @@ Rectangle {
     }
 
     signal clipClicked()
-    signal showClipMenu(int cid)
+    signal showClipMenu(int cid, bool aiOnly)
     signal showMixMenu(int cid)
     signal showCompositionMenu()
     signal showTimelineMenu()
@@ -186,7 +186,7 @@ Rectangle {
     function updatePalette() {
         root.color = activePalette.window
         root.textColor = activePalette.text
-        playhead.color = activePalette.windowText
+        playhead.color = activePalette.accent
         ruler.dimmedColor = (activePalette.text.r + activePalette.text.g + activePalette.text.b > 1.5) ? Qt.darker(activePalette.text, 1.3) : Qt.lighter(activePalette.text, 1.3)
         ruler.dimmedColor2 = (activePalette.text.r + activePalette.text.g + activePalette.text.b > 1.5) ? Qt.darker(activePalette.text, 2.2) : Qt.lighter(activePalette.text, 2.2)
         ruler.repaintRuler()
@@ -366,20 +366,10 @@ Rectangle {
         return Logic.getTrackIdFromPos(posInWidget.y - ruler.height + scrollView.contentY - subtitleTrack.height)
     }
 
-function getTrackColor(audio, header) {
-    var isDarkTheme = activePalette.window.hslLightness < activePalette.windowText.hslLightness
-    var lighterColor = activePalette.base.hslLightness > activePalette.alternateBase.hslLightness ? activePalette.base : activePalette.alternateBase;
-    var darkerColor = activePalette.base.hslLightness > activePalette.alternateBase.hslLightness ? activePalette.alternateBase : activePalette.base;
-
-    if (isDarkTheme) {
-        // For dark themes, choose the lighter color
-        return header ? Qt.darker(lighterColor, 1.05) : lighterColor;
-    } else {
-        // For light themes, choose the darker color
-        return header ? Qt.darker(darkerColor, 1.05) : darkerColor;
+    function getTrackColor(audio, header) {
+        if (header) return activePalette.window
+        return Qt.tint(activePalette.window, Qt.alpha(activePalette.windowText, audio ? 0.025 : 0.04))
     }
-
-}
 
     function centerViewOnCursor() {
         scrollView.contentX = Math.max(0, root.consumerPosition * root.timeScale - (scrollView.width / 2))
@@ -529,7 +519,7 @@ function getTrackColor(audio, header) {
     readonly property int collapsedHeight: Math.max(28, K.UiUtils.baseSizeMedium * 1.8)
     readonly property int minHeaderWidth: 6 * collapsedHeight
     readonly property bool autoTrackHeight: root.timeline.autotrackHeight
-    readonly property color selectedTrackColor: Qt.rgba(activePalette.highlight.r, activePalette.highlight.g, activePalette.highlight.b, 0.2)
+    readonly property color selectedTrackColor: Qt.alpha(activePalette.accent, 0.095)
     // Track separators use the page background colour → dark "gap" lines that match the
     // lane background insets, instead of light hard lines.
     readonly property color frameColor: activePalette.window
@@ -1174,26 +1164,45 @@ function getTrackColor(audio, header) {
             width: root.headerWidth
             z: 1
             Item {
-                // Padding between toolbar and track headers.
                 width: parent.width
                 height: ruler.height
+                K.SettingsIconButton {
+                    id: intelligence
+                    objectName: "clipIntelligence"
+                    readonly property int targetId: root.timelineSelection.includes(root.mainItemId)
+                        ? root.mainItemId : root.timelineSelection.length === 1 ? root.timelineSelection[0] : -1
+                    visible: targetId >= 0 && root.controller.isClip(targetId)
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 30
+                    height: Math.min(30, parent.height)
+                    symbol: "tools-wizard"
+                    label: KI18n.i18n("Artificial Intelligence")
+                    background: Rectangle {
+                        radius: 6
+                        color: Qt.alpha(activePalette.accent, intelligence.hovered ? 0.27 : 0.14)
+                    }
+                    onClicked: {
+                        root.mainItemId = targetId
+                        root.showClipMenu(targetId, true)
+                    }
+                }
                 ToolButton {
-                    text: metrics.elidedText
+                    text: metrics.text
+                    display: metrics.advanceWidth > width - 36 ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
                     font: K.UiUtils.smallestReadableFont
                     flat: true
-                    icon.name: 'tools-wizard'
+                    icon.name: 'video-mlt-playlist'
                     anchors.fill: parent
                     anchors.leftMargin: 2
-                    anchors.rightMargin: 2
+                    anchors.rightMargin: intelligence.visible ? intelligence.width + 4 : 2
                     ToolTip.delay: 1000
                     ToolTip.timeout: 5000
                     ToolTip.visible: hovered
-                    ToolTip.text: KI18n.i18n("Show sequence effects")
+                    ToolTip.text: metrics.text + "\n" + KI18n.i18n("Show sequence effects")
                     TextMetrics {
                         id: metrics
                         font: K.UiUtils.smallestReadableFont
-                        elide: Text.ElideRight
-                        elideWidth: root.headerWidth * 0.8
                         text: root.addedSequenceName.length == 0 ? KI18n.i18n("Sequence") : root.addedSequenceName
                     }
                     onClicked: {
@@ -1861,7 +1870,7 @@ function getTrackColor(audio, header) {
                             id: playhead
                             height: Math.round(K.UiUtils.baseSizeMedium * .8)
                             width: Math.round(K.UiUtils.baseSizeMedium * 1.2)
-                            color: activePalette.windowText
+                            color: activePalette.accent
                             visible: cursor.visible
                             anchors.bottom: parent.bottom
                             anchors.bottomMargin: ruler.zoneHeight - 1

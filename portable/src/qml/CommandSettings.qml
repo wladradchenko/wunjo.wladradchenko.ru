@@ -67,6 +67,7 @@ Pane {
             Item { Layout.fillWidth: true }
             SettingsActionButton {
                 objectName: "confirmCommands"
+                highlighted: true
                 text: KI18n.i18n("OK")
                 icon.name: "dialog-ok"
                 onClicked: if (root.apply()) root.Window.window.close()

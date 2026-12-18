@@ -108,6 +108,10 @@ Control {
         Label {
             text: location.title
             Layout.preferredWidth: 118
+            Layout.minimumWidth: 55
+            Layout.fillWidth: true
+            Layout.maximumWidth: 118
+            wrapMode: Text.Wrap
         }
         Label {
             text: location.details.size || ""
@@ -151,15 +155,21 @@ Control {
 
                 ColumnLayout {
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 0
                     spacing: 10
                     enabled: !root.backend.busy
-                    RowLayout {
+                    Flow {
+                        id: engines
                         Layout.fillWidth: true
-                        spacing: 10
+                        Layout.minimumWidth: 0
+                        spacing: 6
 
                         Label {
                             text: KI18n.i18n("Speech engine")
-                            Layout.preferredWidth: 118
+                            width: implicitWidth + 225 > engines.width ? engines.width : Math.max(120, implicitWidth)
+                            height: Math.max(implicitHeight, root.fieldHeight)
+                            verticalAlignment: Text.AlignVCenter
+                            wrapMode: Text.Wrap
                         }
                         RadioButton {
                             text: "Whisper"
@@ -171,7 +181,6 @@ Control {
                             checked: !root.preferences.whisper
                             onClicked: root.backend.setSetting("whisper", false)
                         }
-                        Item { Layout.fillWidth: true }
                     }
 
                     SettingsNotice {
@@ -183,13 +192,16 @@ Control {
                     }
 
                     GridLayout {
+                        id: options
+                        readonly property bool stacked: scroller.width < 330
+                        readonly property bool inlineActions: scroller.width > 310 + Math.max(modelsButton.implicitWidth, gpuButton.implicitWidth)
                         visible: root.preferences.whisper
                         Layout.fillWidth: true
-                        columns: 3
+                        columns: stacked ? 1 : inlineActions ? 3 : 2
                         columnSpacing: 8
                         rowSpacing: 6
 
-                        Label { text: KI18n.i18n("Model"); Layout.preferredWidth: 118 }
+                        Label { text: KI18n.i18n("Model"); Layout.preferredWidth: 110; wrapMode: Text.Wrap }
                         FieldChoice {
                             id: whisperModel
                             setting: "model"
@@ -198,27 +210,35 @@ Control {
                             currentIndex: count > 0 ? Math.max(0, indexOfValue(root.preferences.model)) : -1
                             displayText: count > 0 ? currentText : KI18n.i18n("No models installed")
                         }
-                        Button {
+                        SettingsActionButton {
+                            id: modelsButton
+                            Layout.columnSpan: options.inlineActions ? 1 : options.columns
+                            Layout.alignment: Qt.AlignRight
+                            Layout.minimumWidth: 0
+                            Layout.maximumWidth: scroller.width
                             text: KI18n.i18n("Manage models")
-                            implicitHeight: root.fieldHeight
                             enabled: !root.report.needsEnvironment
                             onClicked: root.manageModels("")
                         }
 
-                        Label { text: KI18n.i18n("Language") }
+                        Label { text: KI18n.i18n("Language"); Layout.preferredWidth: 110; wrapMode: Text.Wrap }
                         FieldChoice {
                             setting: "language"
                             model: root.backend.languages
                             Accessible.name: KI18n.i18n("Language")
                             enabled: !String(whisperModel.currentValue ?? root.preferences.model).endsWith(".en")
                         }
-                        Item {}
+                        Item { visible: options.inlineActions }
 
-                        Label { text: KI18n.i18n("Device") }
+                        Label { text: KI18n.i18n("Device"); Layout.preferredWidth: 110; wrapMode: Text.Wrap }
                         FieldChoice { setting: "device"; model: root.backend.devices; Accessible.name: KI18n.i18n("Device") }
-                        Button {
+                        SettingsActionButton {
+                            id: gpuButton
+                            Layout.columnSpan: options.inlineActions ? 1 : options.columns
+                            Layout.alignment: Qt.AlignRight
+                            Layout.minimumWidth: 0
+                            Layout.maximumWidth: scroller.width
                             text: KI18n.i18n("GPU Support")
-                            implicitHeight: root.fieldHeight
                             enabled: !root.report.needsEnvironment
                             onClicked: {
                                 cudaChoice.currentIndex = root.backend.recommendedCuda()
@@ -226,16 +246,18 @@ Control {
                             }
                         }
 
-                        Item {}
                         CheckBox {
-                            Layout.columnSpan: 2
+                            Layout.columnSpan: options.columns
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
                             text: KI18n.i18n("Disable half precision (FP16)")
                             checked: root.preferences.disableFp16
                             onToggled: root.backend.setSetting("disableFp16", checked)
                         }
-                        Item {}
                         CheckBox {
-                            Layout.columnSpan: 2
+                            Layout.columnSpan: options.columns
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
                             text: KI18n.i18n("Translate text to English")
                             checked: root.preferences.translate
                             enabled: (whisperModel.currentValue ?? root.preferences.model) !== "turbo"
@@ -322,7 +344,8 @@ Control {
                                 color: colors.placeholderText
                             }
                         }
-                        RowLayout {
+                        GridLayout {
+                            columns: scroller.width < 560 ? 1 : 3
                             Layout.fillWidth: true
                             SettingsActionButton {
                                 icon.name: "list-add"
@@ -344,8 +367,7 @@ Control {
                                                  KI18n.i18n("Remove model"), () => root.backend.removeDictionary(model), true)
                                 }
                             }
-                            Item { Layout.fillWidth: true }
-                            Button {
+                            SettingsActionButton {
                                 visible: voskList.count > 0
                                 text: KI18n.i18n("Get VOSK models")
                                 onClicked: root.getVoskModels()
@@ -375,6 +397,8 @@ Control {
                     Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: colors.mid }
 
                     CheckBox {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
                         text: KI18n.i18n("Use system packages only")
                         checked: root.preferences.systemPython
                         onToggled: root.backend.setSetting("systemPython", checked)
@@ -399,10 +423,13 @@ Control {
                             onClicked: root.browse("", false)
                         }
                     }
-                    RowLayout {
+                    GridLayout {
+                        columns: scroller.width < 620 ? 1 : 2
                         visible: !root.preferences.systemPython
                         Layout.fillWidth: true
-                        Button {
+                        SettingsActionButton {
+                            Layout.minimumWidth: 0
+                            Layout.maximumWidth: scroller.width
                             visible: root.preferences.whisper
                             text: root.backend.seamlessInstalled ? KI18n.i18n("Multilingual translation installed")
                                                                 : KI18n.i18n("Install multilingual translation")
@@ -447,7 +474,8 @@ Control {
                     }
                 }
 
-                RowLayout {
+                GridLayout {
+                    columns: scroller.width < 580 ? 1 : 4
                     Layout.fillWidth: true
                     SettingsActionButton {
                         text: KI18n.i18n("Check configuration")
@@ -462,7 +490,7 @@ Control {
                         enabled: !root.backend.busy
                         onClicked: root.confirmPluginInstall()
                     }
-                    Item { Layout.fillWidth: true }
+                    Item { visible: scroller.width >= 580; Layout.fillWidth: true }
                     Button {
                         text: KI18n.i18n("Show log")
                         visible: root.backend.log.length > 0

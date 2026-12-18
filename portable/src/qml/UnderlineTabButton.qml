@@ -18,6 +18,8 @@ T.TabButton {
     bottomPadding: 4
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
+    ToolTip.text: text
+    ToolTip.visible: hovered && (display === AbstractButton.IconOnly || width < implicitWidth)
 
     Keys.onShortcutOverride: event => {
         if (event.modifiers === Qt.NoModifier && (event.key === Qt.Key_Left || event.key === Qt.Key_Right))
@@ -39,16 +41,16 @@ T.TabButton {
                 Layout.preferredWidth: 16
                 Layout.preferredHeight: 16
                 source: tab.icon.name
-                color: tab.enabled ? tab.palette.windowText : tab.palette.placeholderText
+                color: !tab.enabled ? tab.palette.placeholderText : tab.checked ? tab.palette.link : tab.palette.windowText
                 isMask: true
             }
 
             Label {
-                visible: tab.text.length > 0
+                visible: tab.text.length > 0 && tab.display !== AbstractButton.IconOnly
                 Layout.fillWidth: true
                 text: tab.text
                 font: tab.font
-                color: tab.enabled ? tab.palette.windowText : tab.palette.placeholderText
+                color: !tab.enabled ? tab.palette.placeholderText : tab.checked ? tab.palette.link : tab.palette.windowText
                 elide: Text.ElideRight
                 Accessible.ignored: true
             }

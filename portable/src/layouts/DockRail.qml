@@ -2,6 +2,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
+import "PanelIcons.js" as Panels
 import online.wunjo.make
 import org.kde.ki18n
 
@@ -24,14 +25,24 @@ Rectangle {
         delegate: Item {
             id: tab
             required property var modelData
-            readonly property int length: Math.min(200, caption.implicitWidth + 24) + pin.width
+            readonly property int length: rail.vertical ? 60 : Math.ceil(caption.implicitWidth) + 24 + pin.width
             width: rail.vertical ? rail.width : length
             height: rail.vertical ? length : rail.height
+            SettingsIconButton {
+                visible: rail.vertical
+                objectName: rail.vertical ? "reveal_" + tab.modelData.uniqueName : ""
+                width: parent.width
+                height: 32
+                symbol: Panels.icon(tab.modelData.uniqueName)
+                label: KI18n.i18n("Show %1", tab.modelData.title)
+                checked: tab.modelData.isOpen
+                onClicked: editorShell.togglePanel(tab.modelData.uniqueName)
+            }
             ItemDelegate {
-                objectName: "reveal_" + tab.modelData.uniqueName
-                x: (parent.width - width - (rail.vertical ? 0 : pin.width)) / 2
-                y: (parent.height - height - (rail.vertical ? pin.height : 0)) / 2
-                rotation: rail.vertical ? (rail.reverse ? -90 : 90) : 0
+                visible: !rail.vertical
+                objectName: rail.vertical ? "" : "reveal_" + tab.modelData.uniqueName
+                x: 0
+                y: (parent.height - height) / 2
                 width: tab.length - pin.width
                 height: 30
                 horizontalPadding: 10

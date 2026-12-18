@@ -389,6 +389,33 @@ ecm_target_qml_sources(wunjoLib
     dialogs/Simplesplash.qml
 )
 
+qt_add_resources(wunjoLib "wunjo_controls"
+    PREFIX "/qt/qml"
+    FILES
+        WunjoStyle/qmldir
+        WunjoStyle/Button.qml
+        WunjoStyle/CheckBox.qml
+        WunjoStyle/ComboBox.qml
+        WunjoStyle/Dialog.qml
+        WunjoStyle/Frame.qml
+        WunjoStyle/GroupBox.qml
+        WunjoStyle/ItemDelegate.qml
+        WunjoStyle/Menu.qml
+        WunjoStyle/MenuItem.qml
+        WunjoStyle/Popup.qml
+        WunjoStyle/ProgressBar.qml
+        WunjoStyle/RadioButton.qml
+        WunjoStyle/ScrollBar.qml
+        WunjoStyle/Slider.qml
+        WunjoStyle/SpinBox.qml
+        WunjoStyle/Surface.qml
+        WunjoStyle/TabButton.qml
+        WunjoStyle/TextArea.qml
+        WunjoStyle/TextField.qml
+        WunjoStyle/ToolButton.qml
+        WunjoStyle/ToolTip.qml
+)
+
 qt_add_resources(wunjo_extra_SRCS icons.qrc uiresources.qrc)
 
 ## Icon for Windows and MacOS.

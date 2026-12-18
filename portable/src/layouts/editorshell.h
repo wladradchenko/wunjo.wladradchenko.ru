@@ -20,7 +20,7 @@ public:
     EditorDockArea *area() const { return m_area; }
     QuickPanel *statusPanel() const { return m_status; }
     void bindActions(LayoutManagement *layouts, const QList<QAction *> &menus, const QList<QAction *> &statusActions);
-    void openMenu();
+    Q_INVOKABLE void openMenu();
     void setStatusVisible(bool visible);
     EditorToolBar *mainToolbar() const { return m_toolbar; }
     void setMenuVisible(bool visible);
@@ -37,7 +37,7 @@ public:
     Q_INVOKABLE void zoom(int value);
     Q_INVOKABLE void prepareDockReturn(QQuickWindow *floating);
     Q_INVOKABLE void toggleAutoHide(QObject *bar);
-    Q_INVOKABLE bool hasProjectBin(QObject *group) const;
+    Q_INVOKABLE QStringList panelNames(QObject *group) const;
     Q_INVOKABLE bool isOverlay(QObject *bar) const;
     Q_INVOKABLE void togglePanel(const QString &id);
     Q_INVOKABLE void restorePanel(const QString &id);

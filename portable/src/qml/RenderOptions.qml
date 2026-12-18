@@ -32,10 +32,19 @@ Wunjo.SettingsScrollView {
         onClicked: root.backend.setValue(key, checked)
     }
     component Choice: EditorComboBox {
+        id: choice
         required property string key
         Layout.minimumWidth: 70
         Layout.fillWidth: true
-        implicitHeight: 29
+        implicitHeight: Math.max(29, implicitContentHeight + 6)
+        contentItem: Label {
+            text: choice.displayText
+            textFormat: Text.PlainText
+            leftPadding: 8
+            rightPadding: 8
+            verticalAlignment: Text.AlignVCenter
+            wrapMode: Text.Wrap
+        }
         wheelEnabled: false
         currentIndex: root.v[key]
         onActivated: root.backend.setValue(key, currentIndex)
@@ -77,7 +86,7 @@ Wunjo.SettingsScrollView {
             Toggle { key: "video"; text: KI18n.i18n("Video"); enabled: root.v.videoAvailable }
             GridLayout {
                 enabled: root.v.video
-                columns: 2
+                columns: root.narrow ? 1 : 2
                 columnSpacing: 8
                 rowSpacing: 5
                 Label { text: KI18n.i18n("Interpolation") }
@@ -105,18 +114,16 @@ Wunjo.SettingsScrollView {
                     key: "rescale"
                     text: KI18n.i18n("Rescale")
                     enabled: root.v.canRescale
-                    Layout.columnSpan: root.narrow ? 2 : 1
                 }
                 RowLayout {
-                    Layout.columnSpan: root.narrow ? 2 : 1
                     enabled: root.v.canRescale && root.v.rescale
                     NumberBox { key: "width"; from: 2; to: 10000; stepSize: 2 }
                     Label { text: "×" }
                     NumberBox { key: "height"; from: 2; to: 10000; stepSize: 2 }
                 }
-                Toggle { key: "fullColor"; Layout.columnSpan: 2; text: KI18n.i18n("Render full color range") }
-                Toggle { key: "preview"; Layout.columnSpan: 2; text: KI18n.i18n("Render at Preview Resolution") }
-                Toggle { key: "proxy"; Layout.columnSpan: 2; visible: root.v.proxyAvailable; text: KI18n.i18n("Use Proxy Clips") }
+                Toggle { key: "fullColor"; Layout.columnSpan: root.narrow ? 1 : 2; text: KI18n.i18n("Render full color range") }
+                Toggle { key: "preview"; Layout.columnSpan: root.narrow ? 1 : 2; text: KI18n.i18n("Render at Preview Resolution") }
+                Toggle { key: "proxy"; Layout.columnSpan: root.narrow ? 1 : 2; visible: root.v.proxyAvailable; text: KI18n.i18n("Use Proxy Clips") }
             }
         }
     }

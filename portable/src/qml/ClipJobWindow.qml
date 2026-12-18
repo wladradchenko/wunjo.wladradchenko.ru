@@ -37,7 +37,7 @@ ApplicationWindow {
         id: layout
         anchors.fill: parent
         anchors.margins: 16
-        spacing: 14
+        spacing: 16
         focus: true
         Keys.onEscapePressed: window.close()
         Keys.onReturnPressed: if (window.activeFocusItem === cancelButton) window.close(); else window.submit()
@@ -55,6 +55,7 @@ ApplicationWindow {
             SettingsActionButton {
                 id: submitButton
                 objectName: "submit"
+                highlighted: true
                 text: window.submitText
                 enabled: window.canSubmit
                 onClicked: window.submit()

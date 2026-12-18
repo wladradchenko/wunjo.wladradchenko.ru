@@ -85,13 +85,10 @@ void LayoutManagement::initializeLayouts()
     // Load layouts from config
     m_layoutCollection.loadLayouts();
 
-    // Get all layouts and use the first 5 for the switcher
+    // The scrollable switcher follows the same order as the layout menu.
     QList<LayoutInfo> allLayouts = m_layoutCollection.getAllLayouts();
     m_shortcuts.clear();
     for (const auto &layout : std::as_const(allLayouts)) {
-        if (m_shortcuts.size() == 5) {
-            break;
-        }
         m_shortcuts.append(QVariantMap{{QStringLiteral("id"), layout.internalId}, {QStringLiteral("name"), layout.displayName}});
     }
     Q_EMIT shortcutsChanged();

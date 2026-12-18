@@ -86,7 +86,7 @@ Rectangle {
         anchors.fill: parent
         spacing: 0
         ColumnLayout {
-            Layout.minimumWidth: root.compact ? 158 : 204
+            Layout.minimumWidth: root.compact ? 158 : 224
             Layout.maximumWidth: Layout.minimumWidth
             Layout.fillHeight: true
             spacing: 6
@@ -133,6 +133,12 @@ Rectangle {
                     text: modelData.title
                     onClicked: root.current = modelData.key
                     highlighted: ListView.isCurrentItem
+                    background: Rectangle {
+                        radius: 7
+                        color: entry.highlighted ? Qt.alpha(entry.palette.link, 0.14)
+                            : entry.hovered ? Qt.alpha(entry.palette.text, 0.06) : "transparent"
+                        border.color: entry.visualFocus ? entry.palette.link : "transparent"
+                    }
                     contentItem: RowLayout {
                         spacing: 9
                         Kirigami.Icon {
@@ -146,21 +152,25 @@ Rectangle {
                             id: caption
                             Layout.fillWidth: true
                             text: entry.text
-                            color: entry.highlighted ? entry.palette.highlightedText : entry.palette.windowText
-                            wrapMode: Text.WordWrap
+                            color: entry.highlighted ? entry.palette.link : entry.palette.windowText
+                            font.weight: entry.highlighted ? Font.DemiBold : Font.Normal
+                            wrapMode: Text.Wrap
                         }
                     }
                 }
             }
         }
-        Rectangle { Layout.fillHeight: true; implicitWidth: 1; color: paletteColors.mid }
+        Rectangle { Layout.fillHeight: true; implicitWidth: 1; color: Qt.alpha(paletteColors.text, 0.09) }
         ColumnLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: 0
             Label {
                 Layout.leftMargin: 16
-                Layout.preferredHeight: 46
+                Layout.fillWidth: true
+                Layout.minimumHeight: 52
+                wrapMode: Text.Wrap
+                font.weight: Font.DemiBold
                 font.pixelSize: 20
                 verticalAlignment: Text.AlignVCenter
                 text: root.active?.title ?? KI18n.i18n("No results")
@@ -200,19 +210,25 @@ Rectangle {
                 text: root.error
                 Layout.fillWidth: true
                 Layout.margins: 8
-                wrapMode: Text.WordWrap
+                wrapMode: Text.Wrap
             }
             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: paletteColors.mid }
-            RowLayout {
+            GridLayout {
                 Layout.fillWidth: true
                 Layout.margins: 9
-                spacing: 6
+                columns: width < 560 ? 3 : 6
+                columnSpacing: 6
+                rowSpacing: 4
                 SettingsActionButton {
+                    Layout.fillWidth: root.compact
+                    Layout.minimumWidth: 55
                     text: KI18n.i18n("Help")
                     icon.name: root.compact ? "" : "help-contents"
                     onClicked: root.controller.showHelp()
                 }
                 SettingsActionButton {
+                    Layout.fillWidth: root.compact
+                    Layout.minimumWidth: 55
                     text: KI18n.i18n("Restore Defaults")
                     icon.name: root.compact ? "" : "document-revert"
                     enabled: !root.controller.atDefaults
@@ -220,17 +236,24 @@ Rectangle {
                 }
                 Item { Layout.fillWidth: true }
                 SettingsActionButton {
+                    Layout.fillWidth: root.compact
+                    Layout.minimumWidth: 55
                     text: KI18n.i18n("Apply")
                     icon.name: root.compact ? "" : "dialog-ok-apply"
                     enabled: root.controller.modified
                     onClicked: root.save(false)
                 }
                 SettingsActionButton {
+                    Layout.fillWidth: root.compact
+                    Layout.minimumWidth: 55
                     text: KI18n.i18n("Cancel")
                     icon.name: root.compact ? "" : "dialog-cancel"
                     onClicked: root.controller.cancel()
                 }
                 SettingsActionButton {
+                    Layout.fillWidth: root.compact
+                    Layout.minimumWidth: 55
+                    highlighted: true
                     text: KI18n.i18n("OK")
                     icon.name: root.compact ? "" : "dialog-ok"
                     onClicked: root.save(true)
@@ -247,8 +270,11 @@ Rectangle {
         modal: true
         focus: true
         standardButtons: Dialog.Ok | Dialog.Cancel
+        implicitHeight: topPadding + bottomPadding + restartMessage.implicitHeight
+                        + header.implicitHeight + footer.implicitHeight + 2 * spacing
         contentItem: Label {
-            wrapMode: Text.WordWrap
+            id: restartMessage
+            wrapMode: Text.Wrap
             text: KI18n.i18n("Wunjo must be restarted to change this setting")
         }
         onAccepted: root.error = root.controller.apply(root.closingAfterApply, root.active?.key ?? root.current, true)

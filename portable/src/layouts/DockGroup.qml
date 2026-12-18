@@ -3,8 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import com.kdab.dockwidgets 2.0 as Dock
 
-// KDDockWidgets owns the stack and drag handling. Reserve a left column for
-// the Project Bin group and keep horizontal tabs in the other groups.
+// Keep the native KDDockWidgets tab hit targets and drag handling on both edges.
 Rectangle {
     id: group
     property Dock.GroupView groupCpp
@@ -15,7 +14,7 @@ Rectangle {
     anchors.fill: parent
     SystemPalette { id: colors }
     color: colors.window
-    border.color: colors.mid
+    border.color: Qt.alpha(colors.windowText, 0.045)
     onGroupCppChanged: {
         if (groupCpp)
             groupCpp.setStackLayout(stack)
@@ -30,19 +29,30 @@ Rectangle {
     }
     DockTabs {
         id: tabs
-        x: 1
+        readonly property bool trailing: vertical && !names.includes("project_bin")
+        x: trailing ? group.width - width - 1 : 1
         y: vertical ? titleBar.y + titleBar.height : group.height - height - 1
-        width: vertical ? 30 : Math.max(0, group.width - 2)
+        width: vertical ? 38 : Math.max(0, group.width - 2)
         implicitHeight: vertical ? Math.max(0, group.height - titleBar.height - 2) : 32
-        onCountChanged: vertical = count > 1 && editorShell.hasProjectBin(group.groupCpp)
+        vertical: count > 1 && (names.includes("project_bin") || names.includes("chat")
+                               || names.includes("effect_stack") || names.includes("clip_properties"))
+        function updatePanels() { names = editorShell.panelNames(group.groupCpp) }
+        onCountChanged: Qt.callLater(updatePanels)
+        Component.onCompleted: Qt.callLater(updatePanels)
+        Connections {
+            target: tabs.tabBarCpp?.dockWidgetModel ?? null
+            function onRowsMoved() { Qt.callLater(tabs.updatePanels) }
+            function onModelReset() { Qt.callLater(tabs.updatePanels) }
+        }
     }
     Item {
         id: stack
+        clip: true
         anchors {
             top: titleBar.bottom
-            left: tabs.vertical ? tabs.right : parent.left
+            left: tabs.vertical && !tabs.trailing ? tabs.right : parent.left
             leftMargin: tabs.vertical ? 0 : 1
-            right: parent.right
+            right: tabs.trailing ? tabs.left : parent.right
             rightMargin: 1
             bottom: tabs.vertical ? parent.bottom : tabs.top
             bottomMargin: tabs.vertical ? 1 : 0

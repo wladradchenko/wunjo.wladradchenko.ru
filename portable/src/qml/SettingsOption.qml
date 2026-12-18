@@ -20,7 +20,7 @@ CheckBox {
         font: option.font
         leftPadding: option.mirrored ? 0 : option.indicator.width + option.spacing
         rightPadding: option.mirrored ? option.indicator.width + option.spacing : 0
-        wrapMode: Text.WordWrap
+        wrapMode: Text.Wrap
         verticalAlignment: Text.AlignVCenter
     }
     onToggled: backend.setValue(setting, checked)

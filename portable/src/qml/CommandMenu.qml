@@ -3,7 +3,6 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Controls.Basic as Basic
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 
@@ -22,14 +21,14 @@ EditorMenu {
     onAboutToHide: presenter?.dismissed(source)
 
     // Basic.Menu's ListView does not measure the shortcut column.
-    function menuWidth(menu: Basic.Menu, minimum: real): real {
+    function menuWidth(menu: Menu, minimum: real): real {
         let width = minimum
         for (let i = 0; i < menu.count; ++i) {
             const item = menu.itemAt(i)
             if (item)
                 width = Math.max(width, item.implicitWidth + menu.leftPadding + menu.rightPadding)
         }
-        return Math.min(470, Math.ceil(width))
+        return Math.min(640, root.parent ? root.parent.Screen.desktopAvailableWidth - 2 * margins : 640, Math.ceil(width))
     }
 
     function showAt(position: point) {
@@ -77,7 +76,7 @@ EditorMenu {
         }
         color: root.palette.window
         border.color: root.palette.mid
-        radius: 5
+        radius: 8
     }
     background: MenuBackground {}
     Component { id: divider; MenuSeparator {} }
@@ -123,7 +122,7 @@ EditorMenu {
         onAboutToHide: root.presenter?.dismissed(source)
     }
 
-    component Entry: Basic.MenuItem {
+    component Entry: MenuItem {
         id: entry
         property var command: (subMenu as Branch)?.command ?? null
         property bool section: false
@@ -151,7 +150,7 @@ EditorMenu {
         implicitHeight: Math.max(28, implicitContentHeight + verticalPadding * 2)
         implicitWidth: implicitContentWidth + horizontalPadding * 2
         background: Rectangle {
-            radius: 3
+            radius: 5
             color: entry.highlighted && entry.enabled ? root.palette.highlight : "transparent"
         }
         indicator: Item {}
@@ -180,7 +179,8 @@ EditorMenu {
                 objectName: "menuCaption"
                 Layout.fillWidth: true
                 text: entry.text.replace(/&&|&/g, match => match === "&&" ? "&" : "")
-                elide: Text.ElideRight
+                Layout.minimumWidth: 0
+                wrapMode: Text.Wrap
                 textFormat: Text.PlainText
                 font.bold: entry.section
                 color: entry.highlighted && entry.enabled ? root.palette.highlightedText : root.palette.windowText

@@ -13,7 +13,8 @@ DockTitleBase {
     readonly property QtObject floatButton: detach
     readonly property QtObject closeButton: close
     readonly property bool overlay: !!editorShell?.isOverlay(titleBarCpp)
-    heightWhenVisible: overlay || editorShell?.titlesVisible || !Window.window || Window.window.transientParent ? 30 : 0
+    heightWhenVisible: overlay || editorShell?.titlesVisible || !Window.window || Window.window.transientParent
+                       ? Math.max(34, Math.ceil(caption.implicitHeight) + 6) : 0
     color: colors.window
     clip: true
     RowLayout {
@@ -22,11 +23,19 @@ DockTitleBase {
         anchors.rightMargin: 3
         spacing: 2
         Label {
+            id: caption
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
             text: bar.title
+            wrapMode: Text.WordWrap
+            maximumLineCount: 2
+            font.pixelSize: bar.width < 280 ? 13 : 14
             textFormat: Text.PlainText
             elide: Text.ElideRight
             font.weight: Font.DemiBold
+            HoverHandler { id: hover }
+            ToolTip.visible: truncated && hover.hovered
+            ToolTip.text: text
         }
         component ControlButton: SettingsIconButton {
             implicitWidth: 26

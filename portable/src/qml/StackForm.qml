@@ -17,7 +17,7 @@ Column {
             size = Math.max(size, metrics.advanceWidth(row.label))
         return Math.min(Math.ceil(size), Math.floor(width * 0.42))
     }
-    spacing: 2
+    spacing: 5
     topPadding: 4
     bottomPadding: 4
     leftPadding: 5
@@ -43,19 +43,21 @@ Column {
             id: row
             required property var modelData
             readonly property string caption: modelData.label
+            readonly property bool stacked: !!caption && (width < 230 || metrics.advanceWidth(caption) > form.labelWidth * 1.6)
             visible: !!modelData.controller?.shown
             width: form.bodyWidth
-            implicitHeight: Math.max(control.implicitHeight, label.visible ? label.implicitHeight : 0)
+            implicitHeight: stacked ? label.implicitHeight + 4 + control.implicitHeight
+                                   : Math.max(control.implicitHeight, label.visible ? label.implicitHeight : 0)
             Label {
                 id: label
                 visible: !!row.caption
                 text: row.caption
                 textFormat: Text.PlainText
-                width: form.labelWidth
-                height: Math.min(row.height, 27)
+                width: row.stacked ? row.width : form.labelWidth
+                height: row.stacked ? implicitHeight : Math.max(implicitHeight, Math.min(row.height, 28))
                 font: metrics.font
-                elide: Text.ElideRight
-                horizontalAlignment: Text.AlignRight
+                wrapMode: Text.Wrap
+                horizontalAlignment: Text.AlignLeft
                 verticalAlignment: Text.AlignVCenter
                 ToolTip.visible: hover.hovered && !!ToolTip.text
                 ToolTip.text: row.modelData.controller?.hint || (truncated ? text : "")
@@ -64,12 +66,13 @@ Column {
             Wunjo.StackSlot {
                 id: control
                 controller: row.modelData.controller
-                x: row.caption ? form.labelWidth + form.gap : 0
+                x: row.caption && !row.stacked ? form.labelWidth + form.gap : 0
+                y: row.stacked ? label.implicitHeight + 4 : 0
                 width: Math.max(0, row.width - x)
                 Binding {
                     target: control.editor
                     property: "formLabelWidth"
-                    value: form.labelWidth + form.gap
+                    value: row.stacked ? 0 : form.labelWidth + form.gap
                     when: !!control.editor && "formLabelWidth" in control.editor
                 }
             }

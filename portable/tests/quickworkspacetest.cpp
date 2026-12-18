@@ -176,6 +176,28 @@ void checkBin(ProjectBinPanel *bin, ProjectSortProxyModel &proxy)
     grid->setIconSize({96, 54});
     grid->setProjectModel(&proxy);
     REQUIRE(grid->rootObject());
+    const auto first = grid->findChild<ProjectBinViewModel *>()->modelIndex(0);
+    REQUIRE(QTest::qWaitFor([&] { return !grid->visualRect(first).isEmpty(); }));
+    const QRect cell = grid->visualRect(first);
+    const QPoint gap(cell.left() + 1, cell.center().y());
+    REQUIRE(grid->inViewport(gap));
+    REQUIRE_FALSE(grid->indexAt(gap).isValid());
+    REQUIRE(grid->indexAt(cell.center()) == first);
+    QSignalSpy clicks(grid, &ProjectBinView::itemClicked);
+    const auto pointer = [grid](QEvent::Type type, QPoint pos) {
+        const QPointF scene = grid->rootObject()->mapToScene(pos);
+        QMouseEvent event(type, scene, grid->rootObject()->mapToGlobal(pos), Qt::LeftButton,
+                          type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+        grid->forwardEvent(&event);
+    };
+    pointer(QEvent::MouseButtonPress, gap);
+    pointer(QEvent::MouseButtonRelease, gap);
+    pointer(QEvent::MouseButtonPress, cell.center());
+    pointer(QEvent::MouseButtonRelease, gap);
+    REQUIRE(clicks.isEmpty());
+    pointer(QEvent::MouseButtonPress, cell.center());
+    pointer(QEvent::MouseButtonRelease, cell.center());
+    REQUIRE(clicks.size() == 1);
     tree = bin->replaceView(false);
     tree->setIconSize({96, 54});
     tree->setProjectModel(&proxy);
@@ -492,6 +514,20 @@ void checkMixer(MixerManager *mixer, const std::shared_ptr<TimelineItemModel> &t
     REQUIRE(first);
     REQUIRE(second);
     REQUIRE(first->property("tid").toInt() == voice);
+    // Test the strip geometry independently of the dock size chosen by the window manager.
+    const auto originalWidth = item->width();
+    item->setWidth(1057);
+    auto *master = item->findChild<QQuickItem *>(u"mixerStrip-1"_s);
+    REQUIRE(master);
+    REQUIRE(master->width() > 0);
+    CHECK(master->width() <= 132);
+    CHECK(item->property("bankWidth").toInt() == 3 * master->width());
+    CHECK(master->x() == 2 * master->width());
+    item->setWidth(172);
+    CHECK(item->property("visibleStrips").toInt() == 2);
+    CHECK(master->x() == master->width());
+    CHECK(master->x() + master->width() <= item->width());
+    item->setWidth(originalWidth);
     REQUIRE(QMetaObject::invokeMethod(item, "volumeEdited", Q_ARG(int, voice), Q_ARG(double, -5.0)));
     REQUIRE(first->property("gain").toDouble() == -5.);
     REQUIRE(QMetaObject::invokeMethod(item, "balanceEdited", Q_ARG(int, music), Q_ARG(int, 20)));

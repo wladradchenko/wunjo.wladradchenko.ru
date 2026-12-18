@@ -40,9 +40,13 @@ ColumnLayout {
         onClicked: Qt.callLater(sourceAction.trigger)
     }
 
-    RowLayout {
+    GridLayout {
         Layout.fillWidth: true
-        spacing: 0
+        Layout.minimumWidth: 0
+        Layout.margins: 5
+        columns: root.width < 415 ? 1 : 2
+        rowSpacing: 4
+        columnSpacing: 4
         Label {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
@@ -50,6 +54,9 @@ ColumnLayout {
             visible: !root.switchVisible
             text: root.title
             textFormat: Text.PlainText
+            font.weight: Font.DemiBold
+            wrapMode: Text.Wrap
+            maximumLineCount: 3
             elide: Text.ElideRight
             ToolTip.visible: truncated && hover.hovered
             ToolTip.text: text
@@ -70,31 +77,37 @@ ColumnLayout {
             ToolTip.text: KI18n.i18n("Change composition type")
             onActivated: index => root.host.command("transition", valueAt(index))
         }
-        Tool { sourceAction: root.groups; symbol: "link"; checked: sourceAction.checked }
-        Wunjo.SettingsIconButton {
-            implicitWidth: 17
-            implicitHeight: 27
-            visible: root.groups.visible
-            symbol: "go-down"
-            label: root.groups.toolTip
-            onClicked: groupMenu.popup(this, 0, height)
-            EditorMenu {
-                id: groupMenu
-                popupType: Popup.Window
-                MenuItem {
-                    text: root.sameOnly.text
-                    checkable: true
-                    checked: root.sameOnly.checked
-                    onTriggered: Qt.callLater(root.sameOnly.trigger)
+        Flow {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            Layout.preferredWidth: 206
+            spacing: 1
+            Tool { sourceAction: root.groups; symbol: "link"; checked: sourceAction.checked }
+            Wunjo.SettingsIconButton {
+                implicitWidth: 17
+                implicitHeight: 27
+                visible: root.groups.visible
+                symbol: "go-down"
+                label: root.groups.toolTip
+                onClicked: groupMenu.popup(this, 0, height)
+                EditorMenu {
+                    id: groupMenu
+                    popupType: Popup.Window
+                    MenuItem {
+                        text: root.sameOnly.text
+                        checkable: true
+                        checked: root.sameOnly.checked
+                        onTriggered: Qt.callLater(root.sameOnly.trigger)
+                    }
                 }
             }
+            Tool { sourceAction: root.mask; symbol: "path-mask-edit"; checked: sourceAction.checked }
+            Tool { sourceAction: root.save; symbol: "document-save-all" }
+            Tool { sourceAction: root.split; symbol: root.splitActive ? "view-right-close" : "view-split-left-right" }
+            Tool { sourceAction: root.stack; symbol: root.stackActive ? "visibility" : "hint" }
+            Tool { sourceAction: root.help; symbol: "help-about" }
+            Tool { sourceAction: root.timeline; symbol: root.timelineActive ? "keyframe" : "keyframe-disable" }
         }
-        Tool { sourceAction: root.mask; symbol: "path-mask-edit"; checked: sourceAction.checked }
-        Tool { sourceAction: root.save; symbol: "document-save-all" }
-        Tool { sourceAction: root.split; symbol: root.splitActive ? "view-right-close" : "view-split-left-right" }
-        Tool { sourceAction: root.stack; symbol: root.stackActive ? "visibility" : "hint" }
-        Tool { sourceAction: root.help; symbol: "help-about" }
-        Tool { sourceAction: root.timeline; symbol: root.timelineActive ? "keyframe" : "keyframe-disable" }
     }
     Frame {
         visible: root.warning.length > 0

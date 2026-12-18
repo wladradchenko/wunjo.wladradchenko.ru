@@ -290,11 +290,10 @@ int main(int argc, char *argv[])
     KIconTheme::forceThemeForTests(QStringLiteral("wunjo"));
 #endif
 
-    // Use the same Qt Quick style as the UI tests. A desktop style can paint
-    // a second caption behind a custom contentItem.
-    if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE")) {
-        QQuickStyle::setStyle(QStringLiteral("Basic"));
-    }
+    // Keep the same controls across desktops, including hosts which export
+    // their platform style through QT_QUICK_CONTROLS_STYLE.
+    QQuickStyle::setStyle(QStringLiteral("WunjoStyle"));
+    QQuickStyle::setFallbackStyle(QStringLiteral("Basic"));
 
     // trigger initialisation of proper application style
     KStyleManager::initStyle();

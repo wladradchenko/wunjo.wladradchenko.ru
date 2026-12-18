@@ -2,9 +2,9 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Controls.Basic as Basic
+import QtQuick.Controls
 
-Basic.Popup {
+Popup {
     id: surface
 
     // The overlay can attach after construction. Follow the host even when

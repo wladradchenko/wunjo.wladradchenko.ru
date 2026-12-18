@@ -12,7 +12,7 @@ Item {
     required property int channels
     property bool horizontal: false
     signal resetPeaks()
-    readonly property int axisWidth: horizontal ? 12 : width < 50 ? 24 : 28
+    readonly property int axisWidth: horizontal ? 12 : width < 50 ? 21 : 28
     readonly property int meterHeight: Math.max(1, horizontal ? width - 10 : height - 18)
     readonly property real laneWidth: ((horizontal ? height : width) - axisWidth) / Math.max(1, channels)
     readonly property color ink: paletteColors.windowText
@@ -39,14 +39,16 @@ Item {
     }
     Repeater {
         model: root.horizontal ? (root.width > 260 ? [-48,-36,-24,-18,-12,-6,0] : root.width > 130 ? [-36,-18,-6,0] : [-24,0])
-                               : root.meterHeight > 265 ? [0, -6, -12, -18, -24, -30, -36, -42, -48] : [0, -6, -12, -18, -24, -30, -42]
+                               : root.meterHeight > 265 ? [0, -6, -12, -18, -24, -30, -36, -42, -48]
+                               : root.meterHeight > 128 ? [0, -6, -12, -18, -24, -30, -42]
+                               : root.meterHeight > 78 ? [0, -12, -24, -42] : root.meterHeight > 40 ? [0, -18, -42] : [0, -42]
         delegate: Label {
             required property int modelData
-            width: root.horizontal ? implicitWidth : root.axisWidth - 5
+            width: root.horizontal ? implicitWidth : root.axisWidth - 4
             horizontalAlignment: Text.AlignRight
             text: modelData
             font.pixelSize: 10
-            opacity: 0.8
+            opacity: 0.68
             x: root.horizontal ? Math.max(0, root.meterHeight * root.meterPosition(modelData) - width / 2) : 0
             y: root.horizontal ? root.height - root.axisWidth : Math.round(11 + root.meterHeight * (1 - root.meterPosition(modelData)) - height / 2)
         }

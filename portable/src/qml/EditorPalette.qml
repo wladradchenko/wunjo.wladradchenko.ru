@@ -18,6 +18,8 @@ Palette {
     placeholderText: colors.placeholderText
     light: colors.light
     mid: colors.mid
+    link: colors.accent
+    linkVisited: colors.accent
     midlight: colors.midlight
     dark: colors.dark
     shadow: colors.shadow

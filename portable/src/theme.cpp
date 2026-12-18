@@ -67,17 +67,18 @@ WunjoTheme::WunjoTheme()
 
 QColor WunjoTheme::accentInk() const
 {
-    if (m_dark) {
-        return m_accent;
-    }
     float h, s, l, a;
     m_accent.getHslF(&h, &s, &l, &a);
     if (h < 0) {
         h = 0; // achromatic accent: no hue to preserve, only lightness matters
     }
     QColor ink = m_accent;
-    for (int i = 0; i < 100 && contrastOnWhite(ink) < 4.5; ++i) {
-        l = qMax(0.0f, l - 0.01f);
+    const auto readable = [this](const QColor &color) {
+        return m_dark ? (luminance(color) + 0.05) / (luminance(QColor(34, 34, 36)) + 0.05) >= 4.5
+                      : contrastOnWhite(color) >= 4.5;
+    };
+    for (int i = 0; i < 100 && !readable(ink); ++i) {
+        l = qBound(0.0f, l + (m_dark ? 0.01f : -0.01f), 1.0f);
         ink = QColor::fromHslF(h, s, l, a);
     }
     return ink;
@@ -168,7 +169,10 @@ void WunjoTheme::applyPalette()
     // Links follow the accent too; a mint link on a blue theme reads as a
     // leftover rather than as a link. A link is ink by definition — on the light
     // theme it takes the darkened shade, not the pastel one.
+    palette.setColor(QPalette::Accent, accentInk());
     palette.setColor(QPalette::Link, accentInk());
+    palette.setColor(QPalette::Mid, blend(palette.windowText().color(), palette.window().color(), 0.14));
+    palette.setColor(QPalette::PlaceholderText, blend(palette.text().color(), palette.base().color(), 0.63));
     palette.setColor(QPalette::LinkVisited, accentHover());
     qApp->setPalette(palette);
 

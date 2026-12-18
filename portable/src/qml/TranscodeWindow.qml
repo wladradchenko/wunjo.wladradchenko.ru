@@ -3,7 +3,6 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Controls.Basic as Basic
 import QtQuick.Layouts
 import org.kde.ki18n
 
@@ -108,7 +107,7 @@ ClipJobWindow {
     RowLayout {
         Layout.fillWidth: true
         Label { text: KI18n.i18n("Job status") }
-        Basic.ProgressBar {
+        ProgressBar {
             Layout.fillWidth: true
             id: progress
             implicitWidth: 90

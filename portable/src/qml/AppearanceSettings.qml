@@ -11,7 +11,7 @@ SettingsScrollView {
     id: root
     required property var backend
     readonly property int fieldHeight: Math.max(34, Math.ceil(metrics.height) + 10)
-    readonly property int labelWidth: 138
+    readonly property int labelWidth: Math.min(156, Math.round(width * 0.28))
 
     FontMetrics { id: metrics; font: root.font }
     SystemPalette { id: colors }
@@ -23,6 +23,7 @@ SettingsScrollView {
         Label {
             text: KI18n.i18n("Theme")
             Layout.preferredWidth: root.labelWidth
+            wrapMode: Text.Wrap
         }
         EditorComboBox {
             Layout.preferredWidth: 236
@@ -43,8 +44,11 @@ SettingsScrollView {
         Label {
             text: KI18n.i18n("Primary color")
             Layout.preferredWidth: root.labelWidth
+            wrapMode: Text.Wrap
         }
-        RowLayout {
+        Flow {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
             spacing: 5
             Repeater {
                 model: [
@@ -89,7 +93,6 @@ SettingsScrollView {
                 }
             }
         }
-        Item { Layout.fillWidth: true }
     }
 
     RowLayout {

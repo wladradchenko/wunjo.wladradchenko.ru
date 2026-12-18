@@ -6,6 +6,7 @@ import QtQuick.Controls
 import QtQuick.Dialogs as Dialogs
 import QtQuick.Layouts
 import org.kde.ki18n
+import org.kde.kirigami as Kirigami
 
 Control {
     id: root
@@ -33,9 +34,9 @@ Control {
         spacing: 0
         ColumnLayout {
             clip: true
-            Layout.preferredWidth: 228
-            Layout.minimumWidth: 210
-            Layout.maximumWidth: 228
+            Layout.preferredWidth: Math.min(228, Math.max(146, root.width * 0.31))
+            Layout.minimumWidth: Layout.preferredWidth
+            Layout.maximumWidth: Layout.preferredWidth
             Layout.fillHeight: true
             Layout.topMargin: 6
             Layout.leftMargin: 6
@@ -65,7 +66,7 @@ Control {
                     onClicked: search.clear()
                 }
             }
-            RowLayout {
+            Flow {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 spacing: 2
@@ -79,8 +80,6 @@ Control {
                     ]
                     delegate: ToolButton {
                         required property var modelData
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
                         text: modelData.text
                         implicitHeight: 32
                         font.pixelSize: 12
@@ -123,18 +122,38 @@ Control {
                             width: parent.width
                             visible: pluginItem.index === 0 || root.backend.entries[pluginItem.index - 1].group !== pluginItem.modelData.group
                             padding: 6
+                            wrapMode: Text.Wrap
                             text: pluginItem.modelData.group.toLocaleUpperCase()
                             font.pixelSize: 11
                             color: colors.placeholderText
                         }
                         SettingsListItem {
+                            id: pluginRow
                             width: parent.width
-                            height: 32
+                            implicitHeight: Math.max(32, implicitContentHeight + verticalPadding * 2)
+                            contentItem: RowLayout {
+                                spacing: 6
+                                Kirigami.Icon {
+                                    visible: pluginRow.icon.name.length > 0
+                                    Layout.preferredWidth: 16
+                                    Layout.preferredHeight: 16
+                                    source: pluginRow.icon.name
+                                    isMask: true
+                                    color: pluginRow.icon.color
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    text: pluginRow.text
+                                    textFormat: Text.PlainText
+                                    color: pluginRow.icon.color
+                                    wrapMode: Text.Wrap
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                            }
                             text: pluginItem.modelData.name
                             highlighted: !pluginItem.modelData.url && root.backend.currentPage === pluginItem.modelData.id
                             icon.name: pluginItem.modelData.update ? "download" : pluginItem.modelData.url ? "internet-services" : ""
-                            icon.width: 16
-                            icon.height: 16
                             ToolTip.text: pluginItem.modelData.description || (pluginItem.modelData.update ? KI18n.i18n("Update available") : "")
                             ToolTip.visible: hovered && ToolTip.text.length > 0
                             onClicked: root.activate(pluginItem.modelData)

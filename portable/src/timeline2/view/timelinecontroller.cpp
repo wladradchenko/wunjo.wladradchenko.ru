@@ -5272,11 +5272,7 @@ bool TimelineController::hasKeyframeAt(int cid, int frame)
 
 QColor TimelineController::videoColor() const
 {
-    if (WunjoSettings::videoColor().alpha() > 0) {
-        return WunjoSettings::videoColor();
-    }
-    KColorScheme scheme(QApplication::palette().currentColorGroup());
-    return scheme.foreground(KColorScheme::LinkText).color();
+    return getTimelineClipColor(ClipType::Video);
 }
 
 QColor TimelineController::targetColor() const
@@ -5289,52 +5285,27 @@ QColor TimelineController::targetColor() const
 
 QColor TimelineController::targetTextColor() const
 {
-    // Text sitting on that badge: dark on a light accent, light on a dark one.
-    const QColor accent = WunjoTheme::instance()->accent();
-    return accent.lightness() > 140 ? QColor(13, 13, 13) : QColor(255, 255, 255);
+    return WunjoTheme::instance()->onAccent();
 }
 
 QColor TimelineController::audioColor() const
 {
-    if (WunjoSettings::audioColor().alpha() > 0) {
-        return WunjoSettings::audioColor();
-    }
-    return WunjoSettings::thumbColor1().darker(150);
+    return getTimelineClipColor(ClipType::Audio);
 }
 
 QColor TimelineController::titleColor() const
 {
-    if (WunjoSettings::titleColor().alpha() > 0) {
-        return WunjoSettings::titleColor();
-    }
-    KColorScheme scheme(QApplication::palette().currentColorGroup());
-    QColor base = scheme.foreground(KColorScheme::LinkText).color();
-    QColor high = scheme.foreground(KColorScheme::NegativeText).color();
-    QColor title = QColor(qBound(0, base.red() + int(high.red() - 128), 255), qBound(0, base.green() + int(high.green() - 128), 255),
-                          qBound(0, base.blue() + int(high.blue() - 128), 255), 255);
-    return title;
+    return getTimelineClipColor(ClipType::Text);
 }
 
 QColor TimelineController::imageColor() const
 {
-    if (WunjoSettings::imageColor().alpha() > 0) {
-        return WunjoSettings::imageColor();
-    }
-    KColorScheme scheme(QApplication::palette().currentColorGroup());
-    return scheme.foreground(KColorScheme::NeutralText).color();
+    return getTimelineClipColor(ClipType::Image);
 }
 
 QColor TimelineController::slideshowColor() const
 {
-    if (WunjoSettings::slideshowColor().alpha() > 0) {
-        return WunjoSettings::slideshowColor();
-    }
-    KColorScheme scheme(QApplication::palette().currentColorGroup());
-    QColor base = scheme.foreground(KColorScheme::LinkText).color();
-    QColor high = scheme.foreground(KColorScheme::NeutralText).color();
-    QColor slide = QColor(qBound(0, base.red() + int(high.red() - 128), 255), qBound(0, base.green() + int(high.green() - 128), 255),
-                          qBound(0, base.blue() + int(high.blue() - 128), 255), 255);
-    return slide;
+    return getTimelineClipColor(ClipType::SlideShow);
 }
 
 QColor TimelineController::lockedColor() const
@@ -5351,34 +5322,19 @@ QColor TimelineController::groupColor() const
 
 QColor TimelineController::getDefaultClipColor(ClipType::ProducerType type) const
 {
-    KColorScheme scheme(QApplication::palette().currentColorGroup());
+    // Keep media types distinct even when the user changes the UI accent.
     switch (type) {
-    case ClipType::Video:
-    case ClipType::AV:
-        return scheme.foreground(KColorScheme::LinkText).color();
     case ClipType::Audio:
         return WunjoSettings::thumbColor1().darker(150);
     case ClipType::Text:
     case ClipType::TextTemplate:
-    {
-        QColor base = scheme.foreground(KColorScheme::LinkText).color();
-        QColor high = scheme.foreground(KColorScheme::NegativeText).color();
-        return QColor(qBound(0, base.red() + int(high.red() - 128), 255),
-                      qBound(0, base.green() + int(high.green() - 128), 255),
-                      qBound(0, base.blue() + int(high.blue() - 128), 255), 255);
-    }
+        return QColor(187, 58, 123);
     case ClipType::Image:
-        return scheme.foreground(KColorScheme::NeutralText).color();
+        return QColor(209, 111, 41);
     case ClipType::SlideShow:
-    {
-        QColor base = scheme.foreground(KColorScheme::LinkText).color();
-        QColor high = scheme.foreground(KColorScheme::NeutralText).color();
-        return QColor(qBound(0, base.red() + int(high.red() - 128), 255),
-                      qBound(0, base.green() + int(high.green() - 128), 255),
-                      qBound(0, base.blue() + int(high.blue() - 128), 255), 255);
-    }
+        return QColor(119, 82, 204);
     default:
-        return scheme.foreground(KColorScheme::LinkText).color();
+        return QColor(48, 99, 189);
     }
 }
 
@@ -5420,11 +5376,10 @@ QColor TimelineController::getTimelineClipColor(ClipType::ProducerType type) con
 
 QColor TimelineController::selectionColor() const
 {
-    KColorScheme scheme(QApplication::palette().currentColorGroup(), KColorScheme::Complementary);
     if (m_model && m_model->singleSelectionMode()) {
-        return Qt::red;
+        return WunjoTheme::instance()->accentInk();
     }
-    return scheme.foreground(KColorScheme::NeutralText).color();
+    return KColorScheme(QApplication::palette().currentColorGroup(), KColorScheme::Complementary).foreground(KColorScheme::NeutralText).color();
 }
 
 void TimelineController::switchRecording(int trackId, bool record)

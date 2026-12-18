@@ -1,0 +1,23 @@
+module WunjoStyle
+import QtQuick.Controls.Basic auto
+internal Surface Surface.qml
+Button 2.0 Button.qml
+CheckBox 2.0 CheckBox.qml
+ComboBox 2.0 ComboBox.qml
+Dialog 2.0 Dialog.qml
+Frame 2.0 Frame.qml
+GroupBox 2.0 GroupBox.qml
+ItemDelegate 2.0 ItemDelegate.qml
+Menu 2.0 Menu.qml
+MenuItem 2.0 MenuItem.qml
+Popup 2.0 Popup.qml
+ProgressBar 2.0 ProgressBar.qml
+RadioButton 2.0 RadioButton.qml
+ScrollBar 2.0 ScrollBar.qml
+Slider 2.0 Slider.qml
+SpinBox 2.0 SpinBox.qml
+TabButton 2.0 TabButton.qml
+TextArea 2.0 TextArea.qml
+TextField 2.0 TextField.qml
+ToolButton 2.0 ToolButton.qml
+ToolTip 2.0 ToolTip.qml

@@ -70,11 +70,13 @@ endforeach()
 
 find_package(Qt${QT_MAJOR_VERSION}Test REQUIRED CONFIG)
 target_link_libraries(quickpaneltest wunjoLibplugin Qt${QT_MAJOR_VERSION}::Test)
+qt_add_resources(quickpaneltest "quickpanel_marks" PREFIX "/pics" BASE "${CMAKE_SOURCE_DIR}/data/pics"
+    FILES "${CMAKE_SOURCE_DIR}/data/pics/logo-mark-black.svg" "${CMAKE_SOURCE_DIR}/data/pics/logo-mark-white.svg")
 qt_add_resources(quickpaneltest "asset_help" PREFIX "/data" BASE "${CMAKE_SOURCE_DIR}/data" FILES "${CMAKE_SOURCE_DIR}/data/asset-help.json")
 target_link_libraries(statusmessagestest wunjoLibplugin)
 if (TARGET quickworkspacetest)
     target_link_libraries(quickworkspacetest wunjoLibplugin Qt${QT_MAJOR_VERSION}::Test)
     target_compile_definitions(quickworkspacetest PRIVATE WUNJO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
-    set_tests_properties(quickworkspacetest PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-                        ENVIRONMENT "QT_QUICK_CONTROLS_STYLE=Basic")
+    set_tests_properties(quickworkspacetest PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_tests_properties(quickpaneltest quickworkspacetest PROPERTIES ENVIRONMENT "QT_QUICK_CONTROLS_STYLE=WunjoStyle")
 endif()

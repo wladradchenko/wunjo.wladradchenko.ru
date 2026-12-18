@@ -2,12 +2,15 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
+import org.kde.kirigami as Kirigami
+import "PanelIcons.js" as Panels
 import Wunjo.Dock 1.0
 import online.wunjo.make
 import org.kde.ki18n
 
 DockTabsBase {
     id: bar
+    property var names: []
     property bool vertical: false
     readonly property real length: vertical ? height : width
     readonly property real extent: vertical ? strip.height : strip.width
@@ -81,28 +84,41 @@ DockTabsBase {
                     readonly property bool active: index === bar.currentTabIndex
                     readonly property real length: Math.max(0, Math.min(190, bar.available - 2 * bar.buttonSize, Math.ceil(caption.implicitWidth) + 22))
                     width: bar.vertical ? bar.width : length
-                    height: bar.vertical ? length : bar.height
+                    height: bar.vertical ? 38 : bar.height
                     Accessible.role: Accessible.PageTab
                     Accessible.name: title
                     Accessible.selected: active
+                    HoverHandler { id: hover }
+                    ToolTip.text: title
+                    ToolTip.visible: hover.hovered && (bar.vertical || caption.truncated)
+                    ToolTip.delay: 350
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: 3
+                        radius: 7
+                        color: tab.active ? Qt.alpha(colors.accent, 0.16)
+                             : hover.hovered ? Qt.alpha(colors.windowText, 0.08) : "transparent"
+                    }
+                    Kirigami.Icon {
+                        visible: bar.vertical
+                        anchors.centerIn: parent
+                        width: 18
+                        height: 18
+                        source: Panels.icon(bar.names[tab.index])
+                        isMask: true
+                        color: tab.active ? colors.accent : colors.windowText
+                        opacity: tab.active || hover.hovered ? 1 : 0.78
+                    }
                     Label {
                         id: caption
+                        visible: !bar.vertical
                         anchors.centerIn: parent
                         width: Math.max(0, tab.length - 20)
-                        rotation: bar.vertical ? -90 : 0
                         text: tab.title
                         textFormat: Text.PlainText
                         horizontalAlignment: Text.AlignHCenter
                         elide: Text.ElideRight
-                        opacity: tab.active ? 1 : 0.78
-                    }
-                    Rectangle {
-                        visible: tab.active
-                        x: bar.vertical ? tab.width - 2 : 9
-                        y: bar.vertical ? 9 : tab.height - 2
-                        width: bar.vertical ? 2 : Math.max(0, tab.width - 18)
-                        height: bar.vertical ? Math.max(0, tab.height - 18) : 2
-                        color: colors.highlight
+                        color: tab.active ? colors.accent : colors.windowText
                     }
                 }
             }

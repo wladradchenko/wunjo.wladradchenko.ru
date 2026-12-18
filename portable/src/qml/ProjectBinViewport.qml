@@ -8,6 +8,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import org.kde.ki18n
+import org.kde.kirigami as Kirigami
 import online.wunjo.make as Wunjo
 
 FocusScope {
@@ -63,6 +64,11 @@ FocusScope {
             return []
         const local = root.mapToItem(view.contentItem, position.x, position.y)
         const row = view.indexAt(local.x, local.y)
+        if (entries.grid && row >= 0) {
+            const entry = view.itemAtIndex(row)
+            if (!entry || !entry.containsMedia(root.mapToItem(entry, position.x, position.y)))
+                return []
+        }
         const column = entries.grid ? Wunjo.ProjectBinViewModel.Name : visibleColumnAt(local.x)
         return row >= 0 && column >= 0 ? [row, column] : []
     }
@@ -153,7 +159,7 @@ FocusScope {
 
     Rectangle {
         anchors.fill: parent
-        color: colors.base
+        color: colors.window
     }
 
     ColumnLayout {
@@ -239,15 +245,28 @@ FocusScope {
         }
     }
 
-    Label {
+    Column {
         anchors.centerIn: parent
-        width: Math.min(parent.width * 0.8, 280)
+        width: Math.min(parent.width * 0.84, 280)
         visible: !root.hasMedia
-        horizontalAlignment: Text.AlignHCenter
-        wrapMode: Text.WordWrap
-        text: KI18n.i18n("Double click or drop files here to import media")
-        color: colors.text
-        opacity: 0.72
+        spacing: 10
+        Kirigami.Icon {
+            visible: viewFrame.height > 120
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: 30
+            height: 30
+            source: "wunjo-add-clip"
+            isMask: true
+            color: colors.accent
+        }
+        Label {
+            width: parent.width
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+            text: KI18n.i18n("Double click or drop files here to import media")
+            color: colors.text
+            opacity: 0.78
+        }
     }
 
     component BinVerticalScrollBar: ScrollBar {
@@ -290,13 +309,14 @@ FocusScope {
             id: grid
             readonly property real verticalGutter: verticalBar.implicitWidth + 4
             readonly property real horizontalGutter: 0
-            readonly property real preferredCellWidth: Math.max(66, root.entries.thumbnailSize.width + 6)
-            readonly property int columnCount: Math.max(1, Math.floor(viewFrame.width / preferredCellWidth))
+            readonly property real preferredCellWidth: Math.max(74, root.entries.thumbnailSize.width + 6)
+            readonly property int columnCount: Math.max(1, Math.round(width / preferredCellWidth))
             clip: true
             focus: true
             model: root.entries
             cellWidth: Math.max(1, Math.floor(width / columnCount))
-            cellHeight: Math.max(68, root.entries.thumbnailSize.height + 34)
+            cellHeight: Math.max(42, Math.round((cellWidth - 10) * 9 / 16)) + Math.ceil(gridFont.height) + 17
+            FontMetrics { id: gridFont }
             delegate: MediaEntry {
                 width: grid.cellWidth
                 height: grid.cellHeight
@@ -340,6 +360,12 @@ FocusScope {
         Accessible.role: Accessible.ListItem
         Accessible.selected: selected
 
+        // GridView.indexAt also returns the cell in the gap between thumbnails.
+        function containsMedia(point) {
+            return !gridLayout || (point.x >= thumb.x && point.x < thumb.x + thumb.width
+                && point.y >= thumb.y && point.y < nameBlock.y + nameBlock.height)
+        }
+
         function geometryInRoot(column) {
             if (column === Wunjo.ProjectBinViewModel.Name) {
                 const p = entry.mapToItem(root, gridLayout ? 0 : indentation + 20, 0)
@@ -381,14 +407,18 @@ FocusScope {
 
         Rectangle {
             anchors.fill: parent
-            color: entry.selected ? colors.highlight
-                                  : entry.index % 2 === 0 ? colors.base : colors.alternateBase
+            anchors.margins: entry.gridLayout ? 2 : 0
+            radius: entry.gridLayout ? 6 : 0
+            color: entry.gridLayout ? Qt.alpha(colors.accent, entry.selected ? 0.15 : hover.hovered ? 0.065 : 0)
+                  : entry.selected ? colors.highlight : entry.index % 2 === 0 ? colors.window : colors.alternateBase
         }
 
         TapHandler {
             id: selectionTap
             enabled: !entry.editing
             onTapped: {
+                if (!entry.containsMedia(selectionTap.point.position))
+                    return
                 if (disclosure.visible && disclosure.contains(entry.mapToItem(disclosure, selectionTap.point.position)))
                     return
                 root.entries.select(entry.index, selectionTap.point.modifiers)
@@ -420,9 +450,15 @@ FocusScope {
             x: entry.gridLayout ? 4 : entry.indentation + 21
             y: entry.gridLayout ? 4 : 2
             width: entry.gridLayout ? entry.width - 8 : entry.folder ? 18 : root.entries.thumbnailSize.width
-            height: entry.gridLayout ? Math.max(40, root.entries.thumbnailSize.height) : entry.folder ? 18 : root.entries.thumbnailSize.height
+            height: entry.gridLayout ? Math.max(42, Math.round(width * 9 / 16)) : entry.folder ? 18 : root.entries.thumbnailSize.height
             visible: width > 0 && height > 0
 
+            Rectangle {
+                anchors.fill: parent
+                visible: entry.gridLayout
+                radius: 5
+                color: colors.base
+            }
             Image {
                 anchors.fill: parent
                 source: thumb.width > 0 && thumb.height > 0 ? entry.thumbnail : ""
@@ -434,9 +470,23 @@ FocusScope {
             Rectangle {
                 anchors.fill: parent
                 color: "transparent"
-                radius: 3
-                border.width: entry.missing || entry.waiting ? 1 : 0
-                border.color: entry.missing ? "#e46767" : colors.mid
+                radius: 5
+                border.width: entry.missing || entry.waiting || (entry.gridLayout && entry.selected) ? 1 : 0
+                border.color: entry.missing ? "#e46767" : entry.selected ? colors.accent : colors.mid
+            }
+            Label {
+                anchors.left: parent.left
+                anchors.bottom: parent.bottom
+                anchors.margins: 4
+                visible: entry.gridLayout && !entry.folder && entry.duration.length > 0 && implicitWidth + 8 < parent.width && !entry.overlay
+                text: entry.duration
+                color: "white"
+                font.pixelSize: 11
+                leftPadding: 4
+                rightPadding: 4
+                topPadding: 1
+                bottomPadding: 1
+                background: Rectangle { radius: 3; color: "#c0080a0e" }
             }
 
             Label {
@@ -447,6 +497,18 @@ FocusScope {
                 text: KI18n.i18nc("@label The first letter of Proxy, used as abbreviation", "P")
                 color: "#191919"
                 background: Rectangle { color: "#dcdb49" }
+            }
+
+            Label {
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.margins: 4
+                visible: entry.gridLayout && entry.usage.length > 0 && entry.usage !== "0"
+                text: entry.usage
+                padding: 2
+                font.pixelSize: 11
+                color: colors.highlightedText
+                background: Rectangle { radius: 3; color: colors.highlight }
             }
 
             Column {
@@ -526,15 +588,14 @@ FocusScope {
                 width: parent.width
                 text: entry.label
                 textFormat: Text.PlainText
-                color: entry.selected ? colors.highlightedText : colors.text
-                font.bold: true
-                elide: Text.ElideRight
+                color: entry.selected ? (entry.gridLayout ? colors.accent : colors.highlightedText) : colors.text
+                font.weight: entry.gridLayout ? Font.Normal : Font.DemiBold
+                elide: Text.ElideMiddle
             }
             Label {
                 width: parent.width
-                visible: !entry.folder && text.length > 0
-                text: (entry.gridLayout ? "" : entry.duration)
-                      + (entry.usage.length > 0 && entry.usage !== "0" ? (entry.gridLayout ? "" : "  ") + entry.usage : "")
+                visible: !entry.gridLayout && !entry.folder && text.length > 0
+                text: entry.duration + (entry.usage.length > 0 && entry.usage !== "0" ? "  " + entry.usage : "")
                 color: entry.selected ? colors.highlightedText : colors.text
                 opacity: entry.selected ? 1 : 0.75
                 textFormat: Text.PlainText
@@ -612,7 +673,7 @@ FocusScope {
         }
 
         HoverHandler { id: hover }
-        ToolTip.visible: hover.hovered && entry.info.length > 0
-        ToolTip.text: entry.info
+        ToolTip.visible: hover.hovered && (entry.label.length > 0 || entry.info.length > 0)
+        ToolTip.text: entry.info.includes(entry.label) ? entry.info : entry.label + (entry.info ? "\n" + entry.info : "")
     }
 }

@@ -38,8 +38,17 @@ Pane {
     readonly property int buttonWidth: compact ? 23 : Math.max(iconSize + 10, 31)
     horizontalPadding: 6
     verticalPadding: 3
-    implicitHeight: 38
-    background: Rectangle { color: root.palette.window }
+    implicitHeight: monitor ? 46 : 38
+    background: Item {
+        Rectangle {
+            anchors.centerIn: parent
+            width: root.monitor ? Math.min(parent.width, row.implicitWidth + 18) : parent.width
+            height: root.monitor ? parent.height - 6 : parent.height
+            radius: root.monitor ? 9 : 0
+            color: root.monitor ? root.palette.alternateBase : root.palette.window
+            border.color: root.monitor ? Qt.alpha(root.palette.windowText, 0.08) : "transparent"
+        }
+    }
     contentItem: Flickable {
         id: viewport
         clip: true
@@ -58,7 +67,8 @@ Pane {
             id: row
             spacing: root.compact ? 0 : 2
             height: viewport.height
-            width: Math.max(implicitWidth, viewport.width)
+            width: root.monitor ? implicitWidth : Math.max(implicitWidth, viewport.width)
+            x: root.monitor ? Math.max(0, Math.round((viewport.width - width) / 2)) : 0
             Repeater {
                 model: root.entries
                 delegate: Loader {
@@ -128,10 +138,10 @@ Pane {
                                 label: item.caption
                                 checked: item.command?.checked ?? false
                                 background: Rectangle {
-                                    radius: 4
+                                    radius: 6
                                     visible: tool.checked || tool.hovered || tool.visualFocus
-                                    color: tool.checked ? Qt.alpha(tool.palette.highlight, 0.45) : tool.palette.mid
-                                    border.color: tool.checked ? tool.palette.text : tool.palette.highlight
+                                    color: tool.checked ? Qt.alpha(tool.palette.link, 0.2) : tool.palette.mid
+                                    border.color: tool.visualFocus ? tool.palette.link : "transparent"
                                 }
                                 onClicked: {
                                     if (item.kind === "menu") item.openMenu()
@@ -155,7 +165,7 @@ Pane {
                             implicitHeight: 32
                             implicitWidth: Math.max(36, implicitContentWidth + 24)
                             icon.name: item.kind === "mode" ? item.symbol : ""
-                            display: root.width < 620 && item.kind === "mode" ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
+                            display: root.width < 790 && item.kind === "mode" ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
                             text: item.command?.iconText || item.command?.text || ""
                             ToolTip.visible: hovered
                             ToolTip.text: text

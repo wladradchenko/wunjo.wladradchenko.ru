@@ -8,6 +8,7 @@ import org.kde.ki18n
 
 Control {
     id: root
+    implicitWidth: 320
     required property var backend
     required property var messages
     property string title
@@ -60,18 +61,22 @@ Control {
         composer.insertTranscript(text)
     }
 
-    leftPadding: 10
-    rightPadding: 10
+    readonly property bool narrow: width < 224
+    leftPadding: narrow ? 4 : 10
+    rightPadding: leftPadding
+    clip: true
     bottomPadding: 9
     topPadding: 8
     background: Rectangle { color: root.palette.window }
     contentItem: ColumnLayout {
-        spacing: 9
+        spacing: root.narrow ? 4 : 9
         RowLayout {
             spacing: 4
+            Layout.alignment: Qt.AlignHCenter
             Label {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
+                visible: root.width >= 164
                 text: root.title || KI18n.i18n("New chat")
                 font.weight: Font.DemiBold
                 font.pixelSize: 15
@@ -115,7 +120,10 @@ Control {
                         readonly property int destination: [ChatPanel.Conversation, ChatPanel.Skills, ChatPanel.Loops][index]
                         objectName: "chatTab" + index
                         text: modelData
-                        implicitWidth: Math.max(56, implicitContentWidth + 20)
+                        icon.name: root.narrow ? ["text-plain", "tools-wizard", "view-refresh"][index] : ""
+                        display: root.narrow ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
+                        implicitWidth: root.narrow ? 26 : Math.max(50, implicitContentWidth + 16)
+                        Layout.fillWidth: root.narrow
                         Layout.minimumWidth: 0
                         leftPadding: 6
                         rightPadding: 6
@@ -126,14 +134,15 @@ Control {
                         onClicked: root.page = destination
                     }
                 }
-                Item { Layout.fillWidth: true }
+                Item { visible: !root.narrow; Layout.fillWidth: true }
                 SettingsActionButton {
                     objectName: "chatTab3"
                     text: KI18n.i18n("Plugins")
                     flat: true
                     icon.name: "view-grid"
                     horizontalPadding: 6
-                    Layout.minimumWidth: 32
+                    Layout.minimumWidth: 24
+                    Layout.preferredWidth: root.narrow ? 26 : implicitWidth
                     display: root.width < 295 ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
                     ToolTip.visible: hovered
                     ToolTip.text: text
@@ -165,7 +174,7 @@ Control {
             Layout.minimumWidth: 0
             padding: 10
             rightPadding: 5
-            visible: !root.hintDismissed && info.text.length > 0
+            visible: !root.hintDismissed && info.text.length > 0 && root.height > implicitHeight + 180
             background: Rectangle {
                 radius: 9
                 color: Qt.alpha(root.palette.link, 0.09)

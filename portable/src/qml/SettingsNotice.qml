@@ -27,8 +27,10 @@ Frame {
         color: Qt.tint(colors.window, Qt.rgba(notice.accent.r, notice.accent.g, notice.accent.b, 0.12))
         border.color: Qt.tint(colors.window, Qt.rgba(notice.accent.r, notice.accent.g, notice.accent.b, 0.65))
     }
-    contentItem: RowLayout {
-        spacing: 8
+    contentItem: GridLayout {
+        readonly property bool stackAction: notice.availableWidth < 235 + action.implicitWidth
+        columns: (notice.showIcon ? 2 : 1) + (stackAction ? 0 : 1)
+        columnSpacing: 8
         Kirigami.Icon {
             visible: notice.showIcon
             Layout.preferredWidth: 16
@@ -45,6 +47,11 @@ Frame {
             wrapMode: Text.Wrap
         }
         SettingsActionButton {
+            id: action
+            Layout.columnSpan: parent.stackAction ? parent.columns : 1
+            Layout.alignment: Qt.AlignRight
+            Layout.minimumWidth: 0
+            Layout.maximumWidth: Math.max(0, notice.availableWidth)
             visible: notice.actionText.length > 0
             text: notice.actionText
             icon.name: notice.actionIcon

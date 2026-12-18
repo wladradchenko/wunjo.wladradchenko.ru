@@ -90,6 +90,12 @@ ColumnLayout {
                 bottomPadding: 7
                 implicitHeight: implicitContentHeight + topPadding + bottomPadding
                 highlighted: ListView.isCurrentItem
+                background: Rectangle {
+                    radius: 6
+                    color: entry.highlighted ? Qt.alpha(entry.palette.link, 0.16)
+                         : entry.hovered ? Qt.alpha(entry.palette.windowText, 0.07) : "transparent"
+                    border.color: entry.visualFocus ? entry.palette.link : "transparent"
+                }
                 onClicked: list.currentIndex = index
                 onDoubleClicked: {
                     if (root.stored)
@@ -126,14 +132,14 @@ ColumnLayout {
                             Layout.minimumWidth: 10
                             textFormat: Text.PlainText
                             text: root.stored ? entry.record.name : entry.record.path
-                            elide: Text.ElideMiddle
+                            wrapMode: Text.Wrap
                         }
                         Label {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 10
                             textFormat: Text.PlainText
                             text: root.stored ? entry.record.target : entry.record.detail
-                            elide: Text.ElideMiddle
+                            wrapMode: Text.Wrap
                             opacity: 0.78
                         }
                         ProgressBar {

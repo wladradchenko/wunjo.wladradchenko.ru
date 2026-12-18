@@ -958,3 +958,143 @@ TEST_CASE("Shortcut files preserve toolbar order, unknown actions and cleared ke
     CHECK(loaded.value(u"plugin_command"_s).first() == QKeySequence(Qt::Key_F8));
     CHECK(CommandFile::schemePath(u"../other"_s).isEmpty());
 }
+
+TEST_CASE("Localized action labels reflow and keep their full text in compact dialogs", "[quickpanel][palette]")
+{
+    QQmlEngine engine;
+    QQmlComponent component(&engine);
+    component.setData(R"(
+        import QtQuick
+        import online.wunjo.make
+        Window {
+            visible: true
+            width: 720
+            height: 300
+            SettingsActionButton {
+                objectName: "wrappedAction"
+                width: 680
+                text: "Восстановить настройки по умолчанию"
+                icon.name: "document-revert"
+            }
+        }
+    )", QUrl());
+    INFO(component.errorString().toStdString());
+    std::unique_ptr<QQuickWindow> window(qobject_cast<QQuickWindow *>(component.create()));
+    REQUIRE(window);
+    REQUIRE(QTest::qWaitForWindowExposed(window.get()));
+    auto *button = window->findChild<QQuickItem *>(u"wrappedAction"_s);
+    REQUIRE(button);
+    const auto lineHeight = button->implicitHeight();
+    button->setWidth(138);
+    REQUIRE(QTest::qWaitFor([&] { return button->implicitHeight() > lineHeight; }, 1500));
+    button->setWidth(680);
+    REQUIRE(QTest::qWaitFor([&] { return button->implicitHeight() == lineHeight; }, 1500));
+}
+
+TEST_CASE("The layout picker follows external changes and selects by id, including custom layouts", "[quickpanel][layouts]")
+{
+    QQmlEngine engine;
+    KLocalization::setupLocalizedContext(&engine);
+    QQuickWindow window;
+    window.resize(640, 420);
+    QQmlComponent component(&engine);
+    component.setData(R"(
+        import QtQuick
+        import online.wunjo.make
+        LayoutBar {
+            x: 300
+            property string selected: "editing"
+            property int loads: 0
+            backend: QtObject {
+                property string currentLayout: selected
+                property var shortcuts: [
+                    {id: "editing", name: "Редактирование"},
+                    {id: "audio", name: "Звук"},
+                    {id: "custom", name: "Звук"}
+                ]
+                function slotLoadLayoutById(id) { selected = id; ++loads }
+            }
+        }
+    )", QUrl());
+    INFO(component.errorString().toStdString());
+    std::unique_ptr<QQuickItem> picker(qobject_cast<QQuickItem *>(component.create()));
+    REQUIRE(picker);
+    picker->setParentItem(window.contentItem());
+    window.show();
+    REQUIRE(QTest::qWaitForWindowExposed(&window));
+    CHECK(picker->property("currentIndex").toInt() == 0);
+    picker->setProperty("selected", u"audio"_s);
+    CHECK(picker->property("currentIndex").toInt() == 1);
+    CHECK(picker->property("displayText").toString() == u"Звук"_s);
+    auto *popup = picker->property("popup").value<QObject *>();
+    REQUIRE(popup);
+    const auto selectLayout = [&](int index) {
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, picker->mapToScene(picker->boundingRect().center()).toPoint());
+        REQUIRE(QTest::qWaitFor([&] { return popup->property("opened").toBool(); }, 1500));
+        auto *list = popup->property("contentItem").value<QQuickItem *>();
+        REQUIRE(list);
+        QQuickItem *row = nullptr;
+        REQUIRE(QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index)));
+        REQUIRE(row);
+        REQUIRE(row->window());
+        QTest::mouseClick(row->window(), Qt::LeftButton, Qt::NoModifier, row->mapToScene(row->boundingRect().center()).toPoint());
+        REQUIRE(QTest::qWaitFor([&] { return !popup->property("visible").toBool() && picker->property("currentIndex").toInt() == index; }, 1500));
+    };
+    selectLayout(2);
+    CHECK(picker->property("selected").toString() == u"custom"_s);
+    CHECK(picker->property("currentIndex").toInt() == 2);
+    selectLayout(0);
+    CHECK(picker->property("selected").toString() == u"editing"_s);
+    CHECK(picker->property("loads").toInt() == 2);
+}
+
+TEST_CASE("Command search focuses the query on reopen and closes before dispatch", "[quickpanel][commands]")
+{
+    QQmlEngine engine;
+    KLocalization::setupLocalizedContext(&engine);
+    QQuickWindow editor;
+    editor.resize(800, 520);
+    editor.show();
+    REQUIRE(QTest::qWaitForWindowExposed(&editor));
+    QQmlComponent component(&engine);
+    component.setData(R"(
+        import QtQuick
+        import online.wunjo.make
+        CommandSearch {
+            id: search
+            property string chosen
+            shell: QtObject {
+                function searchCommands(query) {
+                    return ["Open", "Save"].filter(label => label.toLowerCase().includes(query)).map(label => ({
+                        label, shortcut: "", command: {label, enabled: true, visible: true}
+                    }))
+                }
+                function runCommand(command, point) { search.chosen = search.visible ? "still open" : command.label }
+                function iconName(command) { return "" }
+            }
+        }
+    )", QUrl());
+    INFO(component.errorString().toStdString());
+    std::unique_ptr<QQuickWindow> search(qobject_cast<QQuickWindow *>(component.create()));
+    REQUIRE(search);
+    search->setTransientParent(&editor);
+    const auto *query = search->findChild<QQuickItem *>(u"commandQuery"_s);
+    REQUIRE(query);
+    auto open = [&] {
+        REQUIRE(QMetaObject::invokeMethod(search.get(), "open"));
+        REQUIRE(QTest::qWaitForWindowActive(search.get()));
+        REQUIRE(query->hasActiveFocus());
+        CHECK(query->property("text").toString().isEmpty());
+    };
+    open();
+    QTest::keyClick(search.get(), Qt::Key_X);
+    QTest::keyClick(search.get(), Qt::Key_Return);
+    CHECK(search->isVisible());
+    QTest::keyClick(search.get(), Qt::Key_Escape);
+    REQUIRE_FALSE(search->isVisible());
+    open();
+    QTest::keyClick(search.get(), Qt::Key_Down);
+    QTest::keyClick(search.get(), Qt::Key_Return);
+    CHECK(search->property("chosen").toString() == u"Save"_s);
+    CHECK_FALSE(search->isVisible());
+}

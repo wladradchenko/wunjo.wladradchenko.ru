@@ -77,7 +77,7 @@ public Q_SLOTS:
 private Q_SLOTS:
     void slotUngrabHack();
     void slotResetContextPos(QAction *);
-    void showClipMenu(int cid);
+    void showClipMenu(int cid, bool aiOnly);
     void showMixMenu(int cid);
     void showCompositionMenu();
     void showTimelineMenu();

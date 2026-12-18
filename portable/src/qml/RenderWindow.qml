@@ -255,6 +255,8 @@ ApplicationWindow {
                     RowLayout {
                         Wunjo.SettingsActionButton {
                             id: renderButton
+                            highlighted: true
+                            Layout.minimumWidth: 70
                             enabled: root.stateData.canRender
                             text: KI18n.i18n("Render to File")
                             onClicked: root.render()
@@ -262,6 +264,7 @@ ApplicationWindow {
                         Wunjo.SettingsActionButton {
                             visible: !root.stateData.multi
                             enabled: root.stateData.canRender
+                            Layout.minimumWidth: 70
                             text: KI18n.i18n("Generate Script")
                             onClicked: {
                                 scriptName.text = root.backend.suggestedScript()

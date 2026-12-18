@@ -28,6 +28,29 @@ Item {
         })
     }
 
+    Column {
+        anchors.centerIn: parent
+        spacing: 10
+        width: Math.min(300, root.width - 18)
+        visible: list.count === 0 && !root.panel.thinking && !root.panel.draft
+                 && root.width > 175 && root.height > implicitHeight + 16
+        Kirigami.Icon {
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: 22
+            height: 22
+            source: "tools-wizard"
+            color: root.palette.link
+            isMask: true
+        }
+        Label {
+            width: parent.width
+            text: KI18n.i18n("Say what you want done. The assistant works in the editor and mirrors what it does back into the chat.")
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+            color: root.panel.secondary
+        }
+    }
+
     ListView {
         id: list
         objectName: "chatThread"

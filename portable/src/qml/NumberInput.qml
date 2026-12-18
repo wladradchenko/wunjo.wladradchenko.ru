@@ -2,10 +2,10 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Controls.Basic as Basic
+import QtQuick.Controls
 import org.kde.kirigami as Kirigami
 
-Basic.SpinBox {
+SpinBox {
     id: control
 
     // Side-by-side buttons can consume the entire numeric field at compact widths.

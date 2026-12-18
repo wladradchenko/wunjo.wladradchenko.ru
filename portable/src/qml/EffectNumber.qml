@@ -3,7 +3,6 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Controls.Basic as Basic
 import QtQuick.Layouts
 import org.kde.ki18n
 
@@ -160,7 +159,7 @@ RowLayout {
         AdjustArea { anchors.fill: parent; track: true }
     }
 
-    Basic.TextField {
+    TextField {
         id: field
         Layout.fillWidth: root.channel || root.stretch
         Layout.minimumWidth: 0

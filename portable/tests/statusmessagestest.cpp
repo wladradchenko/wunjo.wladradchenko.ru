@@ -5,6 +5,7 @@
 #include "widgets/rendertask.h"
 
 #include <KConfigGroup>
+#include <KLocalizedQmlContext>
 #include <KSharedConfig>
 #include <QGuiApplication>
 #include <QQuickWindow>
@@ -110,6 +111,7 @@ TEST_CASE("A preview menu can be configured after its QML view loads", "[render]
     start.setObjectName(u"preview"_s);
     RenderTask task(nullptr, 1000);
     QQuickView view;
+    KLocalization::setupLocalizedContext(view.engine());
     view.setInitialProperties({{u"task"_s, QVariant::fromValue(&task)}});
     view.loadFromModule(u"online.wunjo.make"_s, u"RenderTaskButton"_s);
     REQUIRE(view.status() == QQuickView::Ready);

@@ -22,7 +22,7 @@ ToolButton {
             width: button.symbolSize
             height: button.symbolSize
             source: button.symbol
-            color: button.palette.windowText
+            color: button.checked ? button.palette.link : button.palette.windowText
             isMask: true
         }
     }

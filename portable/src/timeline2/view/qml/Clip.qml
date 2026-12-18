@@ -86,7 +86,7 @@ Rectangle {
     property int draggedX: x
     property double xIntegerOffset: 0
     property bool isLocked: parentTrack && parentTrack.isLocked === true
-    property color borderColor: "#000000"
+    property color borderColor: root.frameColor
     property bool isComposition: false
     property int slipOffset: boundValue(outPoint - maxDuration + 1, root.trimmingOffset, inPoint)
     visible: fakeTid > -1 || (scrollView.lastVisibleFrame > clipRoot.modelStart && scrollView.firstVisibleFrame <= (clipRoot.modelStart + clipRoot.clipDuration))
@@ -97,7 +97,7 @@ Rectangle {
     readonly property bool hideDecorations: !K.WunjoSettings.showClipOverlays || !visible || trimInMouseArea.drag.active || trimOutMouseArea.drag.active || fadeInMouseArea.drag.active || fadeOutMouseArea.drag.active
     width : Math.round(clipDuration * timeScale)
     // Rounded "card" corners — modern clip look (border + thumbs follow this radius)
-    radius: 8
+    radius: 4
     opacity: dragProxyArea.drag.active && dragProxy.draggedItem == clipId ? 0.8 : 1.0
     enabled: !clipDropArea.containsDrag && !compoArea.containsDrag
 
@@ -326,7 +326,7 @@ Rectangle {
                     clipRoot.controller.requestAddToSelection(clipRoot.clipId, true)
                 }
                 root.clickFrame = Math.round(mouse.x / clipRoot.timeline.scaleFactor)
-                root.showClipMenu(clipRoot.clipId)
+                root.showClipMenu(clipRoot.clipId, false)
             }
         }
         Keys.onShortcutOverride: event => {event.accepted = clipRoot.isGrabbed && (event.key === Qt.Key_Left || event.key === Qt.Key_Right || event.key === Qt.Key_Up || event.key === Qt.Key_Down || event.key === Qt.Key_Escape)}
@@ -417,19 +417,6 @@ Rectangle {
             }
         }
 
-        Rectangle {
-            // Subtle card depth: soft top highlight + bottom shade over the base
-            // fill. Declared before the thumbs so it stays behind them.
-            id: clipSheen
-            anchors.fill: parent
-            radius: clipRoot.radius
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: Qt.rgba(1, 1, 1, 0.10) }
-                GradientStop { position: 0.35; color: Qt.rgba(1, 1, 1, 0.0) }
-                GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.16) }
-            }
-        }
-
         Loader {
             // Thumbs container
             id: thumbsLoader
@@ -480,7 +467,7 @@ Rectangle {
 
                 return clipRoot.borderColor
             }
-            border.width: clipRoot.isGrabbed ? 8 : 2
+            border.width: clipRoot.isGrabbed ? 8 : clipRoot.selected || clipRoot.grouped ? 2 : 1
             Rectangle {
                 id: trimOut
                 anchors.right: itemBorder.right
@@ -1366,7 +1353,8 @@ Rectangle {
                 Rectangle {
                     // Clip name background
                     id: labelRect
-                    color: clipRoot.selected ? (root.mainItemId == clipRoot.clipId ? '#FFCC0000' : '#FF800000') : '#66000000'
+                    color: clipRoot.selected ? Qt.darker(clipRoot.timeline.selectionColor, root.mainItemId === clipRoot.clipId ? 1.9 : 2.5)
+                                            : "#88000000"
                     width: label.width + (2 * itemBorder.border.width) + 4
                     height: label.height
                     radius: 3
@@ -1379,8 +1367,8 @@ Rectangle {
                         property string clipNameString: (clipRoot.isAudio && clipRoot.multiStream) ? ((clipRoot.audioStream > 10000 ? 'Merged' : clipRoot.aStreamIndex) + '|' + clipRoot.clipName ) : clipRoot.clipName
                         text: (clipRoot.speed != 1.0 ? ('[' + Math.round(clipRoot.speed*100) + '%] ') : '') + clipNameString
                         font: K.UiUtils.smallestReadableFont
-                        topPadding: -2
-                        bottomPadding: -1
+                        topPadding: 1
+                        bottomPadding: 1
                         anchors {
                             left: labelRect.left
                             leftMargin: itemBorder.border.width

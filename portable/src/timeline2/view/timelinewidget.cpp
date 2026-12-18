@@ -210,7 +210,7 @@ void TimelineWidget::setModel(const std::shared_ptr<TimelineItemModel> &model, M
     connect(rootObject(), SIGNAL(zoomOut(bool)), pCore->window(), SLOT(slotZoomOut(bool)));
     connect(rootObject(), SIGNAL(processingDrag(bool)), pCore->window(), SIGNAL(enableUndo(bool)));
     connect(&timelineController, &TimelineController::seeked, proxy, &MonitorProxy::setPosition);
-    connect(rootObject(), SIGNAL(showClipMenu(int)), this, SLOT(showClipMenu(int)));
+    connect(rootObject(), SIGNAL(showClipMenu(int,bool)), this, SLOT(showClipMenu(int,bool)));
     connect(rootObject(), SIGNAL(showMixMenu(int)), this, SLOT(showMixMenu(int)));
     connect(rootObject(), SIGNAL(showCompositionMenu()), this, SLOT(showCompositionMenu()));
     connect(rootObject(), SIGNAL(showTimelineMenu()), this, SLOT(showTimelineMenu()));
@@ -242,8 +242,11 @@ void TimelineWidget::trackMouse(QMouseEvent *event)
     }
 }
 
-void TimelineWidget::showClipMenu(int cid)
+void TimelineWidget::showClipMenu(int cid, bool aiOnly)
 {
+    if (!model() || !model()->isClip(cid)) {
+        return;
+    }
     // Hide not applicable effects
     QList<QAction *> effects = m_favEffects->actions();
     int tid = model()->getClipTrackId(cid);
@@ -398,6 +401,11 @@ void TimelineWidget::showClipMenu(int cid)
                 if (QAction *entry = PluginEffects::addToMenu(aiMenu, plugin, entries)) {
                     mark(entry);
                 }
+            }
+            // Both entry points share the per-clip filtering and the live plugin list.
+            if (aiOnly && !aiMenu->isEmpty()) {
+                QuickMenu::popup(aiMenu, rootObject(), m_clickPos);
+                return;
             }
             break;
         }

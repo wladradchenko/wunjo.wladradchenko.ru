@@ -13,10 +13,4 @@ SettingsSpinBox {
     enabled: backend.editable(setting)
     number: backend.values[setting]
     onNumberEdited: newValue => backend.setValue(setting, newValue)
-    Rectangle {
-        anchors.fill: parent
-        color: "transparent"
-        border.color: field.activeFocus ? field.palette.highlight : field.palette.mid
-        radius: 4
-    }
 }

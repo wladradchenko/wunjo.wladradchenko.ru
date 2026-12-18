@@ -28,11 +28,8 @@ public:
     /** @brief The accent as *ink* — accent text, borders, underlines, the reply
      *  dot: everything drawn directly on the window background.
      *
-     * On the dark theme this is the accent itself. On the light theme a pastel
-     * accent cannot play this role (the default mint scores 1.3:1 on white, i.e.
-     * invisible), so the colour keeps its hue and saturation and loses lightness
-     * until it clears 4.5:1. This is deliberately not a special case for mint:
-     * the colour dialog behind "Primary Color → Custom…" hands out pastels too.
+     * Preserve hue and saturation. Adjust lightness for contrast on both
+     * backgrounds, including custom accent colors.
      */
     QColor accentInk() const;
 
@@ -63,5 +60,5 @@ private:
     void applyIconTheme();
 
     bool m_dark = true;
-    QColor m_accent = QColor(200, 237, 210); // mint #C8EDD2
+    QColor m_accent = QColor(59, 130, 246); // #3B82F6
 };

@@ -4,7 +4,6 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Controls.Basic as Basic
 import QtQuick.Dialogs as Dialogs
 import QtQuick.Layouts
 import org.kde.ki18n
@@ -459,7 +458,7 @@ Control {
             visible: root.state.pageCount > 1
             spacing: 2
             Label { text: KI18n.i18n("Page") }
-            Basic.SpinBox {
+            SpinBox {
                 id: pageNumber
                 Layout.preferredWidth: 73
                 implicitHeight: root.fieldHeight
@@ -514,7 +513,7 @@ Control {
                 enabled: root.state.zoom > 0
                 onClicked: root.backend.setZoom(root.state.zoom - 1)
             }
-            Basic.Slider {
+            Slider {
                 id: thumbnailZoom
                 Layout.fillWidth: true
                 Layout.minimumWidth: 26
@@ -734,7 +733,7 @@ Control {
             }
         }
         HoverHandler { id: hovered }
-        Basic.ToolTip {
+        ToolTip {
             id: description
             objectName: "resourceDescription"
             delay: 650

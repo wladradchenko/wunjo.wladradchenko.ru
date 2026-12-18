@@ -479,13 +479,6 @@ bool Bin::processViewEvent(QEvent *event)
         }
     }
     if (event->type() == QEvent::MouseButtonRelease) {
-        Monitor *monitor = pCore->getMonitor(Wunjo::ClipMonitor);
-        if (!monitor->isActive()) {
-            monitor->slotActivateMonitor();
-        } else {
-            // Force raise
-            pCore->window()->raiseMonitor(true);
-        }
         if (m_gainedFocus) {
             auto *mouseEvent = static_cast<QMouseEvent *>(event);
             if (m_itemView) {
@@ -1794,9 +1787,13 @@ void Bin::slotInitView(QAction *action)
     m_itemView->setProjectModel(m_proxyModel.get());
     m_itemView->setHasMedia(hasUserClip());
     connect(m_itemView, &ProjectBinView::itemClicked, this, [this](const QModelIndex &ix) {
-        // Clicking media brings the preview tab forward (the effect stack may share its tab group)
+        // Only a completed click on media should replace the bin with its preview.
         std::shared_ptr<AbstractProjectItem> item = m_itemModel->getBinItemByIndex(m_proxyModel->mapToSource(ix));
         if (item && item->itemType() != AbstractProjectItem::FolderItem) {
+            Monitor *monitor = pCore->getMonitor(Wunjo::ClipMonitor);
+            if (!monitor->isActive()) {
+                monitor->slotActivateMonitor();
+            }
             pCore->window()->raiseMonitor(true);
         }
     });

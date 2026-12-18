@@ -29,8 +29,9 @@ Rectangle {
     property bool choosingRegion
     property url regionFolder
     property var regionFilters: []
-    implicitHeight: 28 + (zoneFields.visible ? zoneFields.implicitHeight + 4 : 0)
-    color: active || hover.hovered ? Qt.tint(palette.window, Qt.alpha(palette.highlight, active ? 0.4 : 0.1)) : palette.alternateBase
+    implicitHeight: heading.height + (zoneFields.visible ? zoneFields.implicitHeight + 4 : 0)
+    radius: 6
+    color: active || hover.hovered ? Qt.tint(palette.window, Qt.alpha(palette.link, active ? 0.13 : 0.06)) : palette.alternateBase
     HoverHandler { id: hover }
 
     component Tool: Wunjo.SettingsIconButton {
@@ -39,118 +40,135 @@ Rectangle {
         padding: 2
     }
 
-    RowLayout {
+    GridLayout {
+        id: heading
+        readonly property bool compact: width < 345
+        columns: compact ? 1 : 2
+        columnSpacing: 0
+        rowSpacing: 0
         anchors.left: parent.left
         anchors.right: parent.right
-        height: 28
+        height: implicitHeight
         anchors.leftMargin: 2
         anchors.rightMargin: 2
-        spacing: 0
-        Tool {
-            enabled: root.collapsible
-            symbol: !enabled ? "show-all-effects" : root.collapsed ? "go-next" : "go-down"
-            label: root.collapsed ? KI18n.i18n("Expand Effect") : KI18n.i18n("Collapse Effect")
-            onClicked: root.host.command("collapse", true)
-            MouseArea {
-                anchors.fill: parent
-                onPressed: mouse => {
-                    if (mouse.modifiers & Qt.ShiftModifier)
-                        root.host.command("all", true)
-                    else
-                        mouse.accepted = false
-                }
-            }
-        }
-        Label {
-            visible: root.instances > 1
-            text: root.instances
-            rightPadding: 5
-            ToolTip.visible: counter.hovered
-            ToolTip.text: KI18n.i18n("%1 instances of this effect in the group", root.instances)
-            HoverHandler { id: counter }
-        }
-        Label {
+        RowLayout {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-            Layout.fillHeight: true
-            font.bold: true
-            text: root.label
-            opacity: root.disabled ? 0.52 : 1
-            textFormat: Text.PlainText
-            elide: Text.ElideRight
-            verticalAlignment: Text.AlignVCenter
-            ToolTip.visible: pointer.containsMouse && truncated && !pointer.pressed
-            ToolTip.text: text
-            MouseArea {
-                id: pointer
-                property point start
-                property bool dragging: false
-                anchors.fill: parent
-                hoverEnabled: true
-                onPressed: mouse => {
-                    root.forceActiveFocus(Qt.MouseFocusReason)
-                    start = Qt.point(mouse.x, mouse.y)
-                    dragging = false
-                    if (!root.active)
-                        root.host.command("active", true)
-                }
-                onPositionChanged: mouse => {
-                    if (pressed && root.movable && !dragging && Math.abs(start.x - mouse.x) + Math.abs(start.y - mouse.y) >= drag.threshold) {
-                        dragging = true
-                        root.host.command("drag", !!(mouse.modifiers & Qt.AltModifier))
+            Layout.minimumHeight: 32
+            spacing: 0
+            Tool {
+                enabled: root.collapsible
+                symbol: !enabled ? "show-all-effects" : root.collapsed ? "go-next" : "go-down"
+                label: root.collapsed ? KI18n.i18n("Expand Effect") : KI18n.i18n("Collapse Effect")
+                onClicked: root.host.command("collapse", true)
+                MouseArea {
+                    anchors.fill: parent
+                    onPressed: mouse => {
+                        if (mouse.modifiers & Qt.ShiftModifier)
+                            root.host.command("all", true)
+                        else
+                            mouse.accepted = false
                     }
                 }
-                onDoubleClicked: if (root.collapsible) root.host.command("collapse", true)
+            }
+            Label {
+                visible: root.instances > 1
+                text: root.instances
+                rightPadding: 5
+                ToolTip.visible: counter.hovered
+                ToolTip.text: KI18n.i18n("%1 instances of this effect in the group", root.instances)
+                HoverHandler { id: counter }
+            }
+            Label {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.fillHeight: true
+                font.bold: true
+                text: root.label
+                opacity: root.disabled ? 0.52 : 1
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                maximumLineCount: 3
+                elide: Text.ElideRight
+                verticalAlignment: Text.AlignVCenter
+                ToolTip.visible: pointer.containsMouse && truncated && !pointer.pressed
+                ToolTip.text: text
+                MouseArea {
+                    id: pointer
+                    property point start
+                    property bool dragging: false
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onPressed: mouse => {
+                        root.forceActiveFocus(Qt.MouseFocusReason)
+                        start = Qt.point(mouse.x, mouse.y)
+                        dragging = false
+                        if (!root.active)
+                            root.host.command("active", true)
+                    }
+                    onPositionChanged: mouse => {
+                        if (pressed && root.movable && !dragging && Math.abs(start.x - mouse.x) + Math.abs(start.y - mouse.y) >= drag.threshold) {
+                            dragging = true
+                            root.host.command("drag", !!(mouse.modifiers & Qt.AltModifier))
+                        }
+                    }
+                    onDoubleClicked: if (root.collapsible) root.host.command("collapse", true)
+                }
             }
         }
-        Tool {
-            visible: !root.collapsed
-            symbol: root.hiddenKeys ? "keyframe-disable" : "keyframe"
-            label: root.hiddenKeys ? KI18n.i18n("Show Keyframes") : KI18n.i18n("Hide Keyframes")
-            onClicked: root.host.command("keys", true)
-        }
-        Tool {
-            visible: !root.collapsed && !root.builtIn
-            symbol: "zoom-fit-width"
-            label: root.zone.text
-            checked: root.zone.checked
-            onClicked: Qt.callLater(root.zone.trigger)
-        }
-        Tool {
-            symbol: root.disabled ? "hint" : "visibility"
-            label: root.disabled ? KI18n.i18n("Enable Effect") : KI18n.i18n("Disable Effect")
-            onClicked: root.host.command("toggle", true)
-        }
-        Wunjo.EffectPresetButton {
-            backend: root.parameters
-            enabled: !root.builtIn || !root.disabled
-            implicitHeight: 26
-            implicitWidth: root.width < 340 ? 21 : 25
-            padding: 2
-        }
-        Tool {
-            symbol: "help-about"
-            label: KI18n.i18n("Open effect documentation in browser")
-            onClicked: root.host.command("info", true)
-        }
-        Tool {
-            visible: root.movable
-            enabled: root.canMoveUp
-            symbol: "selection-raise"
-            label: KI18n.i18n("Move effect up")
-            onClicked: root.host.command("up", true)
-        }
-        Tool {
-            visible: root.movable
-            enabled: root.canMoveDown
-            symbol: "selection-lower"
-            label: KI18n.i18n("Move effect down")
-            onClicked: root.host.command("down", true)
-        }
-        Tool {
-            symbol: root.builtIn ? "edit-reset" : "edit-delete"
-            label: root.builtIn ? KI18n.i18n("Reset Effect") : KI18n.i18n("Delete effect")
-            onClicked: root.host.command("delete", true)
+        RowLayout {
+            Layout.alignment: Qt.AlignRight
+            Layout.minimumWidth: 0
+            spacing: 0
+            Tool {
+                visible: !root.collapsed
+                symbol: root.hiddenKeys ? "keyframe-disable" : "keyframe"
+                label: root.hiddenKeys ? KI18n.i18n("Show Keyframes") : KI18n.i18n("Hide Keyframes")
+                onClicked: root.host.command("keys", true)
+            }
+            Tool {
+                visible: !root.collapsed && !root.builtIn
+                symbol: "zoom-fit-width"
+                label: root.zone.text
+                checked: root.zone.checked
+                onClicked: Qt.callLater(root.zone.trigger)
+            }
+            Tool {
+                symbol: root.disabled ? "hint" : "visibility"
+                label: root.disabled ? KI18n.i18n("Enable Effect") : KI18n.i18n("Disable Effect")
+                onClicked: root.host.command("toggle", true)
+            }
+            Wunjo.EffectPresetButton {
+                backend: root.parameters
+                enabled: !root.builtIn || !root.disabled
+                implicitHeight: 26
+                implicitWidth: root.width < 340 ? 21 : 25
+                padding: 2
+            }
+            Tool {
+                symbol: "help-about"
+                label: KI18n.i18n("Open effect documentation in browser")
+                onClicked: root.host.command("info", true)
+            }
+            Tool {
+                visible: root.movable
+                enabled: root.canMoveUp
+                symbol: "selection-raise"
+                label: KI18n.i18n("Move effect up")
+                onClicked: root.host.command("up", true)
+            }
+            Tool {
+                visible: root.movable
+                enabled: root.canMoveDown
+                symbol: "selection-lower"
+                label: KI18n.i18n("Move effect down")
+                onClicked: root.host.command("down", true)
+            }
+            Tool {
+                symbol: root.builtIn ? "edit-reset" : "edit-delete"
+                label: root.builtIn ? KI18n.i18n("Reset Effect") : KI18n.i18n("Delete effect")
+                onClicked: root.host.command("delete", true)
+            }
         }
     }
 
@@ -160,7 +178,7 @@ Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.margins: 5
-        y: 30
+        y: heading.height + 2
         columns: width < 350 ? 1 : 2
         rowSpacing: 2
         Repeater {

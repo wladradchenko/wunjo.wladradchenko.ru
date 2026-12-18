@@ -272,13 +272,14 @@ Item {
             wrapMode: TextField.WordWrap
             horizontalAlignment: displayText == text ? TextInput.AlignHCenter : TextInput.AlignLeft
             background: Rectangle {
-                color: subtitleRoot.timeline.subtitlesLocked ? "#ff6666" : enabled ? "#fff" : '#ccccff'
+                radius: 4
+                color: subtitleRoot.timeline.subtitlesLocked ? "#a53748" : enabled ? subtitleEdit.palette.base : "#902955"
                 border {
                     color: subtitleRoot.selected ? subtitleRoot.timeline.selectionColor : "#000"
                     width: subtitleRoot.isGrabbed ? 8 : 2
                 }
             }
-            color: 'black'
+            color: enabled ? palette.text : "white"
             padding: 0
         }
     }

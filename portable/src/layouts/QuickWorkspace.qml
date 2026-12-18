@@ -75,6 +75,8 @@ ApplicationWindow {
     palette.highlight: colors.highlight
     palette.highlightedText: colors.highlightedText
     palette.placeholderText: colors.placeholderText
+    palette.link: colors.accent
+    palette.linkVisited: colors.accent
     palette.mid: colors.mid
     palette.dark: colors.dark
     palette.light: colors.light

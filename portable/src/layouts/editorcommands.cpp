@@ -186,7 +186,8 @@ QVariantList EditorCommands::search(const QString &query) const
         if (label.isEmpty()) {
             continue;
         }
-        int score = 0;
+        // Show commands with shortcuts ahead of numeric presets until the user starts typing.
+        int score = action->shortcut().isEmpty() ? 0 : 1;
         if (!pattern.isEmpty()) {
             const auto match = KFuzzyMatcher::match(pattern, label);
             if (!match.matched) {

@@ -48,7 +48,7 @@ Control {
         bottomPadding: 8
         leftPadding: 8
         rightPadding: 8
-        wrapMode: Text.WordWrap
+        wrapMode: Text.Wrap
         horizontalAlignment: Text.AlignHCenter
         color: colors.text
         opacity: 0.75
@@ -133,8 +133,13 @@ Control {
             Layout.topMargin: 4
             text: root.clip.name
             textFormat: Text.PlainText
-            font.bold: true
-            elide: Text.ElideRight
+            font.weight: Font.DemiBold
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
+            elide: Text.ElideMiddle
+            HoverHandler { id: nameHover }
+            ToolTip.visible: truncated && nameHover.hovered
+            ToolTip.text: text
         }
 
         RowButton {
@@ -144,10 +149,10 @@ Control {
             visible: root.clip.path.length > 0
             checkable: false
             text: root.clip.path
-            palette.text: colors.highlight
+            palette.text: colors.accent
             ToolTip.delay: 650
             ToolTip.visible: hovered
-            ToolTip.text: KI18n.i18n("Show in file manager")
+            ToolTip.text: root.clip.path + "\n" + KI18n.i18n("Show in file manager")
             onClicked: root.controller.revealFile()
         }
 
@@ -157,7 +162,7 @@ Control {
             visible: root.clip.variableRate
             Label {
                 Layout.fillWidth: true
-                wrapMode: Text.WordWrap
+                wrapMode: Text.Wrap
                 text: KI18n.i18n("File uses a variable frame rate, not recommended")
             }
             Button {
