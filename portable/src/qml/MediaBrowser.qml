@@ -194,7 +194,7 @@ Control {
                 label: KI18n.i18n("View Options")
                 icon.name: "application-menu"
                 onClicked: optionsMenu.popup()
-                Menu {
+                EditorMenu {
                     id: optionsMenu
                     MenuItem {
                         text: KI18n.i18n("Import File on Double Click")
@@ -228,7 +228,7 @@ Control {
                         onTriggered: root.browser.setOption("flatImport", checked)
                     }
                     MenuSeparator {}
-                    Menu {
+                    EditorMenu {
                         id: viewMenu
                         title: KI18n.i18n("View Mode")
                         Instantiator {
@@ -256,7 +256,7 @@ Control {
                 label: KI18n.i18n("Places")
                 icon.name: "folder-favorites"
                 onClicked: placesMenu.popup()
-                Menu {
+                EditorMenu {
                     id: placesMenu
                     Instantiator {
                         model: root.browser.places
@@ -472,7 +472,7 @@ Control {
                 onAccepted: root.browser.submitName()
                 Keys.onTabPressed: root.browser.complete(text, false)
             }
-            ComboBox {
+            EditorComboBox {
                 id: filterBox
                 Layout.preferredWidth: Math.min(180, root.width * .47)
                 Layout.minimumWidth: 75

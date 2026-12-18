@@ -9,6 +9,7 @@ import org.kde.ki18n
 
 ApplicationWindow {
     id: root
+    palette: EditorPalette {}
     required property var backend
     readonly property var initial: backend.initial
     readonly property bool editing: initial.editing
@@ -75,7 +76,7 @@ ApplicationWindow {
         }
     }
 
-    component Choice: ComboBox {
+    component Choice: EditorComboBox {
         id: choice
         property string initialValue: ""
         Layout.fillWidth: true
@@ -209,7 +210,7 @@ ApplicationWindow {
             }
             Label { id: durationLabel; text: KI18n.i18n("Frame duration:") }
             Duration { id: duration; objectName: "duration"; value: root.initial.ttl; label: durationLabel.text }
-            ComboBox {
+            EditorComboBox {
                 id: units
                 objectName: "units"
                 Layout.fillWidth: true

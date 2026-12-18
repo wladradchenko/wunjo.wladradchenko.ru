@@ -9,6 +9,7 @@ import org.kde.kirigami as Kirigami
 
 ApplicationWindow {
     id: window
+    palette: EditorPalette {}
     objectName: "userPrompt"
     required property var backend
     readonly property var dataModel: backend.initial

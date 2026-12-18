@@ -53,7 +53,7 @@ ColumnLayout {
             spacing: 6
 
             Label { text: KI18n.i18n("FPS") }
-            ComboBox {
+            EditorComboBox {
                 id: fps
                 implicitHeight: picker.fieldHeight
                 textRole: "label"
@@ -64,7 +64,7 @@ ColumnLayout {
                 wheelEnabled: false
                 onActivated: picker.backend.setFilters(currentValue, scanning.currentIndex)
             }
-            ComboBox {
+            EditorComboBox {
                 id: scanning
                 implicitHeight: picker.fieldHeight
                 model: [KI18n.i18n("Any scan type"), KI18n.i18n("Interlaced"), KI18n.i18n("Progressive")]

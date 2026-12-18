@@ -131,7 +131,7 @@ Item {
         (level <= -100 ? KI18n.i18n("No audio") : level.toFixed(2) + " dB")).join("\n")
     TapHandler { onTapped: root.resetPeaks() }
     TapHandler { acceptedButtons: Qt.RightButton; onTapped: menu.popup() }
-    Menu {
+    EditorMenu {
         id: menu
         popupType: Popup.Window
         MenuItem { text: KI18n.i18n("Solid Fill"); checkable: true; checked: !root.controls?.gradient; onTriggered: root.controls.gradient = false }

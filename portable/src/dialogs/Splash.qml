@@ -13,9 +13,12 @@ import QtQuick.Layouts
 import QtQuick.Window
 
 import org.kde.ki18n
+import online.wunjo.make
 
 Window {
     id: splash
+    palette: EditorPalette {}
+    readonly property color sectionColor: Qt.tint(activePalette.window, Qt.alpha(activePalette.windowText, 0.055))
     property string version
     property var urls: []
     property var fileNames: []
@@ -98,10 +101,10 @@ Window {
         id: splashContent
         anchors.fill: parent
         implicitHeight: splash.crashRecovery || splash.wasUpgraded  ? newProjectButton.height * 20 : newProjectButton.height * 18
-        implicitWidth: newProjectButton.height * 17
+        implicitWidth: Math.max(680, newProjectButton.height * 17)
         radius: 5
         border.width: 2
-        border.color: "#d7566e"
+        border.color: activePalette.mid
         color: activePalette.window
         clip: true
         focus: true
@@ -247,8 +250,10 @@ Window {
                     Layout.fillWidth: true
                     Layout.preferredHeight: childrenRect.height
 
-                    Button {
+                    SettingsActionButton {
                         id: openButton
+                        implicitHeight: 40
+                        width: parent.width
 
                         anchors.top: parent.top
                         anchors.left: parent.left
@@ -271,10 +276,10 @@ Window {
                             id: recentSeparator
                             anchors.top: parent.top
                             anchors.margins: 10
-                            height: recentLabel.height + 6
+                            height: Math.max(34, recentLabel.implicitHeight + 10)
                             width: parent.width
                             radius: height / 4
-                            color: Qt.darker(splashContent.color, 1.5)
+                            color: splash.sectionColor
 
                             Label {
                                 id: recentLabel
@@ -282,8 +287,11 @@ Window {
                                 leftPadding: 10
                                 text: KI18n.i18n("Open Recent")
                             }
-                            ToolButton {
+                            SettingsIconButton {
                                 id: clearHistoryButton
+                                implicitWidth: 28
+                                implicitHeight: 28
+                                symbolSize: 16
                                 anchors.right: parent.right
                                 // Matches the heading's leftPadding on the other
                                 // side of the same row: anchored flush to the
@@ -292,9 +300,9 @@ Window {
                                 // lopsided.
                                 anchors.rightMargin: 10
                                 anchors.verticalCenter: parent.verticalCenter
-                                icon.name: "document-open-recent"
+                                symbol: "document-open-recent"
                                 hoverEnabled: true
-                                ToolTip.text: KI18n.i18n("Clear History of Recent Projects")
+                                label: KI18n.i18n("Clear History of Recent Projects")
                                 ToolTip.delay: 1000
                                 ToolTip.visible: hovered
                                 KeyNavigation.tab: templatesClearButton
@@ -352,18 +360,20 @@ Window {
                                         anchors.left: parent.left
                                         anchors.leftMargin: 4
                                         anchors.right: datesLabel.left
+                                    anchors.rightMargin: 10
                                         leftPadding: 4
                                         text: splash.fileNames[fileItem.index]
                                         elide: Text.ElideRight
-                                        color: labelArea.containsMouse || listButton.hovered ? activePalette.highlight : activePalette.text
+                                        color: activePalette.text
                                         opacity: recentProjects.enabled ? 1 : 0.5
                                     }
                                     Label {
                                         id: datesLabel
                                         anchors.verticalCenter: parent.verticalCenter
                                         anchors.right: parent.right
-                                        anchors.rightMargin: 4
-                                        text: splash.fileDates[fileItem.index]
+                                        anchors.rightMargin: listButton.visible ? listButton.width + 10 : 4
+                                        text: splash.fileDates[fileItem.index] || ""
+                                    font.pixelSize: Math.max(11, listLabel.font.pixelSize - 2)
                                         color: activePalette.text
                                         opacity: recentProjects.enabled ? 0.7 : 0.4
                                     }
@@ -387,12 +397,6 @@ Window {
                                             splash.openFile(fileItem.modelData);
                                         }
                                     }
-                                    Rectangle {
-                                        anchors.fill: listButton
-                                        radius: 2
-                                        color: splashContent.color
-                                        visible: listButton.visible
-                                    }
 
                                     ToolButton {
                                         id: listButton
@@ -411,6 +415,7 @@ Window {
                                         onClicked: {
                                             splash.forgetFile(fileItem.modelData)
                                             splash.fileNames.splice(fileItem.index, 1)
+                                            splash.fileDates.splice(fileItem.index, 1)
                                             splash.urls.splice(fileItem.index, 1)
                                             listView.model = splash.urls
                                         }
@@ -430,8 +435,10 @@ Window {
                     Layout.fillWidth: true
                     Layout.preferredHeight: childrenRect.height
 
-                    Button {
+                    SettingsActionButton {
                         id: newProjectButton
+                        implicitHeight: 40
+                        width: parent.width
                         text: KI18n.i18n("New Project…")
                         enabled: splash.actionsEnabled
                         icon.name: "document-new"
@@ -452,25 +459,28 @@ Window {
                             id: templateSeparator
                             anchors.top: parent.top
                             anchors.margins: 10
-                            height: templatesLabel.height + 6
+                            height: recentSeparator.height
                             width: parent.width
                             radius: height / 4
-                            color: Qt.darker(splashContent.color, 1.5)
+                            color: splash.sectionColor
                             Label {
                                 id: templatesLabel
                                 anchors.verticalCenter: parent.verticalCenter
                                 leftPadding: 10
                                 text: KI18n.i18n("New From Profile")
                             }
-                            ToolButton {
+                            SettingsIconButton {
                                 id: templatesClearButton
+                                implicitWidth: 28
+                                implicitHeight: 28
+                                symbolSize: 16
                                 anchors.right: parent.right
                                 anchors.rightMargin: 10 // see clearHistoryButton
                                 anchors.verticalCenter: parent.verticalCenter
-                                icon.name: "document-open-recent"
+                                symbol: "document-open-recent"
                                 enabled: splash.actionsEnabled
                                 hoverEnabled: true
-                                ToolTip.text: KI18n.i18n("Clear History of Recent Profiles")
+                                label: KI18n.i18n("Clear History of Recent Profiles")
                                 ToolTip.delay: 1000
                                 ToolTip.visible: hovered
                                 KeyNavigation.tab: showBox
@@ -528,7 +538,7 @@ Window {
                                         anchors.rightMargin: 4
                                         leftPadding: 4
                                         text: splash.profileNames[templateItem.index]
-                                        color: templatesArea.containsMouse || tlistButton.hovered ? activePalette.highlight : activePalette.text
+                                        color: activePalette.text
                                         elide: Text.ElideMiddle
                                         opacity: recentProjects.enabled ? 1 : 0.5
                                     }
@@ -701,17 +711,17 @@ Window {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: buttonBar.top
-                height: donateText.height + 8
+                height: Math.max(42, donateText.implicitHeight + 12)
                 anchors.margins: 10
                 visible: splash.urls.length > 2 && !splash.crashRecovery && !upgradeBox.visible
                 radius: 5
-                color: Qt.darker(splashContent.color, 1.5)
+                color: splash.sectionColor
 
                 RowLayout {
                     anchors.right: parent.right
                     anchors.left: parent.left
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 10
+                    spacing: 6
 
                     Label {
                         id: donateText
@@ -720,14 +730,16 @@ Window {
                         text: KI18n.i18n("Help us make Wunjo even better")
                         wrapMode: Text.WordWrap
                     }
-                    ToolButton {
+                    SettingsActionButton {
+                        flat: true
                         icon.name: "user-group-new"
                         text: KI18n.i18n("Contribute…")
                         enabled: splash.actionsEnabled
                         onClicked: splash.openLink("https://github.com/wladradchenko/wunjo.wladradchenko.ru/discussions")
                     }
 
-                    ToolButton {
+                    SettingsActionButton {
+                        flat: true
                         text: KI18n.i18n("Community")
                         icon.name: "donate"
                         enabled: splash.actionsEnabled
@@ -923,7 +935,7 @@ Window {
                                         height: profileCombo.height
                                     }
 
-                                    ComboBox {
+                                    EditorComboBox {
                                         id: profileCombo
                                         // profile value is: width x height x colorspace x sarNum x sarDen x darNum x darDen
                                         model: horizontalFrame.checked ? splash.horizontalModel : splash.verticalModel
@@ -951,7 +963,7 @@ Window {
                                         enabled: fpsCombo.enabled
                                     }
 
-                                    ComboBox {
+                                    EditorComboBox {
                                         id: fpsCombo
                                         model: horizontalFrame.checked ? splash.horizontalFpsModel : splash.verticalFpsModel
                                         textRole: "text"
@@ -1070,15 +1082,18 @@ Window {
 
         }
 
-        Button {
+        SettingsIconButton {
+            id: closeSplash
             anchors.right: parent.right
             anchors.top: parent.top
             anchors.topMargin: 8
             anchors.rightMargin: 8
-            icon.name: "window-close"
+            symbol: "window-close"
+            label: KI18n.i18n("Close")
+            background: Rectangle { color: closeSplash.hovered ? "#cc111111" : "#88111111"; radius: 5 }
+            palette.windowText: "white"
             enabled: splash.actionsEnabled
             onClicked: splash.closeApp()
-            opacity: 0.6
         }
 
     }

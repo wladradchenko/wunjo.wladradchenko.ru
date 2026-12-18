@@ -32,7 +32,7 @@ SettingsActionButton {
         target: root.panel.backend
         function onVoicesChanged() { root.voices = root.panel.backend.voices(root.plugin, root.kind) }
     }
-    Popup {
+    EditorPopup {
         id: popup
         parent: Overlay.overlay
         background: Rectangle {

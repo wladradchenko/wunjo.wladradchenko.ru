@@ -90,7 +90,7 @@ Item {
                 onToggled: root.updateScroll(checked)
             }
             Label { text: KI18n.i18n("Direction"); visible: root.subtitle.scroll.enabled }
-            ComboBox {
+            EditorComboBox {
                 id: direction
                 Layout.fillWidth: true
                 implicitHeight: root.fieldHeight

@@ -8,6 +8,7 @@ import org.kde.ki18n
 
 ApplicationWindow {
     id: root
+    palette: EditorPalette {}
     required property var backend
     readonly property string query: search.text.trim().toLocaleLowerCase()
     readonly property var rows: query ? backend.entries.filter(entry =>
@@ -53,7 +54,7 @@ ApplicationWindow {
         sequences: [StandardKey.Find]
         onActivated: { search.forceActiveFocus(); search.selectAll() }
     }
-    Menu {
+    EditorMenu {
         id: menu
         MenuItem {
             objectName: "revealBackup"

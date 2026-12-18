@@ -92,7 +92,7 @@ ClipJobWindow {
         ColumnLayout {
             Layout.fillWidth: true
             Label { text: param.number === 1 ? KI18n.i18n("Parameter 1 {param1}") : KI18n.i18n("Parameter 2 {param2}") }
-            ComboBox {
+            EditorComboBox {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 130
                 implicitHeight: 32
@@ -305,7 +305,7 @@ ClipJobWindow {
                         checked: root.folder
                         onClicked: root.change("FolderUse", placement.currentIndex === 1 ? "subfolder" : "rootfolder")
                     }
-                    ComboBox {
+                    EditorComboBox {
                         id: placement
                         Layout.fillWidth: true
                         implicitHeight: 32

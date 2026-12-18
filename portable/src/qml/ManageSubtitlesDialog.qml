@@ -10,6 +10,7 @@ import org.kde.kirigami as Kirigami
 
 Window {
     id: root
+    palette: EditorPalette {}
     required property var backend
     required property int initialPage
     readonly property int filesPage: 0
@@ -446,7 +447,7 @@ Window {
                                     Item {
                                         Layout.preferredWidth: root.styleWidth
                                         Layout.fillHeight: true
-                                        ComboBox {
+                                        EditorComboBox {
                                             anchors.fill: parent
                                             model: root.backend.localStyleNames
                                             currentIndex: model.indexOf(layerRow.group.style)
@@ -651,7 +652,7 @@ Window {
         }
     }
 
-    Menu {
+    EditorMenu {
         id: dropMenu
         property string kind: "layer"
         property var item: 0
@@ -664,7 +665,7 @@ Window {
         }
     }
 
-    Dialog {
+    EditorDialog {
         id: renameDialog
         property int fileId: -1
         title: KI18n.i18n("Rename subtitle file")
@@ -689,7 +690,7 @@ Window {
         }
     }
 
-    Dialog {
+    EditorDialog {
         id: transferDialog
         property string kind: "layer"
         property var item: 0
@@ -708,7 +709,7 @@ Window {
         }
         contentItem: ColumnLayout {
             Label { text: KI18n.i18n("Destination") }
-            ComboBox {
+            EditorComboBox {
                 id: destinationField
                 Layout.fillWidth: true
                 implicitHeight: root.rowHeight
@@ -720,7 +721,7 @@ Window {
         }
     }
 
-    Dialog {
+    EditorDialog {
         id: confirm
         property string operation
         property var payload
@@ -739,7 +740,7 @@ Window {
         contentItem: Label { id: confirmText; textFormat: Text.PlainText; wrapMode: Text.Wrap }
     }
 
-    Dialog {
+    EditorDialog {
         id: errorDialog
         title: KI18n.i18n("Manage Subtitles")
         anchors.centerIn: Overlay.overlay

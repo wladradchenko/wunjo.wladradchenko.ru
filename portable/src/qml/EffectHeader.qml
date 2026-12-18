@@ -114,7 +114,7 @@ Rectangle {
             symbol: "zoom-fit-width"
             label: root.zone.text
             checked: root.zone.checked
-            onClicked: root.zone.trigger()
+            onClicked: Qt.callLater(root.zone.trigger)
         }
         Tool {
             symbol: root.disabled ? "hint" : "visibility"

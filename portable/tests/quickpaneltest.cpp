@@ -12,6 +12,7 @@
 #include <QTest>
 #include "project/invaliddialog.h"
 #include "widgets/quickpanel.h"
+#include "widgets/panelpointerfilter.h"
 #include "widgets/quickmenu.h"
 #include "bin/bin.h"
 #include "bin/mediafiledialog.h"
@@ -36,6 +37,51 @@
 #include <QTimer>
 
 using namespace Qt::StringLiterals;
+
+TEST_CASE("A panel sees child presses in its own viewport after redocking", "[quickpanel][pointer]")
+{
+    QQmlEngine engine;
+    QQuickWindow first;
+    QQuickWindow second;
+    QQmlComponent component(&engine);
+    component.setData(R"(
+        import QtQuick
+        Item {
+            x: 60; y: 40; width: 100; height: 80
+            property int clicks: 0
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.RightButton
+                onClicked: parent.clicks++
+            }
+        }
+    )", QUrl());
+    std::unique_ptr<QQuickItem> viewport(qobject_cast<QQuickItem *>(component.create()));
+    REQUIRE(viewport);
+    viewport->setParentItem(first.contentItem());
+    QList<QPointF> clicks;
+    new PanelPointerFilter(viewport.get(), [&clicks](QEvent *event) {
+        if (event->type() == QEvent::MouseButtonPress) {
+            clicks.append(static_cast<QMouseEvent *>(event)->globalPosition());
+        }
+        return false;
+    });
+    for (auto *window : {&first, &second}) {
+        window->resize(300, 200);
+        window->show();
+        REQUIRE(QTest::qWaitForWindowExposed(window));
+    }
+    const QPoint inside(112, 87);
+    QTest::mouseClick(&first, Qt::RightButton, Qt::NoModifier, {8, 12});
+    QTest::mouseClick(&first, Qt::RightButton, Qt::NoModifier, inside);
+    viewport->setParentItem(second.contentItem());
+    QTest::mouseClick(&first, Qt::RightButton, Qt::NoModifier, inside);
+    QTest::mouseClick(&second, Qt::RightButton, Qt::NoModifier, inside);
+    viewport->setVisible(false);
+    QTest::mouseClick(&second, Qt::RightButton, Qt::NoModifier, inside);
+    CHECK(clicks == QList<QPointF>{first.mapToGlobal(inside), second.mapToGlobal(inside)});
+    CHECK(viewport->property("clicks").toInt() == 2);
+}
 
 TEST_CASE("A native panel follows its slot size and releases the previous scene", "[quickpanel]")
 {
@@ -221,6 +267,24 @@ TEST_CASE("Media selection keeps mixed files and folders, PNG export and Cancel 
     CHECK_FALSE(import.result()->value(u"flatten"_s).toBool());
     view.reset();
 
+    auto attachments = initial;
+    attachments.insert(u"attachments"_s, true);
+    MediaPicker chat(attachments);
+    view = ProjectDialog::createWindow(&engine, nullptr, u"MediaPickerWindow"_s, &chat);
+    REQUIRE(view);
+    view->show();
+    files = view->findChild<QObject *>(u"files"_s);
+    REQUIRE(files);
+    REQUIRE(QTest::qWaitFor([files]() { return files->property("count").toInt() == 2; }));
+    REQUIRE(QMetaObject::invokeMethod(view.get(), "select", Q_ARG(int, 0), Q_ARG(int, 0)));
+    CHECK_FALSE(view->property("canSubmit").toBool());
+    REQUIRE(QMetaObject::invokeMethod(view.get(), "select", Q_ARG(int, 1), Q_ARG(int, int(Qt::ShiftModifier))));
+    REQUIRE(view->property("canSubmit").toBool());
+    REQUIRE(QMetaObject::invokeMethod(view.get(), "submit"));
+    REQUIRE(chat.result());
+    CHECK(chat.result()->value(u"urls"_s).value<QList<QUrl>>() == QList<QUrl>{QUrl::fromLocalFile(file)});
+    view.reset();
+
     MediaPicker cancelled(initial);
     view = ProjectDialog::createWindow(&engine, nullptr, u"MediaPickerWindow"_s, &cancelled);
     REQUIRE(view);
@@ -374,6 +438,160 @@ TEST_CASE("XMLGUI action lists stay in sync with the Quick model", "[quickpanel]
     CHECK(group->isEmpty());
 }
 
+TEST_CASE("Nested popups follow their host window palette after attachment", "[quickpanel][palette]")
+{
+    QQmlEngine engine;
+    QQmlComponent component(&engine);
+    component.setData(R"(
+        import QtQuick
+        import online.wunjo.make
+        Window {
+            id: host
+            visible: true
+            width: 440
+            height: 240
+            palette.window: "#141414"
+            palette.windowText: "#eeeeee"
+            EditorDialog { id: dialog }
+            EditorPopup { id: popup }
+            EditorMenu { id: menu }
+            function matchesWindow() {
+                return [dialog, popup, menu].every(item =>
+                    Qt.colorEqual(item.palette.window, host.palette.window)
+                    && Qt.colorEqual(item.palette.windowText, host.palette.windowText))
+            }
+            function changeTheme() {
+                host.palette.window = "#fafafa"
+                host.palette.windowText = "#272727"
+            }
+        }
+    )", QUrl());
+    INFO(component.errorString().toStdString());
+    std::unique_ptr<QQuickWindow> window(qobject_cast<QQuickWindow *>(component.create()));
+    REQUIRE(window);
+    REQUIRE(QTest::qWaitForWindowExposed(window.get()));
+    auto matchesWindow = [&] {
+        QVariant matches;
+        return QMetaObject::invokeMethod(window.get(), "matchesWindow", Q_RETURN_ARG(QVariant, matches)) && matches.toBool();
+    };
+    REQUIRE(QTest::qWaitFor(matchesWindow, 1000));
+    REQUIRE(QMetaObject::invokeMethod(window.get(), "changeTheme"));
+    REQUIRE(QTest::qWaitFor(matchesWindow, 1000));
+}
+
+TEST_CASE("A highlighted device uses the selection background and activates its value", "[quickpanel][palette]")
+{
+    QQmlEngine engine;
+    QQmlComponent component(&engine);
+    component.setData(R"(
+        import QtQuick
+        import online.wunjo.make
+        Window {
+            id: frame
+            visible: true
+            width: 440
+            height: 240
+            property alias choice: device
+            property string selected: ""
+            EditorComboBox {
+                id: device
+                width: parent.width
+                model: [{label: "Automatic", value: "auto"}, {label: "Graphics card", value: "gpu"}]
+                textRole: "label"
+                valueRole: "value"
+                palette.light: "#e6e6e6"
+                palette.highlight: "#126746"
+                palette.highlightedText: "#ffffff"
+                onActivated: frame.selected = currentValue
+            }
+            function openList() { device.popup.open() }
+            function checkSelection() {
+                const row = device.popup.contentItem.itemAtIndex(1)
+                return !!row && row.highlighted && row.text === "Graphics card"
+                    && Qt.colorEqual(row.background.color, device.palette.highlight)
+                    && Qt.colorEqual(row.palette.highlightedText, device.palette.highlightedText)
+            }
+        }
+    )", QUrl());
+    INFO(component.errorString().toStdString());
+    std::unique_ptr<QQuickWindow> window(qobject_cast<QQuickWindow *>(component.create()));
+    REQUIRE(window);
+    REQUIRE(QTest::qWaitForWindowExposed(window.get()));
+    auto *choice = window->property("choice").value<QQuickItem *>();
+    REQUIRE(choice);
+    choice->forceActiveFocus();
+    REQUIRE(QMetaObject::invokeMethod(window.get(), "openList"));
+    QTest::keyClick(window.get(), Qt::Key_Down);
+    REQUIRE(QTest::qWaitFor([&] {
+        QVariant selected;
+        return QMetaObject::invokeMethod(window.get(), "checkSelection", Q_RETURN_ARG(QVariant, selected)) && selected.toBool();
+    }, 1000));
+    QTest::keyClick(window.get(), Qt::Key_Return);
+    CHECK(window->property("selected").toString() == u"gpu"_s);
+}
+
+TEST_CASE("Menu actions can open a modal dialog and replace their menu host", "[quickpanel][menu]")
+{
+    QQmlEngine engine;
+    KLocalization::setupLocalizedContext(&engine);
+    QQuickWindow window;
+    window.resize(640, 420);
+    QQmlComponent surface(&engine);
+    surface.setData("import QtQuick\nItem { width: 640; height: 420 }", QUrl());
+    std::unique_ptr<QObject> owner(surface.create());
+    auto *anchor = qobject_cast<QQuickItem *>(owner.get());
+    REQUIRE(anchor);
+    anchor->setParentItem(window.contentItem());
+    window.show();
+    REQUIRE(QTest::qWaitForWindowExposed(&window));
+
+    MenuModel menu;
+    QAction *command = nullptr;
+    SECTION("Settings opens Manage Cached Data directly")
+    {
+        command = menu.addAction(u"Manage Cached Data"_s);
+    }
+    SECTION("Open Recent opens a missing project from a submenu")
+    {
+        command = menu.addMenu(u"Open Recent"_s)->addAction(u"Missing.wmproj"_s);
+    }
+    REQUIRE(command);
+    command->setObjectName(u"modalCommand"_s);
+    QPointer<QObject> popup = QuickMenu::popup(&menu, anchor, anchor->mapToGlobal({12, 12}));
+    REQUIRE(popup);
+    REQUIRE(QTest::qWaitFor([&] { return popup->property("opened").toBool(); }));
+    auto *content = popup->property("contentItem").value<QQuickItem *>();
+    REQUIRE(content);
+    REQUIRE(content->window());
+    QTest::keyClick(content->window(), Qt::Key_Down);
+    if (menu.actions().first() != command) {
+        QTest::keyClick(content->window(), Qt::Key_Right);
+    }
+    auto entry = [&] { return popup->findChild<QQuickItem *>(u"modalCommand"_s); };
+    REQUIRE(QTest::qWaitFor([&] { return entry() && entry()->hasActiveFocus(); }));
+    bool finished = false;
+    bool closedBeforeCommand = false;
+    QSignalSpy triggered(command, &QAction::triggered);
+    QObject::connect(command, &QAction::triggered, &window, [&] {
+        closedBeforeCommand = !popup || !popup->property("visible").toBool();
+        // Like a modal error prompt, process events while the command is running.
+        QEventLoop modal;
+        QTimer::singleShot(0, &modal, [&] {
+            owner.reset();
+            modal.quit();
+        });
+        modal.exec();
+        finished = true;
+    });
+    auto *row = entry();
+    REQUIRE(row->window());
+    QTest::mouseClick(row->window(), Qt::LeftButton, Qt::NoModifier, row->mapToScene(row->boundingRect().center()).toPoint());
+    REQUIRE(QTest::qWaitFor([&] { return finished; }));
+    CHECK(closedBeforeCommand);
+    CHECK_FALSE(popup);
+    CHECK(triggered.count() == 1);
+}
+
 TEST_CASE("Quick menus refresh their commands, preserve shortcuts and deliver one trigger", "[quickpanel]")
 {
     QQmlEngine engine;
@@ -426,6 +644,29 @@ TEST_CASE("Quick menus refresh their commands, preserve shortcuts and deliver on
     CHECK(toggle->isChecked());
     CHECK(invoked.count() == 1);
     CHECK(forwarded.count() == 1);
+    // A menu opened after a hover must never reuse the previous popup's focused item.
+    constexpr int repeat = 6;
+    toggle->setText(u"Show modification date in the project bin"_s);
+    for (int attempt = 0; attempt < repeat; ++attempt) {
+        view = open();
+        auto *row = view->findChild<QQuickItem *>(u"showDate"_s);
+        REQUIRE(row);
+        auto *caption = row->findChild<QQuickItem *>(u"menuCaption"_s);
+        REQUIRE(caption);
+        REQUIRE(row->window());
+        QTest::mouseMove(row->window(), QPoint(1, 1));
+        QTest::mouseMove(row->window(), row->mapToScene(row->boundingRect().center()).toPoint());
+        REQUIRE(QTest::qWaitFor([row] { return row->property("highlighted").toBool(); }));
+        CHECK_FALSE(caption->property("truncated").toBool());
+        auto *background = row->property("background").value<QQuickItem *>();
+        REQUIRE(background);
+        const auto fill = background->property("color").value<QColor>();
+        CHECK(fill.alpha() == 255);
+        const auto ink = caption->property("color").value<QColor>();
+        CHECK(qAbs(ink.lightness() - fill.lightness()) > 60);
+        QTest::keyClick(row->window(), Qt::Key_Escape);
+        REQUIRE(QTest::qWaitFor([&view] { return !view; }));
+    }
     QObject::connect(&source, &MenuModel::aboutToShow, toggle, [toggle] { toggle->setVisible(false); });
     view = open();
     CHECK(view->property("count").toInt() == 1);
@@ -445,8 +686,8 @@ TEST_CASE("Quick menus refresh their commands, preserve shortcuts and deliver on
     }
     QTest::keyClick(content->window(), Qt::Key_Escape);
     REQUIRE(QTest::qWaitFor([&view] { return !view; }));
-    CHECK(shown.count() == 2);
-    CHECK(hidden.count() == 2);
+    CHECK(shown.count() == 2 + repeat);
+    CHECK(hidden.count() == 2 + repeat);
     CHECK(invoked.count() == 1);
 }
 

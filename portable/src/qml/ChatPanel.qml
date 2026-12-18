@@ -5,8 +5,6 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import org.kde.ki18n
-import QtQuick.Dialogs as Dialogs
-import org.kde.kirigami as Kirigami
 
 Control {
     id: root
@@ -45,18 +43,6 @@ Control {
 
     function focusCard(cardId: string) {
         thread.focusCard(cardId)
-    }
-
-    function attachFiles() {
-        attachmentsDialog.open()
-    }
-
-    Dialogs.FileDialog {
-        id: attachmentsDialog
-        title: KI18n.i18n("Attach files")
-        options: Dialogs.FileDialog.DontUseNativeDialog
-        fileMode: Dialogs.FileDialog.OpenFiles
-        onAccepted: root.controller.attachFiles(selectedFiles)
     }
 
     function showModels() {

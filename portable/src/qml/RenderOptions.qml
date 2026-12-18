@@ -31,7 +31,7 @@ Wunjo.SettingsScrollView {
         checked: !!root.v[key]
         onClicked: root.backend.setValue(key, checked)
     }
-    component Choice: ComboBox {
+    component Choice: EditorComboBox {
         required property string key
         Layout.minimumWidth: 70
         Layout.fillWidth: true

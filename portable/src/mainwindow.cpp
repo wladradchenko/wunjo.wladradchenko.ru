@@ -196,11 +196,6 @@ MainWindow::MainWindow(EditorCommands &commands)
     KDDockWidgets::Config::self().setFlags(flags);
     KDDockWidgets::Core::FloatingWindow::s_windowFlagsOverride = Qt::Tool;
 
-    // Increase the separator size, just for demo
-    // Panels stay put (no accidental tear-offs): dragging a panel or tab
-    // requires holding Ctrl; the title bar float button still works
-    KDDockWidgets::Config::self().setDragAboutToStartFunc(
-        [](KDDockWidgets::Core::Draggable *) { return bool(QGuiApplication::keyboardModifiers() & Qt::ControlModifier); });
     EditorShell::configureDocks();
     KDDockWidgets::Config::self().setLayoutSpacing(0); // SeparatorThickness(3);
     if (WunjoSettings::tabposition() == 1) {

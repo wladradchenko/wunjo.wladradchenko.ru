@@ -38,7 +38,7 @@ Control {
         background: FieldBackground { focused: input.activeFocus }
     }
 
-    component CompactComboBox: Basic.ComboBox {
+    component CompactComboBox: EditorComboBox {
         id: combo
         implicitHeight: root.fieldHeight
         leftPadding: mirrored ? 28 : 8
@@ -47,7 +47,7 @@ Control {
         bottomPadding: 4
         popup.width: Math.min(root.availableWidth, Math.max(width, 230))
 
-        delegate: Basic.ItemDelegate {
+        delegate: SettingsListItem {
             required property int index
             width: combo.popup.width
             height: root.fieldHeight
@@ -100,34 +100,18 @@ Control {
         }
     }
 
-    component ResourceAction: Button {
+    component ResourceAction: SettingsActionButton {
         id: actionButton
-        required property string iconName
-        readonly property real captionWidth: caption.implicitWidth + 16 + 4 + leftPadding + rightPadding
+        readonly property real captionWidth: Math.ceil(metrics.advanceWidth) + icon.width + spacing + leftPadding + rightPadding
+        TextMetrics { id: metrics; text: actionButton.text; font: actionButton.font }
+        display: actions.iconsOnly ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
         implicitWidth: actions.iconsOnly ? root.fieldHeight : captionWidth
+        implicitHeight: root.fieldHeight
+        horizontalPadding: 6
         Accessible.name: text
         ToolTip.text: text
         ToolTip.delay: 500
         ToolTip.visible: hovered && actions.iconsOnly
-        implicitHeight: root.fieldHeight
-        leftPadding: 6
-        rightPadding: 6
-
-        contentItem: RowLayout {
-            spacing: 4
-            ActionIcon {
-                Layout.preferredWidth: 16
-                Layout.preferredHeight: 16
-                source: actionButton.iconName
-            }
-            Label {
-                id: caption
-                visible: !actions.iconsOnly
-                Layout.fillWidth: true
-                text: actionButton.text
-                elide: Text.ElideRight
-            }
-        }
     }
 
     component DateField: Item {
@@ -169,7 +153,7 @@ Control {
         }
     }
 
-    Popup {
+    EditorPopup {
         id: datePopup
         property DateField targetField
 
@@ -565,7 +549,8 @@ Control {
             }
             ResourceAction {
                 id: preview
-                iconName: "media-playback-start"
+                objectName: "previewResource"
+                icon.name: "media-playback-start"
                 text: KI18n.i18n("Preview")
                 visible: root.state.library || root.state.canPreview
                 enabled: root.state.canPreview
@@ -574,7 +559,7 @@ Control {
             ResourceAction {
                 id: importButton
                 objectName: "importResource"
-                iconName: "document-import"
+                icon.name: "document-import"
                 text: KI18n.i18n("Import")
                 enabled: root.state.canImport
                 onClicked: root.backend.importSelected()
@@ -582,7 +567,7 @@ Control {
         }
     }
 
-    Dialog {
+    EditorDialog {
         id: detailsDialog
         parent: Overlay.overlay
         anchors.centerIn: parent
@@ -666,6 +651,9 @@ Control {
         required property int imageRevision
 
         readonly property bool selected: index === root.state.selectedRow
+        // Titles supplied by providers can contain embedded line breaks.
+        readonly property string titleLine: entryTitle.replace(/[\r\n\u2028\u2029]+/g, " ")
+        readonly property string subtitleLine: entrySubtitle.replace(/[\r\n\u2028\u2029]+/g, " ")
         readonly property int pictureWidth: Math.min(root.thumbnailSize, width * .35)
         height: Math.max(entrySubtitle.length > 0 ? Math.ceil(fieldFont.height) * 2 + 9 : 36,
                          Math.round(pictureWidth * .56) + 10)
@@ -709,7 +697,8 @@ Control {
                 spacing: 1
                 Label {
                     Layout.fillWidth: true
-                    text: entry.entryTitle
+                    id: rowTitle
+                    text: entry.titleLine
                     textFormat: Text.PlainText
                     font.bold: true
                     color: entry.selected ? colors.highlightedText : colors.text
@@ -717,7 +706,8 @@ Control {
                 }
                 Label {
                     Layout.fillWidth: true
-                    text: entry.entrySubtitle
+                    id: rowSubtitle
+                    text: entry.subtitleLine
                     textFormat: Text.PlainText
                     opacity: .8
                     color: entry.selected ? colors.highlightedText : colors.text
@@ -727,6 +717,7 @@ Control {
             }
         }
         TapHandler {
+            id: selectRow
             onTapped: {
                 root.backend.select(entry.index)
                 listing.forceActiveFocus(Qt.MouseFocusReason)
@@ -734,6 +725,7 @@ Control {
             onDoubleTapped: root.backend.activateRow(entry.index)
         }
         DragHandler {
+            id: dragRow
             enabled: root.state.library
             target: null
             onActiveChanged: {
@@ -742,12 +734,32 @@ Control {
             }
         }
         HoverHandler { id: hovered }
-        ToolTip.delay: 650
-        ToolTip.visible: hovered.hovered
-        ToolTip.text: entryTitle + (entrySubtitle.length ? "\n" + entrySubtitle : "")
+        Basic.ToolTip {
+            id: description
+            objectName: "resourceDescription"
+            delay: 650
+            visible: hovered.hovered && !selectRow.pressed && !dragRow.active && !listing.moving
+                     && (rowTitle.truncated || rowSubtitle.truncated)
+            width: Math.max(0, Math.min(400, listing.width - 8))
+            padding: 9
+            text: entry.entryTitle + (entry.entrySubtitle.length ? "\n" + entry.entrySubtitle : "")
+            contentItem: Label {
+                text: description.text
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                maximumLineCount: 6
+                elide: Text.ElideRight
+                color: colors.text
+            }
+            background: Rectangle {
+                radius: 4
+                color: colors.base
+                border.color: colors.mid
+            }
+        }
     }
 
-    component ImportDialog: Dialog {
+    component ImportDialog: EditorDialog {
         parent: Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(Math.max(220, root.width - 10), 345)
@@ -781,7 +793,7 @@ Control {
                 text: KI18n.i18n("Please choose the version you want to download")
                 wrapMode: Text.Wrap
             }
-            ComboBox {
+            EditorComboBox {
                 id: variants
                 Layout.fillWidth: true
             }
@@ -830,7 +842,7 @@ Control {
         onRejected: root.backend.cancelImport()
     }
 
-    Dialog {
+    EditorDialog {
         id: notification
         anchors.centerIn: parent
         width: Math.min(Math.max(220, root.width - 10), 345)

@@ -217,14 +217,14 @@ RowLayout {
             acceptedButtons: Qt.RightButton | Qt.MiddleButton | (field.activeFocus ? Qt.NoButton : Qt.LeftButton)
         }
     }
-    Menu {
+    EditorMenu {
         id: menu
         popupType: Popup.Window
         onAboutToShow: {
             root.mode = root.host.dragMode()
             root.live = root.host.directUpdate()
         }
-        Menu {
+        EditorMenu {
             title: KI18n.i18n("Scaling")
             popupType: Popup.Window
             Repeater {

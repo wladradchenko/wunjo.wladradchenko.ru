@@ -10,6 +10,7 @@ import online.wunjo.make as Wunjo
 
 ApplicationWindow {
     id: root
+    palette: EditorPalette {}
     required property var backend
     readonly property var stateData: backend.values
     title: KI18n.i18n("Rendering")
@@ -196,7 +197,7 @@ ApplicationWindow {
                     RowLayout {
                         visible: root.stateData.mode === 2
                         Label { text: KI18n.i18n("From") }
-                        ComboBox {
+                        EditorComboBox {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 50
                             implicitHeight: 30
@@ -205,7 +206,7 @@ ApplicationWindow {
                             onActivated: root.backend.setValue("start", currentIndex)
                         }
                         Label { text: KI18n.i18n("to") }
-                        ComboBox {
+                        EditorComboBox {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 50
                             implicitHeight: 30
@@ -235,7 +236,7 @@ ApplicationWindow {
                     RowLayout {
                         visible: root.stateData.multi
                         Label { text: KI18n.i18n("Markers to use as separator:") }
-                        ComboBox {
+                        EditorComboBox {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 70
                             implicitHeight: 30
@@ -301,7 +302,7 @@ ApplicationWindow {
         defaultSuffix: root.stateData.extension || ""
         onAccepted: root.backend.setValue("output", selectedFile.toString())
     }
-    Dialog {
+    EditorDialog {
         id: question
         header: Label {
             text: question.title
@@ -331,7 +332,7 @@ ApplicationWindow {
         }
         onAccepted: Qt.callLater(acceptAction)
     }
-    Dialog {
+    EditorDialog {
         id: naming
         title: KI18n.i18n("Delayed Rendering")
         header: Label {

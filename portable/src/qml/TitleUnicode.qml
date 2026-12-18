@@ -7,7 +7,7 @@ import QtQuick.Layouts
 import org.kde.ki18n
 import online.wunjo.make as Wunjo
 
-Dialog {
+EditorDialog {
     id: root
     required property var backend
     required property string initial

@@ -186,7 +186,7 @@ ColumnLayout {
                 SettingsIconButton {
                     symbol: "mail-attachment"
                     label: KI18n.i18n("Attach files for the assistant to work on")
-                    onClicked: root.panel.attachFiles()
+                    onClicked: root.panel.controller.chooseAttachments()
                 }
                 SettingsIconButton {
                     objectName: "chatVoice"

@@ -11,6 +11,7 @@ import QtQuick.Dialogs as Dialogs
 
 ApplicationWindow {
     id: root
+    palette: EditorPalette {}
     required property var backend
     required property bool editing
     required property bool timeline
@@ -231,7 +232,7 @@ ApplicationWindow {
                 symbol: "edit-select-all"
                 label: KI18n.i18n("Select by type")
                 onClicked: selectMenu.popup()
-                Menu {
+                EditorMenu {
                     id: selectMenu
                     MenuItem {
                         text: KI18n.i18n("Deselect all")
@@ -520,7 +521,7 @@ ApplicationWindow {
                 root.backend.save(selectedFile.toString(), embed);
         }
     }
-    Dialog {
+    EditorDialog {
         id: missingDetails
         anchors.centerIn: parent
         modal: true
@@ -541,7 +542,7 @@ ApplicationWindow {
             }
         }
     }
-    Dialog {
+    EditorDialog {
         id: embedImages
         anchors.centerIn: parent
         modal: true
@@ -577,7 +578,7 @@ ApplicationWindow {
             }
         }
     }
-    Dialog {
+    EditorDialog {
         id: replace
         anchors.centerIn: parent
         modal: true
@@ -585,7 +586,7 @@ ApplicationWindow {
         standardButtons: Dialog.Yes | Dialog.Cancel
         onAccepted: root.backend.load(root.pendingFile)
     }
-    Dialog {
+    EditorDialog {
         id: externalSave
         anchors.centerIn: parent
         modal: true

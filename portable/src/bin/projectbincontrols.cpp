@@ -79,7 +79,7 @@ void ProjectBinControls::activate(int row, bool useMenu, const QPointF &anchor)
         auto *panel = qobject_cast<QuickPanel *>(parent());
         QuickMenu::popup(control.menu, panel ? panel->rootObject() : nullptr, anchor);
     } else {
-        control.action->trigger();
+        QMetaObject::invokeMethod(control.action, &QAction::trigger, Qt::QueuedConnection);
     }
 }
 

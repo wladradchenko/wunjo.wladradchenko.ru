@@ -170,7 +170,7 @@ Item {
         RowLayout {
             spacing: 10
             Label { text: KI18n.i18n("Toolbar") }
-            ComboBox {
+            EditorComboBox {
                 id: selector
                 objectName: "toolbarSelector"
                 Layout.fillWidth: true
@@ -240,7 +240,7 @@ Item {
         changes = result
         dirty = true
     }
-    Dialog {
+    EditorDialog {
         id: rename
         anchors.centerIn: parent
         modal: true
@@ -251,7 +251,7 @@ Item {
         onOpened: { titleField.forceActiveFocus(); titleField.selectAll() }
         onAccepted: if (titleField.text.trim()) root.customize("iconText", titleField.text.trim())
     }
-    Popup {
+    EditorPopup {
         id: icons
         anchors.centerIn: parent
         modal: true

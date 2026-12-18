@@ -553,6 +553,7 @@ void ProjectBinView::leaveEvent(QEvent *)
 
 void ProjectBinView::mousePressEvent(QMouseEvent *event)
 {
+    m_dragCandidate = QModelIndex();
     if (isEditing()) {
         return;
     }
@@ -568,40 +569,38 @@ void ProjectBinView::mousePressEvent(QMouseEvent *event)
         // Let QML handle the disclosure triangle before starting a clip drag.
         if (!invoke("overDisclosure", position).toBool()) {
             m_dragStart = position;
-            if (!selection->isSelected(source) || event->modifiers() != Qt::NoModifier) {
-                m_viewModel->select(row, event->modifiers());
-            }
-            m_dragIndexes = {source};
-            for (const auto &selected : selection->selectedRows()) {
-                if (selected != source) {
-                    m_dragIndexes.append(selected);
-                }
-            }
-            const auto mode = invoke("mediaDragMode", position).toInt();
-            pCore->projectItemModel()->setDragType(mode == 1 ? PlaylistState::AudioOnly : mode == 2 ? PlaylistState::VideoOnly : PlaylistState::Disabled);
+            m_dragCandidate = source;
         }
     }
 }
 
 void ProjectBinView::mouseReleaseEvent(QMouseEvent *event)
 {
-    if (event->button() == Qt::LeftButton && !m_dragIndexes.isEmpty()) {
+    const QModelIndex pressed = std::exchange(m_dragCandidate, QPersistentModelIndex());
+    if (event->button() == Qt::LeftButton && pressed.isValid()) {
         const auto item = indexAt(rootObject()->mapFromScene(event->position()).toPoint());
-        if (item.isValid() && item.siblingAtColumn(0) == m_dragIndexes.constFirst()) {
-            if (event->modifiers() == Qt::NoModifier) {
-                m_viewModel->select(m_viewModel->rowForIndex(item), Qt::NoModifier);
-            }
+        if (item.siblingAtColumn(0) == pressed) {
             Q_EMIT itemClicked(item);
         }
     }
-    m_dragIndexes.clear();
 }
 
 void ProjectBinView::mouseMoveEvent(QMouseEvent *event)
 {
-    if ((event->buttons() & Qt::LeftButton) && !m_dragIndexes.isEmpty() &&
+    if ((event->buttons() & Qt::LeftButton) && m_dragCandidate.isValid() &&
         (rootObject()->mapFromScene(event->position()).toPoint() - m_dragStart).manhattanLength() > QGuiApplication::styleHints()->startDragDistance()) {
-        const auto indexes = std::exchange(m_dragIndexes, QModelIndexList());
+        // Ordinary taps belong to the QML delegate. Commit a drag only once
+        // the gesture crosses the threshold, preserving an existing selection.
+        const QModelIndex source = std::exchange(m_dragCandidate, QPersistentModelIndex());
+        auto *selection = m_model->selectionModel();
+        if (!selection->isSelected(source)) {
+            m_viewModel->select(m_viewModel->rowForIndex(source), event->modifiers());
+        }
+        QModelIndexList indexes = selection->selectedRows();
+        indexes.removeOne(source);
+        indexes.prepend(source);
+        const auto mode = invoke("mediaDragMode", m_dragStart).toInt();
+        pCore->projectItemModel()->setDragType(mode == 1 ? PlaylistState::AudioOnly : mode == 2 ? PlaylistState::VideoOnly : PlaylistState::Disabled);
         Q_EMIT performDrag(indexes);
         event->accept();
         return;

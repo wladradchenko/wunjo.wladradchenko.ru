@@ -3,10 +3,11 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.Basic as Basic
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 
-Menu {
+EditorMenu {
     id: root
     objectName: "commandMenu"
     required property var presenter
@@ -16,14 +17,31 @@ Menu {
     cascade: true
     padding: 5
     margins: 6
-    implicitWidth: Math.max(254, Math.min(470, implicitContentWidth + 2 * padding))
+    implicitWidth: root.menuWidth(root, 254)
     delegate: Entry {}
     onAboutToHide: presenter?.dismissed(source)
+
+    // Basic.Menu's ListView does not measure the shortcut column.
+    function menuWidth(menu: Basic.Menu, minimum: real): real {
+        let width = minimum
+        for (let i = 0; i < menu.count; ++i) {
+            const item = menu.itemAt(i)
+            if (item)
+                width = Math.max(width, item.implicitWidth + menu.leftPadding + menu.rightPadding)
+        }
+        return Math.min(470, Math.ceil(width))
+    }
 
     function showAt(position: point) {
         if (accessory)
             addItem(accessory)
         populate(root)
+        // Native popup placement runs before the ListView polishes its delegates.
+        // Measure all rows so the last actions stay within the available screen.
+        let content = topPadding + bottomPadding
+        for (let i = 0; i < count; ++i)
+            content += itemAt(i).implicitHeight
+        height = Math.min(content, parent.Screen.desktopAvailableHeight - 2 * margins)
         popup(position.x, position.y)
     }
 
@@ -39,10 +57,33 @@ Menu {
         }
     }
 
+    component MenuBackground: Rectangle {
+        // A separate window keeps menus above the native monitor surfaces.
+        // Let the compositor see it only once it has its own rendered frame.
+        id: surface
+        readonly property var popupWindow: Window.window
+        property bool awaitingFrame: false
+        onPopupWindowChanged: {
+            awaitingFrame = !!popupWindow && (popupWindow.flags & Qt.WindowType_Mask) === Qt.Popup
+            if (awaitingFrame)
+                popupWindow.opacity = 0
+        }
+        Connections {
+            target: surface.awaitingFrame ? surface.popupWindow : null
+            function onFrameSwapped() {
+                surface.popupWindow.opacity = 1
+                surface.awaitingFrame = false
+            }
+        }
+        color: root.palette.window
+        border.color: root.palette.mid
+        radius: 5
+    }
+    background: MenuBackground {}
     Component { id: divider; MenuSeparator {} }
     Component { id: leaf; Entry {} }
     Component { id: nested; Branch {} }
-    component Branch: Menu {
+    component Branch: EditorMenu {
         id: branch
         required property var command
         required property var source
@@ -50,9 +91,10 @@ Menu {
         enabled: !!command?.enabled
         popupType: Popup.Window
         cascade: true
+        background: MenuBackground {}
         padding: root.padding
         margins: root.margins
-        implicitWidth: Math.max(180, Math.min(470, implicitContentWidth + 2 * padding))
+        implicitWidth: root.menuWidth(branch, 180)
         delegate: Entry {}
         onAboutToShow: root.populate(branch)
         onClosed: {
@@ -81,7 +123,7 @@ Menu {
         onAboutToHide: root.presenter?.dismissed(source)
     }
 
-    component Entry: MenuItem {
+    component Entry: Basic.MenuItem {
         id: entry
         property var command: (subMenu as Branch)?.command ?? null
         property bool section: false
@@ -101,14 +143,21 @@ Menu {
         enabled: !section && !!command?.enabled
         checkable: !!command?.checkable
         checked: !!command?.checked
-        onTriggered: if (!subMenu && command) command.trigger()
+        // An action may enter a modal loop or destroy the current project.
+        // Queue the bound QAction method so this delegate can finish first.
+        onTriggered: if (!subMenu && command) Qt.callLater(command.trigger)
         horizontalPadding: 8
         verticalPadding: 5
         implicitHeight: Math.max(28, implicitContentHeight + verticalPadding * 2)
         implicitWidth: implicitContentWidth + horizontalPadding * 2
+        background: Rectangle {
+            radius: 3
+            color: entry.highlighted && entry.enabled ? root.palette.highlight : "transparent"
+        }
         indicator: Item {}
         arrow: Item {}
         contentItem: RowLayout {
+            opacity: entry.enabled || entry.section ? 1 : 0.5
             spacing: 8
             Rectangle {
                 visible: entry.swatch.a > 0
@@ -128,12 +177,13 @@ Menu {
             }
             Label {
                 id: caption
+                objectName: "menuCaption"
                 Layout.fillWidth: true
                 text: entry.text.replace(/&&|&/g, match => match === "&&" ? "&" : "")
                 elide: Text.ElideRight
                 textFormat: Text.PlainText
                 font.bold: entry.section
-                color: entry.highlighted ? entry.palette.highlightedText : entry.palette.text
+                color: entry.highlighted && entry.enabled ? root.palette.highlightedText : root.palette.windowText
             }
             Label {
                 text: root.presenter?.shortcut(entry.command) ?? ""

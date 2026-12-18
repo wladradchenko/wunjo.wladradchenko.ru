@@ -264,7 +264,7 @@ Control {
             Command {
                 symbol: "folder-open"
                 label: root.libraryAction.text
-                onClicked: root.libraryAction.trigger()
+                onClicked: Qt.callLater(root.libraryAction.trigger)
             }
             Command {
                 symbol: "view-filter"
@@ -613,7 +613,7 @@ Control {
         }
     }
 
-    Menu {
+    EditorMenu {
         id: options
         popupType: Popup.Window
         MenuItem {
@@ -622,7 +622,7 @@ Control {
             checkable: true
             checked: root.reviewed.checked
             onTriggered: {
-                root.reviewed.trigger()
+                Qt.callLater(root.reviewed.trigger)
                 checked = Qt.binding(() => root.reviewed.checked)
             }
         }
@@ -632,13 +632,13 @@ Control {
             checkable: true
             checked: root.tenBit.checked
             onTriggered: {
-                root.tenBit.trigger()
+                Qt.callLater(root.tenBit.trigger)
                 checked = Qt.binding(() => root.tenBit.checked)
             }
         }
     }
 
-    Menu {
+    EditorMenu {
         id: actions
         popupType: Popup.Window
         MenuItem {
@@ -692,6 +692,7 @@ Control {
 
     Window {
         id: editor
+        palette: root.palette
         flags: Qt.Dialog | Qt.WindowCloseButtonHint
         modality: Qt.ApplicationModal
         title: KI18n.i18n("Edit Info…")

@@ -28,7 +28,7 @@ ClipJobWindow {
     RowLayout {
         spacing: 12
         Label { id: label; text: KI18n.i18n("Convert to") }
-        ComboBox {
+        EditorComboBox {
             id: profile
             objectName: "profile"
             Layout.fillWidth: true

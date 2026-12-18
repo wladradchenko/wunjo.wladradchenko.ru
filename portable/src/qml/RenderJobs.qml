@@ -156,7 +156,7 @@ ColumnLayout {
                 }
             }
         }
-        Dialog {
+        EditorDialog {
             id: share
             title: KI18n.i18n("Share")
             width: 400
@@ -180,7 +180,7 @@ ColumnLayout {
             }
         }
     }
-    Menu {
+    EditorMenu {
         id: context
         MenuItem { text: KI18n.i18n("Play"); onTriggered: root.queue.open(list.currentIndex, "play") }
         MenuItem { text: KI18n.i18n("Add to Current Project"); onTriggered: root.queue.open(list.currentIndex, "bin") }

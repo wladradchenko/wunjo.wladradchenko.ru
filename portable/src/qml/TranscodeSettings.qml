@@ -55,7 +55,7 @@ SettingsScrollView {
             keyNavigationEnabled: true
             Keys.onReturnPressed: root.select(model[currentIndex])
             onCurrentIndexChanged: if (activeFocus && currentIndex >= 0 && model[currentIndex] !== root.selected) root.select(model[currentIndex])
-            delegate: ItemDelegate {
+            delegate: SettingsListItem {
                 required property string modelData
                 required property int index
                 width: profiles.width - 14

@@ -11,6 +11,7 @@ import QtQuick.Dialogs as Dialogs
 
 ApplicationWindow {
     id: root
+    palette: EditorPalette {}
     required property var backend
     required property bool isTemplate
     required property var initial
@@ -57,7 +58,7 @@ ApplicationWindow {
             Label {
                 text: KI18n.i18n("Template")
             }
-            ComboBox {
+            EditorComboBox {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 100
                 textRole: "name"

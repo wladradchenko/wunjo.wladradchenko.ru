@@ -353,12 +353,17 @@
       <Action name="copy_debuginfo"/>
     </Menu>
   </MenuBar>
-  <!-- [Wunjo] The KXmlGui standard main toolbar is hidden for a clean top
-       area (menu bar + layout switcher + render button only). All of its
-       actions stay reachable from the menus; users can re-enable it via
-       Settings > Toolbars Shown. -->
+  <!-- Hidden by default. Settings > Show Toolbar reveals these commands. -->
   <ToolBar name="mainToolBar" hidden="true" noMerge="1">
     <text>Main Toolbar</text>
+    <Action name="file_new"/>
+    <Action name="file_open"/>
+    <Action name="file_save"/>
+    <Separator/>
+    <Action name="edit_undo"/>
+    <Action name="edit_redo"/>
+    <Separator/>
+    <Action name="project_render"/>
   </ToolBar>
   <!-- [Wunjo] Trimmed to the essentials; removed actions (slip/ripple tools,
        insert/overwrite/extract/lift, favorite effects, timeline zone toggle)

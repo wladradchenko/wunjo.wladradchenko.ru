@@ -46,14 +46,14 @@ ClipJobWindow {
             Layout.preferredWidth: 76
             onNumberEdited: n => root.count = n
         }
-        ComboBox {
+        EditorComboBox {
             id: side
             model: [KI18n.i18n("Above"), KI18n.i18n("Under")]
             currentIndex: root.reference?.audio ? 1 : 0
             implicitHeight: 32
             Layout.preferredWidth: Math.max(88, implicitContentWidth + 36)
         }
-        ComboBox {
+        EditorComboBox {
             id: target
             objectName: "targetTrack"
             model: root.initial.tracks.filter(t => t.audio === root.audio)

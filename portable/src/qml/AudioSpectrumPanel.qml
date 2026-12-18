@@ -85,7 +85,7 @@ Pane {
         }
     }
     TapHandler { acceptedButtons: Qt.RightButton; onTapped: menu.popup() }
-    Menu {
+    EditorMenu {
         id: menu
         MenuItem {
             text: KI18n.i18n("Enable Audio Spectrum")

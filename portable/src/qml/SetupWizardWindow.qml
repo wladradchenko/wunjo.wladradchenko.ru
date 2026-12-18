@@ -7,6 +7,7 @@ import org.kde.ki18n
 
 ApplicationWindow {
     id: root
+    palette: EditorPalette {}
     required property var backend
     readonly property var initial: backend.initial
     property var hardware: initial.hardware

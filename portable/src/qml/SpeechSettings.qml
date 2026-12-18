@@ -54,7 +54,7 @@ Control {
         }
     }
 
-    component FieldChoice: ComboBox {
+    component FieldChoice: EditorComboBox {
         required property string setting
         Layout.fillWidth: true
         Layout.minimumWidth: 92
@@ -295,7 +295,7 @@ Control {
                                 color: colors.base
                                 border.color: modelDrop.containsDrag ? colors.highlight : colors.mid
                             }
-                            delegate: ItemDelegate {
+                            delegate: SettingsListItem {
                                 required property string modelData
                                 required property int index
                                 width: voskList.width - root.gutter
@@ -484,7 +484,7 @@ Control {
 
     SettingsConfirmation { id: confirmation }
 
-    Dialog {
+    EditorDialog {
         id: cudaDialog
         parent: Overlay.overlay
         anchors.centerIn: parent
@@ -499,7 +499,7 @@ Control {
                 wrapMode: Text.WordWrap
                 text: KI18n.i18n("Select the CUDA version supported by your NVIDIA driver.")
             }
-            ComboBox { id: cudaChoice; Layout.fillWidth: true; model: ["11.8", "12.4", "12.6", "12.8"] }
+            EditorComboBox { id: cudaChoice; Layout.fillWidth: true; model: ["11.8", "12.4", "12.6", "12.8"] }
             Button {
                 Layout.alignment: Qt.AlignRight
                 text: KI18n.i18n("Install GPU Support")
@@ -515,7 +515,7 @@ Control {
         }
     }
 
-    Dialog {
+    EditorDialog {
         id: dictionaryDialog
         parent: Overlay.overlay
         anchors.centerIn: parent
@@ -562,7 +562,7 @@ Control {
         }
     }
 
-    Dialog {
+    EditorDialog {
         id: modelManager
         parent: Overlay.overlay
         anchors.centerIn: parent
@@ -580,7 +580,7 @@ Control {
                 Layout.fillHeight: true
                 clip: true
                 model: root.backend.catalog
-                delegate: ItemDelegate {
+                delegate: SettingsListItem {
                     required property var modelData
                     required property int index
                     width: catalogList.width - root.gutter
@@ -636,7 +636,7 @@ Control {
         }
     }
 
-    Dialog {
+    EditorDialog {
         id: logDialog
         parent: Overlay.overlay
         anchors.centerIn: parent

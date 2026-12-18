@@ -42,11 +42,11 @@ Pane {
                     label: root.preview.text
                     enabled: root.preview.enabled
                     checked: root.preview.checked
-                    onClicked: root.preview.trigger()
+                    onClicked: Qt.callLater(root.preview.trigger)
                 }
                 CheckBox { text: KI18n.i18n("Video") }
                 CheckBox { text: KI18n.i18n("Audio") }
-                ComboBox {
+                EditorComboBox {
                     popup.popupType: Popup.Window
                     model: root.devices
                     Layout.fillWidth: true
@@ -60,7 +60,7 @@ Pane {
                     symbol: root.volume ? "audio-volume-medium" : "audio-volume-muted"
                     label: KI18n.i18n("Audio Capture Volume")
                     onClicked: volumePopup.open()
-                    Popup {
+                    EditorPopup {
                         id: volumePopup
                         popupType: Popup.Window
                         y: -implicitHeight
@@ -81,7 +81,7 @@ Pane {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: root.compact ? 1 : 4
-                ComboBox {
+                EditorComboBox {
                     popup.popupType: Popup.Window
                     Layout.fillWidth: root.compact
                     model: [KI18n.i18n("Webcam"), KI18n.i18n("Screen Grab")]
@@ -90,7 +90,7 @@ Pane {
                     onActivated: index => root.videoEdited(index)
                 }
                 SettingsIconButton { symbol: "configure"; label: KI18n.i18n("Configure Recording"); onClicked: root.configure() }
-                SettingsIconButton { symbol: "list-add"; label: root.switchAction.text; onClicked: root.switchAction.trigger() }
+                SettingsIconButton { symbol: "list-add"; label: root.switchAction.text; onClicked: Qt.callLater(root.switchAction.trigger) }
             }
         }
     }

@@ -110,7 +110,6 @@ private:
     QList<Page> m_pages;
     int m_current{-1};
     QQuickItem *m_viewport{nullptr};
-    bool handlePanelEvent(QEvent *event) override;
     void removeTab(int index);
     QString tabText(int index) const;
     TimelineWidget *m_activeTimeline;

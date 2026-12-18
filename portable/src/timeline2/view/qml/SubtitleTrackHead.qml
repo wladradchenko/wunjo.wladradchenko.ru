@@ -59,7 +59,7 @@ Rectangle {
             trackHeader.toogleExpandTrack()
         }
     }
-    ComboBox {
+    K.EditorComboBox {
         id: subLabel
         model: trackHeader.timeline.subtitlesList
         property int subIndex: trackHeader.timeline.activeSubPosition

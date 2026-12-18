@@ -10,9 +10,11 @@ import QtQuick.Window
 import QtQuick.Layouts
 
 import org.kde.ki18n
+import online.wunjo.make
 
 Window {
     id: splash
+    palette: EditorPalette {}
     visible: true
     color: "transparent"
     title: "Splash Screen"

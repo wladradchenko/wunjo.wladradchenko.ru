@@ -31,7 +31,7 @@ Row {
         symbolSize: root.iconSize
         label: !root.busy ? root.caption : root.caption + " " + Math.round(root.progress * 100) + "%"
                + (root.remaining ? " (" + root.remaining + ")" : "")
-        onClicked: root.command.trigger()
+        onClicked: Qt.callLater(root.command.trigger)
         Rectangle {
             visible: root.busy || root.progress < 0
             anchors.bottom: parent.bottom
@@ -58,7 +58,7 @@ Row {
         onClicked: menu.popup(root, 0, root.height + 4)
     }
 
-    Menu {
+    EditorMenu {
         id: menu
         objectName: root.name + "Menu"
         popupType: Popup.Window
@@ -98,7 +98,7 @@ Row {
                 Accessible.checkable: actionRef?.checkable ?? false
                 Accessible.checked: actionRef?.checked ?? false
                 indicator: null
-                onTriggered: actionRef.trigger()
+                onTriggered: Qt.callLater(actionRef.trigger)
                 background: Rectangle {
                     radius: 4
                     color: entry.highlighted && entry.enabled ? Qt.alpha(menu.palette.link, 0.18) : "transparent"

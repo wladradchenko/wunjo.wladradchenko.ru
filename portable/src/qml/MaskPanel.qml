@@ -135,7 +135,7 @@ ColumnLayout {
                 }
             }
         }
-        Menu {
+        EditorMenu {
             id: folderMenu
             popupType: Popup.Window
             MenuItem {

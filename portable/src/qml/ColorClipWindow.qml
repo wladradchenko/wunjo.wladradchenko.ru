@@ -10,6 +10,7 @@ import org.kde.kirigami as Kirigami
 
 ApplicationWindow {
     id: root
+    palette: EditorPalette {}
     required property var backend
     property color selectedColor: backend.initialColor
     title: KI18n.i18nc("@title:window", "Color Clip")
@@ -88,7 +89,7 @@ ApplicationWindow {
                     color: colors.buttonText
                 }
             }
-            Popup {
+            EditorPopup {
                 id: swatches
                 objectName: "swatches"
                 width: 240
@@ -172,7 +173,7 @@ ApplicationWindow {
                     deltaInput.cursorPosition = 1
                 }
             }
-            Popup {
+            EditorPopup {
                 id: delta
                 y: duration.height
                 width: duration.width

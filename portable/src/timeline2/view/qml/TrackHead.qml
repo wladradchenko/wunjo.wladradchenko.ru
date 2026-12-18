@@ -369,8 +369,10 @@ Rectangle {
             ToolButton {
                 id: effectButton
                 focusPolicy: Qt.NoFocus
-                icon.name: "tools-wizard"
-                enabled: trackHeadRoot.effectNames != ''
+                // Bypassed built-in effects can disappear from the active names.
+                enabled: !trackHeadRoot.isStackEnabled || trackHeadRoot.effectNames.length > 0
+                icon.name: trackHeadRoot.isStackEnabled ? "tools-wizard" : "tools-wizard-off"
+                opacity: enabled ? 1 : 0.4
                 checkable: true
                 checked: enabled && trackHeadRoot.isStackEnabled
                 onClicked: {
@@ -382,8 +384,8 @@ Rectangle {
                 ToolTip {
                     visible: effectButton.hovered
                     font: K.UiUtils.smallestReadableFont
-                    text: enabled ? (trackHeadRoot.isStackEnabled ? KI18n.i18n("Disable track effects"): KI18n.i18n("Enable track effects"))
-                                  : KI18n.i18n("Toggle track effects");
+                    text: !effectButton.enabled ? KI18n.i18n("No effects on this track")
+                        : trackHeadRoot.isStackEnabled ? KI18n.i18n("Disable track effects") : KI18n.i18n("Enable track effects")
                 }
             }
             ToolButton {

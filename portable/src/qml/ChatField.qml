@@ -83,7 +83,7 @@ ColumnLayout {
     }
     Component {
         id: combo
-        ComboBox {
+        EditorComboBox {
             implicitHeight: 32
             model: root.field.labels
             currentIndex: root.field.options.indexOf(root.current)

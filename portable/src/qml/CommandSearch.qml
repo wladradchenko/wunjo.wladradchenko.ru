@@ -6,7 +6,7 @@ import QtQuick.Layouts
 import org.kde.ki18n
 import org.kde.kirigami as Kirigami
 
-Popup {
+EditorPopup {
     id: root
     required property var shell
     popupType: Popup.Window
@@ -59,7 +59,7 @@ Popup {
                 visible: !list.count
                 text: KI18n.i18n("No matching actions")
             }
-            delegate: ItemDelegate {
+            delegate: SettingsListItem {
                 id: entry
                 required property var modelData
                 required property int index

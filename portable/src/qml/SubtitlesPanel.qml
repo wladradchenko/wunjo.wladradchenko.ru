@@ -256,7 +256,7 @@ Control {
                                 acceptedButtons: Qt.RightButton
                                 onTapped: textActions.popup()
                             }
-                            Menu {
+                            EditorMenu {
                                 id: textActions
                                 MenuItem { text: KI18n.i18n("Undo"); enabled: editor.canUndo; onTriggered: editor.undo() }
                                 MenuItem { text: KI18n.i18n("Redo"); enabled: editor.canRedo; onTriggered: editor.redo() }
@@ -290,7 +290,7 @@ Control {
                 RowLayout {
                     Layout.fillWidth: true
                     Label { text: KI18n.i18n("Style") }
-                    ComboBox {
+                    EditorComboBox {
                         Layout.fillWidth: true
                         implicitHeight: root.fieldHeight
                         enabled: root.subtitle.active
@@ -389,7 +389,7 @@ Control {
         }
     }
 
-    Menu {
+    EditorMenu {
         id: editMenu
         MenuItem {
             text: KI18n.i18n("Simple Editor")
@@ -406,7 +406,7 @@ Control {
                 positionDialog.open()
             }
         }
-        Menu {
+        EditorMenu {
             id: resetMenu
             title: KI18n.i18n("Reset style")
             MenuItem { text: KI18n.i18n("None"); onTriggered: root.backend.resetOverride("", editor.selectionStart, editor.selectionEnd) }
@@ -430,7 +430,7 @@ Control {
         MenuItem { text: KI18n.i18n("Decrease Editor Font Size"); onTriggered: root.backend.zoomFont(false) }
     }
 
-    Dialog {
+    EditorDialog {
         id: fontDialog
         title: KI18n.i18n("Set font")
         anchors.centerIn: Overlay.overlay
@@ -475,7 +475,7 @@ Control {
             Keys.onEscapePressed: fontDialog.reject()
 
             Label { text: KI18n.i18n("Font family") }
-            ComboBox {
+            EditorComboBox {
                 id: fontFamily
                 Layout.fillWidth: true
                 implicitHeight: root.fieldHeight
@@ -483,7 +483,7 @@ Control {
                 Accessible.name: KI18n.i18n("Font family")
             }
             Label { text: KI18n.i18n("Weight") }
-            ComboBox {
+            EditorComboBox {
                 id: fontWeight
                 Layout.fillWidth: true
                 implicitHeight: root.fieldHeight
@@ -533,7 +533,7 @@ Control {
         }
     }
 
-    Dialog {
+    EditorDialog {
         id: positionDialog
         title: KI18n.i18n("Set Position")
         anchors.centerIn: Overlay.overlay
@@ -556,7 +556,7 @@ Control {
         }
     }
 
-    Popup {
+    EditorPopup {
         id: suggestionPopup
         property var matches: []
         parent: root
@@ -569,7 +569,7 @@ Control {
             id: suggestionList
             clip: true
             model: suggestionPopup.matches
-            delegate: ItemDelegate {
+            delegate: SettingsListItem {
                 required property string modelData
                 required property int index
                 width: ListView.view.width

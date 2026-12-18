@@ -55,7 +55,6 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QQmlContext>
 #include <QImageReader>
 
-#include <QQuickStyle>
 #include <QQuickView>
 
 static bool m_inhibitHideBarTimer{false};
@@ -1737,7 +1736,8 @@ void Core::triggerAction(const QString &name)
 {
     QAction *action = m_commands->action(name);
     if (action) {
-        action->trigger();
+        // A QML control may be removed by the command or its modal event loop.
+        QMetaObject::invokeMethod(action, &QAction::trigger, Qt::QueuedConnection);
     }
 }
 

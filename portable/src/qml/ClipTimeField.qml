@@ -21,7 +21,7 @@ MarkerTimecodeField {
             relative.cursorPosition = 1
         }
     }
-    Popup {
+    EditorPopup {
         id: shift
         popupType: Popup.Window
         focus: true

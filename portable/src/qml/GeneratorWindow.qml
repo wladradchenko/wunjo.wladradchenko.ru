@@ -8,6 +8,7 @@ import org.kde.ki18n
 
 ApplicationWindow {
     id: root
+    palette: EditorPalette {}
     required property var backend
     property int frames: backend.initial.duration
     title: backend.initial.title

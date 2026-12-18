@@ -8,7 +8,7 @@ import org.kde.ki18n
 
 import org.kde.kirigami as Kirigami
 
-Popup {
+EditorPopup {
     id: popup
     required property var panel
     property bool choosingMode: false

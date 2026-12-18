@@ -37,7 +37,7 @@ ColumnLayout {
         visible: sourceAction.visible
         enabled: sourceAction.enabled
         label: sourceAction.toolTip
-        onClicked: sourceAction.trigger()
+        onClicked: Qt.callLater(sourceAction.trigger)
     }
 
     RowLayout {
@@ -55,7 +55,7 @@ ColumnLayout {
             ToolTip.text: text
             HoverHandler { id: hover }
         }
-        ComboBox {
+        EditorComboBox {
             visible: root.switchVisible
             Layout.fillWidth: true
             Layout.minimumWidth: 50
@@ -78,14 +78,14 @@ ColumnLayout {
             symbol: "go-down"
             label: root.groups.toolTip
             onClicked: groupMenu.popup(this, 0, height)
-            Menu {
+            EditorMenu {
                 id: groupMenu
                 popupType: Popup.Window
                 MenuItem {
                     text: root.sameOnly.text
                     checkable: true
                     checked: root.sameOnly.checked
-                    onTriggered: root.sameOnly.trigger()
+                    onTriggered: Qt.callLater(root.sameOnly.trigger)
                 }
             }
         }

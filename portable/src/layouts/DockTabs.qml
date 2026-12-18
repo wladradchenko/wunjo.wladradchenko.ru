@@ -8,40 +8,68 @@ import org.kde.ki18n
 
 DockTabsBase {
     id: bar
+    property bool vertical: false
+    readonly property real length: vertical ? height : width
+    readonly property real extent: vertical ? strip.height : strip.width
+    readonly property real available: Math.max(0, length - (hideButton.visible ? 30 : 0))
+    readonly property bool overflow: extent > available
+    readonly property int buttonSize: 24
+    readonly property int arrowSize: overflow ? buttonSize : 0
+    readonly property real page: Math.max(0, available - 2 * arrowSize)
+    readonly property real limit: Math.max(0, extent - page)
+    readonly property real offset: vertical ? viewport.contentY : viewport.contentX
     SystemPalette { id: colors }
-    implicitHeight: 32
     clip: true
+
     function getTabAtIndex(index) {
         return tabs.itemAt(index)
     }
     function getTabIndexAtPosition(globalPoint) {
-        const point = row.mapFromGlobal(globalPoint)
-        const item = row.childAt(point.x, point.y)
+        if (!viewport.contains(viewport.mapFromGlobal(globalPoint)))
+            return -1
+        const point = strip.mapFromGlobal(globalPoint)
+        const item = strip.childAt(point.x, point.y)
         return item ? item.tabIndex : -1
+    }
+    function scrollTo(position) {
+        const value = Math.max(0, Math.min(limit, position))
+        viewport.contentX = vertical ? 0 : value
+        viewport.contentY = vertical ? value : 0
     }
     function revealSelection() {
         const item = getTabAtIndex(currentTabIndex)
-        if (!item) return
-        const left = item.x + item.width - viewport.width
-        viewport.contentX = Math.max(0, Math.min(item.x, Math.max(left, viewport.contentX)))
+        if (!item) {
+            scrollTo(offset)
+            return
+        }
+        const start = vertical ? item.y : item.x
+        const end = start + (vertical ? item.height : item.width)
+        scrollTo(Math.min(start, Math.max(end - page, offset)))
     }
     Timer { id: reveal; interval: 0; onTriggered: bar.revealSelection() }
     onCurrentTabIndexChanged: reveal.restart()
-    onWidthChanged: reveal.restart()
+    onPageChanged: reveal.restart()
+    onExtentChanged: reveal.restart()
     Rectangle {
         anchors.fill: parent
         color: colors.window
     }
     Flickable {
         id: viewport
-        anchors.fill: parent
-        anchors.rightMargin: hideButton.visible ? 31 : 0
+        objectName: "dockTabViewport"
+        x: bar.vertical ? 0 : bar.arrowSize
+        y: bar.vertical ? bar.arrowSize : 0
+        width: bar.vertical ? bar.width : bar.page
+        height: bar.vertical ? bar.page : bar.height
         clip: true
-        contentWidth: row.width
+        contentWidth: strip.width
+        contentHeight: strip.height
         boundsBehavior: Flickable.StopAtBounds
+        // Drag gestures on the tab itself belong to KDDockWidgets.
         interactive: false
-        Row {
-            id: row
+        Grid {
+            id: strip
+            columns: bar.vertical ? 1 : Math.max(1, tabs.count)
             Repeater {
                 id: tabs
                 model: bar.tabBarCpp ? bar.tabBarCpp.dockWidgetModel : null
@@ -51,15 +79,17 @@ DockTabsBase {
                     required property string title
                     readonly property int tabIndex: index
                     readonly property bool active: index === bar.currentTabIndex
-                    width: Math.min(190, caption.implicitWidth + 22)
-                    height: bar.height
+                    readonly property real length: Math.max(0, Math.min(190, bar.available - 2 * bar.buttonSize, Math.ceil(caption.implicitWidth) + 22))
+                    width: bar.vertical ? bar.width : length
+                    height: bar.vertical ? length : bar.height
                     Accessible.role: Accessible.PageTab
                     Accessible.name: title
                     Accessible.selected: active
                     Label {
                         id: caption
                         anchors.centerIn: parent
-                        width: parent.width - 20
+                        width: Math.max(0, tab.length - 20)
+                        rotation: bar.vertical ? -90 : 0
                         text: tab.title
                         textFormat: Text.PlainText
                         horizontalAlignment: Text.AlignHCenter
@@ -68,21 +98,39 @@ DockTabsBase {
                     }
                     Rectangle {
                         visible: tab.active
-                        anchors.bottom: parent.bottom
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        width: parent.width - 18
-                        height: 2
+                        x: bar.vertical ? tab.width - 2 : 9
+                        y: bar.vertical ? 9 : tab.height - 2
+                        width: bar.vertical ? 2 : Math.max(0, tab.width - 18)
+                        height: bar.vertical ? Math.max(0, tab.height - 18) : 2
                         color: colors.highlight
                     }
                 }
             }
         }
     }
+    component ScrollButton: SettingsIconButton {
+        required property bool forward
+        readonly property real position: forward ? bar.available - bar.arrowSize : 0
+        objectName: forward ? "scrollTabsForward" : "scrollTabsBack"
+        visible: bar.overflow
+        enabled: forward ? bar.offset < bar.limit : bar.offset > 0
+        z: bar.mouseAreaZ + 1
+        x: bar.vertical ? (bar.width - width) / 2 : position
+        y: bar.vertical ? position : (bar.height - height) / 2
+        implicitWidth: bar.buttonSize
+        implicitHeight: bar.buttonSize
+        symbolSize: 14
+        symbol: bar.vertical ? (forward ? "go-down" : "go-up") : (forward ? "go-next" : "go-previous")
+        label: forward ? KI18n.i18n("Scroll tabs forward") : KI18n.i18n("Scroll tabs back")
+        onClicked: bar.scrollTo(bar.offset + (forward ? bar.page : -bar.page))
+    }
+    ScrollButton { forward: false }
+    ScrollButton { forward: true }
     SettingsIconButton {
         id: hideButton
         objectName: "autoHideTabs"
-        anchors.right: parent.right
-        anchors.verticalCenter: parent.verticalCenter
+        x: bar.vertical ? (bar.width - width) / 2 : bar.width - width
+        y: bar.vertical ? bar.height - height : (bar.height - height) / 2
         z: bar.mouseAreaZ + 1
         visible: Window.window && !Window.window.transientParent
         implicitWidth: 28
@@ -90,13 +138,14 @@ DockTabsBase {
         symbolSize: 15
         symbol: "sidebar-expand-right"
         label: KI18n.i18n("Auto-hide current panel")
-        onClicked: editorShell.toggleAutoHide(bar.groupCpp)
+        onClicked: Qt.callLater(editorShell.toggleAutoHide, bar.groupCpp)
     }
     WheelHandler {
         target: null
         onWheel: event => {
-            const limit = Math.max(0, row.width - viewport.width)
-            viewport.contentX = Math.min(limit, Math.max(0, viewport.contentX - (event.angleDelta.x || event.angleDelta.y) / 2))
+            const delta = event.pixelDelta.x || event.pixelDelta.y || (event.angleDelta.x || event.angleDelta.y) / 2
+            bar.scrollTo(bar.offset - delta)
+            event.accepted = true
         }
     }
 }

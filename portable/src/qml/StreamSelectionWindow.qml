@@ -42,7 +42,7 @@ ClipJobWindow {
                 checked: true
                 onToggled: row.selectionChanged(checked)
             }
-            ComboBox {
+            EditorComboBox {
                 id: audio
                 Layout.fillWidth: true
                 enabled: video.checked

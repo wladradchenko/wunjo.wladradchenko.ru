@@ -430,7 +430,7 @@ Item {
             onReleased: root.backend.action("commit")
         }
     }
-    Menu {
+    EditorMenu {
         id: context
         MenuItem {
             text: KI18n.i18n("Copy")

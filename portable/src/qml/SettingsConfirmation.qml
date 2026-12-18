@@ -2,7 +2,7 @@
 import QtQuick
 import QtQuick.Controls
 
-Dialog {
+EditorDialog {
     id: confirmation
     property string prompt
     property string buttonText

@@ -49,7 +49,7 @@ Wunjo.SettingsIconButton {
         }
     }
 
-    Menu {
+    EditorMenu {
         id: presets
         popupType: Popup.Window
         PresetItem {

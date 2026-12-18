@@ -7,6 +7,12 @@ import org.kde.ki18n
 
 Pane {
     id: root
+    Binding {
+        target: root.Window.window
+        property: "palette"
+        value: EditorPalette {}
+        when: !!root.Window.window
+    }
     required property var backend
     required property bool shortcuts
     objectName: shortcuts ? "shortcutSettings" : "toolbarSettings"

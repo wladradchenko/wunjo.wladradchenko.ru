@@ -3,7 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 
-Popup {
+EditorPopup {
     id: root
     required property var controller
     popupType: Popup.Window

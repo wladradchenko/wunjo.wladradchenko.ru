@@ -218,7 +218,7 @@ Item {
                 dirty: !root.controller.audioSynced
                 visible: isAudioClip || ((K.WunjoSettings.alwaysShowMonitorAudio || root.showAudiothumb) && (root.controller.clipType === K.ClipType.AV || root.controller.clipHasAV))
             }
-            Menu {
+            K.EditorMenu {
                 id: contextMenu
                 Instantiator {
                     model: root.controller.lastClips

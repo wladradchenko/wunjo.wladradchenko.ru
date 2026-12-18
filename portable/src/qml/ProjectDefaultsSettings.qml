@@ -162,7 +162,7 @@ SettingsScrollView {
         }
 
         Caption { text: root.labels.channels }
-        ComboBox {
+        EditorComboBox {
             enabled: !root.projectDialog || root.projectDialog.newProject
             Layout.preferredWidth: 205
             implicitHeight: root.fieldHeight
@@ -197,7 +197,7 @@ SettingsScrollView {
                 Layout.fillWidth: true
                 spacing: 6
 
-                ComboBox {
+                EditorComboBox {
                     id: preview
                     Layout.fillWidth: true
                     implicitHeight: root.fieldHeight
@@ -209,7 +209,7 @@ SettingsScrollView {
                     Accessible.name: root.labels.preview
                     onActivated: root.backend.selectPreview(currentValue)
 
-                    delegate: ItemDelegate {
+                    delegate: SettingsListItem {
                         required property var modelData
                         required property int index
                         width: preview.popup.availableWidth

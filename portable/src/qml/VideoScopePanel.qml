@@ -105,7 +105,7 @@ Pane {
         Layout.fillWidth: true
         spacing: 3
         Label { text: choice.caption }
-        ComboBox {
+        EditorComboBox {
             objectName: choice.key
             Layout.fillWidth: true
             Layout.minimumWidth: 0
@@ -117,7 +117,7 @@ Pane {
         }
     }
 
-    Popup {
+    EditorPopup {
         id: settings
         objectName: "scopeMenu"
         parent: Overlay.overlay

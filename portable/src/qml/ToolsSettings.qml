@@ -51,7 +51,7 @@ SettingsScrollView {
             Layout.fillWidth: true
             text: KI18n.i18n("When cutting subtitles:")
         }
-        ComboBox {
+        EditorComboBox {
             id: mode
             implicitHeight: root.fieldHeight
             implicitContentWidthPolicy: ComboBox.WidestText

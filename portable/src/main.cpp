@@ -290,9 +290,10 @@ int main(int argc, char *argv[])
     KIconTheme::forceThemeForTests(QStringLiteral("wunjo"));
 #endif
 
-    // Default to org.kde.desktop style unless the user forces another style
+    // Use the same Qt Quick style as the UI tests. A desktop style can paint
+    // a second caption behind a custom contentItem.
     if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE")) {
-        QQuickStyle::setStyle(QStringLiteral("org.kde.desktop"));
+        QQuickStyle::setStyle(QStringLiteral("Basic"));
     }
 
     // trigger initialisation of proper application style

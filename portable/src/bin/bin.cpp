@@ -85,6 +85,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "widgets/kdemenus.h"
 #include <QMimeData>
 #include <QQmlComponent>
+#include "widgets/panelpointerfilter.h"
 #include <QQuickItem>
 #include <QShortcut>
 #include <QQuickWindow>
@@ -122,6 +123,9 @@ Bin::Bin(std::shared_ptr<ProjectItemModel> model, QObject *parent, bool isMainBi
     , m_audioDuration(0)
     , m_processedAudio(0)
 {
+    new PanelPointerFilter(m_viewport, [this](QEvent *event) {
+        return handlePanelEvent(event);
+    });
     connect(rootObject(), SIGNAL(noticeDismissed()), this, SLOT(slotResetInfoMessage()));
     connect(m_tagsWidget, &TagWidget::switchTag, this, &Bin::switchTag);
     connect(m_tagsWidget, &TagWidget::updateProjectTags, this, &Bin::updateTags);

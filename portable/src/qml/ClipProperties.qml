@@ -397,7 +397,7 @@ Control {
                             id: analysisScrollBar
                             parent: analysisViewport
                         }
-                        delegate: ItemDelegate {
+                        delegate: SettingsListItem {
                             id: analysisRow
                             required property int index
                             required property var modelData
@@ -747,7 +747,7 @@ Control {
 
         Component {
             id: choiceEditor
-            ComboBox {
+            EditorComboBox {
                 enabled: row.field.type !== "video" || row.field.checked
                 model: row.field.options
                 textRole: "label"
@@ -818,7 +818,7 @@ Control {
                     ToolTip.visible: hovered
                     ToolTip.text: text
                     onClicked: proxyMenu.popup()
-                    Menu {
+                    EditorMenu {
                         id: proxyMenu
                         MenuItem {
                             text: KI18n.i18n("Open folder…")

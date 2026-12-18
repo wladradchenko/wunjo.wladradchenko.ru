@@ -801,6 +801,20 @@ void ProjectManager::openFile(const QUrl &url)
 {
     // Make sure the url is a Wunjo project file
     bool freshStart = m_project == nullptr;
+    if (!QFile::exists(url.toLocalFile())) {
+        if (!m_prompting) {
+            return;
+        }
+        Q_EMIT pCore->GUISetupDone();
+        Prompt::error(nullptr, i18n("File %1 does not exist", url.toLocalFile()));
+        Q_EMIT pCore->loadingMessageHide();
+        if (freshStart) {
+            newFile(false);
+            clearLockFile();
+        }
+        return;
+    }
+
     if (isSupportedArchive(url)) {
         // Opening a compressed project file, we need to process it
         Q_EMIT pCore->GUISetupDone();
@@ -816,20 +830,6 @@ void ProjectManager::openFile(const QUrl &url)
             if (freshStart) {
                 clearLockFile();
             }
-        }
-        return;
-    }
-
-    if (!QFile::exists(url.toLocalFile())) {
-        if (!m_prompting) {
-            return;
-        }
-        Q_EMIT pCore->GUISetupDone();
-        Prompt::error(nullptr, i18n("File %1 does not exist", url.toLocalFile()));
-        Q_EMIT pCore->loadingMessageHide();
-        newFile(false);
-        if (freshStart) {
-            clearLockFile();
         }
         return;
     }

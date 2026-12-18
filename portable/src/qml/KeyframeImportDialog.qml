@@ -9,6 +9,7 @@ import online.wunjo.make as Wunjo
 
 Window {
     id: dialog
+    palette: EditorPalette {}
     required property var backend
     required property var timecode
     readonly property var dataSet: backend.options
@@ -38,7 +39,7 @@ Window {
         HoverHandler { id: captionHover }
     }
 
-    component Choice: ComboBox {
+    component Choice: EditorComboBox {
         required property string option
         Layout.fillWidth: true
         Layout.preferredWidth: 1

@@ -5,6 +5,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import org.kde.ki18n
+import org.kde.kirigami as Kirigami
 
 Pane {
     id: root
@@ -134,7 +135,7 @@ Pane {
                                 }
                                 onClicked: {
                                     if (item.kind === "menu") item.openMenu()
-                                    else item.command.trigger()
+                                    else Qt.callLater(item.command.trigger)
                                 }
                             }
                             SettingsIconButton {
@@ -158,7 +159,7 @@ Pane {
                             text: item.command?.iconText || item.command?.text || ""
                             ToolTip.visible: hovered
                             ToolTip.text: text
-                            onClicked: item.kind === "text" ? item.command.trigger() : item.openMenu()
+                            onClicked: item.kind === "text" ? Qt.callLater(item.command.trigger) : item.openMenu()
                         }
                     }
                     Component {
@@ -167,9 +168,29 @@ Pane {
                     }
                     Component {
                         id: quality
-                        ComboBox {
-                            implicitWidth: root.compact ? 74 : 86
+                        EditorComboBox {
+                            id: resolutionBox
+                            FontMetrics { id: metrics; font: resolutionBox.font }
+                            implicitWidth: Math.max(root.compact ? 74 : 86, Math.ceil(metrics.advanceWidth("1080p")) + leftPadding + rightPadding)
                             implicitHeight: 32
+                            leftPadding: mirrored ? 26 : 8
+                            rightPadding: mirrored ? 8 : 26
+                            contentItem: Label {
+                                text: resolutionBox.displayText
+                                font: resolutionBox.font
+                                color: resolutionBox.palette.buttonText
+                                verticalAlignment: Text.AlignVCenter
+                                horizontalAlignment: Text.AlignHCenter
+                            }
+                            indicator: Kirigami.Icon {
+                                x: resolutionBox.mirrored ? 6 : resolutionBox.width - width - 6
+                                y: (resolutionBox.height - height) / 2
+                                width: 14
+                                height: 14
+                                source: "go-down"
+                                color: resolutionBox.palette.buttonText
+                                isMask: true
+                            }
                             popup.popupType: Popup.Window
                             model: ["1:1", "1080p", "720p", "540p", "360p", "270p"]
                             currentIndex: root.resolution

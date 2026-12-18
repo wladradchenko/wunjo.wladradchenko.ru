@@ -8,6 +8,7 @@ import org.kde.ki18n
 
 ApplicationWindow {
     id: window
+    palette: EditorPalette {}
     required property var backend
     objectName: "notificationSettings"
     title: KI18n.i18n("Configure Notifications")

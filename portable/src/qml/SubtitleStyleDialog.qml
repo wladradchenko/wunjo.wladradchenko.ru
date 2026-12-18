@@ -10,6 +10,7 @@ import org.kde.kirigami as Kirigami
 
 Window {
     id: root
+    palette: EditorPalette {}
     required property var backend
     readonly property int fieldHeight: 34
     readonly property var fontFamilies: Qt.fontFamilies()
@@ -110,7 +111,7 @@ Window {
         }
     }
 
-    component StyleChoice: ComboBox {
+    component StyleChoice: EditorComboBox {
         required property string field
         Layout.fillWidth: true
         implicitHeight: root.fieldHeight
@@ -226,7 +227,7 @@ Window {
                         }
 
                         FieldLabel { text: KI18n.i18n("Font family") }
-                        ComboBox {
+                        EditorComboBox {
                             id: fonts
                             Layout.fillWidth: true
                             implicitHeight: root.fieldHeight

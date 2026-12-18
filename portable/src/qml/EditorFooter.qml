@@ -21,7 +21,7 @@ RowLayout {
     property int waveformScale: 1
     signal showZoomHint()
 
-    Popup {
+    EditorPopup {
         id: waveform
         popupType: Popup.Item
         focus: true
@@ -35,7 +35,7 @@ RowLayout {
                 ToolTip.delay: 700
                 label: bar.waveformOut?.text ?? ""
                 enabled: bar.waveformScale > 1
-                onClicked: bar.waveformOut.trigger()
+                onClicked: Qt.callLater(bar.waveformOut.trigger)
             }
             Button {
                 objectName: "waveformReset"
@@ -45,7 +45,7 @@ RowLayout {
                 ToolTip.text: enabled ? KI18n.i18n("Click to reset Audio Waveform Zoom") : KI18n.i18n("Current Audio Waveform Zoom Level")
                 ToolTip.visible: hovered
                 onClicked: {
-                    bar.waveformReset.trigger()
+                    Qt.callLater(bar.waveformReset.trigger)
                     waveform.close()
                 }
             }
@@ -55,7 +55,7 @@ RowLayout {
                 ToolTip.delay: 700
                 label: bar.waveformIn?.text ?? ""
                 enabled: bar.waveformScale < 8
-                onClicked: bar.waveformIn.trigger()
+                onClicked: Qt.callLater(bar.waveformIn.trigger)
             }
         }
     }
@@ -128,7 +128,7 @@ RowLayout {
                 label: entry.command?.toolTip || entry.command?.text || ""
                 checked: !!entry.command?.checked
                 enabled: !!entry.command?.enabled
-                onClicked: entry.command.trigger()
+                onClicked: Qt.callLater(entry.command.trigger)
                 Connections {
                     target: entry.command
                     function onChanged() { if (entry.index !== 3) button.symbol = bar.shell.iconName(entry.command) }

@@ -9,6 +9,7 @@ import org.kde.ki18n
 
 ApplicationWindow {
     id: root
+    palette: EditorPalette {}
     required property var backend
     title: KI18n.i18n("Project Storage Folder")
     modality: Qt.ApplicationModal

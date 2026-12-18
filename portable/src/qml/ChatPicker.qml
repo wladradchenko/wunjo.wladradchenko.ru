@@ -143,7 +143,7 @@ ColumnLayout {
                     enabled: root.history
                     onTapped: context.popup()
                 }
-                Menu {
+                EditorMenu {
                     id: context
                     MenuItem {
                         text: KI18n.i18n("Delete chat")

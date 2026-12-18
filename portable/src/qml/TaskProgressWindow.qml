@@ -6,6 +6,7 @@ import QtQuick.Layouts
 
 ApplicationWindow {
     id: root
+    palette: EditorPalette {}
     required property var backend
     property int maximum: 0
     property int completed: 0

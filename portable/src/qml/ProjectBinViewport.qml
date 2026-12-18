@@ -246,7 +246,8 @@ FocusScope {
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.WordWrap
         text: KI18n.i18n("Double click or drop files here to import media")
-        color: colors.mid
+        color: colors.text
+        opacity: 0.72
     }
 
     component BinVerticalScrollBar: ScrollBar {

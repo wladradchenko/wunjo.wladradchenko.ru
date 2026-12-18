@@ -6,7 +6,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import org.kde.ki18n
 
-ComboBox {
+EditorComboBox {
     id: field
     textRole: "name"
     valueRole: "id"

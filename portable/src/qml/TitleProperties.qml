@@ -167,7 +167,7 @@ ColumnLayout {
         }
         RowLayout {
             visible: root.isText || root.shape
-            ComboBox {
+            EditorComboBox {
                 model: [KI18n.i18n("Solid color"), KI18n.i18n("Gradient")]
                 currentIndex: root.item.gradient ? 1 : 0
                 Layout.fillWidth: true
@@ -184,7 +184,7 @@ ColumnLayout {
                         fill: c
                     })
             }
-            ComboBox {
+            EditorComboBox {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 65
                 visible: !!root.item.gradient
@@ -353,7 +353,7 @@ ColumnLayout {
             Caption {
                 text: KI18n.i18n("Expansion mode")
             }
-            ComboBox {
+            EditorComboBox {
                 model: [KI18n.i18n("By character"), KI18n.i18n("By word"), KI18n.i18n("By line"), KI18n.i18n("Custom")]
                 // MLT uses 0 for custom markup and 1, 2, 3 for characters, words and lines.
                 readonly property var modes: [1, 2, 3, 0]
@@ -410,7 +410,7 @@ ColumnLayout {
             Caption {
                 text: KI18n.i18n("Preview background")
             }
-            ComboBox {
+            EditorComboBox {
                 model: [KI18n.i18n("Checkered"), KI18n.i18n("Black"), KI18n.i18n("White")]
                 currentIndex: root.options.backdrop
                 onActivated: i => root.editor.option("backdrop", i)
@@ -533,7 +533,7 @@ ColumnLayout {
         Layout.fillHeight: true
         padding: 2
         RowLayout {
-            ComboBox {
+            EditorComboBox {
                 id: templates
                 Layout.fillWidth: true
                 Layout.minimumWidth: 80
@@ -575,7 +575,7 @@ ColumnLayout {
                 label: KI18n.i18n("Clear patterns")
                 enabled: root.backend.patterns.length > 0
                 onClicked: clear.open()
-                Dialog {
+                EditorDialog {
                     id: clear
                     parent: Overlay.overlay
                     title: KI18n.i18n("Clear all patterns?")

@@ -7,6 +7,7 @@ import org.kde.ki18n
 
 ApplicationWindow {
     id: window
+    palette: EditorPalette {}
     required property var backend
     objectName: "localResources"
     title: backend.title

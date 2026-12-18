@@ -122,7 +122,7 @@ ColumnLayout {
                 symbol: root.currentType?.symbol ?? "linear"
                 label: KI18n.i18n("Keyframe interpolation") + "\n" + (root.currentType?.label ?? "")
                 onClicked: interpolationMenu.popup(this, 0, height)
-                Menu {
+                EditorMenu {
                     id: interpolationMenu
                     popupType: Popup.Window
                     Instantiator {
@@ -143,7 +143,7 @@ ColumnLayout {
                 symbol: "application-menu"
                 label: KI18n.i18n("Options")
                 onClicked: options.popup(this, 0, height)
-                Menu {
+                EditorMenu {
                     id: options
                     popupType: Popup.Window
                     MenuItem {
@@ -174,7 +174,7 @@ ColumnLayout {
                         }
                     }
                     MenuSeparator {}
-                    Menu {
+                    EditorMenu {
                         id: defaults
                         title: KI18n.i18n("Default Keyframe Type")
                         enabled: !root.linearOnly
@@ -237,7 +237,7 @@ ColumnLayout {
             }
         }
     }
-    Dialog {
+    EditorDialog {
         id: choose
         title: KI18n.i18n("Select parameters to copy")
         popupType: Popup.Window

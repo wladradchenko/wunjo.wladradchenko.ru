@@ -1,8 +1,10 @@
 <RCC>
     <qresource prefix="/layouts">
+        <file alias="DockWindow.qml">layouts/DockWindow.qml</file>
         <file alias="DockTitle.qml">layouts/DockTitle.qml</file>
         <file alias="DockRail.qml">layouts/DockRail.qml</file>
         <file alias="DockTabs.qml">layouts/DockTabs.qml</file>
+        <file alias="DockGroup.qml">layouts/DockGroup.qml</file>
         <file alias="DockSeparator.qml">layouts/DockSeparator.qml</file>
         <file alias="QuickWorkspace.qml">layouts/QuickWorkspace.qml</file>
     </qresource>

@@ -10,6 +10,7 @@ import org.kde.kirigami as Kirigami
 
 ApplicationWindow {
     id: root
+    palette: EditorPalette {}
     required property var backend
     readonly property bool compact: width < 850
     property string resultMessage
@@ -85,7 +86,7 @@ ApplicationWindow {
         title: KI18n.i18n("Enter new location for folder")
         onAccepted: path.text = root.backend.localPath(selectedFolder)
     }
-    Dialog {
+    EditorDialog {
         id: editor
         objectName: "replacement"
         anchors.centerIn: parent
@@ -106,7 +107,7 @@ ApplicationWindow {
         onAccepted: root.backend.replace(isFont ? fonts.currentText : path.text)
         contentItem: ColumnLayout {
             spacing: 12
-            ComboBox {
+            EditorComboBox {
                 id: fonts
                 implicitHeight: 32
                 leftPadding: 8

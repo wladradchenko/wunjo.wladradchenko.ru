@@ -35,9 +35,12 @@ public:
     Q_INVOKABLE void menu(QAction *action, QPointF position);
     Q_INVOKABLE QString iconName(QAction *action) const;
     Q_INVOKABLE void zoom(int value);
+    Q_INVOKABLE void prepareDockReturn(QQuickWindow *floating);
     Q_INVOKABLE void toggleAutoHide(QObject *bar);
+    Q_INVOKABLE bool hasProjectBin(QObject *group) const;
     Q_INVOKABLE bool isOverlay(QObject *bar) const;
     Q_INVOKABLE void togglePanel(const QString &id);
+    Q_INVOKABLE void restorePanel(const QString &id);
 
 Q_SIGNALS:
     void titlesChanged();

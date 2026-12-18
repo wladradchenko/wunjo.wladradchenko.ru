@@ -8,6 +8,7 @@ import org.kde.ki18n
 
 Window {
     id: root
+    palette: EditorPalette {}
 
     required property string initialName
     required property int initialAudioTracks

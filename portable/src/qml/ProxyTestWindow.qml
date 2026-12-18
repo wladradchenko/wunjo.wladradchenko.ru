@@ -9,6 +9,12 @@ import org.kde.kirigami as Kirigami
 
 Rectangle {
     id: root
+    Binding {
+        target: root.Window.window
+        property: "palette"
+        value: EditorPalette {}
+        when: !!root.Window.window
+    }
     required property var backend
     property string sortKey: "name"
     property bool ascending: true

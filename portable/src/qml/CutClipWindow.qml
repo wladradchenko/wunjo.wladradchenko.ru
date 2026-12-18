@@ -50,7 +50,7 @@ ClipJobWindow {
         rowSpacing: 8
         Label { id: videoLabel; text: KI18n.i18n("Video") }
         Label { text: root.initial.video || KI18n.i18n("none"); Layout.maximumWidth: 100; elide: Text.ElideRight }
-        ComboBox {
+        EditorComboBox {
             id: video
             objectName: "videoCodec"
             Layout.fillWidth: true
@@ -63,7 +63,7 @@ ClipJobWindow {
         }
         Label { id: audioLabel; text: KI18n.i18n("Audio") }
         Label { text: root.initial.audio || KI18n.i18n("none"); Layout.maximumWidth: 100; elide: Text.ElideRight }
-        ComboBox {
+        EditorComboBox {
             id: audio
             objectName: "audioCodec"
             Layout.fillWidth: true

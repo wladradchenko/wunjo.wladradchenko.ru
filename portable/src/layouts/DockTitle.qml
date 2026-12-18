@@ -41,18 +41,27 @@ DockTitleBase {
         }
         ControlButton {
             objectName: "autoHideTitle"
-            visible: Window.window && !Window.window.transientParent
+            visible: !bar.overlay && Window.window && !Window.window.transientParent
             symbol: "sidebar-expand-right"
-            rotation: bar.overlay ? 180 : 0
-            label: bar.overlay ? KI18n.i18n("Pin panel") : KI18n.i18n("Auto-hide panel")
-            onClicked: editorShell.toggleAutoHide(bar.titleBarCpp)
+            label: KI18n.i18n("Auto-hide panel")
+            onClicked: Qt.callLater(editorShell.toggleAutoHide, bar.titleBarCpp)
+        }
+        SettingsActionButton {
+            visible: bar.overlay
+            implicitHeight: 28
+            text: KI18n.i18n("Pin panel")
+            onClicked: Qt.callLater(editorShell.toggleAutoHide, bar.titleBarCpp)
         }
         ControlButton {
             id: detach
             visible: bar.floatButtonVisible
             symbol: "edit-copy"
-            label: KI18n.i18n("Float or dock panel")
-            onClicked: bar.floatButtonClicked()
+            label: Window.window?.transientParent ? KI18n.i18n("Dock panel") : KI18n.i18n("Float panel")
+            onClicked: {
+                if (Window.window?.transientParent)
+                    editorShell?.prepareDockReturn(Window.window)
+                bar.floatButtonClicked()
+            }
         }
         ControlButton {
             visible: bar.maximizeButtonVisible

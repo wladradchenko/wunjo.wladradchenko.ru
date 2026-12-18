@@ -23,6 +23,7 @@
 
 
 #include "widgets/menumodel.h"
+#include "widgets/panelpointerfilter.h"
 #include "widgets/kdemenus.h"
 #include <QQuickItem>
 #include <QQuickItemGrabResult>
@@ -36,6 +37,12 @@ TimelineTabs::TimelineTabs(QObject *parent)
     setInitialProperties({{QStringLiteral("backend"), QVariant::fromValue(this)}});
     loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("TimelineWorkspace"));
     m_viewport = rootObject()->findChild<QQuickItem *>(QStringLiteral("sequenceViewport"));
+    new PanelPointerFilter(m_viewport, [this](QEvent *event) {
+        if (m_activeTimeline && (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseMove)) {
+            m_activeTimeline->trackMouse(static_cast<QMouseEvent *>(event));
+        }
+        return false;
+    });
     connect(this, &TimelineTabs::currentChanged, this, &TimelineTabs::connectCurrent);
     connect(pCore.get(), &Core::saveTimelinePreview, this, &TimelineTabs::saveTimelinePreview);
 }
@@ -115,17 +122,6 @@ void TimelineTabs::removeTab(int index)
 void TimelineTabs::addSequence()
 {
     pCore->triggerAction(QStringLiteral("add_playlist_clip"));
-}
-
-bool TimelineTabs::handlePanelEvent(QEvent *event)
-{
-    if (m_activeTimeline && (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseMove)) {
-        auto *mouse = static_cast<QMouseEvent *>(event);
-        if (m_viewport->contains(m_viewport->mapFromScene(mouse->position()))) {
-            m_activeTimeline->trackMouse(mouse);
-        }
-    }
-    return false;
 }
 
 void TimelineTabs::updateWindowTitle()

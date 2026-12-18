@@ -10,6 +10,7 @@ import org.kde.ki18n
 
 ApplicationWindow {
     id: root
+    palette: EditorPalette {}
     required property var backend
     readonly property bool extracting: backend.extracting
     readonly property bool busy: backend.busy
@@ -103,7 +104,7 @@ ApplicationWindow {
                     objectName: "compression"
                     text: KI18n.i18n("Compressed archive:")
                 }
-                ComboBox {
+                EditorComboBox {
                     id: format
                     objectName: "compressionType"
                     model: ["tar.gz", "zip"]
@@ -233,7 +234,7 @@ ApplicationWindow {
         }
     }
 
-    Dialog {
+    EditorDialog {
         id: confirm
         property string message
         property var action

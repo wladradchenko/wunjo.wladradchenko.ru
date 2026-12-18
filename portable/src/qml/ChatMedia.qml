@@ -85,7 +85,7 @@ ColumnLayout {
                 width: Math.min(implicitWidth, sources.width)
                 text: modelData.label
                 onClicked: menu.popup()
-                Menu {
+                EditorMenu {
                     id: menu
                     MenuItem {
                         icon.name: "document-open"

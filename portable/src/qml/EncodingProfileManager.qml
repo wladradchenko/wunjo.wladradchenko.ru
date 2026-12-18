@@ -6,7 +6,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import org.kde.ki18n
 
-Dialog {
+EditorDialog {
     id: manager
 
     required property var backend
@@ -51,7 +51,7 @@ Dialog {
     contentItem: ColumnLayout {
         spacing: 7
 
-        ComboBox {
+        EditorComboBox {
             Layout.fillWidth: true
             Accessible.name: KI18n.i18n("Profile category")
             model: [KI18n.i18n("Proxy Clips"), KI18n.i18n("Proxy Clips With Alpha"), KI18n.i18n("Timeline Preview"),
@@ -76,7 +76,7 @@ Dialog {
             keyNavigationEnabled: true
             activeFocusOnTab: true
 
-            delegate: ItemDelegate {
+            delegate: SettingsListItem {
                 required property var modelData
                 required property int index
                 width: profiles.width - 13
@@ -141,7 +141,7 @@ Dialog {
 
     SettingsConfirmation { id: confirmation }
 
-    Dialog {
+    EditorDialog {
         id: editor
         property string original
         property string message

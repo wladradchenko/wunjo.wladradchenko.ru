@@ -3,7 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import org.kde.ki18n
 
-Dialog {
+EditorDialog {
     id: dialog
     required property string logText
     parent: Overlay.overlay

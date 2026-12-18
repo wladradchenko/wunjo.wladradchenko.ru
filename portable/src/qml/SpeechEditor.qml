@@ -138,10 +138,10 @@ Control {
                 label: KI18n.i18n("Speech Recognition Settings")
                 onClicked: settingsMenu.popup(this, 0, height)
 
-                Menu {
+                EditorMenu {
                     id: settingsMenu
 
-                    Menu {
+                    EditorMenu {
                         id: modelMenu
                         title: KI18n.i18n("Speech Model")
                         enabled: root.backend.models.length > 0
@@ -198,7 +198,7 @@ Control {
                 enabled: root.backend.canTranscribe
                 onClicked: root.backend.startRecognition()
             }
-            ComboBox {
+            EditorComboBox {
                 id: languageBox
                 Layout.row: root.languageOnNextRow ? 1 : 0
                 Layout.column: root.languageOnNextRow ? 0 : 1
@@ -264,7 +264,7 @@ Control {
                 enabled: root.hasTranscript && !root.backend.busy
                 onClicked: exportMenu.popup(this, 0, height)
 
-                Menu {
+                EditorMenu {
                     id: exportMenu
                     MenuItem {
                         text: KI18n.i18n("Create new sequence with edit")
@@ -443,7 +443,7 @@ Control {
                         acceptedButtons: Qt.RightButton
                         onTapped: point => textMenu.popup(editor, point.position.x, point.position.y)
                     }
-                    Menu {
+                    EditorMenu {
                         id: textMenu
                         MenuItem {
                             text: KI18n.i18n("Copy")
@@ -599,7 +599,7 @@ Control {
         }
     }
 
-    Dialog {
+    EditorDialog {
         id: exportPathDialog
         parent: Overlay.overlay
         anchors.centerIn: parent
@@ -659,7 +659,7 @@ Control {
         }
     }
 
-    Dialog {
+    EditorDialog {
         id: replacePlaylist
         objectName: "replacePlaylist"
         property url output
@@ -690,7 +690,7 @@ Control {
         }
     }
 
-    Dialog {
+    EditorDialog {
         id: logDialog
         parent: Overlay.overlay
         anchors.centerIn: parent

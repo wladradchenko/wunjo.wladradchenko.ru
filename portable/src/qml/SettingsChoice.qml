@@ -4,7 +4,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-ComboBox {
+EditorComboBox {
     id: field
     required property var backend
     required property string setting

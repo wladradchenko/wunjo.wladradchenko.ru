@@ -82,6 +82,7 @@ Control {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         text: modelData.text
+                        implicitHeight: 32
                         font.pixelSize: 12
                         leftPadding: 4
                         rightPadding: 4
@@ -109,7 +110,7 @@ Control {
                 ListView {
                     id: pluginList
                     anchors.fill: parent
-                    anchors.rightMargin: 12
+                    anchors.rightMargin: pluginScroll.visible ? 12 : 0
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
                     model: root.backend.entries
@@ -126,13 +127,12 @@ Control {
                             font.pixelSize: 11
                             color: colors.placeholderText
                         }
-                        ItemDelegate {
+                        SettingsListItem {
                             width: parent.width
                             height: 32
                             text: pluginItem.modelData.name
                             highlighted: !pluginItem.modelData.url && root.backend.currentPage === pluginItem.modelData.id
                             icon.name: pluginItem.modelData.update ? "download" : pluginItem.modelData.url ? "internet-services" : ""
-                            icon.color: palette.buttonText
                             icon.width: 16
                             icon.height: 16
                             ToolTip.text: pluginItem.modelData.description || (pluginItem.modelData.update ? KI18n.i18n("Update available") : "")
@@ -151,6 +151,7 @@ Control {
                         }
                     }
                     ScrollBar.vertical: ScrollBar {
+                        id: pluginScroll
                         parent: listPanel
                         anchors.top: parent.top
                         anchors.bottom: parent.bottom
@@ -218,7 +219,7 @@ Control {
         ImportedPluginSettings { backend: root.backend.currentPlugin }
     }
 
-    Menu {
+    EditorMenu {
         id: rowMenu
         MenuItem {
             text: KI18n.i18n("Open plugin folder")
@@ -249,13 +250,13 @@ Control {
                 importDialog.open()
         }
     }
-    Dialog {
+    EditorDialog {
         id: importDialog
         parent: Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(495, parent.width - 20)
         height: Math.min(parent.height - 20, summaryContent.implicitHeight
-                         + (header?.implicitHeight ?? 0) + (footer?.implicitHeight ?? 0) + topPadding + bottomPadding)
+                         + implicitHeaderHeight + implicitFooterHeight + topPadding + bottomPadding)
         modal: true
         focus: true
         title: root.backend.pendingImport.replace ? KI18n.i18n("Replace plugin") : KI18n.i18n("Add plugin")

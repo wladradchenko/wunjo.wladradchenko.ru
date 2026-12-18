@@ -9,6 +9,7 @@ import online.wunjo.make as Wunjo
 
 ApplicationWindow {
     id: root
+    palette: EditorPalette {}
     required property var backend
     flags: Qt.Dialog
     modality: Qt.WindowModal
@@ -102,7 +103,7 @@ ApplicationWindow {
         text: root.form[key]
         onTextEdited: root.update(key, text)
     }
-    component Choice: ComboBox {
+    component Choice: EditorComboBox {
         required property string key
         property var choices: model
         Layout.fillWidth: true
@@ -358,7 +359,7 @@ ApplicationWindow {
             Wunjo.SettingsActionButton { text: KI18n.i18n("OK"); enabled: !!root.form.name.trim(); onClicked: root.save(false) }
         }
     }
-    Dialog {
+    EditorDialog {
         id: confirm
         modal: true
         focus: true

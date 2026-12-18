@@ -9,6 +9,12 @@ import org.kde.kirigami as Kirigami
 
 Rectangle {
     id: root
+    Binding {
+        target: root.Window.window
+        property: "palette"
+        value: EditorPalette {}
+        when: !!root.Window.window
+    }
     required property var controller
     required property var models
     property string current: "misc"
@@ -117,7 +123,7 @@ Rectangle {
                 Keys.onUpPressed: if (currentIndex > 0) root.current = root.matches[currentIndex - 1].key
                 Keys.onDownPressed: if (currentIndex + 1 < count) root.current = root.matches[currentIndex + 1].key
                 ScrollBar.vertical: ScrollBar { width: 8 }
-                delegate: ItemDelegate {
+                delegate: SettingsListItem {
                     id: entry
                     required property var modelData
                     width: navigation.width - 9
@@ -126,11 +132,7 @@ Rectangle {
                     rightPadding: 4
                     text: modelData.title
                     onClicked: root.current = modelData.key
-                    background: Rectangle {
-                        radius: 5
-                        color: entry.ListView.isCurrentItem ? paletteColors.highlight : paletteColors.mid
-                        opacity: entry.ListView.isCurrentItem ? 1 : entry.hovered ? 0.35 : 0
-                    }
+                    highlighted: ListView.isCurrentItem
                     contentItem: RowLayout {
                         spacing: 9
                         Kirigami.Icon {
@@ -144,7 +146,7 @@ Rectangle {
                             id: caption
                             Layout.fillWidth: true
                             text: entry.text
-                            color: entry.ListView.isCurrentItem ? paletteColors.highlightedText : paletteColors.windowText
+                            color: entry.highlighted ? entry.palette.highlightedText : entry.palette.windowText
                             wrapMode: Text.WordWrap
                         }
                     }
@@ -237,7 +239,7 @@ Rectangle {
         }
     }
 
-    Dialog {
+    EditorDialog {
         id: restart
         anchors.centerIn: parent
         width: Math.min(root.width - 32, 420)

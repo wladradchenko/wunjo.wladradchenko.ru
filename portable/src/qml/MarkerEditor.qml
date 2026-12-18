@@ -8,6 +8,7 @@ import org.kde.ki18n
 
 Window {
     id: editor
+    palette: EditorPalette {}
     required property var backend
     required property var categories
     required property int categoryId

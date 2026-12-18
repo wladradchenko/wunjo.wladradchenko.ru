@@ -46,10 +46,18 @@ Item {
             return Qt.rect(0, 0, 0, 0)
         return r
     }
+    readonly property bool moving: !hostWindow || !!hostWindow.restoringLayout
+    onMovingChanged: {
+        if (moving && !fullscreen && video) video.hide()
+    }
+    Rectangle {
+        anchors.fill: surface
+        color: workspace.video?.color ?? "black"
+    }
     WindowContainer {
         id: surface
         readonly property rect overlap: workspace.covered
-        visible: width > 0 && height > 0
+        visible: width > 0 && height > 0 && !workspace.moving
         anchors.leftMargin: workspace.edge === Qt.LeftEdge ? Math.min(vertical.x, overlap.x + overlap.width) : 0
         anchors.topMargin: workspace.edge === Qt.TopEdge ? Math.min(horizontal.y, overlap.y + overlap.height) : 0
         anchors.rightMargin: workspace.edge === Qt.RightEdge && overlap.width ? Math.max(0, vertical.x - Math.max(0, overlap.x)) : 0

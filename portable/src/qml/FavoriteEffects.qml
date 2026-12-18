@@ -30,7 +30,7 @@ ListView {
         wrapMode: Text.Wrap
         text: KI18n.i18n("Add effects to your favorites to see them here.")
     }
-    delegate: ItemDelegate {
+    delegate: SettingsListItem {
         id: entry
         required property int index
         required property var modelData

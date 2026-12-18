@@ -153,7 +153,7 @@ FocusScope {
         onTapped: actions.popup()
     }
 
-    Menu {
+    EditorMenu {
         id: actions
 
         MenuItem {

@@ -10,6 +10,7 @@ import org.kde.kirigami as Kirigami
 
 Window {
     id: root
+    palette: EditorPalette {}
     required property var backend
     required property string initialPath
     required property bool newTrackByDefault
@@ -155,7 +156,7 @@ Window {
                     }
                 }
                 Label { Layout.topMargin: 5; text: KI18n.i18n("Encoding") }
-                ComboBox {
+                EditorComboBox {
                     id: codecs
                     Layout.fillWidth: true
                     implicitHeight: root.fieldHeight

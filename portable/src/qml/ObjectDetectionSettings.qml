@@ -14,13 +14,15 @@ Control {
     readonly property var report: backend.status
     readonly property int fieldHeight: Math.max(34, Math.ceil(metrics.height) + 10)
     readonly property int gutter: 14
+    readonly property int labelWidth: Math.max(118, Math.ceil(metrics.advanceWidth(KI18n.i18n("Models folder"))))
+    readonly property bool compact: scroller.width < labelWidth + 390
     padding: 10
 
     FontMetrics { id: metrics; font: root.font }
     SystemPalette { id: colors }
     background: Rectangle { color: colors.window }
 
-    component Field: ComboBox {
+    component Field: EditorComboBox {
         required property string setting
         Layout.fillWidth: true
         Layout.minimumWidth: 80
@@ -39,7 +41,8 @@ Control {
         Layout.fillWidth: true
         visible: path.length > 0
 
-        Label { text: location.title; Layout.preferredWidth: 118 }
+        spacing: 8
+        Label { text: location.title; Layout.preferredWidth: root.labelWidth; wrapMode: Text.Wrap }
         Label { text: location.size }
         Label {
             Layout.fillWidth: true
@@ -93,12 +96,12 @@ Control {
 
                 GridLayout {
                     Layout.fillWidth: true
-                    columns: 3
+                    columns: root.compact ? 2 : 3
                     columnSpacing: 8
                     rowSpacing: 6
                     enabled: !root.report.busy
 
-                    Label { text: KI18n.i18n("Model"); Layout.preferredWidth: 118 }
+                    Label { text: KI18n.i18n("Model"); Layout.preferredWidth: root.labelWidth }
                     Field {
                         setting: "model"
                         model: root.backend.models
@@ -107,6 +110,10 @@ Control {
                         Accessible.name: KI18n.i18n("Model")
                     }
                     SettingsActionButton {
+                        Layout.column: root.compact ? 1 : 2
+                        id: downloadButton
+                        Layout.row: root.compact ? 1 : 0
+                        Layout.preferredWidth: Math.max(downloadButton.implicitWidth, gpuButton.implicitWidth)
                         text: KI18n.i18n("Download models")
                         icon.name: "download"
                         enabled: root.report.ready
@@ -123,6 +130,10 @@ Control {
                         Accessible.name: KI18n.i18n("Device")
                     }
                     SettingsActionButton {
+                        Layout.column: root.compact ? 1 : 2
+                        id: gpuButton
+                        Layout.row: root.compact ? 3 : 1
+                        Layout.preferredWidth: Math.max(downloadButton.implicitWidth, gpuButton.implicitWidth)
                         text: KI18n.i18n("GPU Support")
                         enabled: root.report.ready
                         ToolTip.visible: hovered
@@ -133,9 +144,11 @@ Control {
                         }
                     }
 
-                    Item {}
                     CheckBox {
-                        Layout.columnSpan: 2
+                        Layout.row: root.compact ? 4 : 2
+                        Layout.column: 1
+                        Layout.columnSpan: root.compact ? 1 : 2
+                        leftPadding: 0
                         text: KI18n.i18n("Offload video to CPU")
                         checked: root.preferences.offload
                         ToolTip.visible: hovered
@@ -194,6 +207,7 @@ Control {
                 Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: colors.mid }
 
                 CheckBox {
+                    leftPadding: 0
                     text: KI18n.i18n("Use system packages only")
                     checked: root.preferences.systemPython
                     enabled: !root.report.busy
@@ -288,7 +302,7 @@ Control {
 
     SettingsConfirmation { id: confirmation }
 
-    Dialog {
+    EditorDialog {
         id: modelDialog
         property var selected: []
         parent: Overlay.overlay
@@ -333,7 +347,7 @@ Control {
         }
     }
 
-    Dialog {
+    EditorDialog {
         id: cudaDialog
         parent: Overlay.overlay
         anchors.centerIn: parent
@@ -348,7 +362,7 @@ Control {
                 wrapMode: Text.WordWrap
                 text: KI18n.i18n("Select the CUDA version supported by your NVIDIA driver. Use this when automatic detection fails.")
             }
-            ComboBox {
+            EditorComboBox {
                 id: cudaChoice
                 Layout.fillWidth: true
                 model: root.backend.cudaVersions
@@ -370,7 +384,7 @@ Control {
         }
     }
 
-    Dialog {
+    EditorDialog {
         id: logDialog
         parent: Overlay.overlay
         anchors.centerIn: parent

@@ -5,12 +5,12 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-ComboBox {
+EditorComboBox {
     id: choice
     implicitHeight: 27
     Layout.fillWidth: true
     Layout.minimumWidth: 30
-    popup: Popup {
+    popup: EditorPopup {
         y: choice.height
         width: Math.max(160, choice.width)
         implicitHeight: Math.min(options.contentHeight + verticalPadding * 2, 300)
@@ -25,7 +25,7 @@ ComboBox {
             ScrollBar.vertical: ScrollBar { width: 9 }
         }
     }
-    delegate: ItemDelegate {
+    delegate: SettingsListItem {
         required property int index
         width: choice.popup.availableWidth - 10
         height: 30

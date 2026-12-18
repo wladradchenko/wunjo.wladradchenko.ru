@@ -51,7 +51,7 @@ ClipJobWindow {
             text: row.input
             onEdited: value => row.input = value
         }
-        ComboBox {
+        EditorComboBox {
             id: list
             objectName: row.modelData.key + "List"
             Layout.fillWidth: true

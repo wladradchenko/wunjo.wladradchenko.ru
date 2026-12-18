@@ -8,6 +8,12 @@ import org.kde.ki18n
 
 Rectangle {
     id: root
+    Binding {
+        target: root.Window.window
+        property: "palette"
+        value: EditorPalette {}
+        when: !!root.Window.window
+    }
     required property var controller
     required property var project
     required property var proxy
@@ -128,7 +134,7 @@ Rectangle {
             SettingsActionButton { icon.name: "dialog-ok"; text: KI18n.i18n("OK"); onClicked: root.save() }
         }
     }
-    Dialog {
+    EditorDialog {
         id: confirmation
         property string message
         property string label

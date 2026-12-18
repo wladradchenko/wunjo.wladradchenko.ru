@@ -56,7 +56,7 @@ Control {
         }
     }
 
-    component CategoryMenu: Menu {
+    component CategoryMenu: EditorMenu {
         id: chooser
         required property bool filter
         property var choices: []
@@ -188,7 +188,7 @@ Control {
                 label: KI18n.i18n("Sort")
                 enabled: root.state.available
                 onClicked: sortMenu.popup()
-                Menu {
+                EditorMenu {
                     id: sortMenu
                     MenuItem {
                         text: KI18n.i18n("Sort by Time")
@@ -350,7 +350,7 @@ Control {
                 symbol: "application-menu"
                 label: KI18n.i18n("Marker Settings")
                 onClicked: settings.popup()
-                Menu {
+                EditorMenu {
                     id: settings
                     MenuItem {
                         text: KI18n.i18n("Show Thumbnails")

@@ -15,7 +15,7 @@ ColumnLayout {
     signal edited(var changes)
     signal unicode
     spacing: 6
-    ComboBox {
+    EditorComboBox {
         id: family
         Layout.fillWidth: true
         Layout.minimumWidth: 100
@@ -59,7 +59,7 @@ ColumnLayout {
             visible: root.simple
             Layout.fillWidth: true
         }
-        ComboBox {
+        EditorComboBox {
             visible: !root.simple
             Layout.fillWidth: true
             Layout.minimumWidth: 80

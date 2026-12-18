@@ -258,7 +258,7 @@ Control {
         }
     }
 
-    Menu {
+    EditorMenu {
         id: actions
         LibraryMenuItem {
             text: KI18n.i18n("Add Clip to Project")
@@ -299,7 +299,7 @@ Control {
         }
     }
 
-    Dialog {
+    EditorDialog {
         id: nameDialog
         property bool rename: false
         anchors.centerIn: parent
@@ -325,7 +325,7 @@ Control {
         }
     }
 
-    Dialog {
+    EditorDialog {
         id: deleteDialog
         anchors.centerIn: parent
         width: Math.min(root.width - 12, 345)

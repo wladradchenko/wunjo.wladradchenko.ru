@@ -180,7 +180,7 @@ SettingsScrollView {
                 spacing: 7
 
                 SettingLabel { text: root.labels.multistream }
-                ComboBox {
+                EditorComboBox {
                     implicitHeight: root.fieldHeight
                     enabled: root.backend.editable("multistream")
                     model: [KI18n.i18n("All Audio Streams"), KI18n.i18n("First Audio Stream"), KI18n.i18n("First 2 Audio Streams")]

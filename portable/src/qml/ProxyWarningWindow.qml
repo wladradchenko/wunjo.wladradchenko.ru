@@ -9,6 +9,7 @@ import org.kde.kirigami as Kirigami
 
 ApplicationWindow {
     id: root
+    palette: EditorPalette {}
     required property var backend
     readonly property bool blocked: backend.blocked
     title: KI18n.i18nc("@title:window", "Warning")

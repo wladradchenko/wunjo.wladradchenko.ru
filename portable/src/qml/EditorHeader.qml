@@ -44,6 +44,12 @@ Item {
                         enabled: !!modelData?.enabled
                         text: modelData?.text || ""
                         horizontalPadding: 9
+                        implicitWidth: implicitContentWidth + leftPadding + rightPadding
+                        implicitHeight: bar.height
+                        background: Rectangle {
+                            radius: 4
+                            color: entry.down ? entry.palette.highlight : entry.hovered ? Qt.alpha(entry.palette.highlight, 0.18) : "transparent"
+                        }
                         focusPolicy: Qt.NoFocus
                         function openMenu() {
                             if (x < strip.contentX || x + width > strip.contentX + strip.width)
@@ -52,7 +58,9 @@ Item {
                         }
                         onClicked: openMenu()
                         contentItem: Label {
-                            text: entry.text.replace(/&(.)/g, "$1")
+                            text: entry.text.replace(/&&|&/g, match => match === "&&" ? "&" : "")
+                            textFormat: Text.PlainText
+                            color: entry.down ? entry.palette.highlightedText : entry.palette.windowText
                             verticalAlignment: Text.AlignVCenter
                         }
                     }

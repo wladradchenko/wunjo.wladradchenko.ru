@@ -22,7 +22,7 @@ Pane {
         id: actions
         width: Math.min(implicitWidth, root.availableWidth)
         spacing: 6
-        ComboBox {
+        EditorComboBox {
             id: monitor
             Layout.fillWidth: true
             Layout.minimumWidth: 0
@@ -51,7 +51,7 @@ Pane {
             icon.name: root.record.checked ? "media-playback-stop" : "media-record"
             checked: root.record.checked
             enabled: root.record.enabled
-            onClicked: root.record.trigger()
+            onClicked: Qt.callLater(root.record.trigger)
         }
         SettingsIconButton {
             id: configureButton
@@ -59,7 +59,7 @@ Pane {
             label: root.configure.text
             symbol: "configure"
             enabled: root.configure.enabled
-            onClicked: root.configure.trigger()
+            onClicked: Qt.callLater(root.configure.trigger)
         }
     }
 }

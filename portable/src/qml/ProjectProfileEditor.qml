@@ -6,7 +6,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import org.kde.ki18n
 
-Dialog {
+EditorDialog {
     id: editor
 
     required property var backend
@@ -201,7 +201,7 @@ Dialog {
             }
 
             Label { text: KI18n.i18n("Scanning") }
-            ComboBox {
+            EditorComboBox {
                 Layout.fillWidth: true
                 enabled: editor.editable
                 model: [KI18n.i18n("Interlaced"), KI18n.i18n("Progressive")]
@@ -211,7 +211,7 @@ Dialog {
             }
 
             Label { text: KI18n.i18n("Field order"); visible: !editor.draft.progressive }
-            ComboBox {
+            EditorComboBox {
                 Layout.fillWidth: true
                 visible: !editor.draft.progressive
                 enabled: editor.editable
@@ -222,7 +222,7 @@ Dialog {
             }
 
             Label { text: KI18n.i18n("Color space") }
-            ComboBox {
+            EditorComboBox {
                 Layout.fillWidth: true
                 enabled: editor.editable
                 textRole: "label"

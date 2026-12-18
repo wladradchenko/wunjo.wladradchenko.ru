@@ -89,10 +89,11 @@ bool MediaPicker::confirm(QWindow *parent, const QUrl &directory, const QStringL
         if (paths.isEmpty()) {
             return false;
         }
+        const bool allowDirectories = !m_initial.value(u"attachments"_s).toBool();
         QList<QUrl> urls;
         for (const auto &path : paths) {
             const QFileInfo info(path);
-            if (!info.isReadable() || (!info.isFile() && !info.isDir())) {
+            if (!info.isReadable() || (!info.isFile() && !(allowDirectories && info.isDir()))) {
                 Prompt::error(parent, i18n("Cannot read %1.", path));
                 return false;
             }

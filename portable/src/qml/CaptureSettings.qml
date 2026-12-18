@@ -56,7 +56,7 @@ SettingsScrollView {
         }
         RowLayout {
             Layout.fillWidth: true
-            ComboBox {
+            EditorComboBox {
                 id: presets
                 Layout.fillWidth: true
                 Layout.minimumWidth: 72
@@ -186,7 +186,7 @@ SettingsScrollView {
         columnSpacing: 12
         rowSpacing: 8
         Caption { id: device; text: KI18n.i18n("Device:") }
-        ComboBox {
+        EditorComboBox {
             Layout.fillWidth: true
             Layout.maximumWidth: 410
             implicitHeight: 32

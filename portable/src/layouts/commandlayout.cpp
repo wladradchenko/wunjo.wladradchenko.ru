@@ -78,7 +78,12 @@ CommandLayout::CommandLayout(EditorCommands &commands, QObject *parent)
         populate(group, node);
     }
     for (const auto &name : {timelineBar, mainBar}) {
-        m_toolbars.insert(name, toolbarItems(toolbarNode(doc, name)));
+        auto items = toolbarItems(toolbarNode(doc, name));
+        // Older user layouts stored an empty main toolbar, even after editing shortcuts.
+        if (name == mainBar && items.isEmpty()) {
+            items = toolbar(mainBar, true);
+        }
+        m_toolbars.insert(name, items);
     }
 }
 

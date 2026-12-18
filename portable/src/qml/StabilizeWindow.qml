@@ -10,6 +10,7 @@ import online.wunjo.make as Wunjo
 
 ApplicationWindow {
     id: root
+    palette: EditorPalette {}
     required property var backend
     title: KI18n.i18nc("@title:window", "Stabilize Clip")
     modality: Qt.ApplicationModal

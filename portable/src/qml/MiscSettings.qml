@@ -141,7 +141,7 @@ SettingsScrollView {
         number: root.values[setting]
         enabled: root.values.crashrecovery && root.backend.editable(setting)
         implicitHeight: root.fieldHeight
-        Layout.preferredWidth: 70
+        Layout.preferredWidth: 80
         onNumberEdited: newValue => root.backend.setValue(setting, newValue)
     }
 
@@ -266,7 +266,7 @@ SettingsScrollView {
                 rowSpacing: 4
 
                 SearchLabel { text: root.labels.tabposition; wrapMode: Text.WordWrap }
-                ComboBox {
+                EditorComboBox {
                     Layout.preferredWidth: 166
                     implicitHeight: root.fieldHeight
                     enabled: root.backend.editable("tabposition")
@@ -278,7 +278,7 @@ SettingsScrollView {
                 }
 
                 SearchLabel { text: root.labels.preferredcomposite; wrapMode: Text.WordWrap }
-                ComboBox {
+                EditorComboBox {
                     Layout.preferredWidth: 166
                     implicitHeight: root.fieldHeight
                     enabled: root.backend.editable("preferredcomposite")

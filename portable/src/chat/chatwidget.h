@@ -95,7 +95,7 @@ public Q_SLOTS:
     void submit(const QString &text);
     void stop();
     void toggleVoice();
-    void attachFiles(const QList<QUrl> &files);
+    void chooseAttachments();
     void removeFile(const QString &path);
     void deleteSession(const QString &id);
     void openSession(const QString &id);
@@ -149,7 +149,9 @@ private:
     void finishJobCard(const QString &id, bool failed, const QString &message);
     /** @brief Absolute paths waiting to go with the next message. Cleared as
      *  soon as it is sent: they belong to that request, not to the session. */
+    void attachFiles(const QList<QUrl> &files);
     QStringList m_attachments;
+    QString m_attachmentFolder;
     /** @brief True while the assistant is answering: the send button is a stop
      *  button then, and Enter stops instead of sending. */
     bool m_busy{false};

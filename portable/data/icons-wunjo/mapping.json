@@ -932,6 +932,10 @@
     "source": "lucide",
     "id": "wand-sparkles"
   },
+  "tools-wizard-off": {
+    "source": "custom",
+    "file": "wand-off.svg"
+  },
   "transform-crop": {
     "source": "lucide",
     "id": "crop"

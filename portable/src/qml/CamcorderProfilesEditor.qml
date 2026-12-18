@@ -11,6 +11,7 @@ import org.kde.ki18n
 
 Window {
     id: editor
+    palette: EditorPalette {}
 
     required property var backend
     property string selected: ""
@@ -64,7 +65,7 @@ Window {
                 Layout.fillWidth: true
                 spacing: 6
 
-                ComboBox {
+                EditorComboBox {
                     Layout.fillWidth: true
                     Accessible.name: KI18n.i18n("Camcorder profile")
                     model: editor.backend.names

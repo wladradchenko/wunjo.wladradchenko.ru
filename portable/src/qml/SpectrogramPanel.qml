@@ -33,7 +33,7 @@ Pane {
                 ToolTip.text: KI18n.i18n("The maximum window size is limited by the number of samples per frame.")
                 HoverHandler { id: hint }
             }
-            ComboBox {
+            EditorComboBox {
                 objectName: "windowFunction"
                 Layout.preferredWidth: root.compact ? 154 : 184
                 Layout.minimumWidth: 80
@@ -47,7 +47,7 @@ Pane {
                 ToolTip.delay: 500
                 ToolTip.text: KI18n.i18n("A rectangular window gives a narrow peak for steady signals but causes more smearing.")
             }
-            ComboBox {
+            EditorComboBox {
                 objectName: "windowSize"
                 Layout.preferredWidth: root.compact ? 66 : 74
                 implicitHeight: 30
@@ -224,7 +224,7 @@ Pane {
         color: root.palette.windowText
     }
 
-    Menu {
+    EditorMenu {
         id: settings
         objectName: "scopeMenu"
         x: root.availableWidth - width

@@ -25,7 +25,7 @@ K.MonitorToolButton {
             zoomContextMenu.open()
         }
     }
-    Popup {
+    K.EditorPopup {
         id: zoomContextMenu
         x: parent.x - width
         padding: 0

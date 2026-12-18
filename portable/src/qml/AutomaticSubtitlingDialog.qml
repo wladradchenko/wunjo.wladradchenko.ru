@@ -9,6 +9,7 @@ import org.kde.kirigami as Kirigami
 
 Window {
     id: root
+    palette: EditorPalette {}
 
     required property var backend
     readonly property int fieldHeight: Math.max(34, Math.ceil(metrics.height) + 10)
@@ -47,7 +48,7 @@ Window {
 
     ButtonGroup { id: sourceGroup }
 
-    component ChoiceField: ComboBox {
+    component ChoiceField: EditorComboBox {
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         implicitHeight: root.fieldHeight
@@ -317,7 +318,7 @@ Window {
         }
     }
 
-    Dialog {
+    EditorDialog {
         id: logDialog
         parent: Overlay.overlay
         anchors.centerIn: parent

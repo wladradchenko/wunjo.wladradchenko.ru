@@ -24,7 +24,7 @@ SettingsScrollView {
             text: KI18n.i18n("Theme")
             Layout.preferredWidth: root.labelWidth
         }
-        ComboBox {
+        EditorComboBox {
             Layout.preferredWidth: 236
             Layout.minimumWidth: 115
             implicitHeight: root.fieldHeight

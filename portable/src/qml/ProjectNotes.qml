@@ -292,7 +292,7 @@ Control {
                         actions.popup()
                     }
 
-                    Menu {
+                    EditorMenu {
                         id: actions
                         property int clickedPosition: -1
                         property bool canMark: false

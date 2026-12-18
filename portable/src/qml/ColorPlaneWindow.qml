@@ -8,6 +8,7 @@ import org.kde.ki18n
 
 ApplicationWindow {
     id: root
+    palette: EditorPalette {}
     required property var backend
     property string path: backend.defaultPath
     property string errorMessage
@@ -81,7 +82,7 @@ ApplicationWindow {
             rowSpacing: 8
             columnSpacing: 12
             Label { text: KI18n.i18n("Color space") }
-            ComboBox {
+            EditorComboBox {
                 id: space
                 objectName: "space"
                 Layout.fillWidth: true
@@ -104,7 +105,7 @@ ApplicationWindow {
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 8
-                    ComboBox {
+                    EditorComboBox {
                         id: variant
                         visible: root.rgb
                         Layout.fillWidth: true
@@ -200,7 +201,7 @@ ApplicationWindow {
         }
     }
 
-    Dialog {
+    EditorDialog {
         id: extension
         anchors.centerIn: parent
         width: parent.width - 32
@@ -230,7 +231,7 @@ ApplicationWindow {
             SettingsActionButton { text: KI18n.i18n("Cancel"); onClicked: extension.close() }
         }
     }
-    Dialog {
+    EditorDialog {
         id: replaceDialog
         anchors.centerIn: parent
         width: parent.width - 32

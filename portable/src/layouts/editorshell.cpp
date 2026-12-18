@@ -11,15 +11,22 @@
 
 #include <KSharedConfig>
 #include <KWindowConfig>
+#include <QBackingStore>
 #include <QCloseEvent>
+#include <QPainter>
 #include "widgets/menumodel.h"
 #include "widgets/kdemenus.h"
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QScreen>
+#include <QTimer>
+#include <QQuickView>
+#include <kddockwidgets/qtquick/FloatingWindow.h>
+#include <algorithm>
 #include <kddockwidgets/Config.h>
 #include "dockarea.h"
 #include <kddockwidgets/core/MainWindow.h>
+#include <kddockwidgets/core/DockWidget.h>
 #include <kddockwidgets/core/Group.h>
 #include <kddockwidgets/core/TitleBar.h>
 #include <kddockwidgets/qtquick/Platform.h>
@@ -28,6 +35,56 @@
 using namespace Qt::StringLiterals;
 
 namespace {
+// While a floating surface renders its first frame, keep the last complete
+// workspace frame on screen. Otherwise the expanding native monitor can
+// briefly occupy the space where the dock was.
+class DockPresentation final : public QObject
+{
+public:
+    explicit DockPresentation(QQuickView *view)
+        : QObject(view)
+        , m_view(view)
+    {
+        view->setOpacity(0);
+        connect(view, &QWindow::visibleChanged, this, [this](bool visible) {
+            if (!visible) {
+                finish();
+                return;
+            }
+            m_workspace = qobject_cast<QQuickWindow *>(m_view->transientParent());
+            if (m_workspace && m_workspace->isExposed()) {
+                m_workspace->installEventFilter(this);
+            }
+            // A minimized or occluded window may never present a first frame.
+            QTimer::singleShot(500, this, &DockPresentation::finish);
+            if (!m_workspace) {
+                finish();
+            }
+        });
+        connect(view, &QQuickWindow::frameSwapped, this, &DockPresentation::finish, Qt::QueuedConnection);
+    }
+
+private:
+    bool eventFilter(QObject *, QEvent *event) override
+    {
+        return event->type() == QEvent::UpdateRequest && m_view->isVisible();
+    }
+
+    void finish()
+    {
+        m_view->setOpacity(1);
+        if (m_workspace) {
+            m_workspace->removeEventFilter(this);
+            m_workspace->requestUpdate();
+            m_workspace = nullptr;
+        }
+        deleteLater();
+    }
+
+    QQuickView *const m_view;
+    QPointer<QQuickWindow> m_workspace;
+};
+
 class DockStyle final : public KDDockWidgets::QtQuick::ViewFactory
 {
 public:
@@ -35,8 +92,9 @@ public:
     {
         return DockArea::createRail(bar, parent);
     }
+    QUrl floatingWindowFilename() const override { return QUrl(u"qrc:/layouts/DockWindow.qml"_s); }
+    QUrl groupFilename() const override { return QUrl(u"qrc:/layouts/DockGroup.qml"_s); }
     QUrl titleBarFilename() const override { return QUrl(u"qrc:/layouts/DockTitle.qml"_s); }
-    QUrl tabbarFilename() const override { return QUrl(u"qrc:/layouts/DockTabs.qml"_s); }
     QUrl separatorFilename() const override { return QUrl(u"qrc:/layouts/DockSeparator.qml"_s); }
 };
 
@@ -52,9 +110,12 @@ QVariantList commands(const QList<QAction *> &actions)
 
 void EditorShell::configureDocks()
 {
+    KDDockWidgets::QtQuick::FloatingWindow::setQuickWindowCreationCallback(
+        [](QQuickView *view, KDDockWidgets::QtQuick::MainWindow *) { new DockPresentation(view); });
     auto *style = new DockStyle;
     // The resource prefix depends on how KDDockWidgets was packaged.
     const auto base = style->KDDockWidgets::QtQuick::ViewFactory::titleBarFilename();
+    qmlRegisterType(style->KDDockWidgets::QtQuick::ViewFactory::floatingWindowFilename(), "Wunjo.Dock", 1, 0, "DockWindowBase");
     qmlRegisterType(base.resolved(QUrl(u"TitleBarBase.qml"_s)), "Wunjo.Dock", 1, 0, "DockTitleBase");
     qmlRegisterType(base.resolved(QUrl(u"TabBarBase.qml"_s)), "Wunjo.Dock", 1, 0, "DockTabsBase");
     qmlRegisterType(base.resolved(QUrl(u"Separator.qml"_s)), "Wunjo.Dock", 1, 0, "DockSeparatorBase");
@@ -128,7 +189,7 @@ void EditorShell::runCommand(QAction *action, QPointF position)
     if (KdeMenus::forAction(action)) {
         menu(action, position);
     } else {
-        action->trigger();
+        QMetaObject::invokeMethod(action, &QAction::trigger, Qt::QueuedConnection);
     }
 }
 
@@ -194,14 +255,68 @@ bool EditorShell::titlesVisible() const
     return WunjoSettings::showtitlebars();
 }
 
+void EditorShell::prepareDockReturn(QQuickWindow *floating)
+{
+    if (!floating || floating->transientParent() != m_window || !floating->isExposed() || !m_window->isExposed()) {
+        return;
+    }
+    const QRect geometry(m_window->mapFromGlobal(floating->mapToGlobal(QPoint())), floating->size());
+    if (!geometry.intersects(QRect(QPoint(), m_window->size()))) {
+        return;
+    }
+
+    // KDDockWidgets releases the floating window before the workspace swaps.
+    // A native child keeps its last frame above the monitor's WindowContainer.
+    const QImage frame = floating->grabWindow();
+    if (frame.isNull()) {
+        return;
+    }
+    auto *cover = new QWindow(m_window);
+    cover->setFlag(Qt::WindowTransparentForInput);
+    cover->setGeometry(geometry);
+    cover->show();
+    QBackingStore buffer(cover);
+    const QRect bounds(QPoint(), geometry.size());
+    buffer.resize(bounds.size());
+    buffer.beginPaint(bounds);
+    QPainter painter(buffer.paintDevice());
+    painter.drawImage(bounds, frame);
+    painter.end();
+    buffer.endPaint();
+    buffer.flush(bounds);
+
+    connect(m_window, &QQuickWindow::afterAnimating, cover, [this, cover] {
+        connect(m_window, &QQuickWindow::frameSwapped, cover, &QObject::deleteLater, Qt::QueuedConnection);
+    }, Qt::SingleShotConnection);
+    QTimer::singleShot(500, cover, &QObject::deleteLater);
+    m_window->update();
+}
+
 void EditorShell::toggleAutoHide(QObject *bar)
 {
     DockArea::toggleAutoHide(bar);
 }
 
+bool EditorShell::hasProjectBin(QObject *group) const
+{
+    namespace Dock = KDDockWidgets;
+    auto *view = qobject_cast<Dock::QtQuick::View *>(group);
+    auto *controller = view ? view->asController<Dock::Core::Group>() : nullptr;
+    if (!controller) {
+        return false;
+    }
+    const auto docks = controller->dockWidgets();
+    return std::any_of(docks.cbegin(), docks.cend(), [](const auto *dock) { return dock->uniqueName() == u"project_bin"; });
+}
+
 bool EditorShell::isOverlay(QObject *bar) const
 {
     return DockArea::isOverlay(bar);
+}
+
+void EditorShell::restorePanel(const QString &id)
+{
+    m_area->restoreFromSideBar(id);
 }
 
 void EditorShell::togglePanel(const QString &id)

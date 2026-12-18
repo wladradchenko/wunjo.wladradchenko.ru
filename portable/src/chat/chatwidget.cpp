@@ -17,6 +17,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "pluginchatbackend.h"
 #include "plugins/pluginmanager.h"
 #include "plugins/spendguard.h"
+#include "project/dialogs/mediapicker.h"
 
 #include <KLocalizedString>
 #include <QDesktopServices>
@@ -416,7 +417,12 @@ void ChatWidget::chooseModel(const QString &id, const QString &name, bool instal
         showPlugins();
         externalMessage(1, i18n("%1 drives the editor through MCP, which is not installed yet. Install it in Settings, Plugins, on the MCP tab.", name));
     } else if (!installed) {
-        externalMessage(1, i18n("%1 is installed with your first message to it.", name));
+        const auto notice = i18n("%1 is installed with your first message to it.", name);
+        const auto last = m_model.index(m_model.rowCount() - 1);
+        if (!last.isValid() || last.data(ChatMessageModel::AuthorRole).toInt() != int(ChatMessage::Author::Assistant)
+            || last.data(ChatMessageModel::TextRole).toString() != notice) {
+            externalMessage(int(ChatMessage::Author::Assistant), notice);
+        }
     }
 }
 
@@ -609,6 +615,20 @@ void ChatWidget::startNewSession()
     noteSessionChanged();
     applyBrain();
     showConversation();
+}
+
+void ChatWidget::chooseAttachments()
+{
+    MediaPicker picker({{u"title"_s, i18n("Attach files")}, {u"folder"_s, m_attachmentFolder}, {u"attachments"_s, true},
+                        {u"saving"_s, false}, {u"filters"_s, QStringList{}}});
+    if (!picker.run(ownerWindow())) {
+        return;
+    }
+    const auto files = picker.result()->value(u"urls"_s).value<QList<QUrl>>();
+    if (!files.isEmpty()) {
+        m_attachmentFolder = QFileInfo(files.first().toLocalFile()).absolutePath();
+        attachFiles(files);
+    }
 }
 
 void ChatWidget::attachFiles(const QList<QUrl> &files)

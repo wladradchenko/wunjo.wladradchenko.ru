@@ -7,6 +7,7 @@ import org.kde.ki18n
 
 ApplicationWindow {
     id: window
+    palette: EditorPalette {}
     required property var backend
     readonly property var info: backend.initial
     readonly property bool properties: info.properties
@@ -71,7 +72,7 @@ ApplicationWindow {
                 text: window.many ? KI18n.i18np("%1 item", "%1 items", window.info.files.length)
                     : KI18n.i18n("Rename “%1” to", window.info.files[0].name)
             }
-            ComboBox {
+            EditorComboBox {
                 id: method
                 objectName: "renameMethod"
                 visible: window.many && !window.properties
@@ -82,7 +83,7 @@ ApplicationWindow {
                     window.failure = ""
                 }
             }
-            ComboBox {
+            EditorComboBox {
                 id: placement
                 visible: window.position !== 0
                 Layout.fillWidth: true
@@ -156,7 +157,7 @@ ApplicationWindow {
             RowLayout {
                 visible: window.properties && window.info.apps.length > 0
                 Label { text: KI18n.i18n("Open with"); Layout.preferredWidth: 110 }
-                ComboBox { id: apps; Layout.fillWidth: true; model: window.info.apps }
+                EditorComboBox { id: apps; Layout.fillWidth: true; model: window.info.apps }
             }
             ScrollView {
                 id: details
@@ -279,7 +280,7 @@ ApplicationWindow {
             visible: tabs.currentIndex === 2
             Layout.fillWidth: true
             RowLayout {
-                ComboBox {
+                EditorComboBox {
                     id: algorithm
                     Layout.fillWidth: true
                     model: ["SHA-256", "SHA-512", "SHA-1", "MD5"]

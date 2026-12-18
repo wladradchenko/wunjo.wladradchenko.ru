@@ -42,7 +42,7 @@ SettingsScrollView {
         Label { id: device; text: KI18n.i18n("Device name:") }
         RowLayout {
             Layout.fillWidth: true
-            ComboBox {
+            EditorComboBox {
                 Layout.fillWidth: true
                 Layout.maximumWidth: 410
                 implicitHeight: 32
@@ -73,7 +73,7 @@ SettingsScrollView {
             required property int index
             Layout.fillWidth: true
             Label { id: keyLabel; Layout.preferredWidth: 115; text: KI18n.i18n("Button %1", mapping.index + 1) }
-            ComboBox {
+            EditorComboBox {
                 Layout.fillWidth: true
                 Layout.maximumWidth: 410
                 implicitHeight: 32

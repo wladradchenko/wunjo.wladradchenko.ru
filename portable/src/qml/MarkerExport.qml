@@ -10,6 +10,7 @@ import org.kde.kirigami as Kirigami
 
 Window {
     id: dialog
+    palette: EditorPalette {}
     required property var backend
     required property var categories
     required property var placeholders
@@ -80,7 +81,7 @@ Window {
                 model: dialog.categories
             }
             Label { text: KI18n.i18n("Save As") }
-            ComboBox {
+            EditorComboBox {
                 id: fileType
                 Layout.fillWidth: true
                 implicitHeight: dialog.fieldHeight
@@ -92,7 +93,7 @@ Window {
                 visible: dialog.hasOffset
                 Layout.fillWidth: true
                 spacing: 6
-                ComboBox {
+                EditorComboBox {
                     id: offsetMode
                     Layout.fillWidth: true
                     implicitHeight: dialog.fieldHeight
@@ -128,7 +129,7 @@ Window {
                     symbol: "list-add"
                     label: KI18n.i18n("Insert format placeholder")
                     onClicked: tokens.popup()
-                    Menu {
+                    EditorMenu {
                         id: tokens
                         Instantiator {
                             model: dialog.placeholders
@@ -209,7 +210,7 @@ Window {
                 icon.name: "help-about"
                 icon.color: palette.buttonText
                 onClicked: chapterHelp.open()
-                Popup {
+                EditorPopup {
                     id: chapterHelp
                     y: -height - 6
                     width: Math.min(dialog.width - 32, 360)

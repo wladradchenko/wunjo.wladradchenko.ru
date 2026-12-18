@@ -273,7 +273,7 @@ Item {
         RowLayout {
             spacing: 8
             Label { text: KI18n.i18n("Scheme") }
-            ComboBox {
+            EditorComboBox {
                 id: scheme
                 objectName: "shortcutScheme"
                 Layout.preferredWidth: Math.min(230, root.width * 0.35)
@@ -288,7 +288,7 @@ Item {
                 symbol: "configure"
                 label: KI18n.i18n("Manage Schemes")
                 onClicked: options.popup()
-                Menu {
+                EditorMenu {
                     id: options
                     MenuItem { text: KI18n.i18n("New Scheme…"); onTriggered: { nameField.clear(); create.open() } }
                     MenuItem { text: KI18n.i18n("Delete Scheme…"); enabled: root.backend.writableScheme(root.backend.scheme); onTriggered: remove.open() }
@@ -302,7 +302,7 @@ Item {
             Label { text: KI18n.i18n("Click a shortcut to change it"); opacity: 0.72; elide: Text.ElideRight; Layout.minimumWidth: 0 }
         }
     }
-    Dialog {
+    EditorDialog {
         id: create
         anchors.centerIn: parent
         modal: true
@@ -313,16 +313,17 @@ Item {
         onOpened: nameField.forceActiveFocus()
         onAccepted: if (root.backend.saveScheme(nameField.text)) root.dirty = true
     }
-    Dialog {
+    EditorDialog {
         id: remove
+        implicitWidth: Math.min(root.width - 20, 410)
         anchors.centerIn: parent
         modal: true
         title: KI18n.i18n("Delete Scheme")
         standardButtons: Dialog.Yes | Dialog.No
-        contentItem: Label { text: KI18n.i18n("Delete the scheme %1?", root.backend.scheme) }
+        contentItem: Label { text: KI18n.i18n("Delete the scheme %1?", root.backend.scheme); wrapMode: Text.Wrap }
         onAccepted: if (root.backend.deleteScheme(root.backend.scheme)) root.dirty = true
     }
-    Popup {
+    EditorPopup {
         id: recorder
         objectName: "shortcutRecorder"
         anchors.centerIn: parent

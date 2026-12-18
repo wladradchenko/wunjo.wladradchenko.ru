@@ -69,6 +69,8 @@ Item {
                     required property int index
                     width: categories.width - 14
                     height: categories.rowHeight
+                    horizontalPadding: 10
+                    verticalPadding: 0
                     highlighted: ListView.isCurrentItem
                     background: Rectangle {
                         radius: 4
@@ -96,9 +98,11 @@ Item {
         }
         ColumnLayout {
             Layout.maximumWidth: implicitWidth
-            Layout.alignment: root.height > root.implicitHeight ? Qt.AlignTop : Qt.AlignVCenter
+            Layout.alignment: Qt.AlignTop
+            Layout.topMargin: categories.anchors.topMargin + spacing / 2
+            spacing: Math.max(0, categories.rowHeight - addButton.implicitHeight)
             enabled: root.backend.editable
-            SettingsActionButton { Layout.fillWidth: true; text: KI18n.i18n("Add category"); onClicked: root.edit(null) }
+            SettingsActionButton { id: addButton; Layout.fillWidth: true; text: KI18n.i18n("Add category"); onClicked: root.edit(null) }
             SettingsActionButton {
                 Layout.fillWidth: true
                 text: KI18n.i18n("Edit category")
@@ -119,7 +123,7 @@ Item {
         options: Dialogs.ColorDialog.DontUseNativeDialog
         onAccepted: editor.tint = selectedColor
     }
-    Dialog {
+    EditorDialog {
         id: deletion
         property var category
         title: KI18n.i18n("Delete Marker Category")
@@ -134,7 +138,7 @@ Item {
                 id: move
                 text: KI18n.i18n("Reassign the markers to :")
             }
-            ComboBox {
+            EditorComboBox {
                 id: destination
                 Layout.fillWidth: true
                 textRole: "name"
@@ -146,7 +150,7 @@ Item {
         }
         onAccepted: root.backend.remove(category.id, move.checked ? destination.currentValue : -1)
     }
-    Dialog {
+    EditorDialog {
         id: editor
         property int categoryId
         property color tint

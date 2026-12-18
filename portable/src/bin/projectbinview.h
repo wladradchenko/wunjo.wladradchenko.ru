@@ -156,7 +156,7 @@ private:
     ProjectSortProxyModel *m_model = nullptr;
     const bool m_grid;
     QSize m_iconSize;
-    QModelIndexList m_dragIndexes;
+    QPersistentModelIndex m_dragCandidate;
     QPersistentModelIndex m_hoveredIndex;
     QPoint m_dragStart;
     QString m_providerName;

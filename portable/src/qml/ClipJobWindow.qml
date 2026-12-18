@@ -8,6 +8,7 @@ import org.kde.ki18n
 
 ApplicationWindow {
     id: window
+    palette: EditorPalette {}
     required property var backend
     readonly property var initial: backend.initial
     default property alias fields: body.data

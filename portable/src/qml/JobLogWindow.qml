@@ -8,6 +8,7 @@ import org.kde.ki18n
 
 ApplicationWindow {
     id: window
+    palette: EditorPalette {}
     required property string message
     required property string details
     objectName: "jobLog"

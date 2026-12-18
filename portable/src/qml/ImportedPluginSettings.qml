@@ -111,7 +111,7 @@ SettingsScrollView {
         Layout.fillWidth: true
         visible: root.backend.requirements.length > 0
         Label { text: KI18n.i18n("Device"); Layout.preferredWidth: 118 }
-        ComboBox {
+        EditorComboBox {
             wheelEnabled: false
             Layout.fillWidth: true
             implicitHeight: 34
@@ -138,7 +138,7 @@ SettingsScrollView {
         Layout.fillWidth: true
         visible: root.backend.variants.length > 0
         Label { text: KI18n.i18n("Model"); Layout.preferredWidth: 118 }
-        ComboBox {
+        EditorComboBox {
             wheelEnabled: false
             Layout.fillWidth: true
             implicitHeight: 34
@@ -290,7 +290,7 @@ SettingsScrollView {
             }
             Component {
                 id: enumEditor
-                ComboBox {
+                EditorComboBox {
                     wheelEnabled: false
                     implicitHeight: 34
                     model: parameterRow.modelData.options
@@ -368,7 +368,7 @@ SettingsScrollView {
         onAccepted: root.backend.chooseFile(root.fileKey, selectedFile)
     }
 
-    Dialog {
+    EditorDialog {
         id: variantsDialog
         parent: Overlay.overlay
         anchors.centerIn: parent
@@ -394,7 +394,7 @@ SettingsScrollView {
             }
         }
     }
-    Dialog {
+    EditorDialog {
         id: cudaDialog
         parent: Overlay.overlay
         anchors.centerIn: parent
@@ -408,7 +408,7 @@ SettingsScrollView {
                 wrapMode: Text.WordWrap
                 text: KI18n.i18n("Select the CUDA version supported by your NVIDIA driver. Use this when automatic detection fails.")
             }
-            ComboBox {
+            EditorComboBox {
                 wheelEnabled: false
                 id: cudaChoice
                 Layout.fillWidth: true
@@ -431,7 +431,7 @@ SettingsScrollView {
             }
         }
     }
-    Dialog {
+    EditorDialog {
         id: aboutDialog
         parent: Overlay.overlay
         anchors.centerIn: parent

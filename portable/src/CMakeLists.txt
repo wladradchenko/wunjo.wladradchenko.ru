@@ -147,6 +147,11 @@ ecm_target_qml_sources(wunjoLib
     qml/PanelNotice.qml
     qml/MonitorControls.qml
     qml/MonitorWorkspace.qml
+    qml/EditorPalette.qml
+    qml/EditorDialog.qml
+    qml/EditorMenu.qml
+    qml/EditorPopup.qml
+    qml/EditorComboBox.qml
     qml/EditorHeader.qml
     qml/CommandMenu.qml
     qml/CommandSearch.qml
@@ -212,6 +217,7 @@ ecm_target_qml_sources(wunjoLib
     qml/SpeechEditor.qml
     qml/AutomaticSubtitlingDialog.qml
     qml/SettingsActionButton.qml
+    qml/SettingsListItem.qml
     qml/SettingsConfirmation.qml
     qml/SettingsNotice.qml
     qml/SpeechSettings.qml

@@ -159,6 +159,7 @@ bool LayoutManagement::slotLoadLayout(LayoutInfo layout, bool onlyIfNoPrevious)
 
     // Parse layout data
     KDDockWidgets::LayoutSaver dockLayout(KDDockWidgets::RestoreOption_RelativeToMainWindow);
+    pCore->window()->editorWindow()->setProperty("restoringLayout", true);
     bool restore = false;
     if (pCore->isVertical() && !layout.verticalPath.isEmpty()) {
         restore = dockLayout.restoreFromFile(layout.verticalPath);
@@ -200,6 +201,7 @@ bool LayoutManagement::slotLoadLayoutFromData(const QString &layoutData, bool on
     }
 
     KDDockWidgets::LayoutSaver dockLayout(KDDockWidgets::RestoreOption_RelativeToMainWindow);
+    pCore->window()->editorWindow()->setProperty("restoringLayout", true);
     bool restore = dockLayout.restoreLayout(layoutData.toUtf8());
     if (!restore) {
         pCore->displayBinMessage(i18n("The layout from the project file could not be restored."), KMessageWidget::Warning);

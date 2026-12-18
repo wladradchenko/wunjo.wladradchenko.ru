@@ -9,8 +9,9 @@ import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Window 2.15
 import QtQml.Models 2.15
+import online.wunjo.make as K
 
-Menu {
+K.EditorMenu {
     id: menuRoot
     property alias menuModel: itemRepeater.model
     signal guideSelected(int assetFrame)

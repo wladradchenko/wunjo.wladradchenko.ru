@@ -67,7 +67,7 @@ ClipJobWindow {
             }
         }
         Label { id: profileLabel; visible: profile.visible; text: KI18n.i18n("Profile") }
-        ComboBox {
+        EditorComboBox {
             id: profile
             objectName: "profile"
             visible: !root.initial.params

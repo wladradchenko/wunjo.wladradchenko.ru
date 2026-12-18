@@ -396,6 +396,18 @@ void checkResources(ResourceWidget *resources, const QString &response)
     REQUIRE(QTest::qWaitForWindowFocused(root->window()));
     root->forceActiveFocus();
     REQUIRE(QTest::qWaitFor([root] { return root->hasActiveFocus(); }));
+    auto *previewButton = root->findChild<QQuickItem *>(u"previewResource"_s);
+    auto *importButton = root->findChild<QQuickItem *>(u"importResource"_s);
+    REQUIRE(previewButton);
+    REQUIRE(importButton);
+    REQUIRE(QTest::qWaitFor([&] { return previewButton->isVisible() && importButton->width() > 0; }));
+    for (auto *button : {previewButton, importButton}) {
+        CHECK(button->width() >= button->property("captionWidth").toReal() - 1);
+        auto *background = button->property("background").value<QQuickItem *>();
+        REQUIRE(background);
+        CHECK_FALSE(background->property("text").isValid());
+    }
+    CHECK(previewButton->x() + previewButton->width() <= importButton->x());
     QSignalSpy versions(resources, &ResourceWidget::versionRequested);
     resources->importSelected();
     REQUIRE(versions.size() == 1);

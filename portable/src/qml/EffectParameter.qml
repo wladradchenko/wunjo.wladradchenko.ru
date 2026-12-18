@@ -140,7 +140,7 @@ ColumnLayout {
         Choice {
             id: families
             model: Qt.fontFamilies()
-            delegate: ItemDelegate {
+            delegate: SettingsListItem {
                 required property int index
                 width: families.popup.availableWidth - 10
                 height: 30
@@ -206,7 +206,7 @@ ColumnLayout {
                 symbol: "folder-open"
                 label: root.libraryAction?.text ?? ""
                 implicitHeight: 27
-                onClicked: root.libraryAction.trigger()
+                onClicked: Qt.callLater(root.libraryAction.trigger)
             }
         }
     }

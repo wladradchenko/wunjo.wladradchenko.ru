@@ -85,9 +85,8 @@ QColor WunjoTheme::accentInk() const
 
 QColor WunjoTheme::onAccent() const
 {
-    // The accent fill keeps its pastel value in both themes, so what sits on it
-    // follows the fill's own lightness, not the theme's.
-    return m_accent.lightness() > 140 ? QColor(13, 13, 13) : QColor(255, 255, 255);
+    // Saturated green can have low HSL lightness but poor contrast with white.
+    return contrastOnWhite(m_accent) >= 4.5 ? Qt::white : Qt::black;
 }
 
 QColor WunjoTheme::accentHover() const
@@ -165,7 +164,7 @@ void WunjoTheme::applyPalette()
     palette.setColor(QPalette::Highlight, selection);
     palette.setColor(QPalette::HighlightedText, onSelection);
     palette.setColor(QPalette::Disabled, QPalette::Highlight, accentTint());
-    palette.setColor(QPalette::Disabled, QPalette::HighlightedText, onSelection);
+    palette.setColor(QPalette::Disabled, QPalette::HighlightedText, palette.color(QPalette::Active, QPalette::Text));
     // Links follow the accent too; a mint link on a blue theme reads as a
     // leftover rather than as a link. A link is ink by definition — on the light
     // theme it takes the darkened shade, not the pastel one.

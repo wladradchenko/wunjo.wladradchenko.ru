@@ -9,6 +9,7 @@ import online.wunjo.make as Wunjo
 
 Window {
     id: dialog
+    palette: EditorPalette {}
     property string initialName
     property string initialDescription
     property string nameLabel

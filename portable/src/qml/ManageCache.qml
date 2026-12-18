@@ -8,6 +8,12 @@ import org.kde.ki18n
 
 Rectangle {
     id: root
+    Binding {
+        target: root.Window.window
+        property: "palette"
+        value: EditorPalette {}
+        when: !!root.Window.window
+    }
     required property var backend
     required property var project
     required property bool hasProject
@@ -238,7 +244,7 @@ Rectangle {
             SettingsActionButton { text: KI18n.i18n("Close"); onClicked: root.Window.window.close() }
         }
     }
-    Dialog {
+    EditorDialog {
         id: confirmation
         property string message
         property var action

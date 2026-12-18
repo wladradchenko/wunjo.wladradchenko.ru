@@ -13,15 +13,20 @@ Frame {
     visible: !!notice.messageData.text
     Layout.fillWidth: true
     Layout.minimumWidth: 0
-    Layout.margins: 5
-    padding: 8
+    readonly property int margin: 5
+    padding: margin + 8
     readonly property color accent: notice.messageData.error ? Kirigami.Theme.negativeTextColor
             : notice.messageData.warning ? Kirigami.Theme.neutralTextColor
             : notice.messageData.positive ? Kirigami.Theme.positiveTextColor : Kirigami.Theme.activeTextColor
     background: Rectangle {
-        color: Qt.tint(notice.palette.window, Qt.alpha(notice.accent, 0.12))
-        border.color: Qt.alpha(notice.accent, 0.65)
-        radius: 4
+        color: notice.palette.window
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: notice.margin
+            color: Qt.tint(notice.palette.window, Qt.alpha(notice.accent, 0.12))
+            border.color: Qt.alpha(notice.accent, 0.65)
+            radius: 4
+        }
     }
     contentItem: ColumnLayout {
         spacing: 5
@@ -68,7 +73,7 @@ Frame {
                     width: Math.min(implicitWidth, Math.max(0, notice.availableWidth))
                     ToolTip.visible: hovered
                     ToolTip.text: text
-                    onClicked: modelData.trigger()
+                    onClicked: Qt.callLater(modelData.trigger)
                 }
             }
         }

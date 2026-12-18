@@ -12,10 +12,11 @@ ClipJobWindow {
     id: root
     title: initial.title
     readonly property bool saving: initial.saving
+    readonly property bool attaching: !!initial.attachments
     property var paths: []
     property int anchorRow: -1
     preferredWidth: 740
-    submitText: saving ? KI18n.i18n("Save") : KI18n.i18n("Import")
+    submitText: saving ? KI18n.i18n("Save") : attaching ? KI18n.i18n("Attach") : KI18n.i18n("Import")
     canSubmit: saving ? name.text.trim().length > 0 : paths.length > 0
     onSubmitted: {
         if (backend.confirm(root, files.folder, paths, name.text,
@@ -32,18 +33,25 @@ ClipJobWindow {
         list.currentIndex = -1
         list.positionViewAtBeginning()
     }
+    function filesInRange(first: int, last: int): list<string> {
+        const selection = []
+        for (let i = first; i <= last; ++i) {
+            if (!attaching || !files.isFolder(i))
+                selection.push(files.get(i, "filePath"))
+        }
+        return selection
+    }
     function select(index: int, modifiers: int) {
         if (index < 0 || index >= files.count) return
         const path = files.get(index, "filePath")
         list.currentIndex = index
-        if (saving) {
+        if (attaching && files.isFolder(index)) {
+            if (!(modifiers & Qt.ControlModifier)) paths = []
+        } else if (saving) {
             if (!files.isFolder(index)) name.text = files.get(index, "fileName")
             paths = [path]
         } else if (modifiers & Qt.ShiftModifier && anchorRow >= 0) {
-            const range = []
-            for (let i = Math.min(index, anchorRow); i <= Math.max(index, anchorRow); ++i)
-                range.push(files.get(i, "filePath"))
-            paths = range
+            paths = filesInRange(Math.min(index, anchorRow), Math.max(index, anchorRow))
             return
         } else if (modifiers & Qt.ControlModifier) {
             paths = paths.includes(path) ? paths.filter(p => p !== path) : paths.concat(path)
@@ -109,6 +117,7 @@ ClipJobWindow {
             onClicked: folders.open()
         }
         SettingsIconButton {
+            visible: !root.attaching
             symbol: "folder-new"
             label: KI18n.i18n("New Folder")
             onClicked: root.navigate(root.backend.newFolder(root, files.folder))
@@ -145,9 +154,7 @@ ClipJobWindow {
                     return
                 }
                 if (!root.saving && event.matches(StandardKey.SelectAll)) {
-                    const all = []
-                    for (let i = 0; i < files.count; ++i) all.push(files.get(i, "filePath"))
-                    root.paths = all
+                    root.paths = root.filesInRange(0, files.count - 1)
                     event.accepted = true
                 }
             }
@@ -155,6 +162,7 @@ ClipJobWindow {
                 id: row
                 required property int index
                 required property string filePath
+                required property real fileSize
                 required property string fileName
                 required property bool fileIsDir
                 width: list.width - (scroll.visible ? scroll.width + 4 : 0)
@@ -185,6 +193,12 @@ ClipJobWindow {
                         color: row.highlighted ? root.palette.highlightedText : root.palette.text
                         elide: Text.ElideMiddle
                     }
+                    Label {
+                        visible: root.attaching && !row.fileIsDir
+                        text: Qt.locale().formattedDataSize(row.fileSize, 1)
+                        color: label.color
+                        opacity: row.highlighted ? 1 : 0.76
+                    }
                 }
                 TapHandler {
                     onTapped: eventPoint => {
@@ -211,7 +225,7 @@ ClipJobWindow {
         Accessible.name: KI18n.i18n("File name")
         onAccepted: root.submit()
     }
-    ComboBox {
+    EditorComboBox {
         id: filters
         Layout.fillWidth: true
         Layout.minimumWidth: 0
@@ -224,7 +238,7 @@ ClipJobWindow {
     }
     CheckBox {
         id: sequence
-        visible: !root.saving
+        visible: !root.saving && !root.attaching
         text: KI18n.i18n("Import image sequence")
         checked: !!root.initial.sequence
         ToolTip.visible: hovered
@@ -232,7 +246,7 @@ ClipJobWindow {
     }
     CheckBox {
         id: flatten
-        visible: !root.saving
+        visible: !root.saving && !root.attaching
         text: KI18n.i18n("Ignore subfolder structure")
         checked: !!root.initial.flatten
         ToolTip.visible: hovered

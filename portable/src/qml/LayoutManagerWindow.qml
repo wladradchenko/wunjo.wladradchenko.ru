@@ -9,6 +9,7 @@ import QtQuick.Dialogs as Dialogs
 
 ApplicationWindow {
     id: root
+    palette: EditorPalette {}
     required property var backend
     title: KI18n.i18n("Manage Layouts")
     minimumWidth: 380

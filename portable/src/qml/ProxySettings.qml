@@ -139,7 +139,7 @@ SettingsScrollView {
             Layout.fillWidth: true
             spacing: 6
 
-            ComboBox {
+            EditorComboBox {
                 Layout.fillWidth: true
                 implicitHeight: root.fieldHeight
                 Accessible.name: profileRow.alpha ? root.labels.alphaProfile : root.labels.videoProfile
@@ -240,7 +240,7 @@ SettingsScrollView {
                 Layout.fillWidth: true
                 spacing: 6
 
-                ComboBox {
+                EditorComboBox {
                     Layout.fillWidth: true
                     implicitHeight: root.fieldHeight
                     Accessible.name: KI18n.i18n("Camcorder proxy profile")

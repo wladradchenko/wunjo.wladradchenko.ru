@@ -252,7 +252,7 @@ ColumnLayout {
             onClicked: panel.host.command("close", true)
         }
     }
-    Menu {
+    EditorMenu {
         id: context
         popupType: Popup.Window
         MenuItem { text: KI18n.i18n("Rename set…"); enabled: !panel.running; icon.name: "document-edit"; onTriggered: panel.rename() }

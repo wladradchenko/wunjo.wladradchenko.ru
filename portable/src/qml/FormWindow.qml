@@ -22,7 +22,7 @@ ClipJobWindow {
         text: root.initial.value
         onAccepted: root.submit()
     }
-    ComboBox {
+    EditorComboBox {
         id: choices
         Layout.fillWidth: true
         Layout.minimumWidth: 100
