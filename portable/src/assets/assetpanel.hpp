@@ -45,6 +45,7 @@ public:
 
     /** @brief Returns the object type / id of effectstack owner */
     ObjectId effectStackOwner();
+    bool revealPluginEffect(const ObjectId &owner, int row);
     /** @brief Add an effect to the current stack owner */
     bool addEffect(const QString &effectId);
     /** @brief Used to pass a standard action like copy or paste to the effect stack widget */

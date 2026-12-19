@@ -368,9 +368,16 @@ void TimelineWidget::addClipPlugins(MenuModel *aiMenu, int cid, bool video, bool
         if (!EffectsRepository::get()->isAudioEffect(effectId) || model()->isAudioTrack(model()->getClipTrackId(clipId))) {
             return model()->getClipEffectStackModel(clipId);
         }
+        // A larger group may contain sound from several different clips.
+        const int partner = model()->getClipSplitPartner(clipId);
+        if (partner >= 0 && model()->isClip(partner) && model()->isAudioTrack(model()->getClipTrackId(partner))) {
+            return model()->getClipEffectStackModel(partner);
+        }
+        const auto source = model()->getClipBinId(clipId);
         const std::unordered_set<int> siblings = model()->getGroupElements(clipId);
         for (int other : siblings) {
-            if (other != clipId && model()->isClip(other) && model()->isAudioTrack(model()->getClipTrackId(other))) {
+            if (other != clipId && model()->isClip(other) && model()->getClipBinId(other) == source
+                && model()->isAudioTrack(model()->getClipTrackId(other))) {
                 return model()->getClipEffectStackModel(other);
             }
         }
@@ -399,8 +406,8 @@ void TimelineWidget::addClipPlugins(MenuModel *aiMenu, int cid, bool video, bool
             // keyframed. Only a plugin without one runs its script here.
             const QList<PluginEffect> effects = PluginEffects::menuEffects(plugin);
             if (!multiple && !effects.isEmpty() && plugin.appliesEffectsTogether()) {
-                entries.append(PluginEffects::MenuEntry{plugin.name(), [this, plugin, cid]() {
-                                    PluginEffects::applyAll(model()->getClipEffectStackModel(cid), plugin, QString());
+                entries.append(PluginEffects::MenuEntry{plugin.name(), [plugin, cid, stackFor, firstId = effects.constFirst().id]() {
+                                    PluginEffects::applyAll(stackFor(firstId, cid), plugin, QString());
                                 }});
             } else if (!multiple && !effects.isEmpty()) {
                 for (const PluginEffect &effect : effects) {
@@ -414,7 +421,7 @@ void TimelineWidget::addClipPlugins(MenuModel *aiMenu, int cid, bool video, bool
                         continue;
                     }
                     // the effect list's own, translated name
-                    entries.append(PluginEffects::MenuEntry{EffectsRepository::get()->getName(effect.id), [this, plugin, effect, cid, stackFor]() {
+                    entries.append(PluginEffects::MenuEntry{EffectsRepository::get()->getName(effect.id), [plugin, effect, cid, stackFor]() {
                                         // an effect that works inside a region brings that region along
                                         PluginEffects::apply(stackFor(effect.id, cid), plugin, effect, QString());
                                     }});

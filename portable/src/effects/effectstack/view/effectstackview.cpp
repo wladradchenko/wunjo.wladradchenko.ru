@@ -496,6 +496,19 @@ void EffectStackView::sendStandardCommand(int command)
     }
 }
 
+void EffectStackView::revealPluginEffect(int row)
+{
+    // The row can arrive before the coalesced refresh of an already open stack.
+    if (m_reload.isActive()) {
+        m_reload.stop();
+        loadEffects();
+    }
+    if (auto *view = viewForRow(row)) {
+        view->collapseEffect(false);
+        Q_EMIT revealRow(row, true);
+    }
+}
+
 void EffectStackView::focusEffect(int row)
 {
     if (viewForRow(row)) {

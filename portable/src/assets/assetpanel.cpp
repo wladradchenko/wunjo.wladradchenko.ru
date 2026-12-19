@@ -376,6 +376,21 @@ ObjectId AssetPanel::effectStackOwner()
     return ObjectId();
 }
 
+bool AssetPanel::revealPluginEffect(const ObjectId &owner, int row)
+{
+    if (m_effectStackWidget->isLocked() || m_maskManager->isLocked() || m_pluginSetPanel->isLocked()
+        || !(m_effectStackWidget->stackOwner() == owner)) {
+        return false;
+    }
+    if (!m_effectStackWidget->isVisible()) {
+        m_pluginSetPanel->setVisible(false);
+        m_showMaskPanel->setChecked(false);
+        slotShowMaskPanel();
+    }
+    m_effectStackWidget->revealPluginEffect(row);
+    return true;
+}
+
 bool AssetPanel::addEffect(const QString &effectId)
 {
     if (!m_effectStackWidget->isVisible()) {

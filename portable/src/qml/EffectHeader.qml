@@ -31,7 +31,18 @@ Rectangle {
     property var regionFilters: []
     implicitHeight: heading.height + (zoneFields.visible ? zoneFields.implicitHeight + 4 : 0)
     radius: 6
-    color: active || hover.hovered ? Qt.tint(palette.window, Qt.alpha(palette.link, active ? 0.13 : 0.06)) : palette.alternateBase
+    property real addedHighlight: 0
+    color: active || hover.hovered ? Qt.tint(palette.window, Qt.alpha(palette.link, active ? 0.13 + addedHighlight : 0.06)) : palette.alternateBase
+    border.color: Qt.alpha(palette.link, addedHighlight * 3)
+    function highlightAdded() { highlightFade.restart() }
+    NumberAnimation on addedHighlight {
+        id: highlightFade
+        running: false
+        from: 0.22
+        to: 0
+        duration: 1100
+        easing.type: Easing.InOutQuad
+    }
     HoverHandler { id: hover }
 
     component Tool: Wunjo.SettingsIconButton {
@@ -116,10 +127,13 @@ Rectangle {
                 }
             }
         }
-        RowLayout {
-            Layout.alignment: Qt.AlignRight
+        GridLayout {
+            readonly property int capacity: Math.max(1, Math.floor(heading.width / 21))
+            Layout.alignment: capacity < 8 ? Qt.AlignHCenter : Qt.AlignRight
             Layout.minimumWidth: 0
-            spacing: 0
+            columns: capacity >= 8 ? 8 : Math.min(4, capacity)
+            columnSpacing: 0
+            rowSpacing: 0
             Tool {
                 visible: !root.collapsed
                 symbol: root.hiddenKeys ? "keyframe-disable" : "keyframe"

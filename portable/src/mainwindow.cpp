@@ -529,6 +529,25 @@ void MainWindow::init()
     connect(m_assetPanel, &AssetPanel::reloadEffect, m_effectList2, &EffectListWidget::reloadCustomEffect);
     // Installing or removing a plugin adds or drops the effects it brings
     connect(&PluginManager::instance(), &PluginManager::pluginEffectsChanged, this, &MainWindow::slotUpdatePluginEffects);
+    // Wait until the plugin has added its entire set and released the model lock.
+    // Only the active effect should surface, never an intermediate helper or a stale clip.
+    connect(&PluginManager::instance(), &PluginManager::clipEffectAdded, this, [this](const QPersistentModelIndex &effect) {
+        const auto *stack = qobject_cast<const EffectStackModel *>(effect.model());
+        if (!effect.isValid() || !stack || stack->getActiveEffect() != effect.row() || !pCore->currentDoc() || pCore->currentDoc()->closing) {
+            return;
+        }
+        const auto owner = stack->getOwnerId();
+        auto *timeline = getCurrentTimeline();
+        if (!timeline || timeline->getUuid() != owner.uuid || !timeline->model()->isClip(owner.itemId)
+            || timeline->model()->getClipEffectStackModel(owner.itemId).get() != stack) {
+            return;
+        }
+        timeline->controller()->showAsset(owner.itemId);
+        if (m_assetPanel->revealPluginEffect(owner, effect.row())) {
+            m_effectStackDock->open();
+            m_effectStackDock->setAsCurrentTab();
+        }
+    }, Qt::QueuedConnection);
     m_effectListDock = addDock(i18n("Effects"), QStringLiteral("effect_list"), EditorWorkspace::surface(new StackQuickView(m_effectList2, EditorWorkspace::panelParent(this))),
                                KDDockWidgets::Location_None, m_projectBinDock);
 

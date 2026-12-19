@@ -218,7 +218,11 @@ Rectangle {
         id: trackHeadColumn
         anchors.fill: parent
         anchors.leftMargin: trackTarget.width
-        anchors.topMargin: 0
+        // Centre a single row in the painted lane, excluding the resize gap.
+        // Taller tracks need the space below it for recording and the name.
+        readonly property int controlHeight: Math.min(trackHeadRoot.collapsedHeight, headCard.height)
+        anchors.topMargin: trackLabel.visible || trackHeadRoot.showAudioRecord ? 0
+                           : Math.round((headCard.height - controlHeight) / 2)
 
         ToolButton {
             id: expandButton
@@ -260,7 +264,7 @@ Rectangle {
             }
             anchors.left: parent.left
             width: trackHeadRoot.collapsedHeight
-            height: trackHeadRoot.collapsedHeight
+            height: trackHeadColumn.controlHeight
             ToolTip {
                 visible: expandButton.hovered
                 font: K.UiUtils.smallestReadableFont
@@ -274,12 +278,16 @@ Rectangle {
             font: K.UiUtils.smallestReadableFont
             text: trackHeadRoot.trackTag
             color: activePalette.text
+            topInset: 2
+            bottomInset: 2
+            leftInset: 1
+            rightInset: 1
             background: Rectangle {
                 color: trackLed.bgColor
-                radius: 3
+                radius: 4
             }
             width: trackHeadRoot.trackTagWidth
-            height: trackHeadRoot.collapsedHeight - 2
+            height: trackHeadColumn.controlHeight - 2
             y: 1
             verticalAlignment: Text.AlignVCenter
             horizontalAlignment: Text.AlignHCenter
@@ -337,7 +345,7 @@ Rectangle {
             }
             anchors.leftMargin: 2
             width: trackHeadRoot.trackTagWidth * 2
-            height: trackHeadRoot.collapsedHeight - 2
+            height: trackHeadColumn.controlHeight - 2
             y: 1
             text: trackHeadRoot.trackId
             elide: Text.ElideRight
@@ -349,7 +357,7 @@ Rectangle {
         Label {
             id: miniTrackLabel
             anchors.left: trackLed.right
-            anchors.top: parent.top
+            anchors.verticalCenter: trackLed.verticalCenter
             anchors.leftMargin: 2
             height: trackLed.height
             width: buttonsRow.x - x
@@ -380,7 +388,7 @@ Rectangle {
                     trackHeadRoot.controller.setTrackStackEnabled(trackHeadRoot.trackId, !trackHeadRoot.isStackEnabled)
                 }
                 width: trackHeadRoot.collapsedHeight
-                height: trackHeadRoot.collapsedHeight
+                height: trackHeadColumn.controlHeight
                 ToolTip {
                     visible: effectButton.hovered
                     font: K.UiUtils.smallestReadableFont
@@ -395,7 +403,7 @@ Rectangle {
                 icon.name: trackHeadRoot.isAudio ? (trackHeadRoot.isDisabled ? "audio-off" : "audio-volume-high")
                                    : (trackHeadRoot.isDisabled ? "wunjo-hide-video" : "wunjo-show-video")
                 width: trackHeadRoot.collapsedHeight
-                height: trackHeadRoot.collapsedHeight
+                height: trackHeadColumn.controlHeight
                 onClicked: trackHeadRoot.timeline.hideTrack(trackHeadRoot.trackId, trackHeadRoot.isDisabled, modifier & Qt.ShiftModifier)
                 MouseArea {
                     // Used to pass modifier state to expand button
@@ -424,7 +432,7 @@ Rectangle {
             ToolButton {
                 id: lockButton
                 width: trackHeadRoot.collapsedHeight
-                height: trackHeadRoot.collapsedHeight
+                height: trackHeadColumn.controlHeight
                 focusPolicy: Qt.NoFocus
                 icon.name: trackHeadRoot.isLocked ? "lock" : "unlock"
                 onClicked: trackHeadRoot.controller.setTrackLockedState(trackHeadRoot.trackId, !trackHeadRoot.isLocked)

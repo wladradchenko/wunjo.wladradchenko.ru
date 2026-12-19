@@ -236,6 +236,51 @@ TEST_CASE("Monitor messages release their height when dismissed and reset their 
     CHECK(controls->implicitHeight() == 38);
 }
 
+TEST_CASE("Effect reveal finds the visible card by model row and highlights only new effects", "[quickpanel][effects]")
+{
+    QQmlEngine engine;
+    KLocalization::setupLocalizedContext(&engine);
+    QQmlComponent component(&engine);
+    component.setData(R"(
+        pragma ComponentBehavior: Bound
+        import QtQuick
+        import online.wunjo.make
+        StackEffects {
+            id: stack
+            width: 320
+            builtins: null
+            host: QtObject { signal revealRow(int row, bool highlight) }
+            property int highlighted: -1
+            property real revealedTop: -1
+            onReveal: (top, bottom) => revealedTop = top
+            component Card: QtObject {
+                id: card
+                required property int modelRow
+                property bool shown: true
+                property Item item: Item {
+                    implicitHeight: 48
+                    function highlightAdded() { stack.highlighted = card.modelRow }
+                }
+            }
+            property Card first: Card { modelRow: 1 }
+            property Card second: Card { modelRow: 4 }
+            // Hidden helpers occupy model rows but have no cards.
+            rows: [{row: 1, controller: first}, {row: 4, controller: second}]
+            function added() { host.revealRow(4, true) }
+            function existing() { host.revealRow(1, false) }
+        }
+    )", QUrl());
+    INFO(component.errorString().toStdString());
+    std::unique_ptr<QQuickItem> stack(qobject_cast<QQuickItem *>(component.create()));
+    REQUIRE(stack);
+    REQUIRE(QMetaObject::invokeMethod(stack.get(), "added"));
+    REQUIRE(QTest::qWaitFor([&] { return stack->property("highlighted").toInt() == 4; }));
+    CHECK(stack->property("revealedTop").toReal() >= 48);
+    REQUIRE(QMetaObject::invokeMethod(stack.get(), "existing"));
+    REQUIRE(QTest::qWaitFor([&] { return stack->property("revealedTop").toReal() == 0; }));
+    CHECK(stack->property("highlighted").toInt() == 4);
+}
+
 TEST_CASE("Monitor shortcuts keep long names in the overflow menu and preserve command indices", "[quickpanel][monitor]")
 {
     QQmlEngine engine;

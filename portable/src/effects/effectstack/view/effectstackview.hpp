@@ -24,6 +24,7 @@ public:
     void setModel(std::shared_ptr<EffectStackModel> model, const QSize frameSize);
     void unsetModel();
     ObjectId stackOwner() const;
+    void revealPluginEffect(int row);
     /** @brief Add an effect to the current stack
      */
     bool addEffect(const QString &effectId);
@@ -91,7 +92,7 @@ private Q_SLOTS:
 
 Q_SIGNALS:
     void switchCollapsedView(int row);
-    void revealRow(int row);
+    void revealRow(int row, bool highlight = false);
     void seekToPos(int);
     void reloadEffect(const QString &path);
     void updateEnabledState();

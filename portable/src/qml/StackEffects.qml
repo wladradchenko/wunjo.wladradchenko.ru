@@ -17,12 +17,15 @@ Column {
     spacing: 2
     focus: true
 
-    function revealEffect(row) {
+    function revealEffect(row, highlight) {
         forceLayout()
         const index = rows.findIndex(entry => entry.row === row)
         const delegate = cards.itemAt(index)
-        if (delegate)
+        if (delegate) {
             reveal(delegate.y, delegate.y + delegate.height)
+            if (highlight)
+                rows[index].controller?.item?.highlightAdded()
+        }
     }
 
     function navigate(step) {
@@ -46,7 +49,7 @@ Column {
     Keys.onDownPressed: navigate(1)
     Connections {
         target: effects.host
-        function onRevealRow(row) { Qt.callLater(effects.revealEffect, row) }
+        function onRevealRow(row, highlight) { Qt.callLater(effects.revealEffect, row, highlight) }
     }
     Wunjo.StackSlot {
         controller: effects.builtins

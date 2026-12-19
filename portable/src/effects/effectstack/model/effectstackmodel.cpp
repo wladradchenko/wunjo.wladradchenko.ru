@@ -13,6 +13,7 @@
 #include "macros.hpp"
 #include "mainwindow.h"
 #include "plugins/plugineffects.h"
+#include "plugins/pluginmanager.h"
 #include "timeline2/model/timelinemodel.hpp"
 #include <profiles/profilemodel.hpp>
 #include <stack>
@@ -900,6 +901,11 @@ std::pair<bool, bool> EffectStackModel::doAppendEffect(const QString &effectId, 
         }
         PUSH_LAMBDA(local_redo, redo);
         PUSH_LAMBDA(local_undo, undo);
+        // Notify only on the initial insertion, never on undo/redo or project restore.
+        if (makeCurrent && m_ownerId.type == WunjoObjectType::TimelineClip && !effect->hideFromStack()
+            && PluginManager::instance().ownsEffect(effectId) && !PluginEffects::isRegion(effectId)) {
+            Q_EMIT PluginManager::instance().clipEffectAdded(ix);
+        }
     } else if (makeCurrent) {
         setActiveEffect(currentActive);
     }

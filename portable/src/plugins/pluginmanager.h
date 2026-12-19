@@ -11,6 +11,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QHash>
 #include <QJsonObject>
 #include <QObject>
+#include <QPersistentModelIndex>
 #include <QPointer>
 #include <QSet>
 #include <QSharedPointer>
@@ -309,6 +310,8 @@ Q_SIGNALS:
     /** @brief Plugin effects appeared (@p addedFiles, XMLs in @ref effectsDir)
      *  or went away (@p removedIds) and the effect list should follow. */
     void pluginEffectsChanged(const QStringList &addedFiles, const QStringList &removedIds);
+    /** The new row, including its actual clip stack for linked audio and video. */
+    void clipEffectAdded(const QPersistentModelIndex &effect);
     /** @brief A render started by an effect moved on (percent) or ended (-1). */
     void effectJobProgressChanged(const ObjectId &owner, int effectItemId, int progress);
     /** @brief The presets of @p pluginId were added to or removed from. */

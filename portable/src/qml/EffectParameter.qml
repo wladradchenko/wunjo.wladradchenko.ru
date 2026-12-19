@@ -383,8 +383,8 @@ ColumnLayout {
         id: jobEditor
         ColumnLayout {
             spacing: 2
-            Button {
-                Layout.preferredHeight: 29
+            Wunjo.SettingsActionButton {
+                Layout.minimumWidth: 0
                 Layout.fillWidth: true
                 text: root.value
                 enabled: root.available
