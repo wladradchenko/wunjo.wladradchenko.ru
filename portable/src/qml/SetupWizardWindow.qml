@@ -10,10 +10,7 @@ ApplicationWindow {
     palette: EditorPalette {}
     required property var backend
     readonly property var initial: backend.initial
-    property var hardware: initial.hardware
-    property string decoder: hardware.decoder
-    property bool testing: false
-    property string status: ""
+    readonly property bool testing: hardwareOptions.testing
     title: KI18n.i18nc("@title:window", "Welcome to Wunjo")
     modality: Qt.ApplicationModal
     minimumWidth: 380
@@ -24,37 +21,6 @@ ApplicationWindow {
     Shortcut { sequences: [StandardKey.Cancel]; enabled: !root.testing; onActivated: root.close() }
     onClosing: event => event.accepted = !root.testing
 
-    component DecoderOption: CheckBox {
-        required property var modelData
-        text: modelData.title
-        checked: modelData.detected
-    }
-
-    function selectDecoder(enabled: bool) {
-        const selected = []
-        for (let i = 0; i < devices.count; ++i) {
-            const item = devices.itemAt(i) as DecoderOption
-            if (item && item.checked) selected.push(item.modelData.decoder)
-        }
-        decoder = backend.setDecoding(enabled, selected)
-        decode.checked = !!decoder
-        status = enabled && !decoder ? KI18n.i18n("No hardware encoders found.") : ""
-    }
-
-    function checkCodecs() {
-        testing = true
-        Qt.callLater(function() {
-            hardware = backend.checkHardware(!!decoder)
-            decoder = hardware.decoder
-            decode.checked = !!decoder
-            status = hardware.codec ? KI18n.i18n("hardware encoders found and enabled (%1).", hardware.codec)
-                                    : KI18n.i18n("No hardware encoders found.")
-            testing = false
-            clearStatus.restart()
-        })
-    }
-
-    Timer { id: clearStatus; interval: 3000; onTriggered: root.status = "" }
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 16
@@ -120,25 +86,12 @@ ApplicationWindow {
                         positive: true
                         text: KI18n.i18n("Codecs have been updated, everything seems fine.") + (root.initial.gpu ? "\n" + root.initial.gpu : "")
                     }
-                    Repeater {
-                        id: devices
-                        model: root.hardware.options
-                        delegate: DecoderOption {}
+                    HardwareOptions {
+                        id: hardwareOptions
+                        Layout.fillWidth: true
+                        backend: root.backend
+                        hardware: root.initial.hardware
                     }
-                    CheckBox {
-                        id: decode
-                        objectName: "decoding"
-                        text: root.decoder ? KI18n.i18n("Enable hardware decoding: %1", root.decoder) : KI18n.i18n("Enable hardware decoding")
-                        checked: !!root.decoder
-                        onToggled: root.selectDecoder(checked)
-                    }
-                    SettingsActionButton {
-                        objectName: "checkHardware"
-                        text: KI18n.i18n("Check hardware acceleration")
-                        icon.name: "view-refresh"
-                        onClicked: root.checkCodecs()
-                    }
-                    SettingsNotice { visible: !!root.status; text: root.status; positive: !!root.hardware.codec }
                 }
             }
         }

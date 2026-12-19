@@ -6,6 +6,8 @@
 #include "splash.hpp"
 #include "core.h"
 #include "plugins/pluginmanager.h"
+#include "plugins/plugincatalog.h"
+#include "wizard.h"
 #include "wunjosettings.h"
 #include "theme.h"
 #include "project/projectmanager.h"
@@ -13,12 +15,37 @@
 #include <QFileInfo>
 
 #include <KColorSchemeManager>
-#include <KColorSchemeModel>
 #include <KLocalizedQmlContext>
 #include <KLocalizedString>
 #include <QDir>
-#include <QStandardPaths>
-#include <QtConcurrent/QtConcurrentRun>
+#include <QSettings>
+#include <QUrl>
+
+namespace {
+// The welcome screen runs before MLT is initialized. Read the saved profile
+// fields without constructing the profile repository or changing its defaults.
+QVariantMap savedProfile()
+{
+    const QString id = WunjoSettings::default_profile();
+    const QString path = QDir(WunjoSettings::mltpath()).filePath(id);
+    if (id.isEmpty() || !QFileInfo(path).isFile()) {
+        return {};
+    }
+    QSettings profile(path, QSettings::IniFormat);
+    QStringList fields;
+    for (const char *key : {"width", "height", "colorspace", "sample_aspect_num", "sample_aspect_den", "display_aspect_num", "display_aspect_den"}) {
+        fields << profile.value(QString::fromLatin1(key)).toString();
+    }
+    const int denominator = profile.value(QStringLiteral("frame_rate_den")).toInt();
+    QString fps = profile.value(QStringLiteral("frame_rate_num")).toString();
+    if (denominator > 1) {
+        fps += QLatin1Char('/') + QString::number(denominator);
+    }
+    return {{QStringLiteral("resolution"), fields.join(QLatin1Char('x'))}, {QStringLiteral("fps"), fps},
+            {QStringLiteral("interlaced"), !profile.value(QStringLiteral("progressive"), true).toBool()},
+            {QStringLiteral("description"), profile.value(QStringLiteral("description"), id).toString()}};
+}
+}
 
 Splash::Splash(const QString version, const QStringList urls, const QStringList profileIds, const QStringList profileNames, bool showWelcome, bool firstRun,
                bool showCrashRecovery, bool wasUpgraded, QObject *parent)
@@ -46,26 +73,31 @@ Splash::Splash(const QString version, const QStringList urls, const QStringList 
     }
 
     if (showWelcome) {
-        // Only advertise generator forms that can be opened in this installation.
-        QVariantList tools;
+        QVariantList installed;
+        QVariantList generators;
         for (const auto &plugin : PluginManager::instance().installedPlugins()) {
-            if (plugin.isAgent()) {
-                continue;
-            }
-            const auto generators = plugin.generators();
-            if (generators.isEmpty()) {
-                tools.append(QVariantMap{{QStringLiteral("plugin"), plugin.id()}, {QStringLiteral("name"), plugin.name()},
-                                         {QStringLiteral("targets"), plugin.targets()}});
-            }
-            for (const auto &card : generators) {
-                tools.append(QVariantMap{{QStringLiteral("plugin"), plugin.id()}, {QStringLiteral("generator"), card.id},
-                                         {QStringLiteral("name"), i18n(card.title.toUtf8().constData())}, {QStringLiteral("group"), plugin.name()},
-                                         {QStringLiteral("targets"), plugin.targets()}});
+            m_installedIds.insert(plugin.id());
+            installed.append(QVariantMap{{QStringLiteral("name"), plugin.name()}, {QStringLiteral("group"), plugin.version()},
+                                         {QStringLiteral("installed"), true}});
+            // Individual generator forms are still searchable by their manifest title.
+            if (!plugin.isAgent()) {
+                const auto cards = plugin.generators();
+                for (const auto &card : cards) {
+                    generators.append(QVariantMap{{QStringLiteral("plugin"), plugin.id()}, {QStringLiteral("generator"), card.id},
+                                                  {QStringLiteral("name"), i18n(card.title.toUtf8().constData())}, {QStringLiteral("group"), plugin.name()}});
+                }
             }
         }
-        bool isPalFps = ProjectManager::getDefaultProjectFormat().endsWith(QLatin1String("_25"));
+        const bool isPalFps = ProjectManager::getDefaultProjectFormat().endsWith(QLatin1String("_25"));
         m_engine->setInitialProperties({{"version", version},
-                                        {"tools", tools},
+                                        {"backend", QVariant::fromValue(this)},
+                                        {"theme", QVariant::fromValue(WunjoTheme::instance())},
+                                        {"hardware", Wizard::hardware()},
+                                        {"savedProfile", savedProfile()},
+                                        {"videoTracks", WunjoSettings::videotracks()},
+                                        {"audioTracks", WunjoSettings::audiotracks()},
+                                        {"installed", installed},
+                                        {"tools", generators},
                                         {"fileNames", fileNames},
                                         {"fileDates", fileDates},
                                         {"urls", urls},
@@ -82,6 +114,13 @@ Splash::Splash(const QString version, const QStringList urls, const QStringList 
                                : QUrl(QStringLiteral("qrc:/qt/qml/online/wunjo/make/Simplesplash.qml")));
     m_rootObject = m_engine->rootObjects().at(0);
     if (showWelcome) {
+        auto &catalog = PluginCatalog::instance();
+        updateCatalog();
+        connect(&catalog, &PluginCatalog::changed, this, &Splash::updateCatalog);
+        connect(&catalog, &PluginCatalog::refreshed, this, [this](bool success) {
+            m_rootObject->setProperty("catalogFailed", !success);
+            m_rootObject->setProperty("catalogLoading", false);
+        });
         connect(m_rootObject, SIGNAL(openTool(QString,QString,QString)), this, SIGNAL(openTool(QString,QString,QString)));
         connect(m_rootObject, SIGNAL(openTool(QString,QString,QString)), this, SIGNAL(releaseLock()));
         connect(m_rootObject, SIGNAL(openBlank()), this, SIGNAL(openBlank()));
@@ -103,7 +142,6 @@ Splash::Splash(const QString version, const QStringList urls, const QStringList 
         connect(m_rootObject, SIGNAL(openOtherFile()), this, SIGNAL(releaseLock()));
         connect(m_rootObject, SIGNAL(openFile(QString)), this, SIGNAL(releaseLock()));
         connect(m_rootObject, SIGNAL(openTemplate(QString)), this, SIGNAL(releaseLock()));
-        connect(m_rootObject, SIGNAL(firstStart(QString, QString, bool, int, int)), this, SIGNAL(releaseLock()));
         connect(m_rootObject, SIGNAL(firstStart(QString, QString, bool, int, int)), this, SIGNAL(firstStart(QString, QString, bool, int, int)));
     } else {
         if (m_hasCrashRecovery || m_wasUpgraded) {
@@ -123,6 +161,44 @@ Splash::Splash(const QString version, const QStringList urls, const QStringList 
         }
     }
     qApp->processEvents(QEventLoop::AllEvents);
+}
+
+void Splash::updateCatalog()
+{
+    QVariantList rows;
+    const QString os = PluginManifest::currentOs();
+    QSet<QString> seen = m_installedIds;
+    const auto entries = PluginCatalog::instance().entries();
+    for (const auto &entry : entries) {
+        if (seen.contains(entry.id) || (!entry.os.isEmpty() && !entry.os.contains(os)) || !entry.fitsThisApp()) {
+            continue;
+        }
+        const QUrl link = QUrl(PluginCatalog::siteUrl()).resolved(QUrl(entry.url));
+        if (!link.isValid() || link.host().isEmpty() || (link.scheme() != QLatin1String("https") && link.scheme() != QLatin1String("http"))) {
+            continue;
+        }
+        seen.insert(entry.id);
+        rows.append(QVariantMap{{QStringLiteral("name"), entry.name}, {QStringLiteral("group"), entry.description},
+                                {QStringLiteral("targets"), entry.topics}, {QStringLiteral("url"), link.toString()}});
+    }
+    m_rootObject->setProperty("available", rows);
+}
+
+void Splash::refreshCatalog()
+{
+    m_rootObject->setProperty("catalogFailed", false);
+    m_rootObject->setProperty("catalogLoading", true);
+    PluginCatalog::instance().refresh();
+}
+
+QVariantMap Splash::checkHardware(bool decoding)
+{
+    return Wizard::checkHardware(decoding);
+}
+
+QString Splash::setDecoding(bool enabled, const QStringList &selected)
+{
+    return Wizard::setDecoding(enabled, selected);
 }
 
 bool Splash::welcomeDisplayed() const

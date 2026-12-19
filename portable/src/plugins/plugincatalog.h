@@ -61,6 +61,7 @@ public:
 
 Q_SIGNALS:
     void changed();
+    void refreshed(bool success);
 
 private:
     PluginCatalog();

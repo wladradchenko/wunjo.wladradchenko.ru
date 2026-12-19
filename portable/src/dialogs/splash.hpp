@@ -6,6 +6,7 @@
 #pragma once
 
 #include <QQmlApplicationEngine>
+#include <QSet>
 
 class QQmlComponent;
 
@@ -21,8 +22,13 @@ public:
     bool wasUpgraded() const;
     bool hasEventLoop() const;
     void setReady();
+    Q_INVOKABLE void refreshCatalog();
+    Q_INVOKABLE QVariantMap checkHardware(bool decoding);
+    Q_INVOKABLE QString setDecoding(bool enabled, const QStringList &selected);
 
 private:
+    void updateCatalog();
+    QSet<QString> m_installedIds;
     QQmlApplicationEngine *m_engine;
     QObject *m_rootObject{nullptr};
     bool m_showWelcome;

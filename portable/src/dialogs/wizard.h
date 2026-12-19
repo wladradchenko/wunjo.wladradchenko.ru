@@ -19,8 +19,9 @@ public:
     static const QString fixWunjoRenderPath();
     static void slotCheckPrograms(QString &infos, QString &warnings, QString &errors);
     static const QString getHWCodecFriendlyName();
-    Q_INVOKABLE QVariantMap checkHardware(bool decoding);
-    Q_INVOKABLE QString setDecoding(bool enabled, const QStringList &selected);
+    static QVariantMap hardware();
+    Q_INVOKABLE static QVariantMap checkHardware(bool decoding);
+    Q_INVOKABLE static QString setDecoding(bool enabled, const QStringList &selected);
     Q_INVOKABLE void openManual();
 
 private:
@@ -28,9 +29,8 @@ private:
     void runUpdateMimeDatabase();
     void adjustSettings();
     bool checkHwEncoder(const QString &name, const QStringList &args, const QTemporaryFile &file);
-    void testHwEncoders();
+    static void testHwEncoders();
     void checkMltComponents();
-    QVariantMap hardware() const;
 
     QString m_errors;
     QString m_warnings;

@@ -93,10 +93,12 @@ void PluginCatalog::refresh()
         m_fetching = false;
         reply->deleteLater();
         if (reply->error() != QNetworkReply::NoError) {
+            Q_EMIT refreshed(false);
             return; // offline, or the site is down: the kept list stands
         }
         const QByteArray json = reply->readAll();
         if (!parse(json)) {
+            Q_EMIT refreshed(false);
             return;
         }
         QFile cache(cacheFile());
@@ -104,6 +106,7 @@ void PluginCatalog::refresh()
             cache.write(json);
         }
         Q_EMIT changed();
+        Q_EMIT refreshed(true);
     });
 }
 

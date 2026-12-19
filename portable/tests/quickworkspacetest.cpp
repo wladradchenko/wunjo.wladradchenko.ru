@@ -253,6 +253,21 @@ void checkBin(ProjectBinPanel *bin, ProjectSortProxyModel &proxy)
     pointer(QEvent::MouseButtonRelease, gap);
     CHECK_FALSE(proxy.selectionModel()->hasSelection());
     CHECK(clicks.size() == 1);
+    // A project can already contain folders while the import hint is shown.
+    grid->setHasMedia(false);
+    auto *hint = view->findChild<QQuickItem *>(u"binImportHint"_s);
+    REQUIRE(hint);
+    grid->setIconSize({174, 98});
+    view->setSize({230, 550});
+    REQUIRE(QTest::qWaitFor([&] { return hint->isVisible() && hint->y() > grid->visualRect(first).bottom(); }));
+    const auto tileSize = grid->visualRect(first).size();
+    view->setSize({368, 110});
+    REQUIRE(QTest::qWaitFor([&] { return !hint->isVisible(); }));
+    CHECK(grid->visualRect(first).size() == tileSize);
+    view->setSize({368, 550});
+    REQUIRE(QTest::qWaitFor([&] { return hint->isVisible(); }));
+    grid->setHasMedia(true);
+    CHECK_FALSE(hint->isVisible());
     tree = bin->replaceView(false);
     tree->setIconSize({96, 54});
     tree->setProjectModel(&proxy);

@@ -1361,6 +1361,55 @@ TEST_CASE("Command search focuses the query on reopen and closes before dispatch
     CHECK_FALSE(search->isVisible());
 }
 
+TEST_CASE("Welcome actions stay visible when scrolling and resizing", "[quickpanel][welcome]")
+{
+    QQmlEngine engine;
+    KLocalization::setupLocalizedContext(&engine);
+    QQmlComponent component(&engine);
+    component.loadFromModule(u"online.wunjo.make"_s, u"Splash"_s);
+    std::unique_ptr<QQuickWindow> window(qobject_cast<QQuickWindow *>(
+        component.createWithInitialProperties({{u"firstRun"_s, false}, {u"actionsEnabled"_s, true}})));
+    REQUIRE(window);
+    REQUIRE(QTest::qWaitForWindowExposed(window.get()));
+    auto *search = window->findChild<QQuickItem *>(u"welcomeSearch"_s);
+    auto *editor = window->findChild<QQuickItem *>(u"welcomeOpenEditor"_s);
+    auto *scroll = window->findChild<QQuickItem *>(u"welcomeScroll"_s);
+    auto *bar = window->findChild<QQuickItem *>(u"welcomeScrollBar"_s);
+    auto *contribute = window->findChild<QQuickItem *>(u"welcomeContribute"_s);
+    auto *startup = window->findChild<QQuickItem *>(u"welcomeOnStartup"_s);
+    REQUIRE(search);
+    REQUIRE(editor);
+    REQUIRE(scroll);
+    REQUIRE(bar);
+    REQUIRE(contribute);
+    REQUIRE(startup);
+    auto *field = search->property("background").value<QQuickItem *>();
+    auto *surface = editor->property("background").value<QQuickItem *>();
+    REQUIRE(field);
+    REQUIRE(surface);
+    const auto bounds = [](QQuickItem *item) { return item->mapRectToScene(item->boundingRect()); };
+    for (const QSize size : {QSize(1870, 800), window->minimumSize()}) {
+        window->resize(size);
+        REQUIRE(QTest::qWaitFor([&] { return bounds(bar).right() == size.width(); }));
+        CHECK(bounds(field).top() == bounds(surface).top());
+        CHECK(bounds(field).height() == bounds(surface).height());
+        const auto left = bounds(contribute);
+        const auto right = bounds(startup);
+        CHECK(left.top() >= bounds(scroll).bottom());
+        CHECK(right.right() <= size.width());
+        CHECK(right.bottom() <= size.height());
+        CHECK_FALSE(left.intersects(right));
+        REQUIRE(scroll->setProperty("contentY", 100));
+        CHECK(bounds(contribute) == left);
+        CHECK(bounds(startup) == right);
+    }
+    QSignalSpy link(window.get(), SIGNAL(openLink(QString)));
+    QTest::mouseClick(window.get(), Qt::LeftButton, {}, bounds(contribute).center().toPoint());
+    REQUIRE(link.size() == 1);
+    CHECK(link.first().first().toString() == u"https://github.com/wladradchenko/wunjo.wladradchenko.ru/discussions"_s);
+    CHECK_FALSE(window->property("starting").toBool());
+}
+
 TEST_CASE("Welcome search opens one installed generator, without starting another project", "[quickpanel][welcome]")
 {
     QQmlEngine engine;
@@ -1394,37 +1443,21 @@ TEST_CASE("Welcome search opens one installed generator, without starting anothe
     CHECK(project.isEmpty());
 }
 
-TEST_CASE("Welcome tiles route to an installed generator or the matching plugin category", "[quickpanel][welcome]")
+// Repeater delegates are visual children, owned by the repeater's model.
+static QQuickItem *welcomeItem(QQuickItem *parent, const QString &name)
 {
-    QQmlEngine engine;
-    KLocalization::setupLocalizedContext(&engine);
-    QQmlComponent component(&engine);
-    component.loadFromModule(u"online.wunjo.make"_s, u"Splash"_s);
-    const QVariantMap initial{{u"firstRun"_s, false}, {u"actionsEnabled"_s, true}};
-    std::unique_ptr<QQuickWindow> window(qobject_cast<QQuickWindow *>(component.createWithInitialProperties(initial)));
-    REQUIRE(window);
-    window->resize(window->minimumSize());
-    REQUIRE(QTest::qWaitForWindowExposed(window.get()));
-    auto *tile = window->findChild<QQuickItem *>(u"welcomeVideo"_s);
-    REQUIRE(tile);
-    QSignalSpy opened(window.get(), SIGNAL(openTool(QString, QString, QString)));
-    SECTION("No installed generator")
-    {
-        REQUIRE(QMetaObject::invokeMethod(tile, "click"));
-        REQUIRE(opened.size() == 1);
-        CHECK(opened.first() == QVariantList{u"generator"_s, QString(), QString()});
+    if (parent->objectName() == name && parent->isVisible()) {
+        return parent;
     }
-    SECTION("Generator is available")
-    {
-        const QVariantMap card{{u"plugin"_s, u"example"_s}, {u"generator"_s, u"text-to-video"_s}, {u"name"_s, u"Example"_s}};
-        REQUIRE(window->setProperty("tools", QVariantList{card}));
-        REQUIRE(QMetaObject::invokeMethod(tile, "click"));
-        REQUIRE(opened.size() == 1);
-        CHECK(opened.first() == QVariantList{QString(), u"example"_s, u"text-to-video"_s});
+    for (auto *child : parent->childItems()) {
+        if (auto *match = welcomeItem(child, name)) {
+            return match;
+        }
     }
+    return nullptr;
 }
 
-TEST_CASE("First launch keeps the vertical format and track defaults", "[quickpanel][welcome]")
+TEST_CASE("Welcome uses bin commands and keeps setup on the home page", "[quickpanel][welcome]")
 {
     QQmlEngine engine;
     KLocalization::setupLocalizedContext(&engine);
@@ -1434,11 +1467,94 @@ TEST_CASE("First launch keeps the vertical format and track defaults", "[quickpa
     std::unique_ptr<QQuickWindow> window(qobject_cast<QQuickWindow *>(component.createWithInitialProperties({{u"actionsEnabled"_s, true}})));
     REQUIRE(window);
     REQUIRE(QTest::qWaitForWindowExposed(window.get()));
-    auto *button = window->findChild<QQuickItem *>(u"portraitProfile"_s);
-    REQUIRE(button);
+    const auto item = [&](const QString &name) { return welcomeItem(window->contentItem(), name); };
+    const auto click = [&](const QString &name) {
+        auto *button = item(name);
+        REQUIRE(button);
+        REQUIRE(button->isEnabled());
+        REQUIRE(QMetaObject::invokeMethod(button, "click"));
+    };
     QSignalSpy started(window.get(), SIGNAL(firstStart(QString, QString, bool, int, int)));
-    QTest::mouseClick(window.get(), Qt::LeftButton, {}, button->mapToScene(button->boundingRect().center()).toPoint());
-    REQUIRE(QMetaObject::invokeMethod(window.get(), "beginSetup"));
-    REQUIRE(started.size() == 1);
-    CHECK(started.first() == QVariantList{u"1080x1920x709x1x1x9x16"_s, u"25"_s, false, 2, 2});
+    QSignalSpy tool(window.get(), SIGNAL(openTool(QString, QString, QString)));
+    QSignalSpy blank(window.get(), SIGNAL(openBlank()));
+    REQUIRE(item(u"welcomeProfile"_s));
+    REQUIRE(item(u"welcomeLight"_s));
+    REQUIRE(item(u"welcomeDark"_s));
+    REQUIRE(item(u"welcomeHardware"_s));
+
+    SECTION("The default cover lines up with both project buttons")
+    {
+        auto *title = item(u"welcomeTitle"_s);
+        auto *first = item(u"welcomePrimary"_s);
+        auto *last = item(u"welcomeOpenFile"_s);
+        REQUIRE(title);
+        REQUIRE(first);
+        REQUIRE(last);
+        const auto titleWidth = title->property("paintedWidth").toReal();
+        const auto buttonsWidth = last->mapToItem(first, {last->width(), 0}).x();
+        CHECK(qAbs(titleWidth - buttonsWidth) < 9);
+        CHECK(title->property("font").value<QFont>().family() == u"Inter"_s);
+        CHECK(title->property("text").toString() == u"Wunjo Make"_s);
+    }
+    SECTION("Recent project cover opens the indicated project")
+    {
+        QSignalSpy opened(window.get(), SIGNAL(openFile(QString)));
+        window->setProperty("fileNames", QStringList{u"Journey.wmproj"_s});
+        window->setProperty("urls", QStringList{u"/media/Journey.wmproj"_s});
+        CHECK(item(u"welcomeTitle"_s)->property("text").toString() == u"Journey"_s);
+        click(u"welcomePrimary"_s);
+        REQUIRE(opened.size() == 1);
+        CHECK(opened.first().first().toString() == u"/media/Journey.wmproj"_s);
+        CHECK(blank.isEmpty());
+    }
+    SECTION("Quick actions dispatch once without a plugin")
+    {
+        const auto command = GENERATE("add_clip", "add_text_clip", "add_slide_clip", "add_color_clip");
+        click(QString::fromLatin1(command));
+        REQUIRE(tool.size() == 1);
+        CHECK(tool.first() == QVariantList{QString::fromLatin1(command), QString(), QString()});
+        CHECK(blank.isEmpty());
+        CHECK(started.isEmpty());
+    }
+    SECTION("Vertical profile is applied before a single editor launch")
+    {
+        click(u"welcomeProfile"_s);
+        click(u"portraitProfile"_s);
+        click(u"welcomeApply"_s);
+        REQUIRE(item(u"welcomeLight"_s));
+        CHECK(started.isEmpty());
+        CHECK(blank.isEmpty());
+        click(u"welcomeOpenEditor"_s);
+        REQUIRE(started.size() == 1);
+        CHECK(started.first() == QVariantList{u"1080x1920x709x1x1x9x16"_s, u"25"_s, false, 2, 2});
+        CHECK(blank.size() == 1);
+    }
+    SECTION("Esc cancels draft profile changes")
+    {
+        click(u"welcomePrimary"_s);
+        click(u"portraitProfile"_s);
+        QTest::keyClick(window.get(), Qt::Key_Escape);
+        REQUIRE(item(u"welcomeProfile"_s));
+        click(u"welcomeOpenEditor"_s);
+        CHECK(blank.size() == 1);
+        CHECK(started.isEmpty());
+    }
+    SECTION("Installed rows are informational and only catalog links open the browser")
+    {
+        QSignalSpy link(window.get(), SIGNAL(openLink(QString)));
+        const QVariantMap local{{u"name"_s, u"Local"_s}, {u"installed"_s, true}};
+        const QVariantMap remote{{u"name"_s, u"Remote"_s}, {u"url"_s, u"https://example.org/product"_s}};
+        window->setProperty("installed", QVariantList{local});
+        window->setProperty("available", QVariantList{remote});
+        click(u"welcomePage3"_s);
+        REQUIRE(item(u"installedPlugin"_s));
+        CHECK_FALSE(item(u"installedPlugin"_s)->isEnabled());
+        click(u"storePlugin"_s);
+        REQUIRE(link.size() == 1);
+        CHECK(link.first().first().toString() == remote.value(u"url"_s).toString());
+        CHECK_FALSE(window->property("starting").toBool());
+        CHECK(tool.isEmpty());
+        click(u"welcomePage0"_s);
+        REQUIRE(item(u"welcomeProfile"_s));
+    }
 }

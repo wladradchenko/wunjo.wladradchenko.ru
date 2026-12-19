@@ -6000,9 +6000,7 @@ msgstr "Ошибка связи с заданием сборки"
 #: src/bin/bin.cpp:130
 #, kde-format
 msgid "Double click or drop files here to import media"
-msgstr ""
-"Сделайте двойной щелчок или перетащите файлы сюда для импорта мультимедийных "
-"данных"
+msgstr "Перетащите файлы сюда или дважды щёлкните для импорта"
 
 #: src/bin/bin.cpp:214 src/bin/bin.cpp:594 src/monitor/view/ClipMonitor.qml:537
 #, kde-format
@@ -9834,6 +9832,11 @@ msgstr "Выбрать папку"
 msgid "Show menu for %1"
 msgstr "Открыть меню «%1»"
 
+#: src/core.cpp:2393
+#, kde-format
+msgid "Could not open the browser. Copy this link into your browser:\n%1"
+msgstr "Не удалось открыть браузер. Скопируйте ссылку в адресную строку:\n%1"
+
 #: src/project/projectmanager.cpp:686
 #, kde-format
 msgctxt "@title:window"
@@ -9909,8 +9912,125 @@ msgstr "Помогите нам сделать Wunjo ещё лучше"
 
 #: src/dialogs/Splash.qml:725
 #, kde-format
-msgid "Contribute…"
-msgstr "Принять участие…"
+msgid "Contribute"
+msgstr "Принять участие"
+
+#: src/dialogs/clipcreationdialog.cpp
+msgctxt "@title:window"
+msgid "Add Clip or Folder"
+msgstr "Добавить клип или папку"
+
+#: src/dialogs/Splash.qml
+msgid "Search plugin catalog"
+msgstr "Искать в каталоге плагинов"
+
+#: src/dialogs/Splash.qml
+msgid "No recent project profiles."
+msgstr "Здесь появятся профили созданных проектов."
+
+#: src/dialogs/Splash.qml
+msgid "No recent projects."
+msgstr "Здесь появятся недавно открытые проекты."
+
+#: src/core.cpp
+msgid "This action is unavailable."
+msgstr "Это действие недоступно."
+
+#: src/qml/WelcomeSetup.qml
+msgid "Check"
+msgstr "Проверить"
+
+#: src/qml/WelcomeSetup.qml
+msgid "Quick setup"
+msgstr "Быстрая настройка"
+
+#: src/qml/WelcomeSetup.qml
+msgid "Project profile"
+msgstr "Профиль проекта"
+
+#: src/qml/WelcomeSetup.qml
+msgid "Hardware acceleration"
+msgstr "Аппаратное ускорение"
+
+#: src/qml/WelcomeSetup.qml
+msgid "Done"
+msgstr "Готово"
+
+#: src/qml/WelcomeSetup.qml
+msgid "Dark"
+msgstr "Тёмная"
+
+#: src/qml/WelcomeSetup.qml
+msgid "Custom color…"
+msgstr "Другой цвет…"
+
+#: src/qml/WelcomeSetup.qml
+msgid "Choose primary color"
+msgstr "Выберите основной цвет"
+
+#: src/qml/WelcomeSetup.qml
+msgid "Check whether your graphics card can speed up video processing."
+msgstr "Проверьте, может ли видеокарта ускорить обработку видео."
+
+#: src/qml/WelcomeSetup.qml
+msgid "Back"
+msgstr "Назад"
+
+#: src/dialogs/Splash.qml
+msgid "Video, images and audio"
+msgstr "Видео, изображения и звук"
+
+#: src/dialogs/Splash.qml
+msgid "Turn a sequence of frames into a video"
+msgstr "Видео из последовательности кадров"
+
+#: src/dialogs/Splash.qml
+msgid "Store"
+msgstr "В магазин"
+
+#: src/dialogs/Splash.qml
+msgid "Showing the last available catalog."
+msgstr "Показан последний загруженный каталог."
+
+#: src/dialogs/Splash.qml
+msgid "Recent project profiles"
+msgstr "Недавние профили проекта"
+
+#: src/dialogs/Splash.qml
+msgid "Quick actions"
+msgstr "Быстрые действия"
+
+#: src/dialogs/Splash.qml
+msgid "No results"
+msgstr "Ничего не найдено"
+
+#: src/dialogs/Splash.qml
+msgid "No plugins installed yet."
+msgstr "Пока нет установленных плагинов."
+
+#: src/dialogs/Splash.qml
+msgid "New Project"
+msgstr "Новый проект"
+
+#: src/dialogs/Splash.qml
+msgid "Create a title or place text over video"
+msgstr "Заставка или текст поверх видео"
+
+#: src/dialogs/Splash.qml
+msgid "Clear search"
+msgstr "Очистить поиск"
+
+#: src/dialogs/Splash.qml
+msgid "Catalog unavailable."
+msgstr "Каталог недоступен."
+
+#: src/dialogs/Splash.qml
+msgid "Available in the store"
+msgstr "Доступные в магазине"
+
+#: src/dialogs/Splash.qml
+msgid "A solid background for your video"
+msgstr "Однотонный фон для видео"
 
 #: src/dialogs/Splash.qml:784
 #, kde-format
@@ -50661,9 +50781,6 @@ msgstr "Вкл.: только голос, без фона. Выкл.: тольк
 
 #~ msgid "Configure Tracks"
 #~ msgstr "Изменить параметры дорожек"
-
-#~ msgid "Check"
-#~ msgstr "Проверить"
 
 #~ msgid "Show video thumbnails"
 #~ msgstr "Показывать миниатюры видео"

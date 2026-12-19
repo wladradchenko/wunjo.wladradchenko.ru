@@ -75,7 +75,7 @@ bool Wizard::run(QWindow *owner)
     return true;
 }
 
-QVariantMap Wizard::hardware() const
+QVariantMap Wizard::hardware()
 {
     const QString codecs = WunjoSettings::supportedHWCodecs().join(QLatin1Char(' '));
     QVariantList options;
@@ -553,6 +553,17 @@ bool Wizard::checkHwEncoder(const QString &name, const QStringList &args, const 
 
 void Wizard::testHwEncoders()
 {
+    // Quick setup can be opened before the first-run program checks.
+    QString ffmpeg = WunjoSettings::ffmpegpath();
+    if (!QFileInfo::exists(ffmpeg)) {
+        ffmpeg = QStandardPaths::findExecutable(QStringLiteral("ffmpeg%1").arg(FFMPEG_SUFFIX), {qApp->applicationDirPath()});
+        if (ffmpeg.isEmpty()) {
+            ffmpeg = QStandardPaths::findExecutable(QStringLiteral("ffmpeg%1").arg(FFMPEG_SUFFIX));
+        }
+        if (ffmpeg.isEmpty()) {
+            return;
+        }
+    }
     QProcess hwEncoders;
     QStringList workingCodecs;
     const auto possibleCodecs = EncodingProfilesManager::hardwareCodecs();
@@ -582,7 +593,7 @@ void Wizard::testHwEncoders()
         QProcess proc;
         proc.setStandardOutputFile(QProcess::nullDevice());
         proc.setReadChannel(QProcess::StandardError);
-        proc.start(WunjoSettings::ffmpegpath(), args, QIODevice::ReadOnly);
+        proc.start(ffmpeg, args, QIODevice::ReadOnly);
         bool started = proc.waitForStarted(2000);
         bool finished = false;
         QCoreApplication::processEvents();
@@ -600,7 +611,7 @@ void Wizard::testHwEncoders()
     // Testing NVIDIA SCALER
     QStringList args3{"-hide_banner", "-filters"};
     qDebug() << "// FFMPEG ARGS: " << args3;
-    hwEncoders.start(WunjoSettings::ffmpegpath(), args3);
+    hwEncoders.start(ffmpeg, args3);
     bool nvScalingSupported = false;
     if (hwEncoders.waitForFinished(5000)) {
         QByteArray output = hwEncoders.readAll();

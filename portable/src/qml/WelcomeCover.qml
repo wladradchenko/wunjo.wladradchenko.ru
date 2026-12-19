@@ -9,6 +9,8 @@ Item {
     property url source: "qrc:/pics/welcome.webp"
     property bool shaded: true
     property real focusY: 0.78
+    property real focusX: 0.5
+    property real zoom: 1
     Rectangle {
         id: mask
         anchors.fill: parent
@@ -28,9 +30,9 @@ Item {
         Image {
             source: cover.source
             readonly property real ratio: sourceSize.width / Math.max(1, sourceSize.height)
-            width: Math.max(parent.width, parent.height * ratio)
+            width: Math.max(parent.width * cover.zoom, parent.height * ratio)
             height: width / Math.max(0.01, ratio)
-            x: (parent.width - width) / 2
+            x: (parent.width - width) * cover.focusX
             // Keep the subject in view across different banner sizes.
             y: Math.round((parent.height - height) * cover.focusY)
         }

@@ -6,7 +6,6 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 // KLocalizedQmlContext include has to be before mlt includes,
 // because it breaks due to some macros in MLT
 #include "layouts/editorcommands.h"
-#include "dialogs/settings/wunjosettingsdialog.h"
 #include <KActionCollection>
 #include <KLocalizedQmlContext>
 
@@ -244,16 +243,6 @@ void Core::buildSplash(bool firstRun, bool showWelcome, bool showCrashRecovery, 
         }
         QStringList profileIds = WunjoSettings::recentProfiles();
         QStringList profileNames = WunjoSettings::recentProfileNames();
-        if (profileIds.isEmpty()) {
-            // Insert default profile
-            if (!WunjoSettings::default_profile().isEmpty() && WunjoSettings::default_profile() != QLatin1String("atsc_1080p_25")) {
-                profileIds = {WunjoSettings::default_profile()};
-                profileNames = {WunjoSettings::default_profile()};
-            } else {
-                profileIds = {QStringLiteral("atsc_1080p_25")};
-                profileNames = {QStringLiteral("HD 1080p 25 fps")};
-            }
-        }
         m_splash = new Splash(QString(WUNJO_VERSION), urls.values(), profileIds, profileNames, true, firstRun, showCrashRecovery, wasUpgraded);
     } else {
         m_splash = new Splash(QString(WUNJO_VERSION), {}, {}, {}, false, firstRun, showCrashRecovery, wasUpgraded);
@@ -289,19 +278,16 @@ void Core::buildSplash(bool firstRun, bool showWelcome, bool showCrashRecovery, 
                 if (!currentDoc() || closing) {
                     return;
                 }
-                if (target == QLatin1String("chat")) {
-                    if (auto *chat = commands().action(QStringLiteral("raise_chat"))) {
-                        chat->trigger();
-                    }
-                } else if (!generator.isEmpty()) {
+                if (!generator.isEmpty()) {
                     m_mainWindow->openGeneratorCard(plugin, generator);
+                    return;
+                }
+                // Use the same actions and dialogs as the project bin, after
+                // project creation and recovery have completed.
+                if (auto *action = commands().action(target); action && action->isEnabled()) {
+                    action->trigger();
                 } else {
-                    m_mainWindow->showPluginSettings(plugin);
-                    if (!target.isEmpty()) {
-                        if (auto *dialog = WunjoSettingsDialog::instance()) {
-                            dialog->filterPlugins(target);
-                        }
-                    }
+                    Q_EMIT displayBinMessage(i18n("This action is unavailable."), KMessageWidget::Warning, {});
                 }
             }, Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
         });
@@ -363,23 +349,13 @@ void Core::buildSplash(bool firstRun, bool showWelcome, bool showCrashRecovery, 
                 }
             }
         });
-        if (m_splash->hasCrashRecovery()) {
-            connect(m_splash, &Splash::firstStart, this, [&](QString descriptiveString, QString fps, bool interlaced, int vTracks, int aTracks) {
-                connect(this, &Core::mainWindowReady, this, [&, descriptiveString, fps, interlaced, vTracks, aTracks]() {
-                    startFromGuessedProfile(descriptiveString, fps, interlaced, vTracks, aTracks);
-                });
-            });
-        } else {
-            connect(m_splash, &Splash::firstStart, this, [&](QString descriptiveString, QString fps, bool interlaced, int vTracks, int aTracks) {
-                if (!guiReady()) {
-                    connect(this, &Core::mainWindowReady, this, [&, descriptiveString, fps, interlaced, vTracks, aTracks]() {
-                        startFromGuessedProfile(descriptiveString, fps, interlaced, vTracks, aTracks);
-                    });
-                } else {
-                    startFromGuessedProfile(descriptiveString, fps, interlaced, vTracks, aTracks);
-                }
-            });
-        }
+        // The profile is submitted before the chosen launch action. Only the
+        // latter starts a project and releases the splash event loop.
+        connect(m_splash, &Splash::firstStart, this, [this](QString resolution, QString fps, bool interlaced, int videoTracks, int audioTracks) {
+            connect(this, &Core::mainWindowReady, this, [this, resolution, fps, interlaced, videoTracks, audioTracks]() {
+                startFromGuessedProfile(resolution, fps, interlaced, videoTracks, audioTracks);
+            }, Qt::SingleShotConnection);
+        });
         m_splash->setReady();
     } else {
         // Simple splash
@@ -592,19 +568,17 @@ void Core::startFromGuessedProfile(QString descriptiveString, QString fps, bool 
         darDen = profileParams.at(6).toInt();
     }
     ProfileParam guessProfile(width, height, fpsNum, fpsDen, darNum, darDen, sarNum, sarDen, colorSpace, interlaced);
-    const QString matchingProfile = ProfileRepository::get()->findMatchingProfile(&guessProfile);
-    if (!matchingProfile.isEmpty()) {
-        qDebug() << "=============\n\nFOUND MATCHING PROFILE: " << matchingProfile << "FROM DATA: " << descriptiveString << ", " << fps;
-        WunjoSettings::setDefault_profile(matchingProfile);
-    } else {
-        qDebug() << "=================\n\nCOULD NOT FIND PROFILE BASED ON STRING: " << descriptiveString << ", FRAME RATE: " << fps
-                 << ", INTERLACED: " << interlaced;
+    QString matchingProfile = ProfileRepository::get()->findMatchingProfile(&guessProfile);
+    if (matchingProfile.isEmpty()) {
+        guessProfile.m_description = QStringLiteral("%1x%2%3 %4 fps").arg(width).arg(height).arg(interlaced ? QLatin1Char('i') : QLatin1Char('p')).arg(fps);
+        matchingProfile = ProfileRepository::get()->saveProfile(&guessProfile);
     }
-
+    if (!matchingProfile.isEmpty()) {
+        WunjoSettings::setDefault_profile(matchingProfile);
+    }
     WunjoSettings::setVideotracks(vTracks);
     WunjoSettings::setAudiotracks(aTracks);
-    m_mainWindow->showEditor();
-    QMetaObject::invokeMethod(pCore->projectManager(), "slotLoadOnOpen", Qt::QueuedConnection);
+    WunjoSettings::self()->save();
 }
 
 void Core::restoreLayout()
@@ -2389,7 +2363,9 @@ void Core::openLink(const QUrl &link)
         // Stop
         return;
     }
-    QDesktopServices::openUrl(link);
+    if (!QDesktopServices::openUrl(link)) {
+        Prompt::error(QGuiApplication::focusWindow(), i18n("Could not open the browser. Copy this link into your browser:\n%1", link.toDisplayString()));
+    }
 }
 
 void Core::openLinkOutsideAppImage(const QUrl &link)

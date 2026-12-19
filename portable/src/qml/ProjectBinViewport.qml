@@ -246,12 +246,18 @@ FocusScope {
     }
 
     Column {
-        anchors.centerIn: parent
-        width: Math.min(parent.width * 0.84, 280)
-        visible: !root.hasMedia
+        // The bin can contain folders even before the first clip is imported.
+        id: emptyHint
+        objectName: "binImportHint"
+        parent: viewFrame
+        readonly property real freeHeight: content.height - (root.activeView?.contentHeight ?? 0)
+        width: Math.max(0, Math.min(content.width - 16, 280))
+        x: (content.width - width) / 2
+        y: content.height - (freeHeight + implicitHeight) / 2
+        visible: !root.hasMedia && freeHeight >= implicitHeight + 24
         spacing: 10
         Kirigami.Icon {
-            visible: viewFrame.height > 120
+            visible: emptyHint.freeHeight >= importHint.implicitHeight + height + emptyHint.spacing + 24
             anchors.horizontalCenter: parent.horizontalCenter
             width: 30
             height: 30
@@ -260,7 +266,9 @@ FocusScope {
             color: colors.accent
         }
         Label {
+            id: importHint
             width: parent.width
+            font.pixelSize: 13
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
             text: KI18n.i18n("Double click or drop files here to import media")
@@ -309,13 +317,13 @@ FocusScope {
             id: grid
             readonly property real verticalGutter: verticalBar.implicitWidth + 4
             readonly property real horizontalGutter: 0
-            readonly property real preferredCellWidth: Math.max(74, root.entries.thumbnailSize.width + 6)
-            readonly property int columnCount: Math.max(1, Math.round(width / preferredCellWidth))
+            // Use the zoom's height as the tile size, independent of project aspect ratio.
+            readonly property real preferredCellWidth: Math.max(74, root.entries.thumbnailSize.height + 8)
             clip: true
             focus: true
             model: root.entries
-            cellWidth: Math.max(1, Math.floor(width / columnCount))
-            cellHeight: Math.max(42, Math.round((cellWidth - 10) * 9 / 16)) + Math.ceil(gridFont.height) * 2 + 10
+            cellWidth: Math.max(1, Math.min(width, preferredCellWidth))
+            cellHeight: Math.max(42, Math.round((cellWidth - 8) * 9 / 16)) + Math.ceil(gridFont.height) * 2 + 10
             FontMetrics { id: gridFont }
             delegate: MediaEntry {
                 width: grid.cellWidth
@@ -554,7 +562,7 @@ FocusScope {
             id: streams
             readonly property real viewportRight: (root.activeView?.contentX ?? 0) + root.viewportWidth - 4
             // Keep the whole thumbnail draggable when there is no room above the duration.
-            visible: entry.audioVideo && entry.ready && (!entry.gridLayout || thumb.height >= height + 30)
+            visible: entry.audioVideo && entry.ready && (!entry.gridLayout || thumb.height >= height + 28)
             width: entry.gridLayout ? 56 : 48
             height: entry.gridLayout ? 26 : 24
             x: entry.gridLayout ? thumb.x + thumb.width - width - 4
@@ -612,8 +620,6 @@ FocusScope {
                 color: entry.selected ? (entry.gridLayout ? colors.accent : colors.highlightedText) : colors.text
                 font.weight: entry.gridLayout ? Font.Normal : Font.DemiBold
                 font.pixelSize: entry.gridLayout ? 13 : 14
-                fontSizeMode: entry.gridLayout && entry.folder ? Text.HorizontalFit : Text.FixedSize
-                minimumPixelSize: 11
                 maximumLineCount: entry.gridLayout ? 2 : 1
                 wrapMode: entry.gridLayout ? Text.Wrap : Text.NoWrap
                 elide: Text.ElideMiddle
