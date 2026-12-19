@@ -70,8 +70,18 @@ Preview with motion_preview(scene_id, frame) at meaningful frames.
 Read motion_status() immediately afterward for the latest preview's elements.
 Match scene_id and frame. Each element includes id, x, y, width and height
 in normalized coordinates relative to the top left of the frame. Check the
-result against the brief. motion_render(scene_id) starts a render. Match the
-job id and wait for motion_status() to report done. Re-rendering updates
-the existing clip and all of its timeline uses. Only when requested, insert
-the returned bin ID once on a free video track above the intended footage.
-Verify the composite with render_frame. Project saves include the sources.
+result against the brief. Stop here for a preview-only or source-only request.
+
+Finish a new animation in the editor with motion_render(scene_id). For an
+intro at the start, pass position=0. Otherwise the default is the playhead
+when rendering starts. For a bin-only request pass add_to_timeline=false.
+Re-rendering updates existing uses in place. Do not insert a second copy.
+Use the editor renderer directly. Only export a separate MP4 or run an
+external encoder if the user explicitly requests a separate file.
+Match the job id and poll motion_status() until done or failed. Check the
+result before claiming success. For bin-only delivery, verify binIds and
+tell the user which clip is selected in the Project Bin. If timeline_error
+is present, explain that the clip is in the Project Bin and placement failed.
+When timeline is present, verify it with render_frame(frame=timeline.preview_frame)
+and tell the user the clip name, track and start time. Project saves include
+the sources.

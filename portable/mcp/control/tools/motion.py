@@ -110,11 +110,15 @@ def register(mcp, helpers):
         return inspect(ctx, scene_id, "frames", inline_image, frames=frames or [])
 
     @mcp.tool()
-    def motion_render(ctx: Context, scene_id: str) -> str:
-        """Render transparent MOV and add or update the bin clip and its timeline instances.
-        Poll motion_status. Insert a NEW clip on the timeline separately when requested.
+    def motion_render(ctx: Context, scene_id: str, add_to_timeline: bool = True, position: int = -1) -> str:
+        """Finish a Motion composition in the editor. Renders a silent transparent MOV into the bin.
+        Places it once above the footage at the playhead (-1) or a timeline frame (0 for an intro).
+        Existing instances update in place. Set add_to_timeline=false to skip new placement.
+        For preview only use motion_frames. Poll motion_status for timeline or timeline_error.
         """
-        return send(ctx, "render", scene_id=scene_id)
+        if position < -1:
+            return "ERROR: Use -1 for the playhead or a nonnegative timeline frame."
+        return send(ctx, "render", scene_id=scene_id, add_to_timeline=add_to_timeline, position=position)
 
     @mcp.tool()
     def motion_status(ctx: Context) -> str:

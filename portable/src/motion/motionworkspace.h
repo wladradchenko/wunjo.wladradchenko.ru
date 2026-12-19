@@ -35,6 +35,8 @@ Q_SIGNALS:
 private:
     explicit MotionWorkspace(WunjoDoc *doc);
     QVariantMap render(const QString &sceneId, const QVariantMap &options);
+    void finishImport(const QUuid &sequence, int position, int playhead, int attempts = 0);
+    void placeOnTimeline(const QUuid &sequence, int position, int playhead, const QStringList &ids);
     QStringList binClips(const QString &sceneId) const;
     void saveScenes(const QString &sceneId);
     QString m_base;

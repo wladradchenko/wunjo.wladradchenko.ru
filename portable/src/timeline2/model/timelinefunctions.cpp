@@ -25,6 +25,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "wunjosettings.h"
 #include "mainwindow.h"
 #include "monitor/monitor.h"
+#include "monitor/monitormanager.h"
 #include "project/projectmanager.h"
 #include "snapmodel.hpp"
 #include "timelineitemmodel.hpp"
@@ -77,6 +78,91 @@ QMap<int, int> spacerUngroupedItems;
 int spacerMinPosition(-1);
 int spacerMaxPosition(-1);
 QSemaphore semaphore(1);
+
+/** @brief Put a generated clip at @p frame of the timeline @p uuid.
+ *
+ * A voiceover belongs where the playhead was when it was asked for, so the
+ * existing audio tracks are tried first, top down: the timeline refuses an
+ * insertion where something already lies, and the first track that takes it
+ * keeps the project from growing a new track per sentence. Only when none has
+ * room is a track added, on top of the audio stack.
+ *
+ * A generated video that carries sound (a model that speaks the lines of its
+ * prompt) goes in as both halves, each on a track of its kind, grouped the way
+ * a dropped A/V clip is — a picture placed without its sound looks like a
+ * silent result, and halves that are not grouped drift apart on the first move. */
+bool TimelineFunctions::placeGeneratedClip(const QUuid &uuid, int frame, const QString &binId, bool overlay)
+{
+    WunjoDoc *doc = pCore->currentDoc();
+    if (binId.isEmpty() || frame < 0 || !doc || uuid.isNull() || !pCore->window()->getTimeline(uuid)) {
+        return false;
+    }
+    std::shared_ptr<TimelineItemModel> timeline = doc->getTimeline(uuid, true);
+    std::shared_ptr<ProjectClip> master = pCore->projectItemModel()->getClipByBinID(binId);
+    if (!timeline || !master) {
+        return false;
+    }
+    const ClipType::ProducerType type = master->clipType();
+    const bool wantsVideo = type != ClipType::Audio;
+    const bool wantsAudio = type == ClipType::Audio || master->hasAudioAndVideo();
+    Fun undo = []() { return true; };
+    Fun redo = []() { return true; };
+    pCore->monitorManager()->pauseActiveMonitor();
+    // the first unlocked track of the kind with room at the frame, top down,
+    // else a new one on top of that kind's stack; -1 when neither takes it
+    auto place = [&timeline, &undo, &redo, &binId, frame, overlay, &master](bool audio) {
+        const QString item = (audio ? QStringLiteral("A") : QStringLiteral("V")) + binId;
+        QList<int> tracks = timeline->getTracksIds(audio);
+        if (overlay && !audio) {
+            // getTracksIds returns the topmost video track first. Never drop
+            // below a clip that would cover the new graphic.
+            tracks.removeIf([&timeline](int id) { return (timeline->getTrackProperty(id, QStringLiteral("hide")).toInt() & 1) != 0; });
+            if (!tracks.isEmpty()) {
+                const int top = tracks.first();
+                tracks = timeline->trackIsAvailable(top, frame, int(master->frameDuration()), -1) ? QList<int>{top} : QList<int>{};
+            }
+        } else {
+            std::reverse(tracks.begin(), tracks.end());
+        }
+        for (int trackId : std::as_const(tracks)) {
+            if (timeline->trackIsLocked(trackId)) {
+                continue;
+            }
+            int clipId = -1;
+            if (timeline->requestClipInsertion(item, trackId, frame, clipId, true, true, false, undo, redo)) {
+                return clipId;
+            }
+        }
+        const int audioCount = int(timeline->getTracksIds(true).count());
+        int trackId = -1;
+        Mlt::Tractor *tractor = timeline->tractor();
+        tractor->lock();
+        const bool inserted =
+            timeline->requestTrackInsertion(audio ? audioCount : audioCount + int(timeline->getTracksIds(false).count()), trackId, QString(), audio, undo, redo);
+        tractor->unlock();
+        int clipId = -1;
+        if (inserted && timeline->requestClipInsertion(item, trackId, frame, clipId, true, true, false, undo, redo)) {
+            return clipId;
+        }
+        return -1;
+    };
+    const int videoClip = wantsVideo ? place(false) : -1;
+    const int audioClip = wantsAudio ? place(true) : -1;
+    // half a placement is worse than none, as in placeResultOnTimeline
+    const bool placed = (!wantsVideo || videoClip > -1) && (!wantsAudio || audioClip > -1);
+    if (placed) {
+        if (videoClip > -1 && audioClip > -1) {
+            timeline->requestClipsGroup({videoClip, audioClip}, undo, redo, GroupType::AVSplit);
+        }
+        pCore->pushUndo(undo, redo, i18n("Add the generated clip to the timeline"));
+        return true;
+    }
+    Mlt::Tractor *tractor = timeline->tractor();
+    tractor->lock();
+    undo();
+    tractor->unlock();
+    return false;
+}
 
 bool TimelineFunctions::cloneClip(const std::shared_ptr<TimelineItemModel> &timeline, int clipId, int &newId, PlaylistState::ClipState state, int audioStream,
                                   Fun &undo, Fun &redo)

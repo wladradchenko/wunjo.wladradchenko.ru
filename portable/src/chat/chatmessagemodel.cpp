@@ -192,11 +192,14 @@ void ChatMessageModel::updateTool(const QString &id, ChatMessage::ToolStatus sta
     for (int row = m_messages.size() - 1; row >= 0; --row) {
         ChatMessage &m = m_messages[row];
         if (m.kind == ChatMessage::Kind::ToolCard && m.toolId == id) {
+            if (status == ChatMessage::ToolStatus::Running && m.toolStatus != ChatMessage::ToolStatus::Running) {
+                return; // A late progress notification cannot reopen a finished card.
+            }
             m.toolStatus = status;
             if (progress >= 0) {
                 m.toolProgress = progress;
             }
-            if (!statusText.isEmpty()) {
+            if (status != ChatMessage::ToolStatus::Running || !statusText.isEmpty()) {
                 m.text = statusText;
             }
             const QModelIndex ix = index(row);

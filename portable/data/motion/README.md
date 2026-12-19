@@ -28,7 +28,7 @@ from the bin before deleting the composition.
 ## Chat and MCP
 
 Choose **Create motion graphics** in a new chat to draft a request for a
-five-second intro. Edit the request and send it when ready. This shortcut
+five-second intro at the start of the timeline. Edit the request and send it when ready. This shortcut
 leaves the current chat mode unchanged.
 
 Choose **Commands → Motion Graphics** to enter the dedicated mode.
@@ -48,6 +48,16 @@ Set `inline_image=true` to return the picture to a client without file access.
 Paths refer to temporary previews and can be reused by subsequent calls.
 Open the virtual file list with `motion_scenes(scene_id)` and read a file
 with `motion_read` before passing its revision to `motion_write`.
+
+`motion_render(scene_id)` puts the rendered clip on the active timeline at
+the playhead captured when rendering starts. Pass `position=0` to place an
+intro at the start. The editor reuses existing instances in the sequence.
+Set `add_to_timeline=false` to select the finished clip in the Project Bin
+without inserting a new clip.
+This is also how the Motion window's **Render clip** button works.
+Check `motion_status()` for the matching job. The `timeline` field gives the
+clip, track, start and preview frame. A `timeline_error` means the MOV was
+imported but placement failed. Use `motion_frames` for a preview alone.
 
 `motion_duplicate(scene_id, name)` copies the document sources to a new ID.
 Omitting the name keeps the old display name. The copy has no bin clip.

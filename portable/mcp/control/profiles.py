@@ -169,6 +169,8 @@ HOW TO WORK
      chat_tool_start, then chat_tool_end when it finishes, so the user sees it.
   For a Wunjo Motion request, read motion_skills("motion-graphics") first.
   Use motion_scenes to find compositions and motion_frames to inspect them.
+  Finish with motion_render (position=0 for an intro) and check motion_status.
+  It places the clip on the timeline. Respect preview-only or bin-only requests.
 
 KNOWING WHAT THE FOOTAGE IS
   File names tell you nothing, so look before you choose.

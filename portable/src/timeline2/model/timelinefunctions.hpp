@@ -37,6 +37,9 @@ struct TimelineFunctions
         QList<int> videoIds;
     };
 
+    /** Place a generated clip with undo. An overlay must stay above overlapping footage. */
+    static bool placeGeneratedClip(const QUuid &uuid, int frame, const QString &binId, bool overlay = false);
+
     static bool requestClipCut(std::shared_ptr<TimelineItemModel> timeline, int clipId, int position);
     /** @brief This is the same function, except that it accumulates undo/redo */
     static bool requestClipCut(const std::shared_ptr<TimelineItemModel> &timeline, int clipId, int position, Fun &undo, Fun &redo);

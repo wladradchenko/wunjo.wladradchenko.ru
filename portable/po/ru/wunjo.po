@@ -53308,13 +53308,25 @@ msgstr "Выйти из режима моушн-графики"
 msgid "What would you like to animate?"
 msgstr "Что хотите анимировать?"
 
+#: src/motion/motionworkspace.cpp
+msgid "Check the active timeline and insertion frame."
+msgstr "Проверьте активный таймлайн и кадр вставки."
+
+#: src/motion/motionworkspace.cpp
+msgid "The project changed during rendering."
+msgstr "Во время рендера проект изменился."
+
+#: src/motion/motionworkspace.cpp
+msgid "Motion clip rendered to the Project Bin. It could not be placed on the timeline."
+msgstr "Клип моушн-графики добавлен в «Файлы проекта». Не удалось поместить его на таймлайн."
+
 #: src/qml/ChatMessages.qml
 msgid "Create motion graphics"
 msgstr "Создать моушн-графику"
 
 #: src/qml/ChatMessages.qml
-msgid "Create a 5-second animated intro for this project in Wunjo Motion and show me a preview."
-msgstr "Создай в Wunjo Motion анимированную заставку на 5 секунд для этого проекта и покажи предпросмотр."
+msgid "Create a 5-second animated intro for this project in Wunjo Motion. Render it and place it at the start of the timeline."
+msgstr "Создай в Wunjo Motion анимированную заставку на 5 секунд для этого проекта. Отрендери её и поставь в начало таймлайна."
 
 #: src/qml/ChatMessages.qml
 msgid "Describe a title, chart or animation. Include the text, duration and style."

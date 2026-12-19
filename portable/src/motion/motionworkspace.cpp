@@ -12,6 +12,9 @@
 #include "pythoninterfaces/abstractpythoninterface.h"
 #include "wunjosettings.h"
 #include "theme.h"
+#include "timeline2/model/timelinefunctions.hpp"
+#include "timeline2/model/timelineitemmodel.hpp"
+#include <limits>
 
 #include <KLocalizedString>
 #include <QDir>
@@ -470,6 +473,13 @@ QVariantMap MotionWorkspace::render(const QString &sceneId, const QVariantMap &o
     const auto scene = m_scenes.value(sceneId).toObject();
     const auto name = scene.value(u"name"_s).toString();
     const auto action = options.value(u"action"_s).toString();
+    const bool place = action == u"render" && options.value(u"add_to_timeline"_s).toBool();
+    const auto sequence = place ? pCore->currentTimelineId() : QUuid();
+    const int playhead = place ? qMax(0, pCore->getMonitorPosition()) : 0;
+    const int position = QJsonValue::fromVariant(options.value(u"position"_s, -1)).toInt(-2);
+    if (place && (sequence.isNull() || position < -1 || position > std::numeric_limits<int>::max() - qCeil(3600 * pCore->getCurrentFps()))) {
+        return failure(i18n("Check the active timeline and insertion frame."));
+    }
     const bool sheet = action == u"frames";
     const bool inspect = options.value(u"inspect"_s).toBool();
     const int frame = action == u"preview" ? options.value(u"frame"_s).toInt() : -1;
@@ -519,7 +529,7 @@ QVariantMap MotionWorkspace::render(const QString &sceneId, const QVariantMap &o
         }
     });
     const auto files = scene.value(u"files"_s).toObject();
-    connect(worker, &QProcess::finished, this, [this, worker, output, frame, sceneId, files, sheet, inspect, stem](int code, QProcess::ExitStatus status) {
+    connect(worker, &QProcess::finished, this, [this, worker, output, frame, sceneId, files, sheet, inspect, stem, sequence, position, playhead](int code, QProcess::ExitStatus status) {
         worker->deleteLater();
         m_job[u"state"_s] = u"failed"_s;
         if (code || status != QProcess::NormalExit || !QFile::exists(output)) {
@@ -543,7 +553,11 @@ QVariantMap MotionWorkspace::render(const QString &sceneId, const QVariantMap &o
                 m_selection = std::move(selection);
                 m_previewId = m_job.value(u"id"_s).toString();
             }
-        } else if (!sheet && parent() == pCore->currentDoc()) {
+        } else if (!sheet) {
+            if (parent() != pCore->currentDoc() || pCore->currentDoc()->isBusy()) {
+                m_job[u"error"_s] = i18n("The project changed during rendering.");
+                return;
+            }
             const auto model = pCore->projectItemModel();
             auto ids = binClips(sceneId);
             if (ids.isEmpty()) {
@@ -565,10 +579,102 @@ QVariantMap MotionWorkspace::render(const QString &sceneId, const QVariantMap &o
                 }
             }
             m_job[u"binIds"_s] = ids;
+            // Import and replacement load the producer asynchronously.
+            m_job[u"state"_s] = u"running"_s;
+            finishImport(sequence, position == -1 ? playhead : position, playhead);
+            return;
         }
         m_job[u"state"_s] = u"done"_s;
     });
     startRenderer(worker, m_runtime, files, args);
     worker->closeWriteChannel();
     return m_job;
+}
+
+void MotionWorkspace::finishImport(const QUuid &sequence, int position, int playhead, int attempts)
+{
+    auto *doc = pCore->currentDoc();
+    if (!doc || doc != parent() || doc->isBusy()) {
+        m_job[u"state"_s] = u"failed"_s;
+        m_job[u"error"_s] = i18n("The project changed during rendering.");
+        return;
+    }
+    const auto ids = m_job.value(u"binIds"_s).toStringList();
+    const QFileInfo output(m_job.value(u"path"_s).toString());
+    for (const auto &id : ids) {
+        const auto clip = pCore->projectItemModel()->getClipByBinID(id);
+        if (clip && clip->statusReady() && QFileInfo(clip->url()) == output) {
+            continue;
+        }
+        if (!clip || attempts >= 300) {
+            m_job[u"state"_s] = u"failed"_s;
+            m_job[u"error"_s] = i18n("Cannot import the motion clip.");
+            return;
+        }
+        QTimer::singleShot(100, this, [this, sequence, position, playhead, attempts] {
+            finishImport(sequence, position, playhead, attempts + 1);
+        });
+        return;
+    }
+    m_job[u"progress"_s] = 100;
+    if (sequence.isNull()) {
+        // Reveal the result even when the user requested a bin-only render.
+        pCore->selectBinClip(ids.first());
+    } else {
+        placeOnTimeline(sequence, position, playhead, ids);
+    }
+    m_job[u"state"_s] = u"done"_s;
+}
+
+void MotionWorkspace::placeOnTimeline(const QUuid &sequence, int position, int playhead, const QStringList &ids)
+{
+    const auto timeline = pCore->currentDoc()->getTimeline(sequence, true);
+    const auto fail = [this, &ids](const QString &reason) {
+        m_job[u"timeline_reason"_s] = reason;
+        pCore->selectBinClip(ids.first());
+        const auto message = i18n("Motion clip rendered to the Project Bin. It could not be placed on the timeline.");
+        m_job[u"timeline_error"_s] = message;
+        pCore->displayMessage(message, ErrorMessage);
+    };
+    if (!timeline || sequence != pCore->currentTimelineId()) {
+        fail(u"sequence_unavailable"_s);
+        return;
+    }
+    const auto model = pCore->projectItemModel();
+    int clipId = -1;
+    for (const auto &id : ids) {
+        const auto clip = model->getClipByBinID(id);
+        for (const int instance : clip->timelineInstances(sequence)) {
+            if (timeline->isClip(instance) && timeline->getClipTrackId(instance) >= 0) {
+                clipId = instance;
+                break;
+            }
+        }
+    }
+    const bool inserted = clipId < 0;
+    if (inserted) {
+        if (!TimelineFunctions::placeGeneratedClip(sequence, position, ids.first(), true)) {
+            fail(u"insertion_failed"_s);
+            return;
+        }
+        clipId = model->getClipByBinID(ids.first())->timelineInstances(sequence).value(0, -1);
+    }
+    if (!timeline->isClip(clipId) || !timeline->isTrack(timeline->getClipTrackId(clipId))) {
+        fail(u"instance_unavailable"_s);
+        return;
+    }
+    const int start = timeline->getClipPosition(clipId);
+    const int track = timeline->getClipTrackId(clipId);
+    const auto scene = m_scenes.value(m_job.value(u"scene_id"_s).toString()).toObject();
+    const auto config = QJsonDocument::fromJson(scene.value(u"files"_s).toObject().value(u"motion.json"_s).toString().toUtf8()).object();
+    const int length = qMax(1, timeline->getClipPlaytime(clipId));
+    const double preview = qBound(0., config.value(u"preview"_s).toDouble(), 3600.);
+    const int offset = qRound(preview * pCore->getCurrentFps()) - timeline->getClipIn(clipId);
+    const int sample = start + (offset > 0 && offset < length ? offset : length / 2);
+    m_job[u"timeline"_s] = QVariantMap{{u"inserted"_s, inserted}, {u"clip_id"_s, clipId}, {u"position"_s, start}, {u"track_id"_s, track},
+                                      {u"track"_s, timeline->getTrackTagById(track)}, {u"preview_frame"_s, sample}};
+    if (playhead == qMax(0, pCore->getMonitorPosition())) {
+        pCore->selectTimelineItem(clipId);
+        pCore->seekMonitor(Wunjo::ProjectMonitor, sample);
+    }
 }

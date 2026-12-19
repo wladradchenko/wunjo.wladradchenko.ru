@@ -44,7 +44,9 @@ class Editor:
         if request["action"] == "frames":
             assert request["inspect"] and request["frames"] in ([], [1, 12, 24])
             return json.dumps({"state": "done", "scene_id": SECOND, "path": "sheet.png"})
-        if request["action"] in ("read", "files", "render"):
+        if request["action"] == "render":
+            return json.dumps(request)
+        if request["action"] in ("read", "files"):
             return json.dumps({"scene_id": SECOND})
         if request["action"] == "write":
             assert request["file"] == "components/Bar.jsx"
@@ -76,7 +78,12 @@ async def check():
         assert "sheet.png" in str(await mcp.call_tool("motion_frames", dict(scene_id=SECOND, frames=[1, 12, 24])))
     for frames in ([-1], [], list(range(10))):
         assert "ERROR:" in str(await mcp.call_tool("motion_frames", dict(scene_id=SECOND, frames=frames)))
-    for action in ("scenes", "read", "render"):
+    for params, placement, frame in (({}, True, -1), ({"position": 0}, True, 0), ({"add_to_timeline": False}, False, -1)):
+        result = await mcp.call_tool("motion_render", dict(scene_id=SECOND, **params))
+        request = json.loads((result[0] if isinstance(result, tuple) else result)[0].text)
+        assert request == dict(action="render", scene_id=SECOND, add_to_timeline=placement, position=frame)
+    assert "ERROR:" in str(await mcp.call_tool("motion_render", dict(scene_id=SECOND, position=-2)))
+    for action in ("scenes", "read"):
         assert SECOND in str(await mcp.call_tool("motion_" + action, dict(scene_id=SECOND)))
     write = await mcp.call_tool("motion_write", dict(scene_id=SECOND, file="components/Bar.jsx", revision="old", source="new"))
     assert "ERROR: Revision conflict" in str(write)

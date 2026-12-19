@@ -57,8 +57,16 @@ Open that mode separately from Commands to see its guides.
 2. Duplicate it without a new name. Verify that `motion_scenes` shows two IDs.
 3. Change only the copy using the revision from `motion_read`. Request
    frames from each ID and compare the text. Delete the unused copy.
-4. Render the original and verify that its `bin_ids` include the new clip.
-   Calling `motion_delete` for that ID must leave the linked clip and source intact.
+4. Call `motion_render(scene_id, position=0)`. Wait for the matching job to finish.
+   Check `timeline.position`, `timeline.track` and `timeline.clip_id`, then inspect
+   `render_frame(frame=timeline.preview_frame)`. The clip should be visible.
+5. Change the title and render again. The clip ID and start stay the same,
+   and `timeline.inserted` is false. Calling `motion_delete` for the scene ID
+   must leave the linked clip and source intact.
+6. Duplicate the composition and render with `add_to_timeline=false`. The new
+   clip should be selected in the bin and the timeline should stay unchanged.
+   Render the copy at frame 0 with placement enabled.
+   Verify the copy appears above the original and undo its placement.
 
 With the Glaxnimate producer enabled, use `import_media` on the absolute
 path to [lottie-circle.json](fixtures/lottie-circle.json). Insert the returned

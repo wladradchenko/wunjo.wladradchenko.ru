@@ -98,7 +98,7 @@ Item {
                 visible: !root.panel.motionMode
                 icon.name: "motion_path_animations"
                 text: KI18n.i18n("Create motion graphics")
-                onClicked: root.panel.prepareEdit(KI18n.i18n("Create a 5-second animated intro for this project in Wunjo Motion and show me a preview."))
+                onClicked: root.panel.prepareEdit(KI18n.i18n("Create a 5-second animated intro for this project in Wunjo Motion. Render it and place it at the start of the timeline."))
             }
             Label {
                 width: cards.width
@@ -204,19 +204,25 @@ Item {
             Component {
                 id: tool
                 ChatCard {
+                    id: toolCard
+                    property bool expanded: false
                     contentItem: ColumnLayout {
                         spacing: 6
                         RowLayout {
                             Kirigami.Icon {
                                 Layout.preferredWidth: 16
                                 Layout.preferredHeight: 16
+                                Layout.alignment: toolCard.expanded ? Qt.AlignTop : Qt.AlignVCenter
                                 source: ["task-process-1", "dialog-ok-apply", "dialog-error"][row.toolStatus]
                                 isMask: true
                                 color: row.toolStatus === 2 ? Kirigami.Theme.negativeTextColor : root.panel.palette.windowText
                             }
                             Label {
+                                id: toolTitle
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: 0
+                                maximumLineCount: toolCard.expanded ? 2147483647 : 2
+                                elide: toolCard.expanded ? Text.ElideNone : Text.ElideRight
                                 text: row.toolName
                                 textFormat: Text.PlainText
                                 wrapMode: Text.Wrap
@@ -226,12 +232,29 @@ Item {
                                 visible: row.toolStatus === 0 && row.toolProgress >= 0
                                 text: row.toolProgress + "%"
                             }
+                            SettingsIconButton {
+                                Layout.alignment: toolCard.expanded ? Qt.AlignTop : Qt.AlignVCenter
+                                objectName: "foldTool-" + row.toolId
+                                visible: toolCard.expanded || toolTitle.truncated || toolResult.truncated
+                                symbol: toolCard.expanded ? "go-up" : "go-down"
+                                label: toolCard.expanded ? KI18n.i18n("Collapse") : KI18n.i18n("Expand")
+                                onClicked: {
+                                    if (!toolCard.expanded) root.following = false
+                                    toolCard.expanded = !toolCard.expanded
+                                    if (!toolCard.expanded) Qt.callLater(() => root.following = list.atYEnd)
+                                }
+                            }
                         }
                         Label {
+                            id: toolResult
+                            objectName: "toolResult-" + row.toolId
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
-                            color: root.panel.secondary
-                            text: row.text || KI18n.i18n("Running…")
+                            maximumLineCount: toolCard.expanded ? 2147483647 : 2
+                            elide: toolCard.expanded ? Text.ElideNone : Text.ElideRight
+                            color: row.toolStatus === 2 ? Kirigami.Theme.negativeTextColor : root.panel.secondary
+                            text: row.text.trim() || (row.toolStatus === 0 ? KI18n.i18n("Running…")
+                                  : row.toolStatus === 1 ? KI18n.i18n("Done") : KI18n.i18n("Error"))
                             textFormat: Text.PlainText
                             wrapMode: Text.Wrap
                         }
@@ -245,6 +268,7 @@ Item {
                             implicitHeight: 4
                             background: Rectangle { radius: 2; color: Qt.alpha(root.panel.palette.windowText, 0.16) }
                             contentItem: Item {
+                                clip: true
                                 Rectangle {
                                     radius: 2
                                     height: parent.height
@@ -253,7 +277,7 @@ Item {
                                     SequentialAnimation on x {
                                         running: row.toolStatus === 0 && row.toolProgress < 0
                                         loops: Animation.Infinite
-                                        NumberAnimation { from: 0; to: Math.max(0, row.width - 20) * 0.7; duration: 800 }
+                                        NumberAnimation { from: 0; to: Math.max(0, fill.parent.width - fill.width); duration: 800 }
                                         NumberAnimation { to: 0; duration: 800 }
                                         onStopped: fill.x = 0
                                     }

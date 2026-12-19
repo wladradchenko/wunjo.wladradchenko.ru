@@ -21,6 +21,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "macros.hpp"
 #include "mainwindow.h"
 #include "monitor/monitormanager.h"
+#include "timeline2/model/timelinefunctions.hpp"
 #include "timeline2/model/timelineitemmodel.hpp"
 #include "wunjosettings.h"
 #include "xml/xml.hpp"
@@ -772,81 +773,6 @@ static bool placeResultOnTimeline(const ObjectId &owner, const QString &binId)
         tractor->unlock();
     }
     return placed;
-}
-
-/** @brief Put a generated clip at @p frame of the timeline @p uuid.
- *
- * A voiceover belongs where the playhead was when it was asked for, so the
- * existing audio tracks are tried first, top down: the timeline refuses an
- * insertion where something already lies, and the first track that takes it
- * keeps the project from growing a new track per sentence. Only when none has
- * room is a track added, on top of the audio stack.
- *
- * A generated video that carries sound (a model that speaks the lines of its
- * prompt) goes in as both halves, each on a track of its kind, grouped the way
- * a dropped A/V clip is — a picture placed without its sound looks like a
- * silent result, and halves that are not grouped drift apart on the first move. */
-static bool placeAtFrame(const QUuid &uuid, int frame, const QString &binId)
-{
-    WunjoDoc *doc = pCore->currentDoc();
-    if (binId.isEmpty() || frame < 0 || !doc || uuid.isNull() || !pCore->window()->getTimeline(uuid)) {
-        return false;
-    }
-    std::shared_ptr<TimelineItemModel> timeline = doc->getTimeline(uuid, true);
-    std::shared_ptr<ProjectClip> master = pCore->projectItemModel()->getClipByBinID(binId);
-    if (!timeline || !master) {
-        return false;
-    }
-    const ClipType::ProducerType type = master->clipType();
-    const bool wantsVideo = type != ClipType::Audio;
-    const bool wantsAudio = type == ClipType::Audio || master->hasAudioAndVideo();
-    Fun undo = []() { return true; };
-    Fun redo = []() { return true; };
-    pCore->monitorManager()->pauseActiveMonitor();
-    // the first unlocked track of the kind with room at the frame, top down,
-    // else a new one on top of that kind's stack; -1 when neither takes it
-    auto place = [&timeline, &undo, &redo, &binId, frame](bool audio) {
-        const QString item = (audio ? QStringLiteral("A") : QStringLiteral("V")) + binId;
-        QList<int> tracks = timeline->getTracksIds(audio);
-        std::reverse(tracks.begin(), tracks.end());
-        for (int trackId : std::as_const(tracks)) {
-            if (timeline->trackIsLocked(trackId)) {
-                continue;
-            }
-            int clipId = -1;
-            if (timeline->requestClipInsertion(item, trackId, frame, clipId, true, true, false, undo, redo)) {
-                return clipId;
-            }
-        }
-        const int audioCount = int(timeline->getTracksIds(true).count());
-        int trackId = -1;
-        Mlt::Tractor *tractor = timeline->tractor();
-        tractor->lock();
-        const bool inserted =
-            timeline->requestTrackInsertion(audio ? audioCount : audioCount + int(timeline->getTracksIds(false).count()), trackId, QString(), audio, undo, redo);
-        tractor->unlock();
-        int clipId = -1;
-        if (inserted && timeline->requestClipInsertion(item, trackId, frame, clipId, true, true, false, undo, redo)) {
-            return clipId;
-        }
-        return -1;
-    };
-    const int videoClip = wantsVideo ? place(false) : -1;
-    const int audioClip = wantsAudio ? place(true) : -1;
-    // half a placement is worse than none, as in placeResultOnTimeline
-    const bool placed = (!wantsVideo || videoClip > -1) && (!wantsAudio || audioClip > -1);
-    if (placed) {
-        if (videoClip > -1 && audioClip > -1) {
-            timeline->requestClipsGroup({videoClip, audioClip}, undo, redo, GroupType::AVSplit);
-        }
-        pCore->pushUndo(undo, redo, i18n("Add the generated clip to the timeline"));
-        return true;
-    }
-    Mlt::Tractor *tractor = timeline->tractor();
-    tractor->lock();
-    undo();
-    tractor->unlock();
-    return false;
 }
 
 static bool isCurrentProject(const QPointer<WunjoDoc> &document)
@@ -2240,7 +2166,7 @@ QString PluginManager::runGenerator(const QString &pluginId, const QString &gene
             noteJobEnded(card, false, done);
             QMetaObject::invokeMethod(this, [this, document, destination, label, sequence, frame, card, done]() {
                 importResult(document, destination, label, [this, sequence, frame, card, done](const QString &binId) {
-                    noteResultImported(card, done, placeAtFrame(sequence, frame, binId), frame >= 0);
+                    noteResultImported(card, done, TimelineFunctions::placeGeneratedClip(sequence, frame, binId), frame >= 0);
                 });
             }, Qt::QueuedConnection);
         });

@@ -64,7 +64,10 @@ ATOMIC TOOLS (use when composite tools don't cover your case):
   add_title,
   For Wunjo Motion compositions only, start with motion_skills("motion-graphics").
   motion_scenes, motion_frames, motion_create, motion_duplicate, motion_delete,
-  motion_read, motion_write, motion_preview, motion_render, motion_status,
+  motion_read, motion_write, motion_preview, motion_render, motion_status.
+  Finish animations with motion_render (position=0 for an intro). It places
+  the clip on the timeline. Check motion_status. Respect preview-only or
+  bin-only requests. Only export separate files when explicitly requested.
   get_compositions, get_composition_info, move_composition, resize_composition,
   delete_composition, get_composition_types,
   get_clip_proxy_status, set_clip_proxy, delete_clip_proxy, rebuild_clip_proxy,

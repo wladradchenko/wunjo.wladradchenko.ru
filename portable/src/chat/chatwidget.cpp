@@ -722,7 +722,8 @@ void ChatWidget::submit(const QString &text)
         const auto guides = rootObject()->property("motionGuideNames").toString();
         sent.prepend(u"[Wunjo Motion for this turn only] Use the editor's motion_* MCP tools for React/SVG. "
                      "Read motion_skills(name=\"motion-graphics\") first. Use motion_skills() for relevant guides. "
-                     "Preview before rendering. Keep audio on the timeline. "_s
+                     "Preview first. For a finished animation use motion_render to place it on the timeline, then check motion_status. "
+                     "Respect preview-only and bin-only requests. Keep audio on the timeline. "_s
                      + (guides.isEmpty() ? QString() : u"Also read these Motion guides: "_s + guides) + u"\n\n"_s);
     }
     m_lastSentText = text;

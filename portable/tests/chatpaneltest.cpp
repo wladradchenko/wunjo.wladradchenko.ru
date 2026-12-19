@@ -10,6 +10,18 @@
 
 using namespace Qt::StringLiterals;
 
+TEST_CASE("An empty tool result clears progress and late updates cannot reopen it", "[chat]")
+{
+    ChatMessageModel model;
+    const auto id = u"acp-tool:1"_s;
+    model.appendToolCard(id, u"motion_render"_s);
+    model.updateTool(id, ChatMessage::ToolStatus::Running, 60, u"Still rendering"_s);
+    model.updateTool(id, ChatMessage::ToolStatus::Done, 100, {});
+    model.updateTool(id, ChatMessage::ToolStatus::Running, 70, u"Late progress"_s);
+    CHECK(model.index(0).data(ChatMessageModel::ToolStatusRole).toInt() == int(ChatMessage::ToolStatus::Done));
+    CHECK(model.index(0).data(ChatMessageModel::TextRole).toString().isEmpty());
+}
+
 TEST_CASE("Chat history reopens text, jobs, questions and generator values", "[chat]")
 {
     QTemporaryDir folder;
