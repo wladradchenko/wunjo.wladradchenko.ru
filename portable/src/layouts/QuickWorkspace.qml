@@ -18,7 +18,19 @@ ApplicationWindow {
     property alias layout: saver
     // Native video surfaces must stay hidden while docks are reparented.
     property bool restoringLayout: false
-    onFrameSwapped: if (restoringLayout) restoringLayout = false
+    // Let Quick polish the final header and panels before the first frame.
+    // The native child must wait for that frame or it can cover neighbouring
+    // docks with the previous monitor geometry during the swap.
+    property bool presentingLayout: false
+    onRestoringLayoutChanged: if (restoringLayout) presentingLayout = true
+    onFrameSwapped: if (presentingLayout && !restoringLayout) presentingLayout = false
+    signal layoutReady()
+    function finishLayoutRestore() {
+        if (!restoringLayout) return
+        restoringLayout = false
+        layoutReady()
+        updateHeader()
+    }
     property Item binGroup
     property Item inspectorGroup
     property Item topLeftGroup
@@ -29,7 +41,7 @@ ApplicationWindow {
         && width - topLeftGroup.width - topRightGroup.width >= 160
     property bool splitHeader: false
     onCanSplitHeaderChanged: Qt.callLater(updateHeader)
-    function updateHeader() { splitHeader = canSplitHeader }
+    function updateHeader() { if (!restoringLayout) splitHeader = canSplitHeader }
     readonly property real sideHeaderHeight: splitHeader ? headerSlot.height : 0
     property Item overlayGroup
     property int overlayEdge

@@ -734,6 +734,23 @@ TEST_CASE("Quick docks preserve project edits, column settings and panel state",
         window->setProperty("topRightGroup", QVariant::fromValue(&right));
         REQUIRE(QTest::qWaitFor([&] { return header->height() == 0; }));
         CHECK(window->property("sideHeaderHeight").toInt() == 44);
+
+        // Dock restoration temporarily removes both groups. A pending
+        // resize must not show the fallback header for an intermediate frame.
+        window->setProperty("restoringLayout", true);
+        window->setProperty("topLeftGroup", QVariant::fromValue<QQuickItem *>(nullptr));
+        window->setProperty("topRightGroup", QVariant::fromValue<QQuickItem *>(nullptr));
+        REQUIRE(QMetaObject::invokeMethod(window, "updateHeader"));
+        CHECK(header->height() == 0);
+        window->setProperty("topLeftGroup", QVariant::fromValue(&left));
+        window->setProperty("topRightGroup", QVariant::fromValue(&right));
+        REQUIRE(QMetaObject::invokeMethod(window, "finishLayoutRestore"));
+        CHECK_FALSE(window->property("restoringLayout").toBool());
+        CHECK(header->height() == 0);
+        CHECK(window->property("presentingLayout").toBool());
+        window->update();
+        REQUIRE(QTest::qWaitFor([&] { return !window->property("presentingLayout").toBool(); }));
+
         right.setWidth(window->width() - left.width() - 30);
         REQUIRE(QTest::qWaitFor([&] { return header->height() == 44; }));
         CHECK(window->property("sideHeaderHeight").toInt() == 0);

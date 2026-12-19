@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 import QtQuick
 import QtQuick.Controls
+import online.wunjo.make as Wunjo
 import org.kde.kirigami as Kirigami
 
 Item {
@@ -60,13 +61,24 @@ Item {
             return Qt.rect(0, 0, 0, 0)
         return r
     }
-    readonly property bool moving: !hostWindow || !!hostWindow.restoringLayout
+    readonly property bool moving: !hostWindow || !!hostWindow.presentingLayout
     onMovingChanged: {
         if (moving && !fullscreen && video) video.hide()
+    }
+    Connections {
+        target: workspace.hostWindow && !workspace.hostWindow.transientParent ? workspace.hostWindow : null
+        function onLayoutReady() {
+            if (workspace.visible && !workspace.fullscreen && workspace.video)
+                still.capture(workspace.video)
+        }
     }
     Rectangle {
         anchors.fill: surface
         color: workspace.video?.color ?? "black"
+        Wunjo.LayoutFrame {
+            id: still
+            anchors.fill: parent
+        }
     }
     Row {
         id: header

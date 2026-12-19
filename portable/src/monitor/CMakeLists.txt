@@ -25,6 +25,7 @@ set(wunjo_SRCS
     ${wunjo_SRCS}
     monitor/abstractmonitor.cpp
     monitor/monitor.cpp
+    monitor/layoutframe.h
     monitor/editortoolbar.cpp
     monitor/monitormanager.cpp
     monitor/recmanager.cpp

@@ -198,7 +198,13 @@ void VideoWidget::renderVideo()
 
 QImage VideoWidget::image() const
 {
-    SharedFrame frame = m_frameRenderer->getDisplayFrame();
+    // Snapshot the frame already presented by this monitor. Conversion
+    // can run outside the lock while playback continues on the render thread.
+    SharedFrame frame;
+    {
+        QMutexLocker locker(&m_mutex);
+        frame = m_sharedFrame;
+    }
     if (frame.is_valid()) {
         const uint8_t *image = frame.get_image(mlt_image_rgba);
         if (image) {

@@ -206,7 +206,7 @@ protected:
     QRectF m_rect;
     QPointF m_monitorOffset;
     QSize m_profileSize;
-    QMutex m_mutex;
+    mutable QMutex m_mutex;
     bool m_isInitialized{false};
     int m_maxProducerPosition{0};
     bool m_nearestNeighborInterpolation{false};

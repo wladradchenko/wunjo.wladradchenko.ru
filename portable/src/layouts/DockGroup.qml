@@ -59,8 +59,17 @@ Rectangle {
         const origin = docked ? mapToItem(frame.contentItem, 0, 0) : Qt.point(-1, -1)
         topEdge = origin.y !== 0 || width <= 0 ? 0
                 : origin.x === 0 ? (width >= 128 ? Qt.LeftEdge : 0)
-                : origin.x + width === frame.width ? (width >= 158 ? Qt.RightEdge : 0)
+                // Compact layout picker and search (92), spacing (4),
+                // render button (34) and outer margins (14).
+                : origin.x + width === frame.width ? (width >= 144 ? Qt.RightEdge : 0)
                 : Qt.TopEdge
+    }
+    Connections {
+        target: group.frame && !group.frame.transientParent ? group.frame : null
+        function onLayoutReady() {
+            tabs.updatePanels()
+            group.updateCorner()
+        }
     }
     onDockedChanged: Qt.callLater(updateCorner)
     onWidthChanged: Qt.callLater(updateCorner)

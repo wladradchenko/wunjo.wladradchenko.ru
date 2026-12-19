@@ -165,6 +165,7 @@ bool LayoutManagement::slotLoadLayout(LayoutInfo layout, bool onlyIfNoPrevious)
     } else {
         restore = dockLayout.restoreFromFile(layout.verticalPath);
     }
+    QMetaObject::invokeMethod(pCore->window()->editorWindow(), "finishLayoutRestore");
     if (!restore) {
         pCore->displayBinMessage(i18n("The layout %1 could not be restored, should be removed and recreated.", layout.displayName), KMessageWidget::Warning);
         return false;
@@ -200,6 +201,7 @@ bool LayoutManagement::slotLoadLayoutFromData(const QString &layoutData, bool on
     KDDockWidgets::LayoutSaver dockLayout(KDDockWidgets::RestoreOption_RelativeToMainWindow);
     pCore->window()->editorWindow()->setProperty("restoringLayout", true);
     bool restore = dockLayout.restoreLayout(layoutData.toUtf8());
+    QMetaObject::invokeMethod(pCore->window()->editorWindow(), "finishLayoutRestore");
     if (!restore) {
         pCore->displayBinMessage(i18n("The layout from the project file could not be restored."), KMessageWidget::Warning);
         return false;
