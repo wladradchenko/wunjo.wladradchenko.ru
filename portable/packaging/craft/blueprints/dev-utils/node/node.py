@@ -21,7 +21,6 @@ both.
 """
 
 import info
-from CraftCompiler import CraftCompiler
 from CraftCore import CraftCore
 from Package.BinaryPackageBase import BinaryPackageBase
 from Utils import CraftHash
@@ -41,10 +40,10 @@ DIGESTS = {
 class subinfo(info.infoclass):
     def setTargets(self):
         for ver, digests in DIGESTS.items():
-            if CraftCore.compiler.isWindows:
+            if CraftCore.compiler.platform.isWindows:
                 platform = "win-x64.zip"
-            elif CraftCore.compiler.isMacOS:
-                arm = CraftCore.compiler.architecture == CraftCompiler.Architecture.arm64
+            elif CraftCore.compiler.platform.isMacOS:
+                arm = CraftCore.compiler.architecture.isArm64
                 platform = "darwin-arm64.tar.gz" if arm else "darwin-x64.tar.gz"
             else:
                 platform = "linux-x64.tar.xz"
@@ -57,7 +56,7 @@ class subinfo(info.infoclass):
             # macOS, where it has no "wunjo" level (DATA_INSTALL_PREFIX is
             # empty there, CMakeLists.txt) and Craft moves share/ into
             # Contents/Resources — so Contents/Resources/node
-            self.targetInstallPath[ver] = "share/node" if CraftCore.compiler.isMacOS else "share/wunjo/node"
+            self.targetInstallPath[ver] = "share/node" if CraftCore.compiler.platform.isMacOS else "share/wunjo/node"
             self.targetDigests[ver] = ([digests[platform]], CraftHash.HashAlgorithm.SHA256)
 
         self.defaultTarget = "22.23.3"

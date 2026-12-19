@@ -22,7 +22,6 @@ every package the editor and this binary end up in the same directory.
 """
 
 import info
-from CraftCompiler import CraftCompiler
 from CraftCore import CraftCore
 from Package.BinaryPackageBase import BinaryPackageBase
 from Utils import CraftHash
@@ -41,10 +40,10 @@ DIGESTS = {
 class subinfo(info.infoclass):
     def setTargets(self):
         for ver, digests in DIGESTS.items():
-            if CraftCore.compiler.isWindows:
+            if CraftCore.compiler.platform.isWindows:
                 triple, ext = "x86_64-pc-windows-msvc", "zip"
-            elif CraftCore.compiler.isMacOS:
-                arm = CraftCore.compiler.architecture == CraftCompiler.Architecture.arm64
+            elif CraftCore.compiler.platform.isMacOS:
+                arm = CraftCore.compiler.architecture.isArm64
                 triple, ext = ("aarch64-apple-darwin" if arm else "x86_64-apple-darwin"), "tar.gz"
             else:
                 triple, ext = "x86_64-unknown-linux-gnu", "tar.gz"

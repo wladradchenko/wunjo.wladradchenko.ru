@@ -54,7 +54,7 @@ class subinfo(info.infoclass):
         # the signatures they arrive with, and the ad-hoc `codesign --deep` that
         # follows walks into those nested bundles and fails.
         self.buildDependencies["libs/qt6/qttools"] = None
-        if CraftCore.compiler.isLinux:
+        if CraftCore.compiler.platform.isLinux:
             # AppImagePackager shells out to linuxdeploy; without it the package
             # step aborts with "Craft requires linuxdeploy to create an AppImage".
             self.buildDependencies["dev-utils/linuxdeploy"] = None
@@ -147,7 +147,7 @@ class subinfo(info.infoclass):
         # macOS only on purpose. Linux resolves Breeze through its own packaging
         # already, and adding it here would change a dependency closure that
         # works.
-        if CraftCore.compiler.isMacOS:
+        if CraftCore.compiler.platform.isMacOS:
             self.runtimeDependencies["kde/plasma/breeze"] = None
 
 
@@ -168,11 +168,11 @@ class Package(CMakePackageBase):
         # bundle is built as "Wunjo Make.app" (see src/CMakeLists.txt) because
         # that filename is what Finder shows. Everywhere else appname is the
         # executable's own name and the AppImage packager needs it lowercase.
-        self.defines["appname"] = "Wunjo Make" if CraftCore.compiler.isMacOS else "wunjo"
+        self.defines["appname"] = "Wunjo Make" if CraftCore.compiler.platform.isMacOS else "wunjo"
         self.defines["desktopFile"] = "online.wunjo.make"
 
     def createPackage(self):
-        if CraftCore.compiler.isMacOS:
+        if CraftCore.compiler.platform.isMacOS:
             self.blacklist_file.append(self.blueprintDir() / "exclude_macos.list")
             # Craft's macOS blacklist throws away share/icons wholesale, which
             # takes this application's entire icon theme with it. A whitelisted
@@ -183,7 +183,7 @@ class Package(CMakePackageBase):
 
     def setDefaults(self, defines: dict) -> dict:
         defines = super().setDefaults(defines)
-        if CraftCore.compiler.isLinux and isinstance(self, AppImagePackager):
+        if CraftCore.compiler.platform.isLinux and isinstance(self, AppImagePackager):
             # MLT resolves its modules, profiles and presets through the
             # environment. Inside an AppImage the build-time paths do not exist,
             # so point them back into the bundle or the app starts with no
