@@ -19,7 +19,7 @@
     </entry>
     <entry name="bin_zoom" type="Int">
       <label>Bin default zoom.</label>
-      <default>4</default>
+      <default>7</default>
     </entry>
     <entry name="addedExtensions" type="String">
       <label>User added clip file extensions.</label>

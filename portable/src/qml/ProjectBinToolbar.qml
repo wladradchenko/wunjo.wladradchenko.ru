@@ -55,6 +55,7 @@ Control {
                         width: control.iconName.length > 0 ? (root.width < 266 ? 23 : 27) : implicitWidth
                         height: 26
                         padding: 4
+                        horizontalPadding: 3
                         icon.name: control.iconName
                         icon.width: 16
                         icon.height: 16
@@ -62,7 +63,8 @@ Control {
                         display: control.iconName.length > 0 ? AbstractButton.IconOnly : AbstractButton.TextOnly
                         checkable: control.toggle
                         checked: control.on
-                        ToolTip.visible: hovered
+                        ToolTip.visible: hovered && !down
+                        ToolTip.delay: 450
                         ToolTip.text: control.hint
                         onClicked: {
                             root.controls.activate(control.index, false, mapToGlobal(0, height))
@@ -72,13 +74,18 @@ Control {
 
                     ToolButton {
                         visible: control.interaction === Wunjo.ProjectBinControls.SplitMenu
-                        width: root.width < 266 ? 14 : 18
+                        width: root.width < 266 ? 20 : 23
                         height: 26
-                        padding: 3
+                        padding: 4
+                        horizontalPadding: 2
                         icon.name: "go-down"
-                        icon.width: 11
+                        icon.width: 16
+                        icon.height: 16
                         display: AbstractButton.IconOnly
                         Accessible.name: KI18n.i18n("Show menu for %1", control.label)
+                        ToolTip.visible: hovered && !down
+                        ToolTip.delay: 450
+                        ToolTip.text: Accessible.name
                         onClicked: root.controls.activate(control.index, true, control.mapToGlobal(0, height))
                     }
                 }

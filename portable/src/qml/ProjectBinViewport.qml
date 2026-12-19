@@ -550,30 +550,51 @@ FocusScope {
             }
         }
 
-        Row {
+        Rectangle {
             id: streams
-            visible: entry.audioVideo && entry.ready
             readonly property real viewportRight: (root.activeView?.contentX ?? 0) + root.viewportWidth - 4
-            x: entry.gridLayout ? Math.max(0, thumb.x + thumb.width - width)
+            // Keep the whole thumbnail draggable when there is no room above the duration.
+            visible: entry.audioVideo && entry.ready && (!entry.gridLayout || thumb.height >= height + 30)
+            width: entry.gridLayout ? 56 : 48
+            height: entry.gridLayout ? 26 : 24
+            x: entry.gridLayout ? thumb.x + thumb.width - width - 4
                                 : Math.max(thumb.x + thumb.width, Math.min(entry.nameWidth - 3, viewportRight) - width)
-            y: entry.gridLayout ? thumb.y : 1
-            ToolButton {
-                width: 19; height: 20; padding: 2
-                focusPolicy: Qt.NoFocus
-                icon.name: "audio-volume-medium"
-                opacity: entry.audioUsed || dragHover.hovered ? 1.0 : 0.6
-                ToolTip.visible: hovered
-                ToolTip.text: KI18n.i18n("Drag to add only audio to timeline")
+            y: entry.gridLayout ? thumb.y + 4 : 1
+            radius: 5
+            color: entry.gridLayout ? "#c0080a0e" : "transparent"
+
+            Row {
+                Repeater {
+                    model: 2
+                    ToolButton {
+                        id: stream
+                        required property int index
+                        readonly property bool audio: index === 0
+                        readonly property bool used: audio ? entry.audioUsed : entry.videoUsed
+                        width: streams.width / 2
+                        height: streams.height
+                        padding: 3
+                        horizontalPadding: 3
+                        focusPolicy: Qt.NoFocus
+                        display: AbstractButton.IconOnly
+                        icon.name: audio ? "audio-volume-medium" : "wunjo-show-video"
+                        icon.width: 16
+                        icon.height: 16
+                        icon.color: entry.gridLayout ? "white" : entry.selected ? colors.highlightedText : colors.text
+                        opacity: used || hovered ? 1 : 0.8
+                        background: Rectangle {
+                            radius: streams.radius
+                            color: stream.hovered ? Qt.alpha(stream.icon.color, 0.22) : "transparent"
+                        }
+                        text: audio ? KI18n.i18n("Drag to add only audio to timeline")
+                                    : KI18n.i18n("Drag to add only video to timeline")
+                        ToolTip.visible: hovered && !down
+                        ToolTip.delay: 450
+                        ToolTip.text: text
+                    }
+                }
             }
-            ToolButton {
-                width: 19; height: 20; padding: 2
-                focusPolicy: Qt.NoFocus
-                icon.name: "wunjo-show-video"
-                opacity: entry.videoUsed || dragHover.hovered ? 1.0 : 0.6
-                ToolTip.visible: hovered
-                ToolTip.text: KI18n.i18n("Drag to add only video to timeline")
-            }
-            HoverHandler { id: dragHover }
+            HoverHandler { id: dragHover; cursorShape: Qt.OpenHandCursor }
         }
 
         Column {
@@ -678,7 +699,8 @@ FocusScope {
         }
 
         HoverHandler { id: hover }
-        ToolTip.visible: hover.hovered && (entry.label.length > 0 || entry.info.length > 0)
+        ToolTip.visible: hover.hovered && !dragHover.hovered && (entry.label.length > 0 || entry.info.length > 0)
+        ToolTip.delay: 550
         ToolTip.text: entry.info.includes(entry.label) ? entry.info : entry.label + (entry.info ? "\n" + entry.info : "")
     }
 }

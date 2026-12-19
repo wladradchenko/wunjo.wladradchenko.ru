@@ -84,6 +84,56 @@ TEST_CASE("A panel sees child presses in its own viewport after redocking", "[qu
     CHECK(viewport->property("clicks").toInt() == 2);
 }
 
+TEST_CASE("Button hints wrap above clipped panels in their own window", "[quickpanel][tooltip]")
+{
+    QQmlEngine engine;
+    QQuickWindow window;
+    QQmlComponent component(&engine);
+    component.setData(R"(
+        import QtQuick
+        import QtQuick.Controls
+        Item {
+            width: 30; height: 30; clip: true
+            property bool showHint: false
+            readonly property var hint: button.ToolTip.toolTip
+            ToolButton {
+                id: button
+                anchors.fill: parent
+                ToolTip.text: "Long translated description of a button in a very narrow panel. ".repeat(3)
+                ToolTip.visible: parent.showHint
+            }
+        }
+    )", QUrl());
+    const auto checkHint = [&](QQuickWindow *host) {
+        std::unique_ptr<QQuickItem> panel(qobject_cast<QQuickItem *>(component.create()));
+        REQUIRE(panel);
+        panel->setParentItem(host->contentItem());
+        host->resize(480, 240);
+        host->show();
+        REQUIRE(QTest::qWaitForWindowExposed(host));
+        panel->setProperty("showHint", true);
+        auto *hint = panel->property("hint").value<QObject *>();
+        REQUIRE(hint);
+        REQUIRE(QTest::qWaitFor([&] { return hint->property("opened").toBool(); }));
+        auto *text = hint->property("contentItem").value<QQuickItem *>();
+        REQUIRE(text);
+        REQUIRE(text->window());
+        CHECK(text->window() != host);
+        CHECK(text->window()->isVisible());
+        CHECK(text->property("lineCount").toInt() > 1);
+        CHECK_FALSE(text->property("truncated").toBool());
+        panel->setProperty("showHint", false);
+        REQUIRE(QTest::qWaitFor([&] { return !hint->property("visible").toBool(); }));
+    };
+    checkHint(&window);
+    {
+        QQuickWindow dialog;
+        dialog.setModality(Qt::ApplicationModal);
+        checkHint(&dialog);
+    }
+    checkHint(&window);
+}
+
 TEST_CASE("A native panel follows its slot size and releases the previous scene", "[quickpanel]")
 {
     QQmlEngine engine;
@@ -353,6 +403,51 @@ TEST_CASE("Monitor shortcuts keep long names in the overflow menu and preserve c
     CHECK(excluded() == QVariantList{2});
     controls->setProperty("expanded", false);
     CHECK_FALSE(row->isVisible());
+}
+
+TEST_CASE("Opening projects filters archives and keeps selection separate from import", "[quickpanel][files]")
+{
+    QTemporaryDir temp;
+    REQUIRE(temp.isValid());
+    REQUIRE(QDir(temp.path()).mkdir(u"Folder"_s));
+    for (const auto &name : {u"A.wmproj"_s, u"B.wmproj"_s, u"C.zip"_s, u"D.tar.gz"_s, u"E.zip"_s, u"F.mp4"_s}) {
+        QFile file(temp.filePath(name));
+        REQUIRE(file.open(QIODevice::WriteOnly));
+    }
+    QQmlEngine engine;
+    KLocalization::setupLocalizedContext(&engine);
+    QSignalSpy warnings(&engine, &QQmlEngine::warnings);
+    for (bool multiple : {false, true}) {
+        MediaPicker picker({{u"title"_s, u"Open Project"_s}, {u"opening"_s, true}, {u"multiple"_s, multiple}, {u"folder"_s, temp.path()},
+                            {u"filters"_s, QStringList{u"Project (*.wmproj)"_s, u"Archive (*.tar.gz *.zip)"_s}}});
+        auto view = ProjectDialog::createWindow(&engine, nullptr, u"MediaPickerWindow"_s, &picker);
+        REQUIRE(view);
+        view->show();
+        auto *files = view->findChild<QObject *>(u"files"_s);
+        auto *filters = view->findChild<QObject *>(u"fileFilters"_s);
+        REQUIRE(files);
+        REQUIRE(filters);
+        REQUIRE(QTest::qWaitFor([&] { return files->property("count").toInt() == 3; }));
+        REQUIRE(QMetaObject::invokeMethod(view.get(), "select", Q_ARG(int, 0), Q_ARG(int, 0)));
+        CHECK_FALSE(view->property("canSubmit").toBool());
+        REQUIRE(QMetaObject::invokeMethod(view.get(), "select", Q_ARG(int, 1), Q_ARG(int, 0)));
+        REQUIRE(view->property("canSubmit").toBool());
+        filters->setProperty("currentIndex", 1);
+        REQUIRE(QMetaObject::invokeMethod(filters, "activated", Q_ARG(int, 1)));
+        CHECK_FALSE(view->property("canSubmit").toBool());
+        const auto zip = temp.filePath(u"C.zip"_s);
+        REQUIRE(QTest::qWaitFor([&] { return files->property("count").toInt() == 4; }));
+        REQUIRE(QMetaObject::invokeMethod(view.get(), "select", Q_ARG(int, 1), Q_ARG(int, 0)));
+        REQUIRE(QMetaObject::invokeMethod(view.get(), "select", Q_ARG(int, 2), Q_ARG(int, int(Qt::ShiftModifier))));
+        REQUIRE(QMetaObject::invokeMethod(view.get(), "submit"));
+        REQUIRE(picker.result());
+        QList<QUrl> expected{QUrl::fromLocalFile(temp.filePath(u"D.tar.gz"_s))};
+        if (multiple) {
+            expected.prepend(QUrl::fromLocalFile(zip));
+        }
+        CHECK(picker.result()->value(u"urls"_s).value<QList<QUrl>>() == expected);
+    }
+    CHECK(warnings.isEmpty());
 }
 
 TEST_CASE("Media selection keeps mixed files and folders, PNG export and Cancel separate", "[quickpanel][files]")

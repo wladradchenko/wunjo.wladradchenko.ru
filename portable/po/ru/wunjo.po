@@ -9794,6 +9794,52 @@ msgstr "59.94 кадра/с"
 msgid "60 fps"
 msgstr "60 кадров/с"
 
+#: src/qml/MediaPickerWindow.qml:306
+#, kde-format
+msgid "No matching files"
+msgstr "Подходящих файлов нет"
+
+#: src/qml/MediaPickerWindow.qml:181
+#, kde-format
+msgid "Downloads"
+msgstr "Загрузки"
+
+#: src/qml/MediaPickerWindow.qml:306
+#, kde-format
+msgid "Loading…"
+msgstr "Загрузка…"
+
+#: src/qml/MediaPickerWindow.qml:145
+#, kde-format
+msgid "Cannot open this folder."
+msgstr "Не удалось открыть эту папку."
+
+#: src/qml/MediaPickerWindow.qml:138
+#, kde-format
+msgid "New Folder"
+msgstr "Новая папка"
+
+#: src/qml/MediaPickerWindow.qml:109
+#, kde-format
+msgid "Home"
+msgstr "Домашний каталог"
+
+#: src/qml/MediaPickerWindow.qml:132
+#, kde-format
+msgid "Choose Folder"
+msgstr "Выбрать папку"
+
+#: src/qml/ProjectBinToolbar.qml:85
+#, kde-format
+msgid "Show menu for %1"
+msgstr "Открыть меню «%1»"
+
+#: src/project/projectmanager.cpp:686
+#, kde-format
+msgctxt "@title:window"
+msgid "Open Project"
+msgstr "Открыть проект"
+
 #: src/dialogs/Splash.qml:256
 #, kde-format
 msgid "Open Project…"

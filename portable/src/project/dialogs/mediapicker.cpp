@@ -86,10 +86,11 @@ bool MediaPicker::confirm(QWindow *parent, const QUrl &directory, const QStringL
         }
         values.insert(u"path"_s, path);
     } else {
-        if (paths.isEmpty()) {
+        const bool opening = m_initial.value(u"opening"_s).toBool();
+        if (paths.isEmpty() || (opening && !m_initial.value(u"multiple"_s).toBool() && paths.size() != 1)) {
             return false;
         }
-        const bool allowDirectories = !m_initial.value(u"attachments"_s).toBool();
+        const bool allowDirectories = !opening && !m_initial.value(u"attachments"_s).toBool();
         QList<QUrl> urls;
         for (const auto &path : paths) {
             const QFileInfo info(path);

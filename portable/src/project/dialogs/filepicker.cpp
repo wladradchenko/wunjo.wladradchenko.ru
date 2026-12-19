@@ -48,11 +48,13 @@ std::unique_ptr<QObject> choose(const QString &module, const QString &type, QVar
 QList<QUrl> files(bool multiple, const QString &title, const QString &path, const QString &filters)
 {
     const QFileInfo info(path.isEmpty() ? QDir::homePath() : path);
-    const auto folder = QUrl::fromLocalFile(info.isDir() ? info.absoluteFilePath() : info.absolutePath());
-    const QVariantMap properties{{u"title"_s, title}, {u"multiple"_s, multiple}, {u"currentFolder"_s, folder},
-                                 {u"nameFilters"_s, filters.split(u";;"_s, Qt::SkipEmptyParts)}};
-    auto picker = choose(u"online.wunjo.make"_s, u"FilePicker"_s, properties, nullptr);
-    return picker ? picker->property("selectedFiles").value<QList<QUrl>>() : QList<QUrl>();
+    MediaPicker picker({{u"title"_s, title}, {u"opening"_s, true}, {u"multiple"_s, multiple},
+                        {u"folder"_s, info.isDir() ? info.absoluteFilePath() : info.absolutePath()},
+                        {u"filters"_s, filters.split(u";;"_s, Qt::SkipEmptyParts)}});
+    if (!picker.run(QGuiApplication::focusWindow())) {
+        return {};
+    }
+    return picker.result()->value(u"urls"_s).value<QList<QUrl>>();
 }
 }
 
