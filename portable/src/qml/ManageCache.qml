@@ -275,7 +275,7 @@ Rectangle {
         onOpened: {
             if (action)
                 cancelButton.forceActiveFocus()
-            messageView.contentItem.contentY = 0
+            messageView.ScrollBar.vertical.position = 0
         }
         onAccepted: if (action) action.call(undefined)
         onRejected: { root.backend.cancel(); root.cleanupBackups = false }

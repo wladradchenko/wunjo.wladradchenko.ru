@@ -130,9 +130,14 @@ ApplicationWindow {
                     symbol: "folder-open"
                     label: KI18n.i18n("Browse")
                     onClicked: {
-                        const picker = editor.resource.slides ? folderPicker : filePicker
-                        picker.currentFolder = editor.resource.folder
-                        picker.open()
+                        const folderUrl = editor.resource.folder
+                        if (editor.resource.slides) {
+                            folderPicker.currentFolder = folderUrl
+                            folderPicker.open()
+                        } else {
+                            filePicker.currentFolder = folderUrl
+                            filePicker.open()
+                        }
                     }
                 }
             }

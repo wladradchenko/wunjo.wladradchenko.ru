@@ -39,7 +39,7 @@ ClipJobWindow {
             return
         selected = index
         showHelp = false
-        scroll.contentItem.contentY = 0
+        scroll.ScrollBar.vertical.position = 0
         list.positionViewAtIndex(index, ListView.Contain)
     }
     function add() {

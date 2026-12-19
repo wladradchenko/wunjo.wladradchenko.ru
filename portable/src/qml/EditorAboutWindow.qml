@@ -89,7 +89,7 @@ ApplicationWindow {
             clip: true
             Connections {
                 target: tabs
-                function onCurrentIndexChanged() { scroll.contentItem.contentY = 0 }
+                function onCurrentIndexChanged() { scroll.ScrollBar.vertical.position = 0 }
             }
             ColumnLayout {
                 width: Math.max(0, scroll.availableWidth - scroll.effectiveScrollBarWidth - 4)

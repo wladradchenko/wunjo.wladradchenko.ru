@@ -149,7 +149,7 @@ Rectangle {
             standardButton(Dialog.Ok).text = label
             standardButton(Dialog.Ok).icon.name = symbol
             standardButton(Dialog.Cancel).forceActiveFocus()
-            messageView.contentItem.contentY = 0
+            messageView.ScrollBar.vertical.position = 0
         }
         onAccepted: action.call(undefined)
         contentItem: ScrollView {

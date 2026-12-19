@@ -260,6 +260,8 @@ jobs:
 
           for log in $logs; do
             echo "===== errors in $log"
+            # Keep qmllint diagnostics together, even when their context exceeds the tail below.
+            grep -nE '^Error: .*\.(qml|js|mjs):[0-9]+:' "$log" || true
             grep -n -B 3 -A 20 -E \
               '^FAILED:|^CMake Error|^ninja: |error:|failed with exit code|No such file or directory|cannot find|Permission denied' \
               "$log" | tail -n 250 || echo "(no error lines matched)"

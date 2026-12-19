@@ -498,18 +498,15 @@ Control {
                         required property int index
                         required property var modelData
                         readonly property bool selected: root.backend.selectedParagraphs.indexOf(index) !== -1
-                        // Qt Quick exposes caret geometry in the same coordinate space as the transcript.
-                        readonly property rect firstLine: {
-                            editor.width
-                            editor.contentHeight
-                            root.backend.transcriptFontSize
-                            return modelData.start <= editor.length ? editor.positionToRectangle(modelData.start) : Qt.rect(0, 0, 0, 0)
-                        }
-                        readonly property rect lastLine: {
-                            editor.width
-                            editor.contentHeight
-                            root.backend.transcriptFontSize
-                            return modelData.end <= editor.length ? editor.positionToRectangle(modelData.end) : Qt.rect(0, 0, 0, 0)
+                        readonly property rect firstLine: lineRect(modelData.start)
+                        readonly property rect lastLine: lineRect(modelData.end)
+
+                        function lineRect(position: int): rect {
+                            // Recompute the caret geometry when the transcript reflows.
+                            void editor.width
+                            void editor.contentHeight
+                            void root.backend.transcriptFontSize
+                            return position <= editor.length ? editor.positionToRectangle(position) : Qt.rect(0, 0, 0, 0)
                         }
 
                         y: firstLine.y

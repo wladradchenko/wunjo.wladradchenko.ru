@@ -191,9 +191,14 @@ ApplicationWindow {
                     symbol: "folder-open"
                     label: root.byType ? KI18n.i18n("Choose Folder") : KI18n.i18n("Choose First Frame")
                     onClicked: {
-                        const dialog = root.byType ? folderPicker : filePicker
-                        dialog.currentFolder = root.backend.folderUrl(path.text || root.folder)
-                        dialog.open()
+                        const folderUrl = root.backend.folderUrl(path.text || root.folder)
+                        if (root.byType) {
+                            folderPicker.currentFolder = folderUrl
+                            folderPicker.open()
+                        } else {
+                            filePicker.currentFolder = folderUrl
+                            filePicker.open()
+                        }
                     }
                 }
             }

@@ -253,7 +253,7 @@ ApplicationWindow {
         }
         onOpened: {
             cancel.forceActiveFocus()
-            scroll.contentItem.contentY = 0
+            scroll.ScrollBar.vertical.position = 0
         }
         onAccepted: action.call(undefined)
         contentItem: ScrollView {

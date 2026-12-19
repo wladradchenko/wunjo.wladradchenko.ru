@@ -29,11 +29,16 @@ RowLayout {
         symbol: "folder-open"
         label: root.label
         onClicked: {
-            const dialog = root.folder ? directoryPicker : filePicker
-            dialog.currentFolder = root.backend.directory(field.text)
-            if (!root.folder && root.save && field.text)
-                filePicker.selectedFile = root.backend.fileUrl(field.text)
-            dialog.open()
+            const folderUrl = root.backend.directory(field.text)
+            if (root.folder) {
+                directoryPicker.currentFolder = folderUrl
+                directoryPicker.open()
+            } else {
+                filePicker.currentFolder = folderUrl
+                if (root.save && field.text)
+                    filePicker.selectedFile = root.backend.fileUrl(field.text)
+                filePicker.open()
+            }
         }
     }
     Dialogs.FolderDialog {

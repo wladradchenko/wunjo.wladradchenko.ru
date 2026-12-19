@@ -17,7 +17,8 @@ ChatCard {
     readonly property string plugin: payload.plugin || ""
     readonly property string generator: payload.generator || ""
     readonly property var form: {
-        panel.pluginRevision
+        // Refresh the form when the installed plugins change.
+        void panel.pluginRevision
         return panel.backend.form(plugin, generator)
     }
     readonly property var state: panel.backend.evaluate(payload, panel.answers[cardId] || {})

@@ -91,6 +91,7 @@ Rectangle {
     property int slipOffset: boundValue(outPoint - maxDuration + 1, root.trimmingOffset, inPoint)
     visible: fakeTid > -1 || (scrollView.lastVisibleFrame > clipRoot.modelStart && scrollView.firstVisibleFrame <= (clipRoot.modelStart + clipRoot.clipDuration))
     property int scrollStart: visible ? scrollView.contentX - (clipRoot.modelStart * timeScale) : 0
+    readonly property real viewportWidth: scrollView.width
     readonly property bool trimInProgress: trimInMixArea.pressed || trimInMouseArea.pressed || trimOutMouseArea.pressed
     readonly property bool isUserInteracting: mouseArea.pressed || mixArea.pressed || trimInProgress || fadeInMouseArea.pressed || fadeOutMouseArea.pressed
     readonly property bool hideClipViews: !visible || clipRoot.width < root.minClipWidthForViews
@@ -122,7 +123,7 @@ Rectangle {
         if (isAudio && thumbsLoader.item) {
             (thumbsLoader.item as ClipAudioThumbs).reload(1)
         }
-        if (!clipRoot.hideClipViews && clipRoot.width > scrollView.width) {
+        if (!clipRoot.hideClipViews && clipRoot.width > clipRoot.viewportWidth) {
             let kfrView = effectRow.item as KeyframeView
             if (kfrView && kfrView.kfrCanvas) {
                 kfrView.kfrCanvas.requestPaint()

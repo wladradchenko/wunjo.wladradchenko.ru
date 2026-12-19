@@ -6,56 +6,41 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick 2.15
-import QtQuick.Controls 2.15
-import QtQml.Models 2.15
 
 import online.wunjo.make as K
 
 Row {
     id: thumbRow
     anchors.fill: parent
-    visible: !isAudio
+    visible: !parentClip.isAudio
     clip: true
     // On Qt 6.10.x, using Clip type creates a dependency loop between Clip and ClipThumbs.
     // When increasing the Qt dependency, we can revert to use :
     // required property Clip parentClip
     required property var parentClip
     property real initialSpeed: 1
-    opacity: clipState === K.PlaylistState.Disabled ? 0.2 : 1
+    opacity: parentClip.clipState === K.PlaylistState.Disabled ? 0.2 : 1
     property bool fixedThumbs: parentClip.itemType === K.ClipType.Image || parentClip.itemType === K.ClipType.Text || parentClip.itemType === K.ClipType.TextTemplate
-    property int thumbWidth: container.height * K.Core.getCurrentDar()
+    property int thumbWidth: height * K.Core.getCurrentDar()
     property bool enableCache: parentClip.itemType === K.ClipType.Video || parentClip.itemType === K.ClipType.AV
 
     Repeater {
         id: thumbRepeater
-        // switching the model allows one to have different view modes.
-        // We set the model to the number of frames we want to show
-        model: switch (parentTrack.trackThumbsFormat) {
-                   case 0:
-                       // in/out
-                       if (parent.width > thumbRow.thumbWidth) {
-                           2 // 2: will display start / end thumbs
-                       } else {
-                           1 // 1: if the width of the container is to small, only show first thumbnail
-                       }
-                       break;
-                   case 1:
-                       // All frames
-                       // display as many thumbnails as can fit into the container
-                       Math.ceil(parent.width / thumbRow.thumbWidth)
-                       break;
-                   case 2:
-                       // In frame only
-                       1 // 1: only show first thumbnail
-                       break;
-                   case 3:
-                   default:
-                       // No thumbs
-                       0 // 0: will disable thumbnails
-               }
+        model: {
+            switch (thumbRow.parentClip.parentTrack?.trackThumbsFormat) {
+            case 0: // In and out frames, if both fit
+                return parent.width > thumbRow.thumbWidth ? 2 : 1
+            case 1: // All frames
+                return thumbRow.thumbWidth > 0 ? Math.ceil(parent.width / thumbRow.thumbWidth) : 0
+            case 2: // In frame only
+                return 1
+            default: // No thumbnails
+                return 0
+            }
+        }
         property int startFrame: thumbRow.parentClip.inPoint
         property int endFrame: thumbRow.parentClip.outPoint
-        property real imageWidth: Math.max(thumbRow.thumbWidth, parent.width / thumbRepeater.count)
+        property real imageWidth: Math.max(thumbRow.thumbWidth, parent.width / Math.max(1, count))
         property int thumbStartFrame: thumbRow.fixedThumbs ? 0 :
                                                     (thumbRow.parentClip.speed >= 0)
                                                     ? Math.round(thumbRow.parentClip.inPoint * thumbRow.initialSpeed)
@@ -69,7 +54,7 @@ Row {
             id: thumbImage
             required property int index
             width: thumbRepeater.imageWidth
-            height: container.height
+            height: thumbRow.height
             fillMode: Image.PreserveAspectFit
             asynchronous: true
             cache: thumbRow.enableCache
@@ -79,14 +64,17 @@ Row {
                                        ? 0
                                        : thumbRepeater.count < 3
                                          ? (index === 0 ? thumbRepeater.thumbStartFrame : thumbRepeater.thumbEndFrame)
-                                         : Math.floor(clipRoot.inPoint * thumbRow.initialSpeed + Math.round((index) * width / timeline.scaleFactor)* clipRoot.speed)
+                                         : Math.floor(thumbRow.parentClip.inPoint * thumbRow.initialSpeed
+                                                      + Math.round(index * width / thumbRow.parentClip.timeline.scaleFactor) * thumbRow.parentClip.speed)
             horizontalAlignment: thumbRepeater.count < 3
                                  ? (index === 0 ? Image.AlignLeft : Image.AlignRight)
                                  : Image.AlignLeft
-            source: thumbRepeater.count < 3
-                    ? (thumbRow.parentClip.baseThumbPath + currentThumbFrame)
-                    : (index * width < thumbRow.parentClip.scrollStart - width || index * width > thumbRow.parentClip.scrollStart + scrollView.width)
-                      ? '' : thumbRow.parentClip.baseThumbPath + currentThumbFrame
+            source: {
+                const clip = thumbRow.parentClip
+                if (thumbRepeater.count >= 3 && (index * width < clip.scrollStart - width || index * width > clip.scrollStart + clip.viewportWidth))
+                    return ""
+                return `${clip.baseThumbPath}${currentThumbFrame}`
+            }
             onStatusChanged: {
                 if (status === Image.Ready && (index === 0  || index === thumbRepeater.count - 1)) {
                     thumbPlaceholder.source = source
