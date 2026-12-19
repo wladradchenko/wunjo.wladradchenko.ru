@@ -1,6 +1,12 @@
 {
-    "version": "3.2.2",
+    "version": "3.3.0",
     "history": {
+        "3.3.0": [
+            "The editor has a redesigned interface built with QML and JavaScript",
+            "Quick setup on the start screen lets you choose a light or dark theme, an accent colour and hardware acceleration settings",
+            "Preview clips directly in the Project Bin while keeping the file list visible",
+            "Quick actions in an empty chat and below the project monitor adapt to the selected clip"
+        ],
         "3.2.2": [
             "The built-in chat sends Wunjo instructions directly to agents, and switching chats keeps replies with their original conversation",
             "Background jobs keep their output with the original project when you switch projects or delete a clip or effect during generation",

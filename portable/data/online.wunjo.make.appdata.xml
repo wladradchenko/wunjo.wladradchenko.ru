@@ -390,6 +390,16 @@
     </ul>
   </description>
   <releases>
+    <release version="3.3.0" date="2026-12-19">
+      <description>
+        <p>A redesigned editor built with QML and JavaScript.</p>
+        <ul>
+          <li>Choose a theme, accent colour and hardware acceleration settings on the start screen</li>
+          <li>Preview clips directly in the Project Bin while keeping the file list visible</li>
+          <li>Find quick actions for the selected clip in an empty chat and below the project monitor</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.2.2" date="2026-11-20">
       <description>
         <p>Fixes for agent chat and project workflows.</p>
