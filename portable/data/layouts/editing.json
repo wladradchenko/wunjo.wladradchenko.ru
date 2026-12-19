@@ -21,7 +21,7 @@
                 "placeholders": [
                     {
                         "isFloatingWindow": false,
-                        "itemIndex": 2,
+                        "itemIndex": 3,
                         "mainWindowUniqueName": "WunjoKDDock"
                     }
                 ],
@@ -43,7 +43,7 @@
                 "placeholders": [
                     {
                         "isFloatingWindow": false,
-                        "itemIndex": 3,
+                        "itemIndex": 2,
                         "mainWindowUniqueName": "WunjoKDDock"
                     }
                 ],
@@ -351,7 +351,7 @@
                 "placeholders": [
                     {
                         "isFloatingWindow": false,
-                        "itemIndex": 2,
+                        "itemIndex": 3,
                         "mainWindowUniqueName": "WunjoKDDock"
                     }
                 ],
@@ -439,11 +439,11 @@
                 "placeholders": [
                     {
                         "isFloatingWindow": false,
-                        "itemIndex": 4,
+                        "itemIndex": 3,
                         "mainWindowUniqueName": "WunjoKDDock"
                     }
                 ],
-                "tabIndex": 0,
+                "tabIndex": 3,
                 "wasFloating": false
             },
             "uniqueName": "mixer"
@@ -549,7 +549,7 @@
                 "placeholders": [
                     {
                         "isFloatingWindow": false,
-                        "itemIndex": 2,
+                        "itemIndex": 3,
                         "mainWindowUniqueName": "WunjoKDDock"
                     }
                 ],
@@ -600,30 +600,13 @@
                         "geometry": {
                             "x": 0,
                             "y": 0,
-                            "width": 370,
-                            "height": 664
+                            "width": 384,
+                            "height": 1049
                         },
                         "id": "13999",
                         "isNull": false,
                         "mainWindowUniqueName": "WunjoKDDock",
                         "objectName": "project_bin",
-                        "options": 0
-                    },
-                    "13799": {
-                        "currentTabIndex": 0,
-                        "dockWidgets": [
-                            "mixer"
-                        ],
-                        "geometry": {
-                            "x": 1520,
-                            "y": 664,
-                            "width": 396,
-                            "height": 385
-                        },
-                        "id": "13799",
-                        "isNull": false,
-                        "mainWindowUniqueName": "WunjoKDDock",
-                        "objectName": "mixer",
                         "options": 0
                     },
                     "14179": {
@@ -632,10 +615,10 @@
                             "projectmonitor"
                         ],
                         "geometry": {
-                            "x": 370,
+                            "x": 384,
                             "y": 0,
-                            "width": 1150,
-                            "height": 664
+                            "width": 1102,
+                            "height": 640
                         },
                         "id": "14179",
                         "isNull": false,
@@ -649,10 +632,10 @@
                             "timeline"
                         ],
                         "geometry": {
-                            "x": 0,
-                            "y": 664,
-                            "width": 1520,
-                            "height": 385
+                            "x": 384,
+                            "y": 640,
+                            "width": 1102,
+                            "height": 409
                         },
                         "id": "13767",
                         "isNull": false,
@@ -665,13 +648,14 @@
                         "dockWidgets": [
                             "effect_stack",
                             "clip_properties",
-                            "chat"
+                            "chat",
+                            "mixer"
                         ],
                         "geometry": {
-                            "x": 1520,
+                            "x": 1486,
                             "y": 0,
-                            "width": 396,
-                            "height": 664
+                            "width": 430,
+                            "height": 1049
                         },
                         "id": "13862",
                         "isNull": false,
@@ -683,7 +667,7 @@
                 "layout": {
                     "isContainer": true,
                     "isVisible": true,
-                    "orientation": 2,
+                    "orientation": 1,
                     "sizingInfo": {
                         "geometry": {
                             "x": 0,
@@ -703,15 +687,37 @@
                     },
                     "children": [
                         {
-                            "isContainer": true,
+                            "guestId": "13999",
+                            "isContainer": false,
                             "isVisible": true,
-                            "orientation": 1,
                             "sizingInfo": {
                                 "geometry": {
                                     "x": 0,
                                     "y": 0,
-                                    "width": 1916,
-                                    "height": 664
+                                    "width": 384,
+                                    "height": 1049
+                                },
+                                "maxSizeHint": {
+                                    "height": 524287,
+                                    "width": 524287
+                                },
+                                "minSize": {
+                                    "width": 215,
+                                    "height": 180
+                                },
+                                "percentageWithinParent": 0.20041753653444677
+                            }
+                        },
+                        {
+                            "isContainer": true,
+                            "isVisible": true,
+                            "orientation": 2,
+                            "sizingInfo": {
+                                "geometry": {
+                                    "x": 384,
+                                    "y": 0,
+                                    "width": 1102,
+                                    "height": 1049
                                 },
                                 "maxSizeHint": {
                                     "height": 524287,
@@ -721,41 +727,19 @@
                                     "height": 90,
                                     "width": 80
                                 },
-                                "percentageWithinParent": 0.6329837940896091
+                                "percentageWithinParent": 0.5751565762004175
                             },
                             "children": [
-                                {
-                                    "guestId": "13999",
-                                    "isContainer": false,
-                                    "isVisible": true,
-                                    "sizingInfo": {
-                                        "geometry": {
-                                            "x": 0,
-                                            "y": 0,
-                                            "width": 370,
-                                            "height": 664
-                                        },
-                                        "maxSizeHint": {
-                                            "height": 524287,
-                                            "width": 524287
-                                        },
-                                        "minSize": {
-                                            "width": 215,
-                                            "height": 180
-                                        },
-                                        "percentageWithinParent": 0.1931106471816284
-                                    }
-                                },
                                 {
                                     "guestId": "14179",
                                     "isContainer": false,
                                     "isVisible": true,
                                     "sizingInfo": {
                                         "geometry": {
-                                            "x": 370,
+                                            "x": 0,
                                             "y": 0,
-                                            "width": 1150,
-                                            "height": 664
+                                            "width": 1102,
+                                            "height": 640
                                         },
                                         "maxSizeHint": {
                                             "height": 524287,
@@ -765,55 +749,9 @@
                                             "width": 270,
                                             "height": 180
                                         },
-                                        "percentageWithinParent": 0.6002087682672234
+                                        "percentageWithinParent": 0.6101048617731173
                                     }
                                 },
-                                {
-                                    "guestId": "13862",
-                                    "isContainer": false,
-                                    "isVisible": true,
-                                    "sizingInfo": {
-                                        "geometry": {
-                                            "x": 1520,
-                                            "y": 0,
-                                            "width": 396,
-                                            "height": 664
-                                        },
-                                        "maxSizeHint": {
-                                            "height": 524287,
-                                            "width": 524287
-                                        },
-                                        "minSize": {
-                                            "width": 212,
-                                            "height": 180
-                                        },
-                                        "percentageWithinParent": 0.20668058455114824
-                                    }
-                                }
-                            ]
-                        },
-                        {
-                            "isContainer": true,
-                            "isVisible": true,
-                            "orientation": 1,
-                            "sizingInfo": {
-                                "geometry": {
-                                    "x": 0,
-                                    "y": 664,
-                                    "width": 1916,
-                                    "height": 385
-                                },
-                                "maxSizeHint": {
-                                    "height": 524287,
-                                    "width": 524287
-                                },
-                                "minSize": {
-                                    "height": 90,
-                                    "width": 80
-                                },
-                                "percentageWithinParent": 0.36701620591039086
-                            },
-                            "children": [
                                 {
                                     "guestId": "13767",
                                     "isContainer": false,
@@ -821,9 +759,9 @@
                                     "sizingInfo": {
                                         "geometry": {
                                             "x": 0,
-                                            "y": 0,
-                                            "width": 1520,
-                                            "height": 385
+                                            "y": 640,
+                                            "width": 1102,
+                                            "height": 409
                                         },
                                         "maxSizeHint": {
                                             "height": 524287,
@@ -833,32 +771,32 @@
                                             "height": 90,
                                             "width": 80
                                         },
-                                        "percentageWithinParent": 0.7933194154488518
-                                    }
-                                },
-                                {
-                                    "guestId": "13799",
-                                    "isContainer": false,
-                                    "isVisible": true,
-                                    "sizingInfo": {
-                                        "geometry": {
-                                            "x": 1520,
-                                            "y": 0,
-                                            "width": 396,
-                                            "height": 385
-                                        },
-                                        "maxSizeHint": {
-                                            "height": 524287,
-                                            "width": 524287
-                                        },
-                                        "minSize": {
-                                            "width": 100,
-                                            "height": 160
-                                        },
-                                        "percentageWithinParent": 0.20668058455114824
+                                        "percentageWithinParent": 0.3898951382268827
                                     }
                                 }
                             ]
+                        },
+                        {
+                            "guestId": "13862",
+                            "isContainer": false,
+                            "isVisible": true,
+                            "sizingInfo": {
+                                "geometry": {
+                                    "x": 1486,
+                                    "y": 0,
+                                    "width": 430,
+                                    "height": 1049
+                                },
+                                "maxSizeHint": {
+                                    "height": 524287,
+                                    "width": 524287
+                                },
+                                "minSize": {
+                                    "width": 212,
+                                    "height": 180
+                                },
+                                "percentageWithinParent": 0.2244258872651357
+                            }
                         }
                     ]
                 }

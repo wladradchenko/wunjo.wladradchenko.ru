@@ -1499,9 +1499,15 @@ TEST_CASE("Welcome uses bin commands and keeps setup on the home page", "[quickp
     SECTION("Recent project cover opens the indicated project")
     {
         QSignalSpy opened(window.get(), SIGNAL(openFile(QString)));
+        auto *title = item(u"welcomeTitle"_s);
+        REQUIRE(title);
+        const QFont brand = title->property("font").value<QFont>();
         window->setProperty("fileNames", QStringList{u"Journey.wmproj"_s});
         window->setProperty("urls", QStringList{u"/media/Journey.wmproj"_s});
-        CHECK(item(u"welcomeTitle"_s)->property("text").toString() == u"Journey"_s);
+        CHECK(title->property("text").toString() == u"Journey"_s);
+        const QFont recent = title->property("font").value<QFont>();
+        CHECK(recent.family() == brand.family());
+        CHECK(recent.variableAxisValue("wght") == 700);
         click(u"welcomePrimary"_s);
         REQUIRE(opened.size() == 1);
         CHECK(opened.first().first().toString() == u"/media/Journey.wmproj"_s);

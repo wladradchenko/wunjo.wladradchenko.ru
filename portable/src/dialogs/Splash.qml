@@ -452,11 +452,11 @@ Window {
                                     Layout.minimumWidth: 0
                                     readonly property real titleSize: splash.projects.length ? Math.min(48, hero.width * 0.083)
                                         : Math.max(24, Math.min(78, Math.round(64 * (actions.implicitWidth - 3) / Math.max(1, titleMetrics.advanceWidth))))
-                                    font.family: splash.projects.length ? Qt.application.font.family : titleMetrics.font.family
-                                    font.weight: splash.projects.length ? Font.Bold : titleMetrics.font.weight
-                                    font.variableAxes: splash.projects.length ? ({}) : titleMetrics.font.variableAxes
+                                    font.family: titleMetrics.font.family
+                                    font.weight: titleMetrics.font.weight
+                                    font.variableAxes: titleMetrics.font.variableAxes
                                     font.pixelSize: titleSize
-                                    font.letterSpacing: -titleSize * (splash.projects.length ? 0.045 : titleMetrics.tracking)
+                                    font.letterSpacing: -titleSize * titleMetrics.tracking
                                     textFormat: Text.PlainText
                                     color: "white"
                                     text: splash.projects.length ? String(splash.projects[0].name).replace(/\.wmproj$/i, "") : splash.title

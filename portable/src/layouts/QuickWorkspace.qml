@@ -32,6 +32,7 @@ ApplicationWindow {
         updateHeader()
     }
     property Item binGroup
+    property Item binImportHint
     property Item inspectorGroup
     property Item topLeftGroup
     property Item topRightGroup

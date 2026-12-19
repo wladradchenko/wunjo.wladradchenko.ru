@@ -8,7 +8,6 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import org.kde.ki18n
-import org.kde.kirigami as Kirigami
 import online.wunjo.make as Wunjo
 
 FocusScope {
@@ -245,35 +244,25 @@ FocusScope {
         }
     }
 
-    Column {
-        // The bin can contain folders even before the first clip is imported.
-        id: emptyHint
-        objectName: "binImportHint"
+    // A new project can already contain folders. Reserve their rows before
+    // positioning the same hint used in the properties and effects panels.
+    Item {
         parent: viewFrame
-        readonly property real freeHeight: content.height - (root.activeView?.contentHeight ?? 0)
-        width: Math.max(0, Math.min(content.width - 16, 280))
-        x: (content.width - width) / 2
-        y: content.height - (freeHeight + implicitHeight) / 2
-        visible: !root.hasMedia && freeHeight >= implicitHeight + 24
-        spacing: 10
-        Kirigami.Icon {
-            visible: emptyHint.freeHeight >= importHint.implicitHeight + height + emptyHint.spacing + 24
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: 30
-            height: 30
-            source: "wunjo-add-clip"
-            isMask: true
-            color: colors.accent
-        }
-        Label {
+        objectName: "binImportHint"
+        width: content.width
+        y: (root.activeView?.contentHeight ?? 0) + 12
+        height: Math.max(0, content.height - y - 12)
+        visible: !root.hasMedia && height > 0 && height >= importHint.implicitHeight && importHint.lineCount <= 4
+        PanelHint {
             id: importHint
-            width: parent.width
-            font.pixelSize: 13
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.Wrap
-            text: KI18n.i18n("Double click or drop files here to import media")
-            color: colors.text
-            opacity: 0.78
+            symbol: "wunjo-add-clip"
+            message: KI18n.i18n("Double click or drop files here to import media")
+        }
+        Binding {
+            target: importHint.visible && importHint.frame?.binGroup?.binActive ? importHint.frame : null
+            property: "binImportHint"
+            when: !!target
+            value: importHint
         }
     }
 
