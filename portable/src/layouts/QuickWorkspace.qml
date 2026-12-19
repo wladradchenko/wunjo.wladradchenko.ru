@@ -127,7 +127,14 @@ ApplicationWindow {
     }
     footer: Item {
         objectName: "workspaceFooter"
-        implicitHeight: children.length ? Math.max(32, children[0].implicitHeight) : 0
+        implicitHeight: 32
+        Rectangle {
+            // The status message paints its own opaque background.
+            z: 1
+            width: parent.width
+            height: 1
+            color: Qt.alpha(colors.windowText, 0.1)
+        }
     }
     Dock.LayoutSaver { id: saver }
     Item {

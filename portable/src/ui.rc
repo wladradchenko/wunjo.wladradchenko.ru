@@ -384,6 +384,7 @@
     <Separator/>
     <Action name="timeline_preview_button"/>
     <Separator/>
+    <Action name="master_effects"/>
     <Action name="audiomixer_button"/>
     <Action name="subtitle_tool"/>
     <Separator/>

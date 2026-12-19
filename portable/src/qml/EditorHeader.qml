@@ -129,9 +129,11 @@ Item {
     RowLayout {
         id: actions
         anchors.right: parent.right
-        anchors.rightMargin: 8
+        anchors.rightMargin: margin + railWidth
         height: parent.height
-        readonly property real available: (bar.split ? bar.frame.topRightGroup.width : bar.width * 0.55) - 16
+        readonly property int margin: railWidth ? 6 : 8
+        readonly property real railWidth: bar.split ? bar.frame.topRightGroup.headerRailWidth : 0
+        readonly property real available: (bar.split ? bar.frame.topRightGroup.width - railWidth : bar.width * 0.55) - 2 * margin
         readonly property real toolWidth: switcher.implicitWidth + 40
         readonly property bool compactLayout: toolWidth + (render.visible ? render.implicitHeight + spacing : 0) > available
         spacing: 4

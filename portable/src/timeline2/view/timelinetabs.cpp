@@ -125,6 +125,16 @@ void TimelineTabs::addSequence()
     pCore->triggerAction(QStringLiteral("add_playlist_clip"));
 }
 
+bool TimelineTabs::dropSequenceEffect(const QString &effect, const QString &source)
+{
+    auto *timeline = getCurrentTimeline();
+    const auto model = timeline ? timeline->model() : nullptr;
+    if (!model) {
+        return false;
+    }
+    return source.isEmpty() ? model->addTrackEffect(-1, effect) : model->copyTrackEffect(-1, source);
+}
+
 void TimelineTabs::updateWindowTitle()
 {
     // Show current timeline name in Window title if we have multiple sequences but only one opened

@@ -93,21 +93,27 @@ Rectangle {
     }
     readonly property int headerInset: topEdge === Qt.LeftEdge || topEdge === Qt.RightEdge ? frame?.sideHeaderHeight ?? 0 : 0
 
+    // Keep the compact header controls usable when the inspector is very narrow.
+    readonly property int headerRailWidth: headerInset && topEdge === Qt.RightEdge && tabs.trailing
+                                           && width >= 144 + tabs.width ? tabs.width : 0
+    readonly property color dividerColor: Qt.alpha(colors.windowText, 0.1)
+
     DockTitle {
         id: titleBar
         alignHeader: group.topEdge === Qt.TopEdge && !!group.frame?.splitHeader
         x: 1
         y: 1 + group.headerInset
-        width: Math.max(0, group.width - 2)
+        width: Math.max(0, group.width - 2 - group.headerRailWidth)
     }
     DockTabs {
         id: tabs
         combinePreview: group.combined
         readonly property bool trailing: vertical && !names.includes("project_bin")
         x: trailing ? group.width - width - 1 : 1
-        y: vertical ? titleBar.y + titleBar.height : group.height - height - 1
+        readonly property int railTop: group.headerRailWidth ? Math.round((group.headerInset - width) / 2) : titleBar.y + titleBar.height
+        y: vertical ? railTop : group.height - height - 1
         width: vertical ? 38 : Math.max(0, group.width - 2)
-        implicitHeight: vertical ? Math.max(0, group.height - group.headerInset - titleBar.height - 2) : 32
+        implicitHeight: vertical ? Math.max(0, group.height - railTop - 1) : 32
         vertical: count > 1 && (names.includes("project_bin") || names.includes("chat")
                                || names.includes("effect_stack") || names.includes("clip_properties"))
         function updatePanels() { names = editorShell.panelNames(group.groupCpp) }
@@ -118,6 +124,22 @@ Rectangle {
             function onRowsMoved() { Qt.callLater(tabs.updatePanels) }
             function onModelReset() { Qt.callLater(tabs.updatePanels) }
         }
+    }
+    Rectangle {
+        visible: tabs.vertical
+        x: tabs.trailing ? tabs.x : tabs.x + tabs.width - 1
+        y: group.headerRailWidth || (group.headerInset && !tabs.trailing && !titleBar.height) ? 0 : tabs.y
+        width: 1
+        height: Math.max(0, group.height - y)
+        color: group.dividerColor
+    }
+    Rectangle {
+        visible: group.headerInset > 0
+        x: tabs.vertical && !tabs.trailing ? tabs.x + tabs.width : 0
+        y: group.headerInset
+        width: Math.max(0, group.width - x - group.headerRailWidth)
+        height: 1
+        color: group.dividerColor
     }
     Item {
         id: stack

@@ -1037,6 +1037,50 @@ TEST_CASE("Shortcut files preserve toolbar order, unknown actions and cleared ke
     CHECK(CommandFile::schemePath(u"../other"_s).isEmpty());
 }
 
+TEST_CASE("Monitor timecodes fit beside the frame arrows in both toolbar layouts", "[quickpanel][monitor]")
+{
+    QQmlEngine engine;
+    KLocalization::setupLocalizedContext(&engine);
+    QQmlComponent component(&engine);
+    component.setData(R"(
+        import QtQuick
+        import online.wunjo.make
+        Window {
+            visible: true
+            width: 810
+            height: 110
+            EditorToolBar {
+                objectName: "controls"
+                width: parent.width
+                monitor: true
+                activeMonitor: true
+                backend: null
+                entries: [{kind: "time", action: null, symbol: "time"}]
+                timecode: QtObject {
+                    property string inputMask: "99:99:99:999"
+                    function formatFrame(frame, offset) { return "00:00:07:123" }
+                }
+            }
+        }
+    )", QUrl());
+    INFO(component.errorString().toStdString());
+    std::unique_ptr<QQuickWindow> window(qobject_cast<QQuickWindow *>(component.create()));
+    REQUIRE(window);
+    REQUIRE(QTest::qWaitForWindowExposed(window.get()));
+    auto *toolbar = window->findChild<QQuickItem *>(u"controls"_s);
+    REQUIRE(toolbar);
+    for (int width : {810, 310, 810}) {
+        window->setWidth(width);
+        REQUIRE(QTest::qWaitFor([&] {
+            auto *field = toolbar->property("timeField").value<QQuickItem *>();
+            return toolbar->width() == width && field && field->isVisible() && field->width() > 0;
+        }));
+        auto *field = toolbar->property("timeField").value<QQuickItem *>();
+        CHECK(field->property("text").toString() == u"00:00:07:123"_s);
+        CHECK(field->property("contentWidth").toReal() <= field->width() - field->property("leftPadding").toReal() - field->property("rightPadding").toReal());
+    }
+}
+
 TEST_CASE("Localized action labels reflow and keep their full text in compact dialogs", "[quickpanel][palette]")
 {
     QQmlEngine engine;

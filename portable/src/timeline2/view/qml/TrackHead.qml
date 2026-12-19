@@ -193,8 +193,8 @@ Rectangle {
             when: (trackHeadRoot.isAudio && trackHeadRoot.timeline.lastAudioTarget.indexOf(trackHeadRoot.trackId) > -1)
                   || (!trackHeadRoot.isAudio && trackHeadRoot.trackId == trackHeadRoot.timeline.lastVideoTarget)
             PropertyChanges {
-                trackTarget.opacity: 0.3
-                trackTarget.bgColor: activePalette.text
+                trackTarget.bgColor: Qt.tint(activePalette.window, Qt.alpha(timeline.targetColor, 0.38))
+                trackTarget.color: activePalette.text
                 trackTarget.text: trackHeadRoot.isAudio ? timeline.audioTargetName(trackHeadRoot.trackId) : ''
             }
         },
@@ -202,7 +202,7 @@ Rectangle {
             name: 'noTarget'
             when: !trackHeadRoot.isLocked && !trackHeadRoot.isDisabled
             PropertyChanges {
-                trackTarget.bgColor: activePalette.base
+                trackTarget.bgColor: Qt.tint(activePalette.window, Qt.alpha(timeline.targetColor, 0.18))
                 trackTarget.text: ''
             }
         }

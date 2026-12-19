@@ -319,6 +319,7 @@ void MainWindow::init()
     m_timelineTabs = new TimelineTabs(EditorWorkspace::panelParent(this));
     auto *toolbarSlot = m_timelineTabs->rootObject()->findChild<QQuickItem *>(QStringLiteral("timelineToolbar"));
     auto *timelineTools = new EditorToolBar(toolbarSlot);
+    timelineTools->setOption("sequenceTabs", QVariant::fromValue(m_timelineTabs));
     connect(m_timelineTabs->rootObject(), SIGNAL(toolbarMenuRequested(QPointF)), this, SLOT(showTimelineToolbarMenu(QPointF)));
 
     const QSize firstWindowSize(mainDockWindow->width(), mainDockWindow->height());
@@ -2022,10 +2023,12 @@ void MainWindow::setupActions()
     connect(autoTrackHeight, &QAction::triggered, this, &MainWindow::slotAutoTrackHeight);
     timelineActions->addAction(QStringLiteral("fit_all_tracks"), autoTrackHeight);
 
-    QAction *masterEffectStack = new QAction(QIcon::fromTheme(QStringLiteral("composite-track-on")), i18n("Sequence effects"), this);
+    QAction *masterEffectStack = new QAction(QIcon::fromTheme(QStringLiteral("video-mlt-playlist")), i18n("Sequence effects"), this);
     connect(masterEffectStack, &QAction::triggered, this, [&]() {
         pCore->monitorManager()->activateMonitor(Wunjo::ProjectMonitor);
         getCurrentTimeline()->controller()->showMasterEffects();
+        m_effectStackDock->open();
+        m_effectStackDock->setAsCurrentTab();
     });
     timelineActions->addAction(QStringLiteral("master_effects"), masterEffectStack);
 

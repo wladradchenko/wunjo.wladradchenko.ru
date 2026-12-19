@@ -59,6 +59,15 @@ RowLayout {
             }
         }
     }
+    // Inset the surface only, keeping the full button as a pointer target.
+    component FooterButton: SettingsIconButton {
+        implicitHeight: 30
+        topInset: 3
+        bottomInset: 3
+        leftInset: 2
+        rightInset: 2
+        symbolSize: 15
+    }
     implicitHeight: 32
     spacing: 2
     Item {
@@ -119,10 +128,9 @@ RowLayout {
                 ToolTip.visible: hovered || pressed
                 ToolTip.text: KI18n.i18n("Zoom Level: %1/%2", 21 - bar.zoomLevel, 21)
             }
-            SettingsIconButton {
+            FooterButton {
                 id: button
                 implicitWidth: 30
-                implicitHeight: 30
                 focusPolicy: Qt.NoFocus
                 symbol: entry.index === 3 ? "waveform" : bar.shell.iconName(entry.command)
                 label: entry.command?.toolTip || entry.command?.text || ""
@@ -134,12 +142,11 @@ RowLayout {
                     function onChanged() { if (entry.index !== 3) button.symbol = bar.shell.iconName(entry.command) }
                 }
             }
-            SettingsIconButton {
+            FooterButton {
                 objectName: "waveformOptions"
                 ToolTip.visible: hovered && !waveform.visible
                 visible: entry.index === 3
                 implicitWidth: 18
-                implicitHeight: 30
                 symbol: "go-down"
                 symbolSize: 12
                 label: KI18n.i18n("Audio Thumbnails")

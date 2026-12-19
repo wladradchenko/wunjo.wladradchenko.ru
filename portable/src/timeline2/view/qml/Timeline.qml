@@ -554,7 +554,6 @@ Rectangle {
     property int copiedClip: -1
     property int zoomOnMouse: -1
     property bool zoomOnBar: false // Whether the scaling was done with the zoombar
-    property string addedSequenceName : root.controller.visibleSequenceName
     property int viewActiveTrack: root.timeline.activeTrack
     property int wheelAccumulatedDelta: 0
     readonly property int defaultDeltasPerStep: 120
@@ -1185,51 +1184,6 @@ Rectangle {
                     onClicked: {
                         root.mainItemId = targetId
                         root.showClipMenu(targetId, true)
-                    }
-                }
-                ToolButton {
-                    text: metrics.text
-                    display: metrics.advanceWidth > width - 36 ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
-                    font: K.UiUtils.smallestReadableFont
-                    flat: true
-                    icon.name: 'video-mlt-playlist'
-                    anchors.fill: parent
-                    anchors.leftMargin: 2
-                    anchors.rightMargin: intelligence.visible ? intelligence.width + 4 : 2
-                    ToolTip.delay: 1000
-                    ToolTip.timeout: 5000
-                    ToolTip.visible: hovered
-                    ToolTip.text: metrics.text + "\n" + KI18n.i18n("Show sequence effects")
-                    TextMetrics {
-                        id: metrics
-                        font: K.UiUtils.smallestReadableFont
-                        text: root.addedSequenceName.length == 0 ? KI18n.i18n("Sequence") : root.addedSequenceName
-                    }
-                    onClicked: {
-                        root.timeline.showMasterEffects()
-                    }
-                    DropArea { //Drop area for tracks
-                        id: trackEffectDrop
-                        anchors.fill: parent
-                        keys: ['wunjo/effect']
-                        property string dropData
-                        property string dropSource
-                        onEntered: drag => {
-                            dropData = drag.getDataAsString('wunjo/effect')
-                            dropSource = drag.getDataAsString('wunjo/effectsource')
-                            drag.acceptProposedAction()
-                        }
-                        onDropped: drag => {
-                            console.log("Add effect: ", trackEffectDrop.dropData)
-                            if (dropSource == '') {
-                                // drop from effects list
-                                root.controller.addTrackEffect(-1, trackEffectDrop.dropData);
-                            } else {
-                                root.controller.copyTrackEffect(-1, trackEffectDrop.dropSource);
-                            }
-                            dropSource = ''
-                            drag.acceptProposedAction()
-                        }
                     }
                 }
             }

@@ -32,6 +32,7 @@ public:
     Q_INVOKABLE void setCurrentIndex(int index);
     Q_INVOKABLE void moveSequence(int from, int to);
     Q_INVOKABLE void addSequence();
+    Q_INVOKABLE bool dropSequenceEffect(const QString &effect, const QString &source);
     Q_INVOKABLE void onTabBarDoubleClicked(int index);
 
     /** @brief Construct the tabs as well as the widget for the main timeline */

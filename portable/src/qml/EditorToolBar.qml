@@ -27,6 +27,7 @@ Pane {
     }
     property int frame: 0
     property int duration: 0
+    property var sequenceTabs
     property var workspace
     property var meter
     property var levels: []
@@ -59,7 +60,15 @@ Pane {
         ClipTimeField {
             id: monitorTime
             relativeEditing: true
-            implicitWidth: root.compact ? 105 : 116
+            // Reserve the step buttons and the bold format even on the inactive monitor.
+            implicitWidth: Math.ceil(Math.max(clockMetrics.advanceWidth, contentWidth)) + leftPadding + rightPadding + 4
+            TextMetrics {
+                id: clockMetrics
+                font.family: monitorTime.font.family
+                font.pixelSize: monitorTime.font.pixelSize
+                font.bold: true
+                text: root.timecode?.inputMask || "8888888888"
+            }
             font.pixelSize: 13
             horizontalAlignment: TextInput.AlignRight
             leftPadding: 4
@@ -176,11 +185,26 @@ Pane {
                                 implicitHeight: Math.max(30, root.iconSize + 6)
                                 symbolSize: item.kind === "split" ? 20 : root.compact ? Math.min(16, root.iconSize) : root.iconSize
                                 symbol: item.symbol
-                                label: item.caption
+                                readonly property bool sequenceEffects: !!root.sequenceTabs && objectName === "master_effects"
+                                label: sequenceEffects ? item.caption + "\n" + (root.sequenceTabs.sequences[root.sequenceTabs.selected]?.name || KI18n.i18n("Sequence"))
+                                                       : item.caption
+                                DropArea {
+                                    id: effectDrop
+                                    enabled: tool.sequenceEffects
+                                    anchors.fill: parent
+                                    keys: ["wunjo/effect"]
+                                    onDropped: drop => {
+                                        if (root.sequenceTabs.dropSequenceEffect(drop.getDataAsString("wunjo/effect"),
+                                                                                 drop.getDataAsString("wunjo/effectsource"))) {
+                                            drop.acceptProposedAction()
+                                            Qt.callLater(item.command.trigger)
+                                        }
+                                    }
+                                }
                                 checked: item.command?.checked ?? false
                                 background: Rectangle {
                                     radius: 6
-                                    visible: tool.checked || tool.hovered || tool.visualFocus
+                                    visible: tool.checked || tool.hovered || tool.visualFocus || effectDrop.containsDrag
                                     color: tool.checked ? Qt.alpha(tool.palette.link, 0.2) : tool.palette.mid
                                     border.color: tool.visualFocus ? tool.palette.link : "transparent"
                                 }
