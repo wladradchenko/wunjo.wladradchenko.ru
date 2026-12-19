@@ -79,6 +79,9 @@ list(APPEND wunjo_SRCS
     theme.cpp
     mainwindow.cpp
     mainwindowscripting.cpp
+    motion/motionworkspace.cpp
+    motion/motionfiles.cpp
+    motion/motionselection.cpp
     mltconnection.cpp
     statusmessages.cpp
     dialogs/userprompt.cpp
@@ -132,6 +135,7 @@ ecm_target_qml_sources(wunjoLib
     qml/SetupWizardWindow.qml
     qml/InvalidClipsWindow.qml
     qml/AnimationClipWindow.qml
+    qml/MotionWindow.qml
     qml/GeneratorWindow.qml
     qml/FormWindow.qml
     qml/TaskProgressWindow.qml

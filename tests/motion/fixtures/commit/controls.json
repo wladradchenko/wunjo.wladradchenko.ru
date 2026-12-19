@@ -1,0 +1,34 @@
+{
+  "head": {
+    "label": "Вступление",
+    "time": 1,
+    "fields": [
+      "head"
+    ]
+  },
+  "outro": {
+    "label": "Финал",
+    "time": 15,
+    "fields": [
+      "outro"
+    ]
+  },
+  "poster": {
+    "label": "Плакат",
+    "time": 7.5,
+    "fields": [
+      "line1",
+      "line2",
+      "subtitle",
+      "button",
+      "color"
+    ]
+  },
+  "history": {
+    "label": "Версии",
+    "time": 9,
+    "fields": [
+      "gap"
+    ]
+  }
+}

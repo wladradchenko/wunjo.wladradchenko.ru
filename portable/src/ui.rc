@@ -62,6 +62,7 @@
         <Action name="add_text_template_clip"/>
         <Action name="add_qtext_clip"/>
         <Action name="add_animation_clip"/>
+        <Action name="motion_graphics"/>
         <Action name="add_playlist_clip"/>
         <Menu name="generators">
           <text>Generators</text>

@@ -14,6 +14,7 @@
         <file alias="welcome.webp">../data/pics/welcome.webp</file>
         <file alias="welcome-falls.webp">../data/pics/welcome-falls.webp</file>
         <file alias="welcome-portrait.webp">../data/pics/welcome-portrait.webp</file>
+        <file alias="welcome-motion.webp">../data/pics/welcome-motion.webp</file>
         <file alias="welcome-coast.webp">../data/pics/welcome-coast.webp</file>
         <file alias="welcome-night.webp">../data/pics/welcome-night.webp</file>
         <file alias="splash-background.webp">../data/pics/splash-background.webp</file>

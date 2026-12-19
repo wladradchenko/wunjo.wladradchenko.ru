@@ -1,0 +1,44 @@
+{
+  "head": {
+    "label": "Вступление",
+    "time": 1,
+    "fields": [
+      "head"
+    ]
+  },
+  "composer": {
+    "label": "Запрос",
+    "time": 4.7,
+    "fields": [
+      "prompt"
+    ]
+  },
+  "middle": {
+    "label": "Переход",
+    "time": 6.45,
+    "fields": [
+      "middle",
+      "pink"
+    ]
+  },
+  "print": {
+    "label": "Принт",
+    "time": 11,
+    "fields": [
+      "first",
+      "second",
+      "tag",
+      "date",
+      "paper",
+      "pink"
+    ]
+  },
+  "result": {
+    "label": "Результат",
+    "time": 14.5,
+    "fields": [
+      "outro",
+      "sub"
+    ]
+  }
+}

@@ -13,6 +13,10 @@ add_subdirectory(lumas)
 include(TrackerModels.cmake)
 add_subdirectory(scripts)
 add_subdirectory(man)
+install(DIRECTORY motion DESTINATION ${KDE_INSTALL_DATADIR}${DATA_INSTALL_PREFIX}
+        PATTERN "node_modules" EXCLUDE
+        PATTERN "__pycache__" EXCLUDE
+        PATTERN ".gitignore" EXCLUDE)
 add_subdirectory(titles)
 add_subdirectory(profiles)
 add_subdirectory(resourceproviders)

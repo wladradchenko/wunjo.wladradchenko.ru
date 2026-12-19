@@ -20,6 +20,16 @@ Control {
     enum Page { Conversation, History, Skills, Loops, Models }
     property bool hintDismissed: false
     property bool thinking: false
+    property bool motionMode: false
+    property var motionGuides: []
+    readonly property string motionGuideNames: motionGuides.join(", ")
+    onMotionModeChanged: motionGuides = []
+
+    function prepareMotion() {
+        motionMode = true
+        showConversation()
+        composer.focusInput()
+    }
     property string allowance
     property var answers: ({})
     property var models: []
@@ -196,7 +206,9 @@ Control {
                     wrapMode: Text.Wrap
                     text: {
                         switch (root.page) {
-                        case ChatPanel.Skills: return KI18n.i18n("Skills are simple instructions that tell the assistant how to work in this project.")
+                        case ChatPanel.Skills: return root.motionMode
+                            ? KI18n.i18n("Motion selects guides for each request. Check any you want it to always use in this mode.")
+                            : KI18n.i18n("Skills are simple instructions that tell the assistant how to work in this project.")
                         case ChatPanel.Loops: return KI18n.i18n("A loop is a set of steps the assistant follows to complete a task using the tools or plugins you choose.")
                         default: return ""
                         }
@@ -210,6 +222,30 @@ Control {
                     label: KI18n.i18n("Close")
                     symbol: "window-close"
                     onClicked: root.hintDismissed = true
+                }
+            }
+        }
+        RowLayout {
+            visible: root.motionMode
+            Layout.fillWidth: true
+            SettingsActionButton {
+                objectName: "motionModeChip"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                alignToStart: true
+                flat: true
+                checked: true
+                icon.name: "motion_path_animations"
+                text: KI18n.i18n("Motion Graphics")
+                onClicked: root.page = root.page === ChatPanel.Skills ? ChatPanel.Conversation : ChatPanel.Skills
+            }
+            SettingsIconButton {
+                objectName: "exitMotionMode"
+                symbol: "window-close"
+                label: KI18n.i18n("Exit Motion Graphics")
+                onClicked: {
+                    root.motionMode = false
+                    root.showConversation()
                 }
             }
         }

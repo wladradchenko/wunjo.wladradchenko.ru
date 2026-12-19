@@ -1,0 +1,52 @@
+{
+  "symbol": {
+    "label": "Знак",
+    "time": 1,
+    "fields": [
+      "symbol",
+      "scale"
+    ]
+  },
+  "word": {
+    "label": "Логотип",
+    "time": 1.1,
+    "fields": [
+      "word"
+    ]
+  },
+  "title": {
+    "label": "Заголовок",
+    "time": 3,
+    "fields": [
+      "title",
+      "size",
+      "color",
+      "background"
+    ]
+  },
+  "pen": {
+    "label": "Приближение",
+    "time": 7,
+    "fields": [
+      "zoom"
+    ]
+  },
+  "cue": {
+    "label": "Подсказка",
+    "time": 13,
+    "fields": [
+      "action",
+      "label",
+      "color",
+      "mint"
+    ]
+  },
+  "formats": {
+    "label": "Форматы",
+    "time": 28,
+    "fields": [
+      "heading",
+      "hint"
+    ]
+  }
+}

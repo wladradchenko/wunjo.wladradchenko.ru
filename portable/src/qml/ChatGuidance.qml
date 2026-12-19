@@ -13,6 +13,12 @@ ColumnLayout {
     id: root
     required property var panel
     readonly property bool loops: panel.page === ChatPanel.Loops
+    readonly property bool motion: panel.motionMode && !loops
+    onMotionChanged: {
+        selected = ""
+        editing = false
+        refresh()
+    }
     property var documents: []
     property string selected
     property string original
@@ -21,7 +27,7 @@ ColumnLayout {
 
     function refresh() {
         if (visible)
-            documents = panel.backend.documents(loops)
+            documents = motion ? panel.backend.motionSkills() : panel.backend.documents(loops)
         if (!documents.some(item => item.name === selected))
             selected = ""
     }
@@ -65,7 +71,7 @@ ColumnLayout {
         }
     }
     RowLayout {
-        visible: !root.editing
+        visible: !root.editing && !root.motion
         spacing: 4
         SettingsActionButton {
             objectName: "newDocument"
@@ -120,14 +126,20 @@ ColumnLayout {
             ToolTip.delay: 400
             ToolTip.text: modelData.hint
             onClicked: root.selected = modelData.name
-            onDoubleClicked: root.edit(modelData.name)
+            onDoubleClicked: if (!root.motion) root.edit(modelData.name)
             contentItem: RowLayout {
                 CheckBox {
                     objectName: "select-" + row.modelData.name
                     Accessible.name: row.modelData.name
-                    checked: row.modelData.selected
+                    checked: root.motion ? root.panel.motionGuides.includes(row.modelData.name) : !!row.modelData.selected
                     onClicked: {
                         root.selected = row.modelData.name
+                        if (root.motion) {
+                            const name = row.modelData.name
+                            const rest = root.panel.motionGuides.filter(key => key !== name)
+                            root.panel.motionGuides = checked ? rest.concat([name]) : rest
+                            return
+                        }
                         root.panel.backend.selectDocument(root.loops, row.modelData.name, checked)
                     }
                 }
@@ -142,8 +154,8 @@ ColumnLayout {
                 Label {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    text: row.modelData.name
-                    font.italic: row.modelData.builtin
+                    text: root.motion ? row.modelData.name + "\n" + row.modelData.hint : row.modelData.name
+                    font.italic: !!row.modelData.builtin
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
                 }

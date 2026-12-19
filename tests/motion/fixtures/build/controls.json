@@ -1,0 +1,50 @@
+{
+  "head": {
+    "label": "Вступление",
+    "time": 1,
+    "fields": [
+      "head"
+    ]
+  },
+  "outro": {
+    "label": "Финал",
+    "time": 15,
+    "fields": [
+      "outro"
+    ]
+  },
+  "card": {
+    "label": "Карточка",
+    "time": 4.8,
+    "fields": [
+      "title",
+      "desc",
+      "price"
+    ]
+  },
+  "notes": {
+    "label": "Комментарии",
+    "time": 4.8,
+    "fields": [
+      "note1",
+      "note2"
+    ]
+  },
+  "button": {
+    "label": "Кнопка",
+    "time": 7.4,
+    "fields": [
+      "button",
+      "color",
+      "radius"
+    ]
+  },
+  "code": {
+    "label": "Код",
+    "time": 10,
+    "fields": [
+      "color",
+      "radius"
+    ]
+  }
+}

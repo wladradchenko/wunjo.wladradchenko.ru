@@ -390,6 +390,17 @@
     </ul>
   </description>
   <releases>
+    <release version="3.3.1" date="2026-12-20">
+      <description>
+        <p>Create animated titles, charts and illustrations with React and SVG in Wunjo Motion.</p>
+        <ul>
+          <li>Preview part of an animation and select elements to adjust their settings</li>
+          <li>Keep source files in the project and update the rendered clip in the Project Bin and on the timeline</li>
+          <li>Start with an editable Motion Graphics prompt in chat</li>
+          <li>Let agents inspect frames and manage compositions by ID through MCP</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.3.0" date="2026-12-19">
       <description>
         <p>A redesigned editor built with QML and JavaScript.</p>

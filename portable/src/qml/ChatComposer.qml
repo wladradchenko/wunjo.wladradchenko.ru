@@ -21,6 +21,10 @@ ColumnLayout {
     property bool transcribing: false
     readonly property var suggestions: panel.backend.suggestions(draft)
 
+    function focusInput() {
+        input.editor.forceActiveFocus()
+    }
+
     function submit() {
         if (busy)
             panel.controller.stop()
@@ -181,7 +185,7 @@ ColumnLayout {
                 grow: true
                 framed: false
                 editor.objectName: "chatInput"
-                placeholderText: KI18n.i18n("Ask Wunjo…")
+                placeholderText: root.panel.motionMode ? KI18n.i18n("Describe the animation…") : KI18n.i18n("Ask Wunjo…")
                 onSubmitted: root.submit()
             }
             RowLayout {

@@ -1,0 +1,62 @@
+{
+  "head": {
+    "label": "Вступление",
+    "time": 1,
+    "fields": [
+      "head"
+    ]
+  },
+  "outro": {
+    "label": "Финал",
+    "time": 15,
+    "fields": [
+      "outro"
+    ]
+  },
+  "discover": {
+    "label": "Открытия",
+    "time": 5.8,
+    "fields": [
+      "discover",
+      "fox"
+    ]
+  },
+  "species": {
+    "label": "Вид",
+    "time": 5,
+    "fields": [
+      "tiger",
+      "description"
+    ]
+  },
+  "button": {
+    "label": "Кнопка",
+    "time": 8.2,
+    "fields": [
+      "button",
+      "color"
+    ]
+  },
+  "quiz": {
+    "label": "Задание",
+    "time": 8.5,
+    "fields": [
+      "quiz",
+      "question"
+    ]
+  },
+  "comment": {
+    "label": "Комментарий",
+    "time": 10,
+    "fields": [
+      "comment"
+    ]
+  },
+  "panel": {
+    "label": "Слои",
+    "time": 6,
+    "fields": [
+      "file"
+    ]
+  }
+}

@@ -580,6 +580,7 @@ void ChatWidget::prepareSessionChange(const QString &nextId)
     if (m_player) {
         m_player->stop();
     }
+    rootObject()->setProperty("motionMode", false);
     m_cardAnswers.clear();
     m_pendingAnswers.clear();
     m_pendingVoices.clear();
@@ -715,6 +716,14 @@ void ChatWidget::submit(const QString &text)
                + m_attachments.join(QStringLiteral("\n- "));
         m_attachments.clear();
         refreshAttachments();
+    }
+    if (rootObject()->property("motionMode").toBool()) {
+        // Only the outgoing turn carries this context. Never pin engine instructions to a project.
+        const auto guides = rootObject()->property("motionGuideNames").toString();
+        sent.prepend(u"[Wunjo Motion for this turn only] Use the editor's motion_* MCP tools for React/SVG. "
+                     "Read motion_skills(name=\"motion-graphics\") first. Use motion_skills() for relevant guides. "
+                     "Preview before rendering. Keep audio on the timeline. "_s
+                     + (guides.isEmpty() ? QString() : u"Also read these Motion guides: "_s + guides) + u"\n\n"_s);
     }
     m_lastSentText = text;
     m_model.appendText(ChatMessage::Author::User, shown);

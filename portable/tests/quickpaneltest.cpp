@@ -1515,7 +1515,7 @@ TEST_CASE("Welcome uses bin commands and keeps setup on the home page", "[quickp
     }
     SECTION("Quick actions dispatch once without a plugin")
     {
-        const auto command = GENERATE("add_clip", "add_text_clip", "add_slide_clip", "add_color_clip");
+        const auto command = GENERATE("add_clip", "add_text_clip", "motion_graphics", "add_slide_clip", "add_color_clip");
         click(QString::fromLatin1(command));
         REQUIRE(tool.size() == 1);
         CHECK(tool.first() == QVariantList{QString::fromLatin1(command), QString(), QString()});

@@ -52959,3 +52959,395 @@ msgstr "Вкл.: только голос, без фона. Выкл.: тольк
 #, fuzzy
 #~ msgid "Hue Shift Red"
 #~ msgstr "Смещение оттенка"
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Motion Graphics"
+msgstr "Моушн-графика"
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Save your changes and wait for any active render before switching scenes."
+msgstr "Сохраните изменения и дождитесь завершения рендеринга, прежде чем сменить сцену."
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Source saved. Render to update the clip."
+msgstr "Исходник сохранён. Обновите клип с помощью рендеринга."
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Preparing the renderer…"
+msgstr "Подготовка к рендерингу…"
+
+#: src/qml/MotionWindow.qml
+msgid "Preparing preview…"
+msgstr "Подготовка предпросмотра…"
+
+#: src/motion/motionworkspace.cpp
+msgid "Save or discard the open draft before deleting this composition."
+msgstr "Сохраните или отмените изменения в открытом файле перед удалением композиции."
+
+#: src/motion/motionworkspace.cpp
+msgid "Choose up to nine frames."
+msgstr "Выберите до девяти кадров."
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Another editor updated the scene. Your draft is still open."
+msgstr "Сцена изменена извне. Ваш черновик остался открытым."
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Choose a parent folder for the exported scene"
+msgstr "Выберите папку для экспорта сцены"
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Exported %1."
+msgstr "Экспортировано в %1."
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Cannot export. Choose a writable folder without a subfolder of this name."
+msgstr "Не удалось экспортировать сцену. Выберите доступную для записи папку без подпапки с таким именем."
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Discard unsaved changes?"
+msgstr "Отменить несохранённые изменения?"
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Discard changes and reload the file?"
+msgstr "Отменить изменения и заново открыть файл?"
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Another render has started."
+msgstr "Запущен другой рендеринг."
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Rendering %1%"
+msgstr "Рендеринг %1%"
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Clip updated in the project bin."
+msgstr "Клип обновлён в корзине проекта."
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Choose a scene"
+msgstr "Выберите сцену"
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "New scene name"
+msgstr "Имя новой сцены"
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "New scene"
+msgstr "Новая сцена"
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Export source…"
+msgstr "Экспорт кода…"
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Reload"
+msgstr "Обновить"
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Create a new scene or open an existing one."
+msgstr "Создайте новую сцену или откройте существующую."
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Scene files"
+msgstr "Файлы сцены"
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Add file"
+msgstr "Добавить файл"
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Preview a frame"
+msgstr "Предпросмотр кадра"
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Frame"
+msgstr "Кадр"
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Save source"
+msgstr "Сохранить код"
+
+#: src/motion/motionworkspace.cpp
+#, kde-format
+msgid "Use a scene name with letters, digits, spaces, underscores or dashes."
+msgstr "В имени сцены допустимы буквы, цифры, пробелы, подчёркивания и дефисы."
+
+#: src/motion/motionworkspace.cpp
+#, kde-format
+msgid "Cannot create this scene. Check the installation."
+msgstr "Не удалось создать сцену. Проверьте установку."
+
+#: src/motion/motionworkspace.cpp
+#, kde-format
+msgid "Scene not found."
+msgstr "Сцена не найдена."
+
+#: src/motion/motionworkspace.cpp
+#, kde-format
+msgid "Choose a local .jsx, .js or .json file."
+msgstr "Выберите локальный файл .jsx, .js или .json."
+
+#: src/motion/motionworkspace.cpp
+#, kde-format
+msgid "File not found."
+msgstr "Файл не найден."
+
+#: src/motion/motionworkspace.cpp
+#, kde-format
+msgid "Another editor changed the file. Reload it or save a copy."
+msgstr "Файл изменён извне. Обновите его или сохраните копию."
+
+#: src/motion/motionworkspace.cpp
+#, kde-format
+msgid "Check Scene.jsx and file names. Use up to 100 files, 128 KiB per code file, 4 MiB per JSON file and 6 MiB total."
+msgstr "Проверьте Scene.jsx и имена файлов. До 100 файлов на сцену, до 128 КиБ на файл кода, 4 МиБ на JSON и 6 МиБ суммарно."
+
+#: src/motion/motionworkspace.cpp
+#, kde-format
+msgid "Check the frame number and wait for any active render."
+msgstr "Проверьте номер кадра и дождитесь завершения рендеринга."
+
+#: src/motion/motionworkspace.cpp
+#, kde-format
+msgid "Unknown motion command."
+msgstr "Неизвестная команда моушн-графики."
+
+#: src/motion/motionworkspace.cpp
+#, kde-format
+msgid "Motion renderer is unavailable."
+msgstr "Модуль рендеринга моушн-графики недоступен."
+
+#: src/motion/motionworkspace.cpp
+#, kde-format
+msgid "Cannot create the render folder."
+msgstr "Не удалось создать папку рендеринга."
+
+#: src/motion/motionworkspace.cpp
+#, kde-format
+msgid "Motion render failed."
+msgstr "Не удалось отрендерить сцену."
+
+#: src/motion/motionworkspace.cpp
+#, kde-format
+msgid "Scene changed during rendering. Render the new version."
+msgstr "Сцена изменена во время рендеринга. Запустите рендеринг ещё раз."
+
+#: src/motion/motionworkspace.cpp
+#, kde-format
+msgid "Cannot import the motion clip."
+msgstr "Не удалось импортировать клип моушн-графики."
+
+#: src/motion/motionworkspace.cpp
+#, kde-format
+msgid "Add motion clip"
+msgstr "Добавить клип моушн-графики"
+
+#: src/motion/motionworkspace.cpp
+#, kde-format
+msgid "The clip was not replaced."
+msgstr "Клип не был заменён."
+
+#: src/bin/bin.cpp src/dialogs/Splash.qml
+#, kde-format
+msgid "Motion Graphics…"
+msgstr "Моушн-графика…"
+
+#: src/timeline2/view/timelinewidget.cpp
+#, kde-format
+msgid "Edit Motion Graphics…"
+msgstr "Изменить моушн-графику…"
+
+#: src/doc/documentchecker.cpp
+#, kde-format
+msgid "Open Motion Graphics and render %1 to rebuild its missing video."
+msgstr "Откройте «Моушн-графика» и отрендерите сцену «%1», чтобы восстановить отсутствующее видео."
+
+#: src/dialogs/Splash.qml
+#, kde-format
+msgid "Animate titles, charts and shapes"
+msgstr "Анимация титров, графиков и фигур"
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Check controls.json and data.json."
+msgstr "Проверьте controls.json и data.json."
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Enter a number."
+msgstr "Введите число."
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Select an element"
+msgstr "Выбрать элемент"
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Click an object in the preview or choose it from the list."
+msgstr "Нажмите на объект в кадре или выберите его из списка."
+
+#: src/qml/MotionWindow.qml
+msgid "Duration must be greater than 0 and at most %1 seconds."
+msgstr "Укажите длительность больше 0 и до %1 секунд включительно."
+
+#: src/qml/MotionWindow.qml
+msgid "Check motion.json."
+msgstr "Проверьте motion.json."
+
+#: src/qml/MotionWindow.qml
+msgid "Delete composition?"
+msgstr "Удалить композицию?"
+
+#: src/qml/MotionWindow.qml
+msgid "Show transparency grid"
+msgstr "Показать сетку прозрачности"
+
+#: src/qml/MotionWindow.qml
+msgid "Hide transparency grid"
+msgstr "Скрыть сетку прозрачности"
+
+#: src/qml/MotionWindow.qml
+msgid "The checkerboard shows transparent areas in the preview only."
+msgstr "Шахматная сетка показывает прозрачные области только в окне предпросмотра."
+
+#: src/qml/MotionWindow.qml
+msgid "The dark preview background stays transparent in the rendered clip."
+msgstr "Тёмный фон предпросмотра останется прозрачным в готовом клипе."
+
+#: src/qml/MotionWindow.qml
+msgid "Previous frame"
+msgstr "Предыдущий кадр"
+
+#: src/qml/MotionWindow.qml
+msgid "Next frame"
+msgstr "Следующий кадр"
+
+#: src/qml/MotionWindow.qml
+msgid "Switch layout"
+msgstr "Сменить расположение панелей"
+
+#: src/qml/MotionWindow.qml
+msgid "Toggle code editor"
+msgstr "Свернуть или развернуть редактор кода"
+
+#: src/qml/MotionWindow.qml
+msgid "Composition"
+msgstr "Композиция"
+
+#: src/qml/MotionWindow.qml
+msgid "Click the background for composition settings."
+msgstr "Нажмите на фон, чтобы открыть параметры композиции."
+
+#: src/qml/MotionWindow.qml
+msgid "Duration (s)"
+msgstr "Длительность (с)"
+
+#: src/qml/MotionWindow.qml
+msgid "Edit this object in the source."
+msgstr "Этот объект можно изменить в коде."
+
+#: src/qml/MotionWindow.qml
+msgid "Rendering updates this clip in the bin and on the timeline."
+msgstr "Рендер обновит клип в корзине проекта и на таймлайне."
+
+#: src/qml/MotionWindow.qml
+msgid "Render clip"
+msgstr "Рендер клипа"
+
+#: src/qml/MotionWindow.qml
+msgid "Composition actions"
+msgstr "Действия с композицией"
+
+#: src/qml/MotionWindow.qml
+msgid "Render all compositions"
+msgstr "Рендер всех композиций"
+
+#: src/qml/MotionWindow.qml
+msgid "Duplicate composition"
+msgstr "Копировать композицию"
+
+#: src/qml/MotionWindow.qml
+msgid "Delete composition"
+msgstr "Удалить композицию"
+
+#: src/qml/ChatPanel.qml
+msgid "Motion selects guides for each request. Check any you want it to always use in this mode."
+msgstr "Чат подбирает навыки для каждого запроса. Отметьте те, которые нужно применять всегда в режиме моушн-графики."
+
+#: src/qml/ChatPanel.qml
+msgid "Exit Motion Graphics"
+msgstr "Выйти из режима моушн-графики"
+
+#: src/qml/ChatMessages.qml
+msgid "What would you like to animate?"
+msgstr "Что хотите анимировать?"
+
+#: src/qml/ChatMessages.qml
+msgid "Create motion graphics"
+msgstr "Создать моушн-графику"
+
+#: src/qml/ChatMessages.qml
+msgid "Create a 5-second animated intro for this project in Wunjo Motion and show me a preview."
+msgstr "Создай в Wunjo Motion анимированную заставку на 5 секунд для этого проекта и покажи предпросмотр."
+
+#: src/qml/ChatMessages.qml
+msgid "Describe a title, chart or animation. Include the text, duration and style."
+msgstr "Опишите титр, график или анимацию. Укажите текст, длительность и стиль."
+
+#: src/qml/ChatComposer.qml
+msgid "Describe the animation…"
+msgstr "Опишите анимацию…"
+
+#: src/motion/motionworkspace.cpp
+msgid "Wait for rendering and remove the linked clip from the project bin first."
+msgstr "Дождитесь конца рендера и удалите связанный клип из корзины проекта."
+
+#: data/motion/guidance/skills/motion-graphics.md
+msgid "Create or edit animated titles, charts and vector overlays as React and SVG motion scenes in Wunjo."
+msgstr "Создание и редактирование титров, графиков и векторной анимации в React и SVG."
+
+#: data/motion/guidance/skills/motion-controls.md
+msgid "Make scene properties editable by clicking objects in the preview."
+msgstr "Настройка параметров объектов и выбора по щелчку в окне предпросмотра."
+
+#: data/motion/guidance/skills/motion-media.md
+msgid "Place embedded pictures and video, crop, zoom and retime footage."
+msgstr "Работа с фото и видео, кадрирование, масштаб и скорость."
+
+#: data/motion/guidance/skills/motion-vectors.md
+msgid "Build charts, icons, paths, masks and gradients with native SVG."
+msgstr "Графики, значки, контуры, маски и градиенты в SVG."
+
+#: data/motion/guidance/skills/motion-timing.md
+msgid "Time layers, chain shots and animate transitions using the project frame rate."
+msgstr "Время появления слоёв, последовательность сцен и переходы."
+
+#: data/motion/guidance/skills/motion-type.md
+msgid "Fit animated text, highlights and lower thirds to the frame."
+msgstr "Анимация текста, выделение слов и титры в нижней трети кадра."

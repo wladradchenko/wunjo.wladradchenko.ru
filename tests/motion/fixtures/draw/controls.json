@@ -1,0 +1,8 @@
+{
+  "intro": {"label": "Вступление", "fields": ["accent"], "time": 0.9},
+  "sky": {"label": "Небо", "fields": ["sky"], "time": 8},
+  "sun": {"label": "Солнце", "fields": ["sun"], "time": 8},
+  "fox": {"label": "Лиса", "fields": ["foxX","foxY"], "time": 11},
+  "steps": {"label": "Этапы", "fields": ["accent"], "time": 10},
+  "outro": {"label": "Финал", "fields": ["accent"], "time": 15}
+}

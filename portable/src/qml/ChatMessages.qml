@@ -59,7 +59,7 @@ Item {
             Label {
                 width: parent.width
                 bottomPadding: 5
-                text: start.context.name || (start.context.selected ? KI18n.i18n("Artificial Intelligence")
+                text: root.panel.motionMode ? KI18n.i18n("What would you like to animate?") : start.context.name || (start.context.selected ? KI18n.i18n("Artificial Intelligence")
                       : start.editing ? KI18n.i18n("What would you like to edit?") : KI18n.i18n("What would you like to create?"))
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
@@ -87,14 +87,27 @@ Item {
             }
             Choice {
                 objectName: "chatEditDraft"
-                visible: start.editing
+                visible: start.editing && !root.panel.motionMode
                 text: KI18n.i18n("Make a 15-second video")
                 icon.name: "edit-cut"
                 palette.buttonText: root.palette.link
                 onClicked: root.panel.prepareEdit(KI18n.i18n("Make a 15-second video from the clips in this project."))
             }
+            Choice {
+                objectName: "chatMotion"
+                visible: !root.panel.motionMode
+                icon.name: "motion_path_animations"
+                text: KI18n.i18n("Create motion graphics")
+                onClicked: root.panel.prepareEdit(KI18n.i18n("Create a 5-second animated intro for this project in Wunjo Motion and show me a preview."))
+            }
+            Label {
+                width: cards.width
+                visible: root.panel.motionMode
+                wrapMode: Text.Wrap
+                text: KI18n.i18n("Describe a title, chart or animation. Include the text, duration and style.")
+            }
             Repeater {
-                model: (start.context.choices ?? []).filter(item => !start.editing || item.command?.objectName !== "add_clip")
+                model: root.panel.motionMode ? [] : (start.context.choices ?? []).filter(item => !start.editing || item.command?.objectName !== "add_clip")
                        .slice(0, start.editing ? 3 : 4)
                 delegate: Choice {
                     required property var modelData

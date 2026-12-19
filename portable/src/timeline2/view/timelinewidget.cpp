@@ -25,6 +25,7 @@
 #include "effects/effectsrepository.hpp"
 #include "wunjosettings.h"
 #include "mainwindow.h"
+#include "motion/motionworkspace.h"
 #include "monitor/monitorproxy.h"
 #include "monitormanager.h"
 #include "plugins/plugineffects.h"
@@ -163,6 +164,13 @@ const QMap<QString, QString> TimelineWidget::sortedItems(const QStringList &item
 void TimelineWidget::refreshClipMenu(MenuModel *source)
 {
     m_timelineClipMenu->clear();
+    auto *editMotion = m_timelineClipMenu->addAction(QIcon::fromTheme(QStringLiteral("motion_path_animations")), i18n("Edit Motion Graphics…"));
+    editMotion->setObjectName(QStringLiteral("editMotion"));
+    connect(editMotion, &QAction::triggered, this, [this, editMotion]() {
+        if (auto *workspace = MotionWorkspace::current()) {
+            workspace->show(ownerWindow(), editMotion->data().toString());
+        }
+    });
     m_timelineClipMenu->addActions(source->actions());
     m_timelineClipMenu->addMenu(m_favEffects);
     m_timelineClipMenu->addMenu(m_favCompositions);
@@ -315,6 +323,12 @@ void TimelineWidget::showClipMenu(int cid, bool aiOnly)
     const QString binId = model()->getClipBinId(cid);
     const QList<QAction *> menuActions = m_timelineClipMenu->actions();
     for (QAction *action : menuActions) {
+        if (action->objectName() == QLatin1String("editMotion")) {
+            const auto clip = pCore->projectItemModel()->getClipByBinID(binId);
+            const QString sceneId = clip ? MotionWorkspace::sceneIdFromMedia(clip->url()) : QString();
+            action->setVisible(!sceneId.isEmpty());
+            action->setData(sceneId);
+        }
         if (auto *aiMenu = MenuModel::submenu(action); aiMenu && action->objectName() == QLatin1String("ai_menu")) {
             const QList<QAction *> aiActions = aiMenu->actions();
             for (QAction *aiAction : aiActions) {

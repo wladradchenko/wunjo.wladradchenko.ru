@@ -1,0 +1,1112 @@
+// SPDX-License-Identifier: GPL-3.0-only
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import QtQuick.Dialogs as Dialogs
+import org.kde.ki18n
+import online.wunjo.make as Wunjo
+
+ApplicationWindow {
+    id: root
+    required property var backend
+    palette: EditorPalette {}
+    color: palette.window
+    width: Math.max(minimumWidth, Math.min(1380, Screen.desktopAvailableWidth - 40))
+    height: Math.max(minimumHeight, Math.min(840, Screen.desktopAvailableHeight - 60))
+    minimumWidth: 740
+    minimumHeight: 480
+    title: (dirty ? "* " : "") + (sceneLabel ? sceneLabel + " — " : "") + KI18n.i18n("Motion Graphics")
+
+    property string sceneId: ""
+    readonly property int sceneIndex: scenes.findIndex(item => item.scene_id === sceneId)
+    readonly property string sceneLabel: sceneIndex < 0 ? "" : scenes[sceneIndex].label
+    property string file: ""
+    property string revision: ""
+    property string original: ""
+    property string message: ""
+    property string job: ""
+    property string operation: ""
+    property var queue: []
+    property var thumbs: ({})
+    property var tabs: []
+    property bool sideBySide: false
+    property bool showCode: true
+    property bool showScenes: true
+    property int projectWidth: 1920
+    property int projectHeight: 1080
+    property real seconds: 4
+    readonly property int maxSeconds: 3600
+    readonly property int frameCount: Math.max(1, Math.floor(seconds * fps + .5))
+    readonly property bool compact: width < 990
+    readonly property color line: Qt.alpha(palette.windowText, .13)
+    readonly property color muted: Qt.alpha(palette.windowText, .68)
+    readonly property color accent: palette.link
+    readonly property alias codeDocument: editor.textDocument
+    property bool playing: false
+    property bool showingPlayback: false
+    property bool buffering: false
+    property bool localChange: false
+    property bool refreshPending: false
+
+    function clock(n) {
+        const t = Math.floor(n / fps)
+        return [Math.floor(t/60), t%60, Math.max(0,n-Math.round(t*fps))].map(x=>String(x).padStart(2,"0")).join(":")
+    }
+    function updateDuration() {
+        if (!files.includes("motion.json")) { seconds = 4; return }
+        const result = call({action:"read",scene_id:sceneId,file:"motion.json"})
+        try {
+            const length = JSON.parse(result.source).seconds
+            seconds = Number.isFinite(length) && length > 0 && length <= maxSeconds ? length : 4
+        } catch (_) {}
+    }
+    function seek(n) {
+        if (busy || !sceneId) return
+        frame.value = Math.min(frameCount-1,Math.max(0,Math.round(n)))
+        render(true)
+    }
+    function stopPlayback() {
+        if (!playing) return
+        playing = false
+        buffering = false
+        stall.stop()
+        backend.stopPlayback()
+        message = ""
+    }
+    function togglePlay() {
+        if (busy || !sceneId) return
+        if (playing) {
+            stopPlayback()
+            seek(frame.value)
+            return
+        }
+        if (!save()) return
+        if (frame.value === frameCount - 1) frame.value = 0
+        const error = backend.startPlayback(sceneId, frame.value)
+        if (error) { message = error; return }
+        playing = true
+        buffering = true
+        message = KI18n.i18n("Preparing preview…")
+    }
+    function changeDuration() {
+        const value = Number(durationField.text.replace(",","."))
+        if (dirty || busy) return
+        if (!(value > 0 && value <= maxSeconds)) {
+            durationField.text = Qt.binding(() => String(root.seconds))
+            message = KI18n.i18n("Duration must be greater than 0 and at most %1 seconds.", maxSeconds)
+            return
+        }
+        const config = files.includes("motion.json") ? call({action:"read", scene_id:sceneId, file:"motion.json"}) : {source:"{}",revision:""}
+        if (!config) return
+        let settings
+        try { settings = JSON.parse(config.source) } catch (_) { message = KI18n.i18n("Check motion.json."); return }
+        if (!settings || Array.isArray(settings) || typeof settings !== "object") { message = KI18n.i18n("Check motion.json."); return }
+        settings.seconds = value
+        if (settings.preview >= value) settings.preview = Math.max(0,value - 1/fps)
+        if (!call({action:"write",scene_id:sceneId,file:"motion.json",source:JSON.stringify(settings,null,2),revision:config.revision})) return
+        refresh()
+        if (file === "motion.json") load(file)
+        render(true)
+    }
+    property var files: []
+    property var collapsed: []
+    readonly property var tree: {
+        const rows = []
+        const folders = new Set()
+        for (const path of files) {
+            const parts = path.split("/")
+            let folder = ""
+            for (let i = 0; i < parts.length; ++i) {
+                folder += (i ? "/" : "") + parts[i]
+                const directory = i < parts.length - 1
+                if (!directory || !folders.has(folder))
+                    rows.push({path: folder, label: parts[i], depth: i, directory: directory})
+                if (directory) folders.add(folder)
+                if (collapsed.includes(folder)) break
+            }
+        }
+        return rows
+    }
+    property var scenes: []
+    readonly property bool dirty: editor.text !== original
+    onDirtyChanged: if (dirty && playing) stopPlayback()
+    readonly property bool busy: job.length > 0
+
+    property string previewId: ""
+    property var elements: []
+    property string selectedId: ""
+    property var controls: ({})
+    property var values: ({})
+    property string valuesRevision: ""
+    property real fps: 25
+    readonly property var selectedBox: elements.find(e => e.id === selectedId)
+    readonly property var fields: (controls[selectedId]?.fields || []).filter(
+        key => ["string", "number"].includes(typeof values[key]))
+    readonly property var choices: Array.from(new Set(Object.keys(controls).concat(elements.map(e => e.id))))
+    function createScene() {
+        const created = call({action: "create", name: nameField.text.trim() || KI18n.i18n("New scene")})
+        if (!created) return
+        newScene.close()
+        nameField.clear()
+        selectScene(created.scene_id)
+        render(true)
+    }
+    function readParameters() {
+        controls = {}
+        values = {}
+        valuesRevision = ""
+        if (!files.includes("controls.json") || !files.includes("data.json")) return
+        const config = call({action:"read", scene_id:sceneId, file:"controls.json"})
+        const data = call({action:"read", scene_id:sceneId, file:"data.json"})
+        if (!config || !data) return
+        try {
+            const params = JSON.parse(config.source)
+            const fields = JSON.parse(data.source)
+            if (!params || !fields || !Object.values(params).every(c => Array.isArray(c?.fields))) return
+            values = fields
+            valuesRevision = data.revision
+            controls = params
+        } catch (_) {
+            message = KI18n.i18n("Check controls.json and data.json.")
+        }
+    }
+    function choose(id) {
+        selectedId = id
+        const time = controls[id]?.time
+        if (!selectedBox && Number.isFinite(time) && time >= 0) {
+            frame.value = Math.round(time * fps)
+            render(true)
+        }
+    }
+    function applyField(key, text) {
+        if (dirty || busy || !key || !valuesRevision) return
+        const next = Object.assign({}, values)
+        const numeric = typeof next[key] === "number"
+        if (numeric && (!text.trim() || !Number.isFinite(Number(text)))) {
+            message = KI18n.i18n("Enter a number.")
+            return
+        }
+        next[key] = numeric ? Number(text) : text
+        const result = call({action:"write", scene_id:sceneId, file:"data.json",
+                             source:JSON.stringify(next, null, 2), revision:valuesRevision})
+        if (!result) return
+        values = next
+        valuesRevision = result.revision
+        if (file === "data.json") load(file)
+        render(true)
+    }
+
+    function call(args) {
+        localChange = ["create","duplicate","remove","write"].includes(args.action)
+        const result = backend.request(args)
+        localChange = false
+        message = result.error || ""
+        return result.error ? null : result
+    }
+    function refresh() {
+        const result = call({action: "list"})
+        if (!result) return
+        fps = result.fps || 25
+        projectWidth = result.width || 1920
+        projectHeight = result.height || 1080
+        scenes = result.scenes.map(item => ({
+            scene_id: item.scene_id,
+            name: item.name,
+            label: item.name + " [" + item.scene_id.slice(0, 8) + "]"
+        })).sort((a, b) => a.label.localeCompare(b.label))
+        if (sceneId && sceneIndex < 0) {
+            selectScene(scenes[0]?.scene_id ?? "")
+            return
+        }
+        if (sceneId) {
+            const info = call({action: "files", scene_id: sceneId})
+            if (!info) return
+            files = info.files
+            readParameters()
+            updateDuration()
+        }
+    }
+    function selectScene(id) {
+        if (dirty || busy) {
+            message = KI18n.i18n("Save your changes and wait for any active render before switching scenes.")
+            return
+        }
+        stopPlayback()
+        showingPlayback = false
+        tabs = []
+        sceneId = id
+        selectedId = ""
+        elements = []
+        previewId = ""
+        seconds = 4
+        frame.value = 0
+        files = []
+        collapsed = ["media"]
+        file = ""
+        revision = ""
+        original = ""
+        editor.text = ""
+        preview.source = ""
+        refresh()
+        if (!id) { controls = {}; values = {}; return }
+        if (files.includes("motion.json")) {
+            const config = call({action:"read", scene_id:sceneId, file:"motion.json"})
+            try {
+                const seconds = JSON.parse(config.source).preview
+                if (Number.isFinite(seconds)) frame.value = Math.round(seconds * fps)
+            } catch (_) {
+                // A draft may contain incomplete JSON. The renderer reports the error.
+            }
+        }
+        if (files.includes("Scene.jsx")) load("Scene.jsx")
+    }
+    function load(path) {
+        const result = call({action: "read", scene_id: sceneId, file: path})
+        if (!result) return
+        showCode = true
+        if (!tabs.includes(path)) tabs = tabs.concat([path]).slice(-5)
+        file = path
+        revision = result.revision
+        original = result.source
+        editor.text = original
+        editor.cursorPosition = 0
+        Qt.callLater(() => {
+            const view = scroll.contentItem as Flickable
+            view.contentX = view.originX
+            view.contentY = view.originY
+        })
+    }
+    function save() {
+        if (!dirty) return true
+        const result = call({action: "write", scene_id: sceneId, file: file, source: editor.text, revision: revision})
+        if (!result) return false
+        previewId = ""
+        elements = []
+        original = editor.text
+        revision = result.revision
+        readParameters()
+        updateDuration()
+        message = KI18n.i18n("Source saved. Render to update the clip.")
+        return true
+    }
+    function render(still) {
+        queue = []
+        startJob(still ? "preview" : "render",sceneId)
+    }
+    function startJob(kind,id) {
+        if (busy || !id || !save()) return
+        stopPlayback()
+        const result = call({action:kind,scene_id:id,frame:frame.value})
+        if (!result) { queue = []; return }
+        operation = kind
+        job = result.id
+        message = KI18n.i18n("Preparing the renderer…")
+    }
+    function showScene(id) {
+        if (dirty || busy) {
+            message = KI18n.i18n("Save your changes and wait for any active render before switching scenes.")
+            return
+        }
+        selectScene(id)
+        if (sceneId && file) render(true)
+    }
+    function reload() {
+        stopPlayback()
+        showingPlayback = false
+        refresh()
+        if (file) load(file)
+        previewId = ""
+        elements = []
+    }
+    Timer {
+        id: stall
+        interval: Math.max(350, Math.ceil(2000/root.fps))
+        onTriggered: if (root.playing) root.buffering = true
+    }
+    Connections {
+        target: root.backend
+        function onPlaybackFrame(index, url) {
+            if (!root.playing) return
+            if (root.buffering) root.message = ""
+            root.buffering = false
+            movie.source = url
+            root.showingPlayback = true
+            frame.value = index
+            stall.restart()
+        }
+        function onPlaybackEnded(error) {
+            if (!root.playing) return
+            root.stopPlayback()
+            if (error) root.message = error
+            else root.seek(frame.value)
+        }
+        function onFilesChanged(id) {
+            if (id === root.sceneId) root.stopPlayback()
+            if (root.localChange) return
+            if (root.busy) { root.refreshPending = true; return }
+            if (id !== root.sceneId) { root.refresh(); return }
+            if (root.dirty) {
+                root.message = KI18n.i18n("Another editor updated the scene. Your draft is still open.")
+                return
+            }
+            root.reload()
+            preview.source = ""
+            root.message = KI18n.i18n("Source saved. Render to update the clip.")
+        }
+        function onOpenScene(id) {
+            if (!id) root.refresh()
+            if (id) root.showScene(id)
+            else if (!root.sceneId && root.scenes.length) root.showScene(root.scenes[0].scene_id)
+        }
+    }
+    Dialogs.FolderDialog {
+        id: exportDialog
+        title: KI18n.i18n("Choose a parent folder for the exported scene")
+        onAccepted: root.message = root.backend.exportScene(root.sceneId, selectedFolder)
+            ? KI18n.i18n("Exported %1.", root.sceneId)
+            : KI18n.i18n("Cannot export. Choose a writable folder without a subfolder of this name.")
+    }
+    onClosing: close => {
+        if (dirty) {
+            close.accepted = false
+            discard.open()
+        }
+    }
+    Dialog {
+        id: discard
+        anchors.centerIn: parent
+        modal: true
+        title: KI18n.i18n("Discard unsaved changes?")
+        standardButtons: Dialog.Discard | Dialog.Cancel
+        onDiscarded: {
+            root.original = editor.text
+            root.close()
+        }
+    }
+    Dialog {
+        id: reloadDialog
+        anchors.centerIn: parent
+        modal: true
+        title: KI18n.i18n("Discard changes and reload the file?")
+        standardButtons: Dialog.Discard | Dialog.Cancel
+        onDiscarded: root.reload()
+    }
+    Shortcut { sequence: "Space"; enabled: !!root.sceneId && !root.busy && !root.typing; onActivated: root.togglePlay() }
+    Shortcut { sequence: "Left"; enabled: !!root.sceneId && !root.busy && !root.typing; onActivated: root.seek(frame.value-1) }
+    Shortcut { sequence: "Right"; enabled: !!root.sceneId && !root.busy && !root.typing; onActivated: root.seek(frame.value+1) }
+    readonly property bool typing: activeFocusItem instanceof TextInput || activeFocusItem instanceof TextEdit
+    Shortcut { sequences: [StandardKey.Save]; enabled: root.dirty; onActivated: root.save() }
+    Timer {
+        interval: 200
+        repeat: true
+        running: root.busy
+        onTriggered: {
+            const status = root.backend.request({action: "status"})
+            if (status.id !== root.job) {
+                root.job = ""
+                root.queue = []
+                root.message = KI18n.i18n("Another render has started.")
+            } else if (status.state === "running") {
+                if (status.progress) root.message = KI18n.i18n("Rendering %1%", status.progress)
+            } else {
+                root.job = ""
+                if (root.refreshPending) {
+                    root.refreshPending = false
+                    if (!root.dirty) root.reload()
+                }
+                if (status.error) {
+                    root.queue = []
+                    root.message = status.error
+                } else if (root.operation === "preview") {
+                    preview.source = ""
+                    preview.source = status.url
+                    root.showingPlayback = false
+                    root.thumbs = Object.assign({},root.thumbs,{[root.sceneId]:String(status.url)+"?v="+status.id})
+                    root.previewId = status.id
+                    root.elements = status.elements || []
+                    root.message = ""
+                } else if (root.queue.length) {
+                    const next = root.queue[0]
+                    root.queue = root.queue.slice(1)
+                    root.startJob("render",next)
+                } else root.message = KI18n.i18n("Clip updated in the project bin.")
+            }
+        }
+    }
+    Dialog {
+        id: newScene
+        anchors.centerIn: parent
+        width: 330
+        modal: true
+        title: KI18n.i18n("New scene")
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onOpened: nameField.forceActiveFocus()
+        onAccepted: root.createScene()
+        SettingsField {
+            id: nameField
+            width: parent.width
+            objectName: "motionName"
+            placeholderText: KI18n.i18n("New scene name")
+            maximumLength: 64
+            onAccepted: newScene.accept()
+        }
+    }
+    Dialog {
+        id: addFile
+        anchors.centerIn: parent
+        width: 330
+        modal: true
+        title: KI18n.i18n("Add file")
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onOpened: fileField.forceActiveFocus()
+        onAccepted: {
+            const path = fileField.text.trim()
+            if (root.call({action:"write", scene_id:root.sceneId, file:path, source:path.endsWith(".json") ? "{}" : ""})) {
+                root.refresh()
+                root.load(path)
+                fileField.clear()
+            }
+        }
+        SettingsField {
+            id: fileField
+            width: parent.width
+            placeholderText: "components/Title.jsx"
+            onAccepted: addFile.accept()
+        }
+    }
+    Dialog {
+        id: removeScene
+        width: 360
+        anchors.centerIn: parent
+        modal: true
+        title: KI18n.i18n("Delete composition?")
+        standardButtons: Dialog.Yes | Dialog.Cancel
+        Label { text: root.sceneLabel; textFormat: Text.PlainText }
+        onAccepted: {
+            if (!root.call({action:"remove",scene_id:root.sceneId})) return
+            root.selectScene("")
+            if (root.scenes.length) root.showScene(root.scenes[0].scene_id)
+        }
+    }
+    component Heading: Label {
+        font.weight: Font.DemiBold
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        elide: Text.ElideRight
+    }
+    component Rule: Rectangle {
+        Layout.fillWidth: true
+        Layout.preferredHeight: 1
+        color: root.line
+    }
+    component Rail: Rectangle {
+        Layout.fillHeight: true
+        Layout.preferredWidth: 1
+        color: root.line
+    }
+    component Tool: SettingsIconButton {
+        implicitWidth: 29
+        implicitHeight: 30
+    }
+    component SceneItem: SettingsListItem {
+        id: entry
+        width: ListView.view.width
+        leftPadding: 9
+        icon.width: 15
+        icon.height: 15
+        implicitHeight: 32
+        background: Rectangle {
+            radius: 5
+            color: entry.highlighted ? Qt.alpha(root.accent,.17) : entry.hovered ? root.line : "transparent"
+        }
+        palette.highlightedText: root.palette.text
+    }
+    ColumnLayout {
+        anchors.fill: parent
+        spacing: 0
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.minimumHeight: 0
+            spacing: 0
+            ColumnLayout {
+                Layout.preferredWidth: root.compact ? 156 : Math.min(238,root.width*.18)
+                Layout.fillHeight: true
+                Layout.maximumWidth: Layout.preferredWidth
+                Layout.minimumWidth: Layout.preferredWidth
+                Layout.margins: 7
+                spacing: 3
+                RowLayout {
+                    spacing: 0
+                    Heading { leftPadding: 4; font.pixelSize: root.compact ? 12 : 14; text: KI18n.i18n("Compositions") + (root.compact ? "" : " (" + root.scenes.length + ")") }
+                    Tool {
+                        symbol: root.showScenes ? "go-up" : "go-down"
+                        label: KI18n.i18n("Compositions")
+                        onClicked: root.showScenes = !root.showScenes
+                    }
+                    Tool {
+                        objectName: "motionAddScene"
+                        symbol: "list-add"
+                        label: KI18n.i18n("New scene")
+                        enabled: !root.busy && !root.dirty
+                        onClicked: newScene.open()
+                    }
+                }
+                ListView {
+                    id: compositions
+                    visible: root.showScenes
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(root.height*.35,Math.max(46,contentHeight))
+                    clip: true
+                    model: root.scenes
+                    currentIndex: root.sceneIndex
+                    spacing: 3
+                    ScrollBar.vertical: ScrollBar {}
+                    delegate: SceneItem {
+                        id: row
+                        required property var modelData
+                        highlighted: modelData.scene_id === root.sceneId
+                        implicitHeight: 55
+                        enabled: !root.busy && !root.dirty
+                        onClicked: root.showScene(modelData.scene_id)
+                        ToolTip.text: modelData.label
+                        ToolTip.visible: hovered
+                        contentItem: RowLayout {
+                            Rectangle {
+                                Layout.preferredWidth: root.compact ? 43 : 65
+                                Layout.preferredHeight: root.compact ? 30 : 38
+                                radius: 4
+                                color: root.palette.alternateBase
+                                Image {
+                                    id: thumb
+                                    anchors.fill: parent
+                                    source: root.thumbs[row.modelData.scene_id] || ""
+                                    sourceSize.width: 128
+                                    fillMode: Image.PreserveAspectFit
+                                }
+                                Label { anchors.centerIn: parent; visible: thumb.status !== Image.Ready; text: row.modelData.name.slice(0,1) }
+                            }
+                            ColumnLayout {
+                                spacing: 2
+                                Heading { text: row.modelData.name; font.pixelSize: 13; textFormat: Text.PlainText }
+                                Label { text: row.modelData.scene_id.slice(0,8); font.pixelSize: 11; color: root.muted }
+                            }
+                        }
+                    }
+                }
+                Rule {}
+                RowLayout {
+                    Heading { leftPadding: 4; text: KI18n.i18n("Scene files") }
+                    Tool {
+                        symbol: "document-new"
+                        label: KI18n.i18n("Add file")
+                        enabled: !!root.sceneId && !root.busy && !root.dirty
+                        onClicked: addFile.open()
+                    }
+                }
+                ListView {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.minimumHeight: 0
+                    clip: true
+                    model: root.tree
+                    ScrollBar.vertical: ScrollBar {}
+                    delegate: SceneItem {
+                        required property var modelData
+                        leftPadding: 8 + modelData.depth * 14
+                        highlighted: root.file === modelData.path
+                        icon.name: !modelData.directory ? "file" : root.collapsed.includes(modelData.path) ? "folder" : "folder-open"
+                        text: modelData.label
+                        enabled: modelData.directory || (!root.dirty && !root.busy)
+                        onClicked: {
+                            const path = modelData.path
+                            if (!modelData.directory) root.load(path)
+                            else if (root.collapsed.includes(path)) root.collapsed = root.collapsed.filter(item => item !== path)
+                            else root.collapsed = root.collapsed.concat([path])
+                        }
+                        ToolTip.text: modelData.path
+                        ToolTip.visible: hovered
+                    }
+                }
+            }
+            Rail {}
+            ColumnLayout {
+                visible: !root.sceneId
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Label {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    text: KI18n.i18n("Create a new scene or open an existing one.")
+                }
+                SettingsActionButton {
+                    Layout.alignment: Qt.AlignHCenter
+                    icon.name: "list-add"
+                    highlighted: true
+                    text: KI18n.i18n("New scene")
+                    onClicked: newScene.open()
+                }
+            }
+            SplitView {
+                id: split
+                visible: !!root.sceneId
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.minimumWidth: 0
+                Layout.minimumHeight: 0
+                orientation: root.sideBySide && root.width >= 1130 ? Qt.Horizontal : Qt.Vertical
+                handle: Rectangle {
+                    implicitWidth: 4
+                    implicitHeight: 4
+                    color: SplitHandle.hovered || SplitHandle.pressed ? root.accent : root.line
+                }
+                ColumnLayout {
+                    SplitView.minimumHeight: 196
+                    SplitView.minimumWidth: 280
+                    SplitView.fillHeight: true
+                    SplitView.fillWidth: true
+                    spacing: 4
+                    RowLayout {
+                        Layout.leftMargin: 12
+                        Layout.rightMargin: 8
+                        Heading { text: root.scenes[root.sceneIndex]?.name ?? ""; textFormat: Text.PlainText }
+                        Label { text: root.projectWidth + " × " + root.projectHeight; font.pixelSize: 11; color: root.muted }
+                        Tool {
+                            id: grid
+                            objectName: "motionTransparency"
+                            symbol: "view-grid"
+                            checkable: true
+                            checked: true
+                            label: checked ? KI18n.i18n("Hide transparency grid") : KI18n.i18n("Show transparency grid")
+                            onClicked: root.message = checked
+                                ? KI18n.i18n("The checkerboard shows transparent areas in the preview only.")
+                                : KI18n.i18n("The dark preview background stays transparent in the rendered clip.")
+                        }
+                        Tool {
+                            symbol: "view-refresh"
+                            label: KI18n.i18n("Preview")
+                            enabled: !root.busy
+                            onClicked: root.render(true)
+                        }
+                    }
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Layout.minimumHeight: 0
+                        Layout.leftMargin: 12
+                        Layout.rightMargin: 12
+                        Rectangle {
+                            id: screen
+                            anchors.centerIn: parent
+                            width: Math.min(parent.width,parent.height * root.projectWidth/root.projectHeight)
+                            height: width * root.projectHeight/root.projectWidth
+                            color: grid.checked ? "#63666c" : "#151619"
+                            clip: true
+                            Image {
+                                visible: grid.checked
+                                anchors.fill: parent
+                                fillMode: Image.Tile
+                                source: "data:image/svg+xml," + encodeURIComponent(
+                                    '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><path fill="#424449" d="M0 0h12v12H0zM12 12h12v12H12z"/></svg>')
+                            }
+                            Image {
+                                id: preview
+                                objectName: "motionPreview"
+                                anchors.fill: parent
+                                visible: !root.showingPlayback
+                                fillMode: Image.PreserveAspectFit
+                                cache: false
+                                Rectangle {
+                                    readonly property var box: root.selectedBox
+                                    visible: !!box && !!root.previewId
+                                    x: (box?.x || 0) * parent.width
+                                    y: (box?.y || 0) * parent.height
+                                    width: (box?.width || 0) * parent.width
+                                    height: (box?.height || 0) * parent.height
+                                    color: "transparent"
+                                    border.color: root.accent
+                                    border.width: 2
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    enabled: !root.busy && !root.playing && !root.dirty && !!root.previewId
+                                    onClicked: event => root.selectedId = root.backend.pickElement(
+                                        root.previewId, event.x / width, event.y / height)
+                                }
+                            }
+                            Image {
+                                id: movie
+                                anchors.fill: parent
+                                visible: root.showingPlayback
+                                cache: false
+                                asynchronous: false
+                                fillMode: Image.PreserveAspectFit
+                            }
+                            SettingsActionButton {
+                                visible: !root.busy && !root.playing && !root.showingPlayback && preview.status !== Image.Ready
+                                anchors.centerIn: parent
+                                text: KI18n.i18n("Preview a frame")
+                                onClicked: root.render(true)
+                            }
+                            BusyIndicator {
+                                anchors.centerIn: parent
+                                running: root.busy || root.buffering
+                                visible: running
+                            }
+                        }
+                    }
+                    Slider {
+                        id: ruler
+                        objectName: "motionRuler"
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 24
+                        padding: 0
+                        from: 0
+                        to: frame.to
+                        stepSize: 1
+                        value: frame.value
+                        enabled: !root.busy && to > 0
+                        Accessible.name: KI18n.i18n("Frame")
+                        ToolTip.visible: pressed
+                        ToolTip.text: root.clock(Math.round(value))
+                        onMoved: if (!pressed) scrub.restart()
+                        Timer { id: scrub; interval: 160; onTriggered: if (!ruler.pressed) root.seek(ruler.value) }
+                        onPressedChanged: {
+                            if (pressed) {
+                                scrub.stop()
+                                root.stopPlayback()
+                            } else if (value !== frame.value || root.showingPlayback) root.seek(value)
+                        }
+                        // Use the monitor's full clip zone and playhead without binding to the project transport.
+                        handle: null
+                        background: Rectangle {
+                            id: track
+                            color: root.palette.base
+                            clip: true
+                            readonly property real interval: root.seconds < 3 ? 1/root.fps
+                                : root.seconds < 30 ? 1 : root.seconds < 150 ? 5
+                                : root.seconds < 300 ? 10 : root.seconds < 900 ? 30
+                                : root.seconds < 1800 ? 60 : 300
+                            readonly property real tick: width * interval / root.seconds
+                            Rectangle {
+                                anchors.bottom: parent.bottom
+                                width: parent.width
+                                height: parent.height / 2
+                                color: root.palette.highlight
+                                opacity: .8
+                            }
+                            Repeater {
+                                model: Math.ceil(root.seconds / track.interval)
+                                Rectangle {
+                                    required property int index
+                                    x: Math.round(index * track.tick)
+                                    anchors.bottom: parent.bottom
+                                    width: 1
+                                    height: parent.height / (index % 5 ? 4 : 2)
+                                    color: root.palette.windowText
+                                    opacity: .5
+                                }
+                            }
+                            Wunjo.TimelinePlayhead {
+                                width: track.height
+                                height: track.height / 2
+                                x: ruler.position * track.width - width / 2
+                                color: root.palette.windowText
+                            }
+                        }
+                    }
+                    RowLayout {
+                        Layout.alignment: Qt.AlignHCenter
+                        spacing: 2
+                        Label { text: root.clock(frame.value); font.family: "monospace"; font.pixelSize: 12 }
+                        Tool { symbol: "media-skip-backward"; label: KI18n.i18n("Previous frame"); enabled: !root.busy && frame.value>0; onClicked: root.seek(frame.value-1) }
+                        Tool {
+                            objectName: "motionPlay"
+                            symbol: root.playing ? "media-playback-pause" : "media-playback-start"
+                            label: root.playing ? KI18n.i18n("Pause") : KI18n.i18n("Play")
+                            enabled: !root.busy
+                            onClicked: root.togglePlay()
+                        }
+                        Tool { symbol: "media-skip-forward"; label: KI18n.i18n("Next frame"); enabled: !root.busy && frame.value<frame.to; onClicked: root.seek(frame.value+1) }
+                        Label { text: root.clock(root.frameCount); font.family: "monospace"; font.pixelSize: 12; color: root.muted }
+                    }
+                }
+                ColumnLayout {
+                    SplitView.preferredWidth: root.width*.3
+                    SplitView.minimumWidth: root.showCode ? 280 : 40
+                    SplitView.preferredHeight: root.height*.33
+                    SplitView.minimumHeight: root.showCode ? 110 : 34
+                    SplitView.maximumHeight: root.showCode ? root.height : 34
+                    spacing: 0
+                    RowLayout {
+                        spacing: 0
+                        Layout.fillWidth: true
+                        ListView {
+                            id: tabBar
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            Layout.preferredHeight: 34
+                            clip: true
+                            orientation: ListView.Horizontal
+                            model: root.tabs
+                            currentIndex: root.tabs.indexOf(root.file)
+                            delegate: UnderlineTabButton {
+                                required property string modelData
+                                height: tabBar.height
+                                text: modelData.split("/").pop() + (checked && root.dirty ? " *" : "")
+                                checked: root.file === modelData
+                                checkable: false
+                                enabled: !root.dirty && !root.busy
+                                onClicked: root.load(modelData)
+                                ToolTip.visible: hovered
+                                ToolTip.text: modelData
+                            }
+                        }
+                        Tool {
+                            symbol: "edit-undo"
+                            label: KI18n.i18n("Reload")
+                            enabled: !root.busy
+                            onClicked: root.dirty ? reloadDialog.open() : root.reload()
+                        }
+                        Tool {
+                            visible: root.width >= 1130
+                            symbol: root.sideBySide ? "view-split-top-bottom" : "view-split-left-right"
+                            label: KI18n.i18n("Switch layout")
+                            onClicked: { root.showCode = true; root.sideBySide = !root.sideBySide }
+                        }
+                        Tool {
+                            symbol: root.showCode ? "go-down" : "go-up"
+                            label: KI18n.i18n("Toggle code editor")
+                            onClicked: { root.sideBySide = false; root.showCode = !root.showCode }
+                        }
+                    }
+                    Rule {}
+                    RowLayout {
+                        visible: root.showCode
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Layout.minimumHeight: 0
+                        spacing: 0
+                        Rectangle {
+                            Layout.preferredWidth: 48
+                            Layout.fillHeight: true
+                            color: root.palette.base
+                            clip: true
+                            Text {
+                                x: 0
+                                y: editor.topPadding - (scroll.contentItem as Flickable).contentY
+                                width: parent.width - 6
+                                text: Array.from({length:Math.min(5000,editor.lineCount)},(_,i)=>i+1).join("\n")
+                                font: editor.font
+                                color: root.muted
+                                horizontalAlignment: Text.AlignRight
+                            }
+                        }
+                        ScrollView {
+                            id: scroll
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            Layout.minimumWidth: 0
+                            Layout.minimumHeight: 0
+                            clip: true
+                            TextArea {
+                                id: editor
+                                objectName: "motionCode"
+                                readOnly: !root.file || root.busy
+                                textFormat: TextEdit.PlainText
+                                font.family: "monospace"
+                                font.pixelSize: 14
+                                selectByMouse: true
+                                wrapMode: TextEdit.NoWrap
+                                padding: 8
+                                background: Rectangle { color: root.palette.base }
+                            }
+                        }
+                    }
+                }
+            }
+            Rail {}
+            ColumnLayout {
+                visible: !!root.sceneId
+                Layout.preferredWidth: root.compact ? 174 : Math.min(260,root.width*.19)
+                Layout.minimumWidth: Layout.preferredWidth
+                Layout.maximumWidth: Layout.preferredWidth
+                Layout.fillHeight: true
+                Layout.margins: 10
+                spacing: 8
+                Heading { text: KI18n.i18n("Parameters"); Layout.preferredHeight: 26 }
+                Rule {}
+                EditorComboBox {
+                    objectName: "motionElement"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    enabled: !root.dirty && !root.busy
+                    model: [KI18n.i18n("Composition")].concat(root.choices.map(key=>root.controls[key]?.label || key))
+                    currentIndex: 1 + root.choices.indexOf(root.selectedId)
+                    onActivated: index => root.choose(index ? root.choices[index-1] : "")
+                }
+                Label {
+                    Layout.fillWidth: true
+                    color: root.muted
+                    font.pixelSize: 12
+                    text: root.selectedId ? KI18n.i18n("Click the background for composition settings.")
+                                          : KI18n.i18n("Click an object in the preview or choose it from the list.")
+                    wrapMode: Text.Wrap
+                }
+                Rule {}
+                ScrollView {
+                    id: inspector
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.minimumHeight: 0
+                    contentWidth: availableWidth
+                    clip: true
+                    enabled: !root.dirty && !root.busy
+                    ColumnLayout {
+                        width: inspector.availableWidth
+                        spacing: 8
+                        ColumnLayout {
+                            visible: !root.selectedId
+                            Label { text: KI18n.i18n("Duration (s)") }
+                            RowLayout {
+                                SettingsField {
+                                    id: durationField
+                                    objectName: "motionDuration"
+                                    text: String(root.seconds)
+                                    validator: DoubleValidator { bottom: 0; top: root.maxSeconds; decimals: 3 }
+                                    onAccepted: root.changeDuration()
+                                }
+                                Tool { symbol: "dialog-ok-apply"; label: KI18n.i18n("Apply"); onClicked: root.changeDuration() }
+                            }
+                            Label { text: KI18n.i18n("Frame") }
+                            NumberInput {
+                                id: frame
+                                Layout.fillWidth: true
+                                from: 0
+                                to: root.frameCount-1
+                                editable: true
+                                onValueModified: root.seek(value)
+                            }
+                        }
+                        Repeater {
+                            model: root.fields
+                            delegate: ColumnLayout {
+                                required property string modelData
+                                Layout.fillWidth: true
+                                Label { text: parent.modelData; textFormat: Text.PlainText; elide: Text.ElideRight; Layout.fillWidth: true }
+                                RowLayout {
+                                    property string fieldKey: parent.modelData
+                                    Rectangle {
+                                        visible: /^#[a-fA-F0-9]{6}$/.test(fieldInput.text)
+                                        color: visible ? fieldInput.text : "transparent"
+                                        implicitWidth: 20
+                                        implicitHeight: 20
+                                        radius: 4
+                                        border.color: root.line
+                                    }
+                                    SettingsField {
+                                        id: fieldInput
+                                        text: String(root.values[parent.fieldKey] ?? "")
+                                        onAccepted: root.applyField(parent.fieldKey,text)
+                                    }
+                                    Tool {
+                                        symbol: "dialog-ok-apply"
+                                        label: KI18n.i18n("Apply")
+                                        onClicked: root.applyField(parent.fieldKey,fieldInput.text)
+                                    }
+                                }
+                            }
+                        }
+                        Label {
+                            visible: !!root.selectedId && !root.fields.length
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            text: KI18n.i18n("Edit this object in the source.")
+                        }
+                    }
+                }
+                Rule {}
+                Label {
+                    Layout.fillWidth: true
+                    font.pixelSize: 12
+                    color: root.muted
+                    text: KI18n.i18n("Rendering updates this clip in the bin and on the timeline.")
+                    wrapMode: Text.Wrap
+                }
+                RowLayout {
+                    spacing: 0
+                    enabled: !root.busy
+                    SettingsActionButton {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        highlighted: true
+                        icon.name: "video"
+                        text: KI18n.i18n("Render clip")
+                        onClicked: root.render(false)
+                    }
+                    SettingsActionButton {
+                        objectName: "motionMenuButton"
+                        highlighted: true
+                        display: AbstractButton.IconOnly
+                        icon.name: "go-down"
+                        text: KI18n.i18n("Composition actions")
+                        ToolTip.visible: hovered
+                        ToolTip.text: text
+                        ToolTip.delay: 450
+                        onClicked: actions.open()
+                        EditorMenu {
+                            id: actions
+                            objectName: "motionActions"
+                            implicitWidth: Math.max(244, contentWidth + leftPadding + rightPadding)
+                            x: parent.width - width
+                            y: -height - 4
+                            MenuItem { text: KI18n.i18n("Save source"); icon.name: "document-save"; enabled: root.dirty; onTriggered: root.save() }
+                            MenuItem {
+                                text: KI18n.i18n("Render all compositions")
+                                icon.name: "document-save-all"
+                                onTriggered: {
+                                    if (!root.save()) return
+                                    root.queue = root.scenes.map(item=>item.scene_id).filter(id=>id!==root.sceneId)
+                                    root.startJob("render",root.sceneId)
+                                }
+                            }
+                            MenuSeparator {}
+                            MenuItem {
+                                text: KI18n.i18n("Duplicate composition")
+                                icon.name: "edit-copy"
+                                onTriggered: {
+                                    if (!root.save()) return
+                                    const copy = root.call({action:"duplicate",scene_id:root.sceneId})
+                                    if (copy) root.showScene(copy.scene_id)
+                                }
+                            }
+                            MenuItem { text: KI18n.i18n("Export source…"); enabled: !root.dirty; icon.name: "document-export"; onTriggered: exportDialog.open() }
+                            MenuSeparator {}
+                            MenuItem { text: KI18n.i18n("Delete composition"); enabled: !root.dirty; icon.name: "edit-delete"; onTriggered: removeScene.open() }
+                        }
+                    }
+                }
+            }
+        }
+        Rule {}
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: 10
+            Layout.rightMargin: 10
+            Layout.minimumHeight: 25
+            Label {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: root.message || root.sceneLabel
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                ToolTip.visible: infoHover.hovered && truncated
+                ToolTip.text: text
+                HoverHandler { id: infoHover }
+            }
+            Label { color: root.muted; text: root.fps.toFixed(2) + " fps" }
+        }
+    }
+}

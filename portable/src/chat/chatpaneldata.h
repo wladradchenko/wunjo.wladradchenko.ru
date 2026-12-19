@@ -21,6 +21,7 @@ public:
     Q_INVOKABLE QVariantList sessions() const;
     Q_INVOKABLE QStringList importDocuments(bool loops, const QList<QUrl> &files);
     Q_INVOKABLE void deleteSession(const QString &id);
+    Q_INVOKABLE QVariantList motionSkills() const;
     Q_INVOKABLE QVariantList documents(bool loops) const;
     Q_INVOKABLE QString readDocument(bool loops, const QString &name) const;
     Q_INVOKABLE bool saveDocument(bool loops, const QString &original, const QString &name, const QString &text);

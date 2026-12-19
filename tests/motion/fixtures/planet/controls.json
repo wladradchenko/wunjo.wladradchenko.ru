@@ -1,0 +1,30 @@
+{
+  "editor": {
+    "label": "Редактор",
+    "time": 6,
+    "fields": [
+      "tool",
+      "matte"
+    ]
+  },
+  "art": {
+    "label": "Построение",
+    "time": 14.9,
+    "fields": [
+      "orbit",
+      "trace",
+      "ellipse",
+      "glass",
+      "waves",
+      "light",
+      "details"
+    ]
+  },
+  "hero": {
+    "label": "Приближение",
+    "time": 36,
+    "fields": [
+      "zoom"
+    ]
+  }
+}

@@ -227,7 +227,7 @@ public:
     void updateKeyBinding(const QString &bindingMessage = QString());
     /** @brief Returns true if a clip with id cid is visible in this bin. */
     bool containsId(const QString &cid) const;
-    void replaceSingleClip(const QString clipId, const QString &newUrl);
+    bool replaceSingleClip(const QString clipId, const QString &newUrl);
     /** @brief List all clips referenced in a timeline sequence. */
     QStringList sequenceReferencedClips(const QUuid &uuid) const;
     /** @brief Define a thumbnail for a sequence clip. */

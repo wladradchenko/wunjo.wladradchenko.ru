@@ -80,6 +80,18 @@ CORE_TOOLS = {
     "set_clip_speed",
     "set_clip_transform",
     "add_title",
+    # Motion has a dedicated guide index outside the general skills library.
+    "motion_skills",
+    "motion_scenes",
+    "motion_create",
+    "motion_duplicate",
+    "motion_delete",
+    "motion_frames",
+    "motion_read",
+    "motion_write",
+    "motion_preview",
+    "motion_render",
+    "motion_status",
     # sound
     "set_clip_volume",
     "set_audio_fade",
@@ -155,6 +167,8 @@ HOW TO WORK
   2. Make the change with one tool at a time and check the result.
   3. For anything slow (a plugin, speech recognition, a render) call
      chat_tool_start, then chat_tool_end when it finishes, so the user sees it.
+  For a Wunjo Motion request, read motion_skills("motion-graphics") first.
+  Use motion_scenes to find compositions and motion_frames to inspect them.
 
 KNOWING WHAT THE FOOTAGE IS
   File names tell you nothing, so look before you choose.

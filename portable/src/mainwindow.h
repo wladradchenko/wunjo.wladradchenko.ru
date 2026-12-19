@@ -392,6 +392,7 @@ public Q_SLOTS:
     Q_SCRIPTABLE bool scriptSaveProjectAs(const QString &filePath);
     Q_SCRIPTABLE QString scriptGetProjectName();
     Q_SCRIPTABLE QString scriptGetProjectPath();
+    Q_SCRIPTABLE QString scriptMotion(const QString &request);
     Q_SCRIPTABLE double scriptGetProjectFps();
     Q_SCRIPTABLE int scriptGetProjectResolutionWidth();
     Q_SCRIPTABLE int scriptGetProjectResolutionHeight();

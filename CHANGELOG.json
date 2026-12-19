@@ -1,6 +1,13 @@
 {
-    "version": "3.3.0",
+    "version": "3.3.1",
     "history": {
+        "3.3.1": [
+            "Create animated titles, charts and illustrations with React and SVG in the new Wunjo Motion editor",
+            "Open Motion Graphics from the start screen, preview a section of the animation and select an element to adjust its settings",
+            "Each composition keeps its source files in the .wmproj project. Rendering creates a separate MOV with transparency, and rendering again updates the clip in the Project Bin and on the timeline",
+            "The Motion Graphics quick action adds an editable prompt to the chat. Turn on Motion Graphics in Commands to see its skills in the Skills tab",
+            "Agents can use MCP to list compositions, inspect selected frames and create, edit, duplicate, render or delete compositions by ID"
+        ],
         "3.3.0": [
             "The editor has a redesigned interface built with QML and JavaScript",
             "Quick setup on the start screen lets you choose a light or dark theme, an accent colour and hardware acceleration settings",

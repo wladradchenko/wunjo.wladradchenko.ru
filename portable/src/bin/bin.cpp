@@ -28,6 +28,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "effects/effectstack/model/effectstackmodel.hpp"
 #include "filefilter.h"
 #include "glaxnimatelauncher.h"
+#include "motion/motionworkspace.h"
 #include "jobs/abstracttask.h"
 #include "jobs/audiolevels/audiolevelstask.h"
 #include "jobs/cachetask.h"
@@ -757,11 +758,11 @@ void Bin::slotReloadClip()
     }
 }
 
-void Bin::replaceSingleClip(const QString clipId, const QString &newUrl)
+bool Bin::replaceSingleClip(const QString clipId, const QString &newUrl)
 {
     if (newUrl.isEmpty() || !QFile::exists(newUrl)) {
         Q_EMIT displayBinMessage(i18n("Cannot replace clip with invalid file %1", QFileInfo(newUrl).fileName()), KMessageWidget::Information);
-        return;
+        return false;
     }
     std::shared_ptr<ProjectClip> currentItem = getBinClip(clipId);
     if (currentItem) {
@@ -789,21 +790,22 @@ void Bin::replaceSingleClip(const QString clipId, const QString &newUrl)
                             ownerWindow(),
                             i18n("You are replacing a clip with a shorter one, this might cause issues in timeline.\nReplacement is %1 frames shorter.",
                                  (currentDuration - replacementDuration))) != Prompt::Primary) {
-                        return;
-                        ;
+                        return false;
                     }
                     // Ensure all instances use a correct duration
                     currentItem->limitMaxDuration(replacementDuration - 1);
                 }
             } else {
                 Prompt::error(ownerWindow(), i18n("The selected file %1 is invalid.", newUrl));
-                return;
+                return false;
             }
         }
         slotEditClipCommand(currentItem->clipId(), sourceProps, newProps);
+        return true;
     } else {
         Q_EMIT displayBinMessage(i18n("Cannot find original clip to be replaced"), KMessageWidget::Information);
     }
+    return false;
 }
 
 void Bin::slotInsertAtTimecode()
@@ -2461,6 +2463,13 @@ void Bin::setupMenu()
         setupAddClipAction(addClipMenu, ClipType::QText, QStringLiteral("add_qtext_clip"), i18n("Add Text Clip…"),
                            QIcon::fromTheme(QStringLiteral("wunjo-add-text-clip")));
     }
+    auto *motion = addBinAction(QStringLiteral("motion_graphics"), i18n("Motion Graphics…"), QIcon::fromTheme(QStringLiteral("motion_path_animations")));
+    addClipMenu->addAction(motion);
+    connect(motion, &QAction::triggered, this, [this]() {
+        if (auto *workspace = MotionWorkspace::current()) {
+            workspace->show(ownerWindow());
+        }
+    });
     setupAddClipAction(addClipMenu, ClipType::Animation, QStringLiteral("add_animation_clip"), i18n("Create Animation…"),
                        QIcon::fromTheme(QStringLiteral("motion_path_animations")));
     setupAddClipAction(addClipMenu, ClipType::Timeline, QStringLiteral("add_playlist_clip"), i18n("Add Sequence…"),
@@ -3504,6 +3513,11 @@ void Bin::slotOpenClipExtern()
 {
     std::shared_ptr<ProjectClip> clip = getFirstSelectedClip();
     if (!clip) {
+        return;
+    }
+    const auto scene = MotionWorkspace::sceneIdFromMedia(clip->url());
+    if (!scene.isEmpty()) {
+        MotionWorkspace::current()->show(ownerWindow(), scene);
         return;
     }
     QString errorString;

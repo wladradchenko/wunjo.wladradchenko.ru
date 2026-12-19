@@ -1,0 +1,45 @@
+{
+  "head": {
+    "label": "Вступление",
+    "time": 1,
+    "fields": [
+      "head"
+    ]
+  },
+  "outro": {
+    "label": "Финал",
+    "time": 15,
+    "fields": [
+      "outro"
+    ]
+  },
+  "site": {
+    "label": "Страница",
+    "time": 4.9,
+    "fields": [
+      "brand",
+      "headline",
+      "description",
+      "primary",
+      "secondary",
+      "accent",
+      "background"
+    ]
+  },
+  "url": {
+    "label": "Адрес",
+    "time": 7,
+    "fields": [
+      "site"
+    ]
+  },
+  "devices": {
+    "label": "Экраны",
+    "time": 13.3,
+    "fields": [
+      "phone",
+      "brand",
+      "accent"
+    ]
+  }
+}

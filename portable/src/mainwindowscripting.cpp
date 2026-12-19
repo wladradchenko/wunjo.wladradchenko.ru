@@ -9,6 +9,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
     methods are stubbed until the expressions subsystem is ported. */
 
 #include "mainwindow.h"
+#include "motion/motionworkspace.h"
 #include <QDir>
 #include <QDomDocument>
 #include <QFile>
@@ -421,6 +422,16 @@ QString MainWindow::scriptGetProjectName()
 {
     if (!pCore->currentDoc()) return QString();
     return pCore->currentDoc()->url().fileName();
+}
+
+QString MainWindow::scriptMotion(const QString &request)
+{
+    auto *workspace = MotionWorkspace::current();
+    if (!workspace) {
+        return QStringLiteral(R"({"error":"No open project"})");
+    }
+    const auto result = workspace->request(QJsonDocument::fromJson(request.toUtf8()).toVariant().toMap());
+    return QString::fromUtf8(QJsonDocument::fromVariant(result).toJson(QJsonDocument::Compact));
 }
 
 QString MainWindow::scriptGetProjectPath()

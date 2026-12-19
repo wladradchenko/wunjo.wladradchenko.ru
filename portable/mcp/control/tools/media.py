@@ -36,6 +36,8 @@ def register(mcp, helpers):
     @mcp.tool()
     def import_media(ctx: Context, file_paths: list[str], folder_name: str = "") -> str:
         """Import media files into the media pool. For full import + timeline assembly, use build_timeline instead.
+        With the Glaxnimate producer, import local Lottie animation JSON here. Use the resulting bin_id
+        with insert_clip on a free video track and check the animation with render_frame.
 
         Args:
             file_paths: List of absolute file paths to import.

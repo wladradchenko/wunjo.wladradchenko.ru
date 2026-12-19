@@ -62,6 +62,9 @@ ATOMIC TOOLS (use when composite tools don't cover your case):
   get_zone, set_zone, set_zone_in, set_zone_out, extract_zone,
   get_sequences, get_active_sequence, set_active_sequence,
   add_title,
+  For Wunjo Motion compositions only, start with motion_skills("motion-graphics").
+  motion_scenes, motion_frames, motion_create, motion_duplicate, motion_delete,
+  motion_read, motion_write, motion_preview, motion_render, motion_status,
   get_compositions, get_composition_info, move_composition, resize_composition,
   delete_composition, get_composition_types,
   get_clip_proxy_status, set_clip_proxy, delete_clip_proxy, rebuild_clip_proxy,
@@ -187,6 +190,7 @@ from control.tools import (
     speed,
     audio,
     titles,
+    motion,
     preview,
     subtitles,
     keyframes,
@@ -201,7 +205,7 @@ from control.tools import (
     online,
 )
 
-for mod in [library, guidance, plugins, face, chat, project, media, timeline, transitions, effects, markers, replace, checkpoints, composite, speed, audio, titles, preview, subtitles, keyframes, compositions, zones, sequences, proxy, groups, selection, playback, navigation, online]:
+for mod in [library, guidance, plugins, face, chat, project, media, timeline, transitions, effects, markers, replace, checkpoints, composite, speed, audio, titles, motion, preview, subtitles, keyframes, compositions, zones, sequences, proxy, groups, selection, playback, navigation, online]:
     mod.register(mcp, helpers)
 
 # ---------------------------------------------------------------------------

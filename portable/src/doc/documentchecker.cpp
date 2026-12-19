@@ -4,6 +4,7 @@
     SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 #include "documentchecker.h"
+#include "motion/motionfiles.h"
 #include "bin/binplaylist.hpp"
 #include "bin/projectclip.h"
 #include "core.h"
@@ -590,10 +591,28 @@ bool DocumentChecker::hasErrorInProject(bool allowDialogs)
         }
     }
 
-    if (m_items.size() == 0) {
-        return false;
+    // Motion sources travel in the document. A missing local render should
+    // preserve the bin item and its cuts without running code while opening.
+    if (!m_items.empty()) {
+        const auto sources = Xml::getXmlProperty(mainBinPlaylist, QStringLiteral("wunjo:docproperties.motionSources"));
+        const auto scenes = MotionFiles::decodeScenes(sources);
+        std::erase_if(m_items, [&](const DocumentResource &item) {
+            if (item.type != MissingType::Clip || item.status != MissingStatus::Missing || item.clipId.isEmpty()) {
+                return false;
+            }
+            const auto sceneId = MotionFiles::idFromMedia(item.originalFilePath, scenes);
+            const auto scene = scenes.value(sceneId).toObject();
+            if (sceneId.isEmpty() || !MotionFiles::validScene(scene.value(QStringLiteral("files")).toObject())) {
+                return false;
+            }
+            usePlaceholderForClip(documentProducers, item.clipId);
+            usePlaceholderForClip(documentChains, item.clipId);
+            const auto label = QStringLiteral("%1 [%2]").arg(scene.value(QStringLiteral("name")).toString(), sceneId.left(8));
+            m_warnings.append(i18n("Open Motion Graphics and render %1 to rebuild its missing video.", label));
+            return true;
+        });
     }
-    return true;
+    return !m_items.empty();
 }
 
 DocumentChecker::~DocumentChecker() {}

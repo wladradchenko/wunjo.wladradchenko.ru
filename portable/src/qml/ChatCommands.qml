@@ -121,6 +121,13 @@ EditorPopup {
                     onActivated: popup.panel.showModels()
                 }
                 Entry {
+                    objectName: "motionCommand"
+                    symbol: "motion_path_animations"
+                    text: KI18n.i18n("Motion Graphics")
+                    checked: popup.panel.motionMode
+                    onActivated: popup.panel.prepareMotion()
+                }
+                Entry {
                     symbol: "folder"
                     text: KI18n.i18n("External MCP…")
                     hint: KI18n.i18n("Write the folder an outside agent works in — Claude Code, Cursor, Codex — and open it")

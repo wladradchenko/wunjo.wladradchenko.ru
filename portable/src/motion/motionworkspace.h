@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+
+#include "motionselection.h"
+#include <QObject>
+#include <QJsonObject>
+#include <QUrl>
+#include <QPointer>
+#include <QVariantMap>
+#include <QTemporaryDir>
+
+class QWindow;
+class MotionPlayback;
+class WunjoDoc;
+
+class MotionWorkspace : public QObject
+{
+    Q_OBJECT
+public:
+    static MotionWorkspace *current();
+    Q_INVOKABLE QString pickElement(const QString &jobId, double x, double y) const;
+    Q_INVOKABLE bool exportScene(const QString &sceneId, const QUrl &parent) const;
+    void show(QWindow *owner, const QString &sceneId = {});
+    static QString sceneIdFromMedia(const QString &path);
+    Q_INVOKABLE QVariantMap request(const QVariantMap &args);
+    Q_INVOKABLE QString startPlayback(const QString &sceneId, int frame);
+    Q_INVOKABLE void stopPlayback();
+
+Q_SIGNALS:
+    void filesChanged(const QString &sceneId);
+    void openScene(const QString &sceneId);
+    void playbackFrame(int frame, const QUrl &url);
+    void playbackEnded(const QString &error);
+
+private:
+    explicit MotionWorkspace(WunjoDoc *doc);
+    QVariantMap render(const QString &sceneId, const QVariantMap &options);
+    QStringList binClips(const QString &sceneId) const;
+    void saveScenes(const QString &sceneId);
+    QString m_base;
+    QJsonObject m_scenes;
+    QString m_runtime;
+    QPointer<QWindow> m_window;
+    QTemporaryDir m_preview;
+    MotionPlayback *m_playback{nullptr};
+    QVariantMap m_job;
+    MotionSelection m_selection;
+    QString m_previewId;
+};

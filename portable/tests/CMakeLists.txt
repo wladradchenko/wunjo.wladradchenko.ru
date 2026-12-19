@@ -32,6 +32,7 @@ set(WunjoTest_SOURCES
     keyframetest.cpp
     markertest.cpp
     missingclipstest.cpp
+    motionfilestest.cpp
     proxywarningtest.cpp
     mixtest.cpp
     modeltest.cpp
@@ -74,6 +75,7 @@ qt_add_resources(quickpaneltest "quickpanel_marks" PREFIX "/pics" BASE "${CMAKE_
     FILES "${CMAKE_SOURCE_DIR}/data/pics/welcome.webp"
         "${CMAKE_SOURCE_DIR}/data/pics/welcome-falls.webp"
         "${CMAKE_SOURCE_DIR}/data/pics/welcome-portrait.webp"
+        "${CMAKE_SOURCE_DIR}/data/pics/welcome-motion.webp"
         "${CMAKE_SOURCE_DIR}/data/pics/welcome-coast.webp"
         "${CMAKE_SOURCE_DIR}/data/pics/welcome-night.webp"
         "${CMAKE_SOURCE_DIR}/data/pics/logo-mark-black.svg" "${CMAKE_SOURCE_DIR}/data/pics/logo-mark-white.svg")

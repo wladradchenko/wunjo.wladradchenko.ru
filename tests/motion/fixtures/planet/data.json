@@ -1,0 +1,12 @@
+{
+  "matte": "#0c1225",
+  "trace": "#bbfffa",
+  "orbit": "#a8dfed",
+  "zoom": 2.44,
+  "tool": "Fill · Linear Gradient",
+  "glass": "Trace the glass rim",
+  "waves": "Close each wave along the rim",
+  "light": "Light the front of the orbit",
+  "details": "Duplicate the moon and add stars",
+  "ellipse": "Flatten and tilt an ellipse"
+}

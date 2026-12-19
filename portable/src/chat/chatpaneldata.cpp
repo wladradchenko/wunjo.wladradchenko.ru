@@ -8,6 +8,7 @@
 #include "chatguidancestore.h"
 #include "chathistorystore.h"
 #include "core.h"
+#include "motion/motionworkspace.h"
 #include "plugins/plugineffects.h"
 #include "plugins/pluginmanager.h"
 #include "plugins/pluginsetstore.h"
@@ -83,6 +84,21 @@ void ChatPanelData::deleteSession(const QString &id)
         m_history.deleteSession(id);
         Q_EMIT sessionsChanged();
     }
+}
+
+QVariantList ChatPanelData::motionSkills() const
+{
+    auto *workspace = MotionWorkspace::current();
+    if (!workspace) {
+        return {};
+    }
+    auto guides = workspace->request({{u"action"_s, u"skills"_s}}).value(u"skills"_s).toList();
+    for (auto &entry : guides) {
+        auto guide = entry.toMap();
+        guide.insert(u"hint"_s, translated(guide.value(u"hint"_s).toString()));
+        entry = guide;
+    }
+    return guides;
 }
 
 QVariantList ChatPanelData::documents(bool loops) const

@@ -74,6 +74,8 @@ Window {
          image: "falls", group: KI18n.i18n("Video, images and audio")},
         {name: KI18n.i18n("Add Title Clip…"), target: "add_text_clip", symbol: "wunjo-add-text-clip",
          image: "portrait", group: KI18n.i18n("Create a title or place text over video")},
+        {name: KI18n.i18n("Motion Graphics…"), target: "motion_graphics", symbol: "motion_path_animations",
+         image: "motion", group: KI18n.i18n("Animate titles, charts and shapes")},
         {name: KI18n.i18n("Add Image Sequence…"), target: "add_slide_clip", symbol: "wunjo-add-slide-clip",
          image: "coast", group: KI18n.i18n("Turn a sequence of frames into a video")},
         {name: KI18n.i18n("Add Color Clip…"), target: "add_color_clip", symbol: "wunjo-add-color-clip",
@@ -557,7 +559,7 @@ Window {
                     GridLayout {
                         Layout.fillWidth: true
                         visible: splash.overview
-                        columns: width >= 840 ? 4 : 2
+                        columns: width >= 840 ? 5 : 3
                         columnSpacing: 12
                         rowSpacing: 12
                         uniformCellWidths: true
@@ -568,7 +570,7 @@ Window {
                                 objectName: modelData.target
                                 required property var modelData
                                 Layout.fillWidth: true
-                                Layout.fillHeight: true
+                                Layout.alignment: Qt.AlignTop
                                 Layout.minimumWidth: 0
                                 text: modelData.name.replace(/…$/, "")
                                 hoverEnabled: true
