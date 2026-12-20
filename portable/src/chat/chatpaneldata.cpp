@@ -396,6 +396,7 @@ QVariantMap ChatPanelData::evaluateGenerator(const PluginGenerator &generator, c
     }
     const auto message = current ? answer[u"message"_s].toString() : QString();
     return {{u"values"_s, values.toVariantMap()}, {u"visible"_s, visible}, {u"media"_s, media}, {u"summary"_s, summary},
+            {u"confirmLabel"_s, current ? answer.value(u"confirm_label"_s).toString() : QString()},
             {u"pending"_s, pending}, {u"gate"_s, gate}, {u"message"_s, message.isEmpty() ? QString() : PluginEffects::linkify(message)},
             {u"missing"_s, ChatGeneratorRules::missing(generator, values)}};
 }

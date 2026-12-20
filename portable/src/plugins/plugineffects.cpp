@@ -153,17 +153,25 @@ QAction *addToMenu(MenuModel *menu, const PluginManifest &plugin, const QList<Me
     if (!menu || entries.isEmpty()) {
         return nullptr;
     }
-    if (declaredActions(plugin) <= 1 && entries.size() == 1) {
-        const MenuEntry entry = entries.first();
-        QAction *action = menu->addAction(plugin.icon(), plugin.name());
-        QObject::connect(action, &QAction::triggered, menu, [trigger = entry.trigger]() { trigger(); });
+    const auto icon = plugin.icon();
+    const auto addCommand = [&](MenuModel *parent, const MenuEntry &entry, bool single) {
+        auto *action = single ? parent->addAction(icon, plugin.name()) : parent->addAction(entry.text);
+        // Single-command menus display the product name. Chat also needs the translated action.
+        action->setProperty("pluginTitle", entry.text);
+        action->setProperty("pluginName", plugin.name());
+        action->setProperty("pluginKind", plugin.kind());
+        action->setProperty("pluginIcon", icon);
+        action->setProperty("example", plugin.preview(entry.previewId.isEmpty() ? plugin.id() : entry.previewId));
+        QObject::connect(action, &QAction::triggered, parent, [trigger = entry.trigger]() { trigger(); });
         return action;
+    };
+    if (declaredActions(plugin) <= 1 && entries.size() == 1) {
+        return addCommand(menu, entries.first(), true);
     }
     auto *sub = new MenuModel(plugin.name(), menu);
-    sub->menuAction()->setIcon(plugin.icon());
+    sub->menuAction()->setIcon(icon);
     for (const MenuEntry &entry : entries) {
-        QAction *action = sub->addAction(entry.text);
-        QObject::connect(action, &QAction::triggered, sub, [trigger = entry.trigger]() { trigger(); });
+        addCommand(sub, entry, false);
     }
     const PluginCatalog::Entry update = PluginCatalog::instance().updateFor(plugin);
     if (!update.id.isEmpty()) {
@@ -400,7 +408,7 @@ QByteArray askedJob(const std::shared_ptr<AssetParameterModel> &model, const QSt
     return QJsonDocument(job).toJson(QJsonDocument::Compact);
 }
 
-bool askEffect(const std::shared_ptr<AssetParameterModel> &model, const QString &pluginId, int effectItemId, const QString &action)
+bool askEffect(const std::shared_ptr<AssetParameterModel> &model, const QString &pluginId, int effectItemId, const QString &action, bool interactive)
 {
     if (model == nullptr || pluginId.isEmpty() || action.isEmpty()) {
         return false;
@@ -419,14 +427,17 @@ bool askEffect(const std::shared_ptr<AssetParameterModel> &model, const QString 
     // widget is rebuilt at will, and an assistant reads the same answer
     const QByteArray question = pending.asked;
     PluginManager::instance().queryPlugin(pluginId, input, &PluginManager::instance(),
-                                          [owner, effectItemId, action, question](bool ok, const QString &message, const QJsonObject &result) {
+                                          [owner, effectItemId, action, question, pluginId](bool ok, const QString &message, const QJsonObject &result) {
                                               PluginManager::EffectAnswer answer;
                                               answer.ok = ok;
                                               answer.message = message;
                                               answer.asked = question;
+                                              answer.pluginId = pluginId;
+                                              answer.confirmLabel = result.value(QStringLiteral("confirm_label")).toString();
+                                              answer.quoteId = result.value(QStringLiteral("quote_id")).toString();
                                               answer.price = result.value(QStringLiteral("price")).isDouble() ? result.value(QStringLiteral("price")).toInt() : -1;
                                               PluginManager::instance().setEffectAnswer(owner, effectItemId, action, answer);
-                                          });
+                                          }, interactive ? PluginManager::AccountAction::Connect : PluginManager::AccountAction::None);
     return true;
 }
 

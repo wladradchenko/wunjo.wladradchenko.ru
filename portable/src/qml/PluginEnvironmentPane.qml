@@ -11,6 +11,8 @@ ColumnLayout {
     property string removeTitle: KI18n.i18n("Uninstall plugin environment")
     property string removePrompt: KI18n.i18n("This deletes the Python environment from %1. The plugin and its downloaded models stay on disk.", state.path)
     readonly property var state: environment.state
+    readonly property string installTitle: state.update ? KI18n.i18n("Update Python packages")
+                                         : state.installed ? KI18n.i18n("Install missing packages") : KI18n.i18n("Install plugin")
     Layout.fillWidth: true
     visible: state.required || state.installed
 
@@ -19,12 +21,11 @@ ColumnLayout {
         text: root.state.message || (root.state.canInstall ? KI18n.i18n("Install the Python environment to use this plugin.") : "")
         warning: root.state.warning
         positive: root.state.ready && !root.state.update
-        actionText: root.state.canInstall && !root.state.busy
-                    ? (root.state.update ? KI18n.i18n("Update Python packages") : KI18n.i18n("Install plugin")) : ""
+        actionText: root.state.canInstall && !root.state.busy ? root.installTitle : ""
         actionIcon: "download"
-        onActionTriggered: confirmation.ask(root.state.update ? KI18n.i18n("Update Python packages") : KI18n.i18n("Install plugin"),
+        onActionTriggered: confirmation.ask(root.installTitle,
                                             KI18n.i18n("Download and install the Python packages for this plugin?"),
-                                            root.state.update ? KI18n.i18n("Update") : KI18n.i18n("Install plugin"),
+                                            root.state.update ? KI18n.i18n("Update") : KI18n.i18n("Install"),
                                             () => root.environment.install())
     }
 

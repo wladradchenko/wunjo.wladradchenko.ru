@@ -70,6 +70,11 @@ PluginJobParamWidget::PluginJobParamWidget(std::shared_ptr<AssetParameterModel> 
                 updateState();
             }
         });
+        connect(&PluginManager::instance(), &PluginManager::accountChanged, this, [this](const QString &id) {
+            if (id == m_pluginId) {
+                updateState();
+            }
+        });
         connect(m_model.get(), &QAbstractItemModel::dataChanged, this, [this]() { updateState(); });
         // an edit made in this very panel does not come back as dataChanged
         // (the panel already shows it), only as updateChildren
@@ -129,6 +134,9 @@ void PluginJobParamWidget::updateState()
     if (!m_gate.isEmpty() && !running && !queued) {
         const PluginManager::EffectAnswer answer = PluginManager::instance().effectAnswer(m_owner, m_effectItemId, m_gate);
         gateOpen = answer.ok && !answer.pending && answer.asked == asked();
+        if (gateOpen && !answer.confirmLabel.isEmpty()) {
+            setField("value", answer.confirmLabel);
+        }
     }
     setField("available", !running && !queued && gateOpen && !m_pluginId.isEmpty());
     setField("progress", running ? progress : -1);
@@ -153,7 +161,8 @@ void PluginJobParamWidget::runJob()
     // more than that (see plugins/README.md)
     input.insert(QStringLiteral("started_by"), QStringLiteral("user"));
     if (price >= 0) {
-        input.insert(QStringLiteral("confirmed"), QJsonObject{{QStringLiteral("price"), price}});
+        input.insert(QStringLiteral("confirmed"), QJsonObject{{QStringLiteral("price"), price},
+                         {QStringLiteral("quote_id"), PluginManager::instance().effectAnswer(m_owner, m_effectItemId, m_gate).quoteId}});
     }
     // Hand it to the manager and forget it: what comes back is watched through
     // the signal, so leaving this clip or moving the playhead changes nothing.

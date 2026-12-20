@@ -419,7 +419,8 @@ bool AbstractPythonInterface::checkVenv(bool calculateSize, bool forceInstall)
 
     qDebug() << "++++++ \n\nCHECKING PYTHON PATH FROM: " << pluginDir.absolutePath() << ", FOLDER: " << binPath << ", FORCING INSTALL: " << forceInstall;
 
-    if (pluginDir.exists(binPath)) {
+    const bool existing = pluginDir.exists(binPath);
+    if (existing) {
         PythonExec execs = venvPythonExecs(true);
         if (execs.python.isEmpty() || !QFile::exists(execs.python)) {
             setStatus(Broken);
@@ -460,9 +461,9 @@ bool AbstractPythonInterface::checkVenv(bool calculateSize, bool forceInstall)
         return false;
     }
     qDebug() << "================\n\nSTARTING INSTALL\n\n=========================";
-    // Setup venv
-    if (!setupVenv()) {
-        // setup failed
+    // A plugin update can add dependencies to a working environment. Reuse
+    // its interpreter and install the new requirements in place.
+    if (!existing && !setupVenv()) {
         return false;
     }
     setStatus(InProgress);
@@ -571,6 +572,10 @@ bool AbstractPythonInterface::setupVenv()
         installInProgress = false;
         return false;
     }
+    // Only clean up a directory we created. A failed uv invocation must
+    // never remove an existing environment or another installer's files.
+    const QString venvPath = getVenvPath();
+    const bool created = pluginDir.mkdir(venvPath);
     envProcess.start(creator, args);
     if (waitForPython(envProcess, *cancelled)) {
         PythonExec exes = venvPythonExecs(true);
@@ -587,8 +592,7 @@ bool AbstractPythonInterface::setupVenv()
     Q_EMIT setupError(i18n("Cannot create the python virtual environment:\n%1", errorLog));
 
     // Install failed, remove venv
-    const QString venvPath = getVenvPath();
-    if (pluginDir.cd(venvPath)) {
+    if (created && pluginDir.cd(venvPath)) {
         if (pluginDir.dirName() == venvPath) {
             pluginDir.removeRecursively();
         }
@@ -685,8 +689,9 @@ bool AbstractPythonInterface::checkDependencies(bool force, bool async)
             }
         }
     }
-    m_dependenciesChecked = true;
+    m_dependenciesChecked = messages.isEmpty();
     if (messages.isEmpty()) {
+        setStatus(Installed);
         if (async) {
             checkVersionsConcurrently();
         } else {
@@ -694,6 +699,7 @@ bool AbstractPythonInterface::checkDependencies(bool force, bool async)
         }
         Q_EMIT dependenciesAvailable();
     } else {
+        setStatus(MissingDependencies);
         messages.prepend(i18n("Using python from %1", exes.python));
         Q_EMIT dependenciesMissing(messages);
     }

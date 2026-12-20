@@ -9,6 +9,7 @@
 #include <QScopeGuard>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QFileInfo>
 #include <QTest>
 #include "project/invaliddialog.h"
 #include "widgets/quickpanel.h"
@@ -19,6 +20,7 @@
 #include "widgets/menumodel.h"
 #include "widgets/kdemenus.h"
 #include "plugins/plugineffects.h"
+#include "pythoninterfaces/abstractpythoninterface.h"
 #include <QApplication>
 #include <QMenu>
 #include <KActionCollection>
@@ -578,24 +580,67 @@ TEST_CASE("Menu groups discard temporary entries and retain shared commands", "[
     CHECK(received.count() == 1);
 }
 
+#ifdef Q_OS_UNIX
+TEST_CASE("Plugin updates install missing packages in the existing environment", "[quickpanel][plugins]")
+{
+    QTemporaryDir folder;
+    REQUIRE(folder.isValid());
+    REQUIRE(QDir(folder.path()).mkdir(u"bin"_s));
+    // Substitute only the package checker. Never use the user's interpreter or packages.
+    QFile script(folder.filePath(u"check.sh"_s));
+    REQUIRE(script.open(QIODevice::WriteOnly));
+    script.write(R"(case "$1" in
+        --check) echo "Missing: addon" ;;
+        --install) echo "$2" > "$0.installed" ;;
+        *) exit 1 ;;
+    esac)");
+    script.close();
+    struct Environment : AbstractPythonInterface {
+        explicit Environment(const QString &script)
+        {
+            m_scripts.clear();
+            m_scripts.insert(u"checkpackages.py"_s, script);
+            addDependency(u"addon"_s, {});
+        }
+        const QString getVenvPath() override { return QFileInfo(getScript(u"checkpackages.py"_s)).absolutePath(); }
+        PythonExec venvPythonExecs(bool) override { return {u"/bin/sh"_s, u"/bin/sh"_s}; }
+    } env(script.fileName());
+    env.checkDependencies(true, false);
+    REQUIRE(env.status() == AbstractPythonInterface::MissingDependencies);
+    QSignalSpy finished(&env, &AbstractPythonInterface::scriptFinished);
+    REQUIRE(env.checkVenv(false, true));
+    REQUIRE(QTest::qWaitFor([&] { return !finished.isEmpty(); }));
+    REQUIRE(QFileInfo::exists(script.fileName()));
+    QFile installed(script.fileName() + u".installed"_s);
+    REQUIRE(installed.open(QIODevice::ReadOnly));
+    CHECK(installed.readAll().trimmed() == "addon");
+}
+#endif
+
 TEST_CASE("Plugin menus replace dynamic groups without removing built-in commands", "[quickpanel][menu]")
 {
     QTemporaryDir folder;
     REQUIRE(folder.isValid());
     QFile manifest(folder.filePath(u"plugin.json"_s));
     REQUIRE(manifest.open(QIODevice::WriteOnly));
-    manifest.write(R"({"manifest_version":1,"id":"menu-test","name":"Menu test","version":"1.0","kind":"local","target":"video","entry":"entry.py"})");
+    manifest.write(R"({"manifest_version":1,"id":"menu-test","name":"Menu test","version":"1.0","kind":"local","target":"video","entry":"entry.py",
+        "previews":{"example":{"image":"sample.jpg","before":"../outside.png"},"broken":{"image":"missing.jpg"},"url":{"audio":"https://example.org/a.wav"}}})");
     manifest.close();
     QFile entry(folder.filePath(u"entry.py"_s));
     REQUIRE(entry.open(QIODevice::WriteOnly));
     entry.close();
+    QFile sample(folder.filePath(u"sample.jpg"_s));
+    REQUIRE(sample.open(QIODevice::WriteOnly));
+    sample.close();
     const auto plugin = PluginManifest::fromDir(folder.path(), false);
     REQUIRE(plugin.isValid());
 
     MenuModel root;
     auto *original = root.addAction(u"Built-in"_s);
     int calls = 0;
-    const PluginEffects::MenuEntry first{u"First"_s, [&] { ++calls; }};
+    CHECK(plugin.preview(u"broken"_s).isEmpty());
+    CHECK(plugin.preview(u"url"_s).isEmpty());
+    const PluginEffects::MenuEntry first{u"First"_s, [&] { ++calls; }, u"example"_s};
     const PluginEffects::MenuEntry second{u"Second"_s, [&] { calls += 10; }};
     const auto dynamic = u"ai_plugin_dynamic"_s;
     for (int visit = 0; visit < 2; ++visit) {
@@ -606,6 +651,15 @@ TEST_CASE("Plugin menus replace dynamic groups without removing built-in command
         QPointer<MenuModel> branch = MenuModel::submenu(item);
         REQUIRE(branch);
         REQUIRE(branch->actions().size() == 2);
+        const auto preview = branch->actions().first()->property("example").toMap();
+        CHECK(preview.value(u"image"_s).toUrl().toLocalFile() == QFileInfo(sample).canonicalFilePath());
+        CHECK_FALSE(preview.contains(u"before"_s));
+        auto *plain = branch->actions().last();
+        CHECK(plain->property("example").toMap().isEmpty());
+        CHECK(plain->property("pluginTitle").toString() == second.text);
+        CHECK(plain->property("pluginKind").toString() == u"local");
+        CHECK(plain->property("pluginName").toString() == plugin.name());
+        CHECK(plain->property("pluginIcon").canConvert<QIcon>());
         branch->actions().first()->trigger();
         CHECK(calls == visit + 1);
         PluginEffects::clearMenuEntries(&root, dynamic);
@@ -616,6 +670,9 @@ TEST_CASE("Plugin menus replace dynamic groups without removing built-in command
     auto *single = PluginEffects::addToMenu(&root, plugin, {second});
     REQUIRE(single);
     CHECK_FALSE(MenuModel::submenu(single));
+    CHECK(single->text() == plugin.name());
+    CHECK(single->property("pluginTitle").toString() == second.text);
+    CHECK(single->property("pluginKind").toString() == u"local");
     single->trigger();
     CHECK(calls == 12);
 }

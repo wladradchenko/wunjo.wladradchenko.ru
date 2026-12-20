@@ -181,6 +181,8 @@ ecm_target_qml_sources(wunjoLib
     qml/ZoomBar.qml
     qml/ChatPanel.qml
     qml/ChatMessages.qml
+    qml/PluginConnectWindow.qml
+    qml/PluginActionCard.qml
     qml/ChatComposer.qml
     qml/ChatCommands.qml
     qml/ChatCard.qml

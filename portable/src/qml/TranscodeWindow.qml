@@ -39,7 +39,7 @@ ClipJobWindow {
     }
     SettingsConfirmation {
         id: overwrite
-        onOpened: standardButton(Dialog.Ok).icon.name = "document-save"
+        actionIcon: "document-save"
         onRejected: root.backend.overwrite(false)
     }
     JobFileList {

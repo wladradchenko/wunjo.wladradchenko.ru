@@ -40,7 +40,7 @@ ClipJobWindow {
     }
     SettingsConfirmation {
         id: confirmOverwrite
-        onOpened: standardButton(Dialog.Ok).icon.name = "document-save"
+        actionIcon: "document-save"
     }
     Label { Layout.fillWidth: true; text: root.initial.info; wrapMode: Text.Wrap }
     GridLayout {

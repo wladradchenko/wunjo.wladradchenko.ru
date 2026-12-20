@@ -126,6 +126,60 @@ Two rules the editor enforces rather than trusting: an assistant plugin is never
 offered to a model through `list_plugins`/`run_plugin` (it would call itself),
 and it never appears in a clip menu.
 
+### Optional examples for chat actions
+
+A plugin can supply a local example for a generator ID or a full effect ID in
+the top-level `previews` object of `plugin.json`. For a direct script or a group
+of effects applied together, use the plugin ID.
+
+```json
+"previews": {
+  "illustration": {"image": "examples/sample.jpg"},
+  "sample-plugin.restore": {"before": "examples/original.jpg", "image": "examples/result.jpg"},
+  "voiceover": {"audio": "examples/voice.wav"}
+}
+```
+
+Use relative paths within the plugin. Each JPG, PNG, WebP or WAV may be up
+to 4 MiB. The first illustrated image can be compared by dragging the divider.
+Audio plays on request. Without a preview the card shows the plugin icon,
+action title, plugin name and execution type from `kind` (local or API).
+Opening the chat does not request a quote or send media to the plugin.
+
+### Optional browser sign-in for API providers
+
+Set `provider.device_page` to the HTTPS verification page without a query
+or fragment. The editor sets `WUNJO_ACCOUNT_ACTION` in the child process.
+Only `connect` allows the plugin to begin a browser sign-in during an explicit
+user request. Use `silent` for ordinary jobs and background history reads.
+Settings can also send `input.action` equal to `connect` or `disconnect`.
+Check for the corresponding environment value before changing an account.
+
+The plugin obtains a verification URL and a display code. It sends one line
+to the editor, as in this example.
+
+```text
+device:{"url":"https://example.org/connect?code=public-reference","code":"001234","seconds":900}
+```
+
+Make checks the declared page, opens the browser and shows a countdown.
+Cancellation stops the process. The plugin polls its own service, stores
+the key in the system credential manager and emits `device:connected`.
+It can then finish the requested quote. Use `device:disconnected` when
+an expired credential is removed. Keep secrets out of these messages,
+job files, logs and command arguments. Retain manual keys for custom servers.
+
+For a plugin-managed library set `api.pluginHistory` to `true` in the library
+descriptor. The editor sends `input.action = "history"` with the resolved
+pagination and date parameters in `input.filters`. Return the usual service
+response object in `result.history` with `ok: true`. The editor uses the same
+response mapping as for its own GET request.
+
+A successful price answer can include a localized `confirm_label` and a
+non-secret opaque `quote_id`. Make passes the reference back alongside
+`confirmed.price`. Recheck the account, parameters and price before spending.
+Older hosts can omit the environment flag and the quote reference.
+
 ### Generators (`target: generator`, since 3.1)
 
 A generator makes something from nothing: a voiceover from a text, music from a

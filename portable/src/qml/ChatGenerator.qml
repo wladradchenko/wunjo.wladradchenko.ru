@@ -148,7 +148,8 @@ ChatCard {
                 CardAction {
                     primary: true
                     objectName: "generate"
-                    text: KI18n.i18nc("@action:button make what the card describes", "Generate")
+                    text: root.state.confirmLabel || KI18n.i18nc("@action:button make what the card describes", "Generate")
+                    width: Math.min(implicitWidth, actions.width)
                     visible: !root.state.gate
                     enabled: visible && !root.state.missing && !root.state.pending
                     onClicked: root.panel.controller.generate(root.cardId)

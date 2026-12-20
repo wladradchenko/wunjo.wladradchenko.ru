@@ -91,6 +91,8 @@ QVariantMap PluginSettingsTab::info() const
     return {{QStringLiteral("name"), m_manifest.name()}, {QStringLiteral("about"), m_about},
             {QStringLiteral("homepage"), m_manifest.homepage()}, {QStringLiteral("contact"), m_manifest.authorEmail()},
             {QStringLiteral("updateUrl"), update.url}, {QStringLiteral("provider"), provider},
+            {QStringLiteral("browserSignIn"), !m_manifest.devicePage().isEmpty()},
+            {QStringLiteral("accountPending"), m_accountPending}, {QStringLiteral("accountMessage"), m_accountMessage},
             {QStringLiteral("signupUrl"), m_manifest.providerSignupUrl()},
             {QStringLiteral("keyStored"), !provider.isEmpty() && !PluginManager::instance().apiKey(provider).isEmpty()},
             {QStringLiteral("device"), m_device}, {QStringLiteral("variant"), m_variant},
@@ -178,11 +180,35 @@ void PluginSettingsTab::chooseFile(const QString &key, const QUrl &url)
     }
 }
 
+void PluginSettingsTab::requestAccount(bool disconnectAccount)
+{
+    if (m_accountPending || m_manifest.devicePage().isEmpty() || m_environment.busy()
+        || (m_manifest.hasDependencies() && !m_environment.state().value(QStringLiteral("ready")).toBool())) {
+        return;
+    }
+    m_accountPending = true;
+    m_accountMessage.clear();
+    Q_EMIT infoChanged();
+    const auto mode = disconnectAccount ? PluginManager::AccountAction::Disconnect : PluginManager::AccountAction::Connect;
+    const auto action = disconnectAccount ? QStringLiteral("disconnect") : QStringLiteral("connect");
+    PluginManager::instance().queryPlugin(m_manifest.id(), {{QStringLiteral("action"), action}}, this,
+        [this, disconnectAccount](bool ok, const QString &message, const QJsonObject &) {
+            m_accountPending = false;
+            m_accountMessage = message;
+            if (ok && disconnectAccount) {
+                Q_EMIT PluginManager::instance().accountChanged(m_manifest.id());
+            }
+            Q_EMIT infoChanged();
+        }, mode);
+}
+
 void PluginSettingsTab::saveKey(const QString &value)
 {
     const QString provider = m_manifest.providerName();
     if (m_manifest.kind() == QLatin1String("api") && !provider.isEmpty()) {
         PluginManager::instance().setApiKey(provider, value.trimmed());
+        m_accountMessage.clear();
+        Q_EMIT PluginManager::instance().accountChanged(m_manifest.id());
         Q_EMIT infoChanged();
     }
 }

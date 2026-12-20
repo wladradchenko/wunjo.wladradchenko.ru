@@ -54,7 +54,7 @@ Item {
             id: cards
             y: 16
             anchors.horizontalCenter: parent.horizontalCenter
-            width: Math.max(0, Math.min(350, start.width - 14))
+            width: Math.max(0, Math.min(400, start.width - 14))
             spacing: 8
             Label {
                 width: parent.width
@@ -108,14 +108,14 @@ Item {
             }
             Repeater {
                 model: root.panel.motionMode ? [] : (start.context.choices ?? []).filter(item => !start.editing || item.command?.objectName !== "add_clip")
-                       .slice(0, start.editing ? 3 : 4)
-                delegate: Choice {
+                delegate: PluginActionCard {
                     required property var modelData
                     required property int index
                     objectName: "chatChoice" + index
-                    text: modelData.external ? KI18n.i18n("Learn more about %1", modelData.label) : modelData.label
-                    icon.name: modelData.symbol
-                    enabled: !!modelData.command?.enabled && !!modelData.command?.visible
+                    width: cards.width
+                    entry: modelData
+                    divider: root.panel.divider
+                    featured: index === 0 || (!start.editing && index === 1 && start.context.choices?.[0]?.command?.objectName === "add_clip")
                     onClicked: start.timeline?.triggerChatAction(modelData.command, this)
                 }
             }

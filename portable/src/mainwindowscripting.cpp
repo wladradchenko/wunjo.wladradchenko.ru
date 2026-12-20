@@ -3484,7 +3484,7 @@ QString MainWindow::scriptGeneratorCardCreate(const QString &pluginId, const QSt
 
 int MainWindow::scriptGeneratorCardAction(const QString &cardId, const QString &action)
 {
-    return m_chatWidget ? m_chatWidget->askGeneratorCard(cardId, action) : 0;
+    return m_chatWidget ? m_chatWidget->askGeneratorCard(cardId, action, false) : 0;
 }
 
 QString MainWindow::scriptGeneratorCardAnswer(const QString &cardId)
@@ -3870,7 +3870,7 @@ QString MainWindow::scriptGenerateEffect(int clipId, const QString &effectId)
         int now = -1;
         return PluginEffects::gateOpen(weak.lock(), pluginId, effectItemId, gate, &now) && now == price;
     };
-    spend.run = [weak, pluginId, owner, effectItemId, resultParam, price](const QString &by) -> QString {
+    spend.run = [weak, pluginId, owner, effectItemId, resultParam, price, gate](const QString &by) -> QString {
         auto model = weak.lock();
         QJsonObject job = model ? PluginEffects::buildJob(model, pluginId) : QJsonObject();
         if (job.isEmpty()) {
@@ -3879,7 +3879,8 @@ QString MainWindow::scriptGenerateEffect(int clipId, const QString &effectId)
         job.insert(QStringLiteral("started_by"), QStringLiteral("assistant"));
         job.insert(QStringLiteral("confirmed_by"), by);
         if (price >= 0) {
-            job.insert(QStringLiteral("confirmed"), QJsonObject{{QStringLiteral("price"), price}});
+            job.insert(QStringLiteral("confirmed"), QJsonObject{{QStringLiteral("price"), price},
+                            {QStringLiteral("quote_id"), PluginManager::instance().effectAnswer(owner, effectItemId, gate).quoteId}});
         }
         return PluginManager::instance().runEffectJob(pluginId, owner, effectItemId, resultParam, job);
     };
@@ -3898,7 +3899,7 @@ int MainWindow::scriptEffectAction(int clipId, const QString &effectId, const QS
     if (PluginEffects::jobParam(asset, QStringLiteral("action")) != action && PluginEffects::jobParam(asset, QStringLiteral("gate")) != action) {
         return 0;
     }
-    return PluginEffects::askEffect(asset, pluginId, effectItemId, action) ? 1 : 0;
+    return PluginEffects::askEffect(asset, pluginId, effectItemId, action, false) ? 1 : 0;
 }
 
 QString MainWindow::scriptEffectAnswer(int clipId, const QString &effectId, const QString &action)
@@ -4154,7 +4155,8 @@ QVariantMap MainWindow::scriptPluginStatus(const QString &id)
     const bool keyNeeded = m.kind() == QLatin1String("api") && !provider.isEmpty();
     const bool keySet = keyNeeded ? !pm.apiKey(provider).isEmpty() : true;
     status.insert(QStringLiteral("api_key_set"), keySet);
-    if (keyNeeded && !keySet) {
+    status.insert(QStringLiteral("browser_sign_in"), !m.devicePage().isEmpty());
+    if (keyNeeded && !keySet && m.devicePage().isEmpty()) {
         missing << QStringLiteral("api_key");
     }
 

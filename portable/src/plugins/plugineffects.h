@@ -39,6 +39,7 @@ QList<PluginEffect> menuEffects(const PluginManifest &plugin);
 struct MenuEntry {
     QString text;
     std::function<void()> trigger;
+    QString previewId{};
 };
 
 /** @brief How many things @p plugin offers across all menus: its effects (one
@@ -121,7 +122,7 @@ QByteArray askedJob(const std::shared_ptr<AssetParameterModel> &model, const QSt
  *  as it is now. The answer is kept by the plugin manager for the effect, so
  *  its panel and an assistant read the same one. False when the effect is not
  *  on a clip a job can be made of. */
-bool askEffect(const std::shared_ptr<AssetParameterModel> &model, const QString &pluginId, int effectItemId, const QString &action);
+bool askEffect(const std::shared_ptr<AssetParameterModel> &model, const QString &pluginId, int effectItemId, const QString &action, bool interactive = true);
 
 /** @brief Whether the price question @p gate has been answered yes for the
  *  effect as it is now; @p price gets the price the plugin named, -1 for none. */

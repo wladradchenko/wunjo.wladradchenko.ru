@@ -79,6 +79,8 @@ public:
     QMap<QString, QString> groups() const;
     /** @brief Whether the plugin's key has been entered. */
     bool hasKey() const;
+    bool usesPluginHistory() const;
+    void cancelPluginHistory() { ++m_historyRequest; }
     /** @brief The server's host name, for messages. */
     QString host() const;
     /** @brief Whether @p page can be asked for now: a list paged by the date of
@@ -132,6 +134,7 @@ private:
      *  that asks for it. Page 1 needs none. */
     QHash<int, QString> m_cursors;
     int m_requestedPage = 1;
+    quint64 m_historyRequest{0};
 
 Q_SIGNALS:
     void searchDone(QList<ResourceItemInfo> &list, const int pageCount);

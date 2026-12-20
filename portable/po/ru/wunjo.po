@@ -48806,6 +48806,68 @@ msgid ""
 msgstr "Вкл.: только голос, без фона. Выкл.: только фон, без голоса."
 
 #, kde-format
+msgid "Connect to %1"
+msgstr "Подключить %1"
+
+#, kde-format
+msgid "Disconnect account"
+msgstr "Отключить аккаунт"
+
+#, kde-format
+msgid "Remove the browser sign-in for %1 on this device? Manual keys are kept."
+msgstr "Отключить аккаунт %1 на этом устройстве? Введённые вручную ключи сохранятся."
+
+#, kde-format
+msgid "Invalid sign-in request."
+msgstr "Некорректный запрос на вход."
+
+#, kde-format
+msgid "Could not open the sign-in window."
+msgstr "Не удалось открыть окно входа."
+
+#, kde-format
+msgid "The code has expired. Sign in again."
+msgstr "Срок действия кода истёк. Войдите ещё раз."
+
+#, kde-format
+msgid "Another request is pending. Try again when it finishes."
+msgstr "Дождитесь завершения предыдущего запроса и попробуйте снова."
+
+#, kde-format
+msgid "Confirm in your browser only if the codes match."
+msgstr "Сверьте код с кодом в браузере. Подтвердите вход, только если они совпадают."
+
+#, kde-format
+msgid "Waiting for confirmation, %1 remaining"
+msgstr "Ожидание подтверждения, осталось %1"
+
+#, kde-format
+msgid "Reopen browser"
+msgstr "Открыть браузер повторно"
+
+#, kde-format
+msgid "Enter API key manually"
+msgstr "Ввести API-ключ вручную"
+
+#, kde-format
+msgid "Example"
+msgstr "Пример"
+
+#, kde-format
+msgctxt "Plugin example"
+msgid "Before"
+msgstr "До"
+
+#, kde-format
+msgctxt "Plugin example"
+msgid "After"
+msgstr "После"
+
+#, kde-format
+msgid "Play example"
+msgstr "Прослушать пример"
+
+#, kde-format
 #~ msgid ""
 #~ "# Drive Wunjo Make from your own agent\n"
 #~ "\n"
@@ -53403,3 +53465,67 @@ msgstr "Выберите файл сцены для редактирования
 #, kde-format
 msgid "Reload current file"
 msgstr "Загрузить текущий файл заново"
+
+#: src/qml/PluginActionCard.qml
+msgctxt "Plugin execution"
+msgid "Local"
+msgstr "Локально"
+
+#: src/qml/PluginActionCard.qml
+msgctxt "Plugin execution"
+msgid "Online"
+msgstr "Онлайн"
+
+#: src/qml/PluginEnvironmentPane.qml
+msgid "Install missing packages"
+msgstr "Установить недостающие пакеты"
+
+#: src/plugins/pluginenvironmentsettings.cpp
+#, kde-format
+msgid "Missing Python packages: %1"
+msgstr "Не хватает пакетов Python: %1"
+
+#: src/plugins/pluginmanager.cpp
+#, kde-format
+msgid "Install the Python packages for %1 in the plugin settings first."
+msgstr "Сначала установите пакеты Python для %1 в настройках плагина."
+
+#: src/qml/PluginEnvironmentPane.qml
+msgid "Install plugin"
+msgstr "Установить плагин"
+
+#: src/qml/PluginEnvironmentPane.qml
+msgid "Update Python packages"
+msgstr "Обновить пакеты Python"
+
+#: src/qml/PluginEnvironmentPane.qml
+msgid "Download and install the Python packages for this plugin?"
+msgstr "Скачать и установить пакеты Python для этого плагина?"
+
+#: src/qml/PluginEnvironmentPane.qml
+msgid "Install the Python environment to use this plugin."
+msgstr "Для работы плагина установите окружение Python."
+
+#: src/qml/PluginEnvironmentPane.qml
+msgid "Plugin environment"
+msgstr "Окружение плагина"
+
+#: src/qml/PluginEnvironmentPane.qml
+msgid "Cancel installation"
+msgstr "Отменить установку"
+
+#: src/plugins/pluginenvironmentsettings.cpp
+msgid "The Python environment is ready."
+msgstr "Окружение Python готово."
+
+#: src/plugins/pluginenvironmentsettings.cpp
+msgid "Install the plugin environment to continue."
+msgstr "Для продолжения установите окружение плагина."
+
+#: src/plugins/pluginenvironmentsettings.cpp
+msgid "Installing Python packages…"
+msgstr "Установка пакетов Python…"
+
+#: src/plugins/pluginenvironmentsettings.cpp
+msgid "Updating Python packages…"
+msgstr "Обновление пакетов Python…"

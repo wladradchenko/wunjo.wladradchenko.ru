@@ -181,6 +181,8 @@ public:
      *  downloaded), or empty when nothing is in the way. */
     QString runBlocker(const QString &id) const;
 
+    enum class AccountAction { None, Connect, Disconnect };
+
     /** @brief Ask @p pluginId something that is not a run: what a job would
      *  cost, what is left on an account. The plugin gets @p input (with its
      *  `action`) like any job, but no job card appears and its working folder
@@ -189,7 +191,7 @@ public:
      *  result object (empty then): a price answer carries `price` and
      *  `balance` there. */
     void queryPlugin(const QString &pluginId, const QJsonObject &input, QObject *context,
-                     const std::function<void(bool ok, const QString &message, const QJsonObject &result)> &onAnswer);
+                     const std::function<void(bool ok, const QString &message, const QJsonObject &result)> &onAnswer, AccountAction account = AccountAction::None);
     /** @brief A job that is refused before it starts: it gets an id and a card
      *  saying why, like a plugin that declines. @return Its id. */
     QString refuseJob(const QString &name, const QString &message);
@@ -207,6 +209,9 @@ public:
         bool pending = false;
         /** @brief The price the plugin named, -1 when it gave no number. */
         int price = -1;
+        QString quoteId;
+        QString confirmLabel;
+        QString pluginId;
     };
     EffectAnswer effectAnswer(const ObjectId &owner, int effectItemId, const QString &action) const;
     void setEffectAnswer(const ObjectId &owner, int effectItemId, const QString &action, const EffectAnswer &answer);
@@ -257,6 +262,7 @@ public:
     QString installMessage(const QString &id) const;
 
 Q_SIGNALS:
+    void accountChanged(const QString &pluginId);
     /** @brief An install moved on or ended; @p message is empty when it ended. */
     void installProgress(const QString &id, const QString &message);
 
@@ -285,7 +291,7 @@ public:
      *  belong to @p context and are dropped with it.
      *  @return A handle for @ref cancelPluginJob, or empty if it never started. */
     QString runPluginJob(const QString &id, const QJsonObject &input, QObject *context, const std::function<void(int)> &onProgress,
-                         const std::function<void(const QJsonObject &result, const QString &error)> &onFinished, bool scratch = false);
+                         const std::function<void(const QJsonObject &result, const QString &error)> &onFinished, bool scratch = false, AccountAction account = AccountAction::None);
     /** @brief Stop the job @p handle names. False when it has already ended. */
     bool cancelPluginJob(const QString &handle);
     /** @brief Call off the job @p jobId that @ref runPlugin, @ref runGenerator
@@ -331,7 +337,7 @@ private:
     QString interpreterFor(const PluginManifest &m) const;
     /** @brief Write the job file and launch the plugin, or return nullptr with
      *  a user-readable reason in @p errorOut. */
-    QProcess *startProcess(const PluginManifest &manifest, const QJsonObject &input, QString *workDirOut, QString *errorOut);
+    QProcess *startProcess(const PluginManifest &manifest, const QJsonObject &input, QString *workDirOut, QString *errorOut, AccountAction account = AccountAction::None);
     /** @brief The plugin's effect XML with an ownership stamp added, or empty
      *  if it cannot be read. */
     static QByteArray stampedEffect(const PluginManifest &manifest, const PluginEffect &effect);
@@ -391,6 +397,7 @@ private:
     QHash<QString, QString> m_effectOwners;
     /** @brief Jobs a caller may still call off, by handle. */
     QHash<QString, QProcess *> m_runningJobs;
+    QSet<QString> m_accountRequests;
     /** @brief Job id -> (plugin id, handle) while its process runs. */
     QHash<QString, QPair<QString, QString>> m_jobHandles;
     /** @brief Jobs stopped by @ref cancelJob that have not ended yet. */

@@ -12,6 +12,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <KLocalizedString>
 
 #include <QDir>
+#include <QUrl>
 #include <QDomDocument>
 #include <QFile>
 #include <QFileInfo>
@@ -41,6 +42,31 @@ const QStringList kTargets = {QStringLiteral("video"), QStringLiteral("audio"), 
                               QStringLiteral("agent")};
 const QStringList kKnownOs = {QStringLiteral("linux"), QStringLiteral("windows"), QStringLiteral("macos")};
 } // namespace
+
+QVariantMap PluginManifest::preview(const QString &action) const
+{
+    using namespace Qt::StringLiterals;
+    const auto entry = m_previews.value(action).toObject();
+    QVariantMap result;
+    if (entry.isEmpty()) {
+        return result;
+    }
+    const auto base = QDir(m_rootDir).canonicalPath();
+    for (const auto &key : {u"image"_s, u"before"_s, u"audio"_s}) {
+        const auto name = entry.value(key).toString();
+        if (base.isEmpty() || name.isEmpty() || QDir::isAbsolutePath(name)) {
+            continue;
+        }
+        const QFileInfo file(QDir(base), name);
+        const auto path = file.canonicalFilePath();
+        const auto suffix = QFileInfo(path).suffix().toLower();
+        const bool supported = key == u"audio" ? suffix == u"wav" : suffix == u"webp" || suffix == u"jpg" || suffix == u"png";
+        if (supported && path.startsWith(base + u'/') && file.isFile() && file.size() <= 4 * 1024 * 1024) {
+            result.insert(key, QUrl::fromLocalFile(path));
+        }
+    }
+    return result.contains(u"image"_s) || result.contains(u"audio"_s) ? result : QVariantMap{};
+}
 
 PluginManifest PluginManifest::fromDir(const QString &dir, bool checkFolderName)
 {
@@ -112,6 +138,14 @@ PluginManifest PluginManifest::fromDir(const QString &dir, bool checkFolderName)
         m.m_providerKeySetting = providerObj.value(QStringLiteral("key_setting")).toString();
         m.m_providerSignupUrl = providerObj.value(QStringLiteral("signup_url")).toString();
     }
+    if (m.m_kind == QLatin1String("api") && !m.m_providerName.isEmpty()) {
+        const QUrl page(provider.toObject().value(QStringLiteral("device_page")).toString(), QUrl::StrictMode);
+        if (page.scheme() == QLatin1String("https") && !page.host().isEmpty() && page.userInfo().isEmpty()
+            && !page.hasQuery() && !page.hasFragment() && !page.path().isEmpty()) {
+            m.m_devicePage = page.toString();
+        }
+    }
+    m.m_previews = root.value(QStringLiteral("previews")).toObject();
     const QJsonArray modelsArray = root.value(QStringLiteral("models")).toArray();
     for (const QJsonValue &value : modelsArray) {
         const QJsonObject obj = value.toObject();

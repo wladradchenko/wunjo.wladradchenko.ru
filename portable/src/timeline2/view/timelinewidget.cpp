@@ -96,7 +96,7 @@ QList<PluginEffects::MenuEntry> cardEntries(const PluginManifest &plugin)
     const QList<PluginGenerator> generators = plugin.generators();
     for (const PluginGenerator &generator : generators) {
         entries.append(PluginEffects::MenuEntry{i18n(generator.title.toUtf8().constData()),
-                        [pluginId, id = generator.id]() { pCore->window()->openGeneratorCard(pluginId, id); }});
+                        [pluginId, id = generator.id]() { pCore->window()->openGeneratorCard(pluginId, id); }, generator.id});
     }
     return entries;
 }
@@ -438,7 +438,7 @@ void TimelineWidget::addClipPlugins(MenuModel *aiMenu, int cid, bool video, bool
                     entries.append(PluginEffects::MenuEntry{EffectsRepository::get()->getName(effect.id), [plugin, effect, cid, stackFor]() {
                                         // an effect that works inside a region brings that region along
                                         PluginEffects::apply(stackFor(effect.id, cid), plugin, effect, QString());
-                                    }});
+                                    }, effect.id});
                 }
             } else if (effects.isEmpty() && (!multiple || (plugin.inputMultiple() && (plugin.target() == QLatin1String("video") ? video : clipHasAudio)))) {
                 const QString pluginId = plugin.id();
@@ -554,8 +554,12 @@ void TimelineWidget::updateChatContext(const QString &target, const QString &nam
     QVariantList choices;
     const bool selected = !m_monitorSelection.isEmpty();
     auto append = [&choices](QAction *action, const QString &icon, bool external = false) {
-        if (action && action->isEnabled() && action->isVisible() && !action->isSeparator() && choices.size() < 4) {
-            choices.append(QVariantMap{{u"command"_s, QVariant::fromValue(action)}, {u"label"_s, actionCaption(action)},
+        if (action && action->isEnabled() && action->isVisible() && !action->isSeparator()) {
+            const auto title = action->property("pluginTitle").toString();
+            choices.append(QVariantMap{{u"command"_s, QVariant::fromValue(action)},
+                                       {u"label"_s, title.isEmpty() ? actionCaption(action) : KLocalizedString::removeAcceleratorMarker(title)},
+                                       {u"kind"_s, action->property("pluginKind")}, {u"pluginIcon"_s, action->property("pluginIcon")},
+                                       {u"example"_s, action->property("example")}, {u"provider"_s, action->property("pluginName")},
                                        {u"symbol"_s, icon}, {u"external"_s, external}});
         }
     };
@@ -580,13 +584,32 @@ void TimelineWidget::updateChatContext(const QString &target, const QString &nam
             }
         }
     }
+    // Reserve one place for a visual example without hiding the other plugins.
+    auto example = std::find_if(first.begin(), first.end(), [](QAction *entry) { return !entry->property("example").toMap().isEmpty(); });
+    if (example != first.end()) {
+        std::rotate(first.begin(), example, example + 1);
+    }
     for (auto *command : std::as_const(first)) {
         append(command, u"tools-wizard"_s);
+    }
+    // Keep illustrated clip commands accessible even with several plugins installed.
+    if (selected) {
+        more.removeIf([&append](QAction *entry) {
+            if (entry->property("example").toMap().isEmpty()) {
+                return false;
+            }
+            append(entry, u"tools-wizard"_s);
+            return true;
+        });
     }
     for (auto *action : std::as_const(builtins)) {
         append(action, action->objectName() == u"audio_recognition" ? u"waveform"_s : u"tools-wizard"_s);
     }
     for (auto *command : std::as_const(more)) {
+        // Only limit secondary suggestions, never the first action of a compatible plugin.
+        if (choices.size() >= 4) {
+            break;
+        }
         append(command, u"tools-wizard"_s);
     }
     if (choices.size() < 3 && (!selected || !target.isEmpty())) {

@@ -52,6 +52,13 @@ ChatWidget::ChatWidget(QObject *parent)
     connect(m_voice, &ChatVoiceInput::errorOccurred, this, [this](const QString &message) { externalMessage(2, message); });
 
     auto &plugins = PluginManager::instance();
+    connect(&plugins, &PluginManager::accountChanged, this, [this](const QString &id) {
+        if (m_spendGuard) {
+            m_spendGuard->revoke(id);
+        }
+        m_cardAnswers.removeIf([this, &id](auto it) { return m_model.payload(it.key()).value(u"plugin"_s).toString() == id; });
+        updateAnswers();
+    });
     connect(&plugins, &PluginManager::pluginsChanged, this, &ChatWidget::refreshBrains);
     connect(&plugins, &PluginManager::setsChanged, this, &ChatWidget::refreshVoices);
     connect(&plugins, &PluginManager::jobCardStarted, this, &ChatWidget::startJobCard);
@@ -201,7 +208,7 @@ bool ChatWidget::foldGeneratorCard(const QString &cardId, bool collapsed)
     return true;
 }
 
-int ChatWidget::askGeneratorCard(const QString &cardId, const QString &action)
+int ChatWidget::askGeneratorCard(const QString &cardId, const QString &action, bool interactive)
 {
     const QJsonObject payload = m_model.payload(cardId);
     if (payload.isEmpty()) {
@@ -232,9 +239,11 @@ int ChatWidget::askGeneratorCard(const QString &cardId, const QString &action)
         answer.insert(QStringLiteral("message"), message);
         answer.insert(QStringLiteral("asked"), asked);
         answer.insert(QStringLiteral("price"), result.value(QStringLiteral("price")).isDouble() ? result.value(QStringLiteral("price")).toInt() : -1);
+        answer.insert(u"confirm_label"_s, result.value(u"confirm_label"_s));
+        answer.insert(u"quote_id"_s, result.value(u"quote_id"_s));
         m_cardAnswers.insert(cardId, answer);
         updateAnswers();
-    });
+    }, interactive ? PluginManager::AccountAction::Connect : PluginManager::AccountAction::None);
     return seq;
 }
 
@@ -357,7 +366,7 @@ QString ChatWidget::runGeneratorCard(const QString &cardId, const QJsonObject &e
     }
     if (price >= 0) {
         // the plugin refuses to charge more than the user saw (plugins/README.md)
-        input.insert(QStringLiteral("confirmed"), QJsonObject{{QStringLiteral("price"), price}});
+        input.insert(QStringLiteral("confirmed"), QJsonObject{{u"price"_s, price}, {u"quote_id"_s, m_cardAnswers.value(cardId).value(u"quote_id"_s)}});
     }
     const auto pluginId = payload[u"plugin"_s].toString();
     const auto generatorId = payload[u"generator"_s].toString();

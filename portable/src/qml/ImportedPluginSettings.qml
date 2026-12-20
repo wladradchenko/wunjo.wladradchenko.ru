@@ -205,6 +205,33 @@ SettingsScrollView {
     ColumnLayout {
         Layout.fillWidth: true
         visible: !!root.details.provider
+        Flow {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            spacing: 6
+            visible: !!root.details.browserSignIn && !root.details.keyStored
+            enabled: !root.details.accountPending && !root.backend.environment.state.busy
+                     && (!root.backend.environment.state.required || root.backend.environment.state.ready)
+            SettingsActionButton {
+                width: Math.min(implicitWidth, parent.width)
+                text: KI18n.i18n("Connect to %1", root.details.provider)
+                onClicked: root.backend.requestAccount(false)
+            }
+            SettingsActionButton {
+                width: Math.min(implicitWidth, parent.width)
+                text: KI18n.i18n("Disconnect account")
+                onClicked: confirmation.ask(KI18n.i18n("Disconnect account"),
+                    KI18n.i18n("Remove the browser sign-in for %1 on this device? Manual keys are kept.", root.details.provider),
+                    KI18n.i18n("Disconnect account"), () => root.backend.requestAccount(true), true)
+            }
+        }
+        Label {
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+            visible: !!text
+            text: root.details.accountMessage || ""
+        }
         Label { text: KI18n.i18n("%1 API key", root.details.provider); font.bold: true }
         RowLayout {
             Layout.fillWidth: true

@@ -230,6 +230,13 @@ ResourceWidget::ResourceWidget(QObject *parent)
 
     m_noteTimer.setSingleShot(true);
     connect(&m_noteTimer, &QTimer::timeout, this, [this]() { showNote({}); });
+    connect(&PluginManager::instance(), &PluginManager::accountChanged, this, [this](const QString &id) {
+        if (isLibrary() && m_provider->pluginId() == id) {
+            cancelSearch();
+            changeProvider(m_providerIndex);
+            showNote(i18n("Press Refresh to load the list"));
+        }
+    });
     connect(&PluginManager::instance(), &PluginManager::pluginsChanged, this, [this]() {
         const QString providerKey = m_providerKeys.value(m_providerIndex);
         changeProvider(-1);
@@ -376,6 +383,9 @@ void ResourceWidget::changeProvider(int index)
         m_provider->disconnect(this);
     }
     m_searching = false;
+    if (m_provider && m_provider->usesPluginHistory()) {
+        m_provider->cancelPluginHistory();
+    }
     if (m_searchReply) {
         m_searchReply->abort();
         m_searchReply.clear();
@@ -553,7 +563,7 @@ void ResourceWidget::startSearch()
     replaceResults({});
     showNote(i18nc("@info:status", "Search pending…"));
     m_searchReply = m_provider->slotStartSearch(m_query, m_page);
-    if (!m_searchReply) {
+    if (!m_searchReply && !m_provider->usesPluginHistory()) {
         searchFailed(i18n("Search could not start"));
     }
 }
@@ -564,6 +574,9 @@ void ResourceWidget::cancelSearch()
         return;
     }
     m_searching = false;
+    if (m_provider && m_provider->usesPluginHistory()) {
+        m_provider->cancelPluginHistory();
+    }
     if (m_searchReply) {
         m_searchReply->abort();
         m_searchReply.clear();

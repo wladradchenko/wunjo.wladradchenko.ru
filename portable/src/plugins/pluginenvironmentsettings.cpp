@@ -47,7 +47,8 @@ PluginEnvironmentSettings::PluginEnvironmentSettings(std::unique_ptr<AbstractPyt
             m_canInstall = true;
             QString details = messages.join(QLatin1Char('\n'));
             details.remove(QStringLiteral("<application>")).remove(QStringLiteral("</application>"));
-            finish(details, true);
+            appendLog(details);
+            finish(i18n("Missing Python packages: %1", m_interface->missingDependencies().join(QStringLiteral(", "))), true);
         }
     });
     connect(m_interface.get(), &Interface::checkVersionsResult, this, [this](const QStringList &versions) {

@@ -320,9 +320,15 @@ QString ProviderModel::pluginKey() const
     return PluginManager::instance().apiKey(manifest.providerName());
 }
 
+bool ProviderModel::usesPluginHistory() const
+{
+    return isLibrary() && m_doc["api"].toObject().value(QStringLiteral("pluginHistory")).toBool();
+}
+
 bool ProviderModel::hasKey() const
 {
-    return !pluginKey().isEmpty();
+    // The plugin can resolve its own credentials without handing them to Qt.
+    return usesPluginHistory() || !pluginKey().isEmpty();
 }
 
 /**
@@ -464,7 +470,7 @@ QString ProviderModel::replacePlaceholders(QString string, const QString &query,
     string = string.replace("%id%", id);
     if (isLibrary()) {
         if (string.contains(QLatin1String("%key%"))) {
-            string = string.replace("%key%", pluginKey());
+            string = string.replace("%key%", usesPluginHistory() ? QString() : pluginKey());
         }
         string = string.replace("%from%", m_from.isValid() ? m_from.toString(Qt::ISODate) : QString());
         string = string.replace("%to%", m_to.isValid() ? m_to.toString(Qt::ISODate) : QString());
@@ -529,6 +535,28 @@ QNetworkReply *ProviderModel::slotStartSearch(const QString &searchText, const i
     }
     m_requestedPage = page;
     QUrl uri = getSearchUrl(searchText, page);
+    if (usesPluginHistory()) {
+        const auto request = ++m_historyRequest;
+        QJsonObject filters;
+        const auto items = QUrlQuery(uri).queryItems(QUrl::FullyDecoded);
+        for (const auto &item : items) {
+            filters.insert(item.first, item.second);
+        }
+        const QJsonObject input{{QStringLiteral("action"), QStringLiteral("history")}, {QStringLiteral("filters"), filters}};
+        PluginManager::instance().queryPlugin(m_pluginId, input, this, [this, page, request](bool ok, const QString &message, const QJsonObject &answer) {
+            if (m_historyRequest != request) {
+                return;
+            }
+            const auto history = answer.value(QStringLiteral("history"));
+            if (!ok || !history.isObject()) {
+                Q_EMIT searchError(message.isEmpty() ? i18n("Search could not start") : message);
+                return;
+            }
+            auto result = parseSearchResponse(QJsonDocument(history.toObject()).toJson(QJsonDocument::Compact), page);
+            Q_EMIT searchDone(result.first, result.second);
+        });
+        return nullptr;
+    }
 
     if (m_search.value("req").toObject().value("method").toString() == "GET") {
         QNetworkRequest request(uri);

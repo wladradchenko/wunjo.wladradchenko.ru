@@ -39,6 +39,10 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDebug>
+#include <QDesktopServices>
+#include <QGuiApplication>
+#include <QQmlComponent>
+#include <QQuickWindow>
 #include <QDir>
 #include <QDirIterator>
 #include <QDomDocument>
@@ -71,6 +75,9 @@ PluginManager &PluginManager::instance()
 PluginManager::PluginManager()
     : QObject(nullptr)
 {
+    connect(this, &PluginManager::accountChanged, this, [this](const QString &id) {
+        m_effectAnswers.removeIf([&id](auto it) { return it.value().pluginId == id; });
+    });
     rescan();
 }
 
@@ -1028,7 +1035,9 @@ namespace {
 /** @brief What the plugin has told us so far over its stdout protocol. */
 struct PluginJobState
 {
-    QString buffer; ///< bytes read but not yet a complete line
+    QByteArray buffer;
+    QPointer<QQuickWindow> prompt;
+    bool cancelled{false};
     QJsonObject result;
     QString message; ///< last human-readable line, used to explain a failure
     bool failed{false};
@@ -1088,6 +1097,54 @@ QString describeNeed(const QString &payload)
     return payload.simplified();
 }
 
+void showDevicePrompt(QProcess *process, const PluginManifest &plugin, const QSharedPointer<PluginJobState> &state, const QJsonObject &data)
+{
+    using namespace Qt::StringLiterals;
+    const QUrl page(data.value(u"url"_s).toString(), QUrl::StrictMode);
+    const auto code = data.value(u"code"_s).toString();
+    const int seconds = data.value(u"seconds"_s).toInt();
+    static const QRegularExpression digits(u"^[0-9]{6}$"_s);
+    if (state->prompt || !page.isValid() || page.hasFragment() || !page.hasQuery()
+        || page.adjusted(QUrl::RemoveQuery) != QUrl(plugin.devicePage()) || !digits.match(code).hasMatch() || seconds < 1 || seconds > 900) {
+        state->failed = true;
+        state->message = i18n("Invalid sign-in request.");
+        process->kill();
+        return;
+    }
+    QQmlComponent component(Core::sharedQmlEngine());
+    component.loadFromModule(u"online.wunjo.make"_s, u"PluginConnectWindow"_s);
+    auto *object = component.createWithInitialProperties({{u"page"_s, page}, {u"code"_s, code}, {u"seconds"_s, seconds},
+                                                         {u"provider"_s, plugin.providerName()}});
+    auto *window = qobject_cast<QQuickWindow *>(object);
+    if (!window) {
+        delete object;
+        state->failed = true;
+        state->message = i18n("Could not open the sign-in window.");
+        process->kill();
+        return;
+    }
+    state->prompt = window;
+    window->QObject::setParent(process);
+    // A monitor's embedded video surface can have focus. Qt needs its top-level window.
+    auto *owner = QGuiApplication::focusWindow();
+    while (owner && owner->parent()) {
+        owner = owner->parent();
+    }
+    window->setTransientParent(owner);
+    QObject::connect(window, &QWindow::visibleChanged, process, [window, process, state, id = plugin.id()](bool visible) {
+        if (!visible && state->prompt) {
+            state->cancelled = true;
+            state->message = window->property("remaining").toInt() ? i18n("Cancelled.") : i18n("The code has expired. Sign in again.");
+            process->kill();
+            if (window->property("manual").toBool() && pCore->window()) {
+                pCore->window()->showPluginSettings(id);
+            }
+        }
+    });
+    window->show();
+    QDesktopServices::openUrl(page);
+}
+
 void parsePluginLine(const QString &line, PluginJobState &state, const std::function<void(int)> &onProgress)
 {
     if (line.isEmpty()) {
@@ -1130,7 +1187,7 @@ QJsonObject resolveOutputs(QJsonObject result, const QString &workDir)
 
 } // namespace
 
-QProcess *PluginManager::startProcess(const PluginManifest &manifest, const QJsonObject &input, QString *workDirOut, QString *errorOut)
+QProcess *PluginManager::startProcess(const PluginManifest &manifest, const QJsonObject &input, QString *workDirOut, QString *errorOut, AccountAction account)
 {
     const QString id = manifest.id();
     const QString python = interpreterFor(manifest);
@@ -1222,7 +1279,14 @@ QProcess *PluginManager::startProcess(const PluginManifest &manifest, const QJso
     const QString entry = manifest.rootDir() + QLatin1Char('/') + manifest.entry();
 
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    bool envChanged = false;
+    bool envChanged = env.contains(QStringLiteral("WUNJO_ACCOUNT_ACTION"));
+    env.remove(QStringLiteral("WUNJO_ACCOUNT_ACTION"));
+    if (!manifest.devicePage().isEmpty()) {
+        const QString mode = account == AccountAction::Connect ? QStringLiteral("connect")
+                           : account == AccountAction::Disconnect ? QStringLiteral("disconnect") : QStringLiteral("silent");
+        env.insert(QStringLiteral("WUNJO_ACCOUNT_ACTION"), mode);
+        envChanged = true;
+    }
 
     // Where its weights actually are. A plugin cannot work this out from its own
     // location any more: a bundled one runs from the read-only install dir while
@@ -1307,7 +1371,7 @@ QProcess *PluginManager::startProcess(const PluginManifest &manifest, const QJso
 }
 
 QString PluginManager::runPluginJob(const QString &id, const QJsonObject &input, QObject *context, const std::function<void(int)> &onProgress,
-                                    const std::function<void(const QJsonObject &, const QString &)> &onFinished, bool scratch)
+                                    const std::function<void(const QJsonObject &, const QString &)> &onFinished, bool scratch, AccountAction account)
 {
     const auto it = m_plugins.constFind(id);
     if (it == m_plugins.constEnd()) {
@@ -1319,7 +1383,14 @@ QString PluginManager::runPluginJob(const QString &id, const QJsonObject &input,
     const PluginManifest manifest = it.value();
     QString workDir;
     QString error;
-    QProcess *process = startProcess(manifest, input, &workDir, &error);
+    const bool interactive = account != AccountAction::None && !manifest.devicePage().isEmpty();
+    if (interactive && m_accountRequests.contains(id)) {
+        if (onFinished) {
+            onFinished({}, i18n("Another request is pending. Try again when it finishes."));
+        }
+        return {};
+    }
+    QProcess *process = startProcess(manifest, input, &workDir, &error, account);
     if (process == nullptr) {
         if (onFinished) {
             onFinished({}, error);
@@ -1336,27 +1407,60 @@ QString PluginManager::runPluginJob(const QString &id, const QJsonObject &input,
     const QString name = manifest.name();
     auto state = QSharedPointer<PluginJobState>::create();
     QObject *owner = context != nullptr ? context : this;
-    connect(process, &QProcess::readyReadStandardOutput, owner, [process, state, workDir, onProgress]() {
-        const QString chunk = QString::fromUtf8(process->readAllStandardOutput());
-        // Everything the plugin said, kept beside its job. The protocol only
-        // carries progress and a final result, so a traceback — the one thing
-        // worth reading when a run produces nothing — was parsed for a status
-        // line and thrown away. Now the job folder explains itself.
-        appendJobLog(workDir, chunk);
-        state->buffer += chunk;
-        int newline = state->buffer.indexOf(QLatin1Char('\n'));
-        while (newline >= 0) {
-            parsePluginLine(state->buffer.left(newline).trimmed(), *state, onProgress);
-            state->buffer.remove(0, newline + 1);
-            newline = state->buffer.indexOf(QLatin1Char('\n'));
+    if (interactive) {
+        m_accountRequests.insert(id);
+        connect(process, &QObject::destroyed, this, [this, id]() { m_accountRequests.remove(id); });
+    }
+    if (scratch && owner != this) {
+        connect(owner, &QObject::destroyed, process, &QProcess::kill);
+    }
+    const QPointer<QObject> receiver(owner);
+    const auto readLines = [this, process, state, workDir, manifest, account, scratch, onProgress](bool flush) {
+        state->buffer += process->readAllStandardOutput();
+        while (!state->buffer.isEmpty()) {
+            auto count = state->buffer.indexOf('\n') + 1;
+            if (!count && !flush) {
+                break;
+            }
+            if (!count) {
+                count = state->buffer.size();
+            }
+            const auto raw = QString::fromUtf8(state->buffer.constData(), count);
+            state->buffer.remove(0, count);
+            const auto line = raw.trimmed();
+            if (!manifest.devicePage().isEmpty() && line.startsWith(QLatin1String("device:"))) {
+                if (line == QLatin1String("device:connected") || line == QLatin1String("device:disconnected")) {
+                    if (state->prompt) {
+                        auto *window = state->prompt.data();
+                        state->prompt.clear();
+                        window->close();
+                        if (auto *owner = window->transientParent()) {
+                            owner->requestActivate();
+                        }
+                    }
+                    Q_EMIT accountChanged(manifest.id());
+                } else if (account == AccountAction::Connect && !flush) {
+                    showDevicePrompt(process, manifest, state, QJsonDocument::fromJson(line.mid(7).toUtf8()).object());
+                }
+                continue;
+            }
+            // Scratch answers can include private history and signed download links.
+            if (!scratch) {
+                appendJobLog(workDir, raw);
+            }
+            parsePluginLine(line, *state, onProgress);
         }
-    });
-    connect(process, &QProcess::finished, owner, [process, state, workDir, name, onProgress, onFinished, scratch](int exitCode, QProcess::ExitStatus) {
-        // the last line may arrive without its newline
-        const QString tail = QString::fromUtf8(process->readAllStandardOutput());
-        appendJobLog(workDir, tail);
-        state->buffer += tail;
-        parsePluginLine(state->buffer.trimmed(), *state, onProgress);
+    };
+    connect(process, &QProcess::readyReadStandardOutput, owner, [readLines]() { readLines(false); });
+    connect(process, &QProcess::finished, this, [process, state, workDir, name, readLines, receiver, onFinished, scratch](int exitCode, QProcess::ExitStatus) {
+        if (receiver) {
+            readLines(true);
+        }
+        if (state->prompt) {
+            auto *window = state->prompt.data();
+            state->prompt.clear();
+            window->close();
+        }
         QString error;
         // A run that ends without a `result:` line did not do the work, whatever
         // its exit code says. Plugins decline for good reasons — "choose an
@@ -1366,7 +1470,7 @@ QString PluginManager::runPluginJob(const QString &id, const QJsonObject &input,
         // the chat span forever, and the user was left watching a render that
         // had never started. Refusals are failures, and they carry the plugin's
         // own sentence as the reason.
-        if (exitCode != 0 || state->failed || !state->reported) {
+        if (state->cancelled || exitCode != 0 || state->failed || !state->reported) {
             // Prefer what the plugin actually said, wherever it said it: a
             // status line if it left one, otherwise the last thing it printed
             // before dying. "X failed." on its own helps nobody.
@@ -1376,7 +1480,7 @@ QString PluginManager::runPluginJob(const QString &id, const QJsonObject &input,
             }
             error = error.isEmpty() ? i18n("%1 failed.", name) : i18n("%1: %2", name, error);
         }
-        if (onFinished) {
+        if (receiver && onFinished) {
             onFinished(resolveOutputs(state->result, workDir), error);
         }
         // a question leaves nothing worth keeping, and is asked often
@@ -1385,11 +1489,14 @@ QString PluginManager::runPluginJob(const QString &id, const QJsonObject &input,
         }
         process->deleteLater();
     });
-    connect(process, &QProcess::errorOccurred, owner, [process, name, onFinished](QProcess::ProcessError processError) {
+    connect(process, &QProcess::errorOccurred, this, [process, name, onFinished, receiver, scratch, workDir](QProcess::ProcessError processError) {
         // A crash also emits finished(); only report here when the process never
         // started, so the callback runs exactly once.
         if (processError == QProcess::FailedToStart) {
-            if (onFinished) {
+            if (scratch) {
+                QDir(workDir).removeRecursively();
+            }
+            if (receiver && onFinished) {
                 onFinished({}, i18n("Could not launch '%1'.", name));
             }
             process->deleteLater();
@@ -1744,6 +1851,9 @@ QString PluginManager::runBlocker(const QString &id) const
     if (!versionBlocker.isEmpty()) {
         return versionBlocker;
     }
+    if (manifest.hasDependencies() && venvPython(manifest.venvName()).isEmpty()) {
+        return i18n("Install the Python packages for %1 in the plugin settings first.", manifest.name());
+    }
     const QList<PluginModel> models = applicableModels(manifest);
     for (const PluginModel &model : models) {
         // what only one of its features needs is asked for by the plugin itself
@@ -1865,6 +1975,12 @@ void PluginManager::installPlugin(const QString &id)
     // them, and building it is what takes the minutes.
     if (manifest.hasDependencies()) {
         auto *env = new PluginPythonEnv(manifest, this);
+        connect(env, &AbstractPythonInterface::scriptFinished, env, [env]() { env->checkDependenciesConcurrently(true); });
+        connect(env, &AbstractPythonInterface::setupError, this, [this, env, id](const QString &message) {
+            env->deleteLater();
+            m_installing.remove(id);
+            Q_EMIT installProgress(id, message);
+        });
         connect(env, &AbstractPythonInterface::dependenciesAvailable, this, [this, manifest, env]() {
             env->deleteLater();
             fetchModels(manifest, nullptr);
@@ -2069,7 +2185,7 @@ bool PluginManager::startEffectJob(const QueuedJob &job)
 }
 
 void PluginManager::queryPlugin(const QString &pluginId, const QJsonObject &input, QObject *context,
-                                const std::function<void(bool, const QString &, const QJsonObject &)> &onAnswer)
+                                const std::function<void(bool, const QString &, const QJsonObject &)> &onAnswer, AccountAction account)
 {
     const QString blocker = runBlocker(pluginId);
     if (!blocker.isEmpty()) {
@@ -2090,7 +2206,7 @@ void PluginManager::queryPlugin(const QString &pluginId, const QJsonObject &inpu
             }
             onAnswer(result.value(QStringLiteral("ok")).toBool(), result.value(QStringLiteral("message")).toString(), result);
         },
-        true);
+        true, account);
 }
 
 PluginManager::EffectAnswer PluginManager::effectAnswer(const ObjectId &owner, int effectItemId, const QString &action) const

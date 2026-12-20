@@ -43,6 +43,7 @@ public:
 
     Q_INVOKABLE void saveParameter(const QString &key, const QVariant &value);
     Q_INVOKABLE void chooseFile(const QString &key, const QUrl &url);
+    Q_INVOKABLE void requestAccount(bool disconnectAccount);
     Q_INVOKABLE void saveKey(const QString &value);
     Q_INVOKABLE void setDevice(const QString &device);
     Q_INVOKABLE void setVariant(const QString &variant);
@@ -95,4 +96,6 @@ private:
     QString m_variant;
     QString m_device;
     QString m_modelMessage;
+    QString m_accountMessage;
+    bool m_accountPending{false};
 };

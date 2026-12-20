@@ -72,7 +72,7 @@ public:
     /** @brief Press an action button of a card (Price, Credits). The answer
      *  comes back on the card and through @ref generatorCardAnswer.
      *  @return A number that the answer will carry, 0 when there is no such card. */
-    Q_INVOKABLE int askGeneratorCard(const QString &cardId, const QString &action);
+    Q_INVOKABLE int askGeneratorCard(const QString &cardId, const QString &action, bool interactive = true);
     /** @brief The last answer an action of @p cardId gave: {seq, action, ok,
      *  message, price, asked}, empty while there is none. */
     QJsonObject generatorCardAnswer(const QString &cardId) const { return m_cardAnswers.value(cardId); }

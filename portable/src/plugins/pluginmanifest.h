@@ -287,6 +287,8 @@ public:
     QString providerName() const { return m_providerName; }
     /** @brief Env var name the entry receives the API key in (api plugins). */
     QString providerKeySetting() const { return m_providerKeySetting; }
+    QString devicePage() const { return m_devicePage; }
+    QVariantMap preview(const QString &action) const;
     QString providerSignupUrl() const { return m_providerSignupUrl; }
     QList<PluginModel> models() const { return m_models; }
     /** @brief The weights that apply to a machine with @p vramGb of video
@@ -412,6 +414,8 @@ private:
     QString m_providerName;
     QString m_providerKeySetting;
     QString m_providerSignupUrl;
+    QString m_devicePage;
+    QJsonObject m_previews;
     QList<PluginModel> m_models;
     QList<PluginVariant> m_variants;
     QList<PluginParam> m_params;
