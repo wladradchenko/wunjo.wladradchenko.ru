@@ -5,7 +5,6 @@
 
 #include "layouts/editorcommands.h"
 #include <KLocalizedQmlContext>
-#include <QDesktopServices>
 #include <QEvent>
 
 #include "../model/builders/meltBuilder.hpp"
@@ -29,8 +28,8 @@
 #include "monitor/monitorproxy.h"
 #include "monitormanager.h"
 #include "plugins/plugineffects.h"
-#include "plugins/plugincatalog.h"
 #include "plugins/pluginmanager.h"
+#include "plugins/pluginsetup.h"
 #include "project/dialogs/guideslist.h"
 #include "timelinewidget.h"
 
@@ -86,7 +85,7 @@ ClipTargets clipTargets(const std::shared_ptr<TimelineItemModel> &model, int cid
 }
 
 /** @brief A menu entry per card of @p plugin, each opening it in the chat. */
-QList<PluginEffects::MenuEntry> cardEntries(const PluginManifest &plugin)
+QList<PluginEffects::MenuEntry> cardEntries(const PluginManifest &plugin, bool quickActions = false)
 {
     QList<PluginEffects::MenuEntry> entries;
     if (!plugin.isGenerator()) {
@@ -95,6 +94,9 @@ QList<PluginEffects::MenuEntry> cardEntries(const PluginManifest &plugin)
     const QString pluginId = plugin.id();
     const QList<PluginGenerator> generators = plugin.generators();
     for (const PluginGenerator &generator : generators) {
+        if (quickActions && generator.requiresMedia()) {
+            continue;
+        }
         entries.append(PluginEffects::MenuEntry{i18n(generator.title.toUtf8().constData()),
                         [pluginId, id = generator.id]() { pCore->window()->openGeneratorCard(pluginId, id); }, generator.id});
     }
@@ -226,7 +228,7 @@ void TimelineWidget::addGeneratorEntries(MenuModel *menu)
     // user right-clicks. Its result goes where the playhead is when Generate
     // is pressed; the card it opens is only where it is set up.
     for (const PluginManifest &plugin : PluginManager::instance().pluginsForTarget(QStringLiteral("generator"))) {
-        PluginEffects::addToMenu(menu, plugin, cardEntries(plugin));
+        PluginEffects::addToMenu(menu, plugin, cardEntries(plugin, menu == m_monitorMenu));
     }
 }
 
@@ -273,7 +275,6 @@ void TimelineWidget::setModel(const std::shared_ptr<TimelineItemModel> &model, M
     connect(refresh, &QTimer::timeout, this, &TimelineWidget::refreshMonitorActions);
     connect(rootObject(), SIGNAL(mainItemIdChanged()), refresh, SLOT(start()));
     connect(&timelineController, &TimelineController::selectionChanged, refresh, qOverload<>(&QTimer::start));
-    connect(&PluginCatalog::instance(), &PluginCatalog::changed, refresh, qOverload<>(&QTimer::start));
     connect(&PluginManager::instance(), &PluginManager::pluginsChanged, refresh, qOverload<>(&QTimer::start));
     if (auto *faces = pCore->commands().action(QStringLiteral("ai_detect_faces"))) {
         connect(faces, &QAction::toggled, refresh, qOverload<>(&QTimer::start));
@@ -450,8 +451,26 @@ void TimelineWidget::addClipPlugins(MenuModel *aiMenu, int cid, bool video, bool
         }
         // generators belong on any clip's menu too: right-clicking a clip
         // is as good a way as any to ask for something new
+        for (auto &entry : entries) {
+            entry.trigger = [this, id = plugin.id(), cid, trigger = std::move(entry.trigger)] {
+                const auto selection = timelineController.selection();
+                const auto resume = [this, trigger, cid, selection] {
+                    if (pCore->window()->getCurrentTimeline() == this && model() && model()->isClip(cid)
+                        && timelineController.selection() == selection) {
+                        trigger();
+                    } else {
+                        pCore->displayMessage(i18n("The plugin is ready. Select the action again."), InformationMessage);
+                    }
+                };
+                if (!PluginSetup::defer(id, this, resume)) {
+                    trigger();
+                }
+            };
+        }
         const auto clipActionCount = entries.size();
-        entries += cardEntries(plugin);
+        if (aiMenu != m_monitorMenu) {
+            entries += cardEntries(plugin);
+        }
         if (entries.isEmpty()) {
             continue;
         }
@@ -493,11 +512,12 @@ void TimelineWidget::refreshMonitorActions()
             name = model()->getClipName(cid);
         }
         auto targets = clipTargets(model(), cid);
+        targets.audio &= !targets.video;
         if (multiple) {
             for (int id : ids) {
                 const auto other = clipTargets(model(), id);
                 targets.video &= other.video;
-                targets.audio &= other.audio;
+                targets.audio &= other.audio && !other.video;
             }
         }
         if (targets.video || targets.audio) {
@@ -520,11 +540,9 @@ void TimelineWidget::refreshMonitorActions()
         if (!multiple && targets.audio) {
             m_monitorMenu->addAction(pCore->commands().action(QStringLiteral("audio_recognition")));
         }
-    } else {
+    } else if (ids.isEmpty()) {
         addGeneratorEntries(m_monitorMenu);
-        if (ids.isEmpty()) {
-            m_monitorMenu->addAction(pCore->commands().action(QStringLiteral("add_clip")));
-        }
+        m_monitorMenu->addAction(pCore->commands().action(QStringLiteral("add_clip")));
     }
     m_monitorMenu->addAction(QIcon::fromTheme(QStringLiteral("plugins")), i18n("Plugins"), this, [filter]() {
         pCore->window()->showPluginSettings({});
@@ -532,7 +550,7 @@ void TimelineWidget::refreshMonitorActions()
             dialog->filterPlugins(filter);
         }
     });
-    updateChatContext(filter, name);
+    updateChatContext(name);
     Q_EMIT monitorActionsChanged();
 }
 
@@ -548,26 +566,26 @@ QString actionCaption(QAction *action)
 }
 } // namespace
 
-void TimelineWidget::updateChatContext(const QString &target, const QString &name)
+void TimelineWidget::updateChatContext(const QString &name)
 {
     using namespace Qt::StringLiterals;
     QVariantList choices;
     const bool selected = !m_monitorSelection.isEmpty();
-    auto append = [&choices](QAction *action, const QString &icon, bool external = false) {
+    auto append = [&choices](QAction *action, const QString &icon) {
         if (action && action->isEnabled() && action->isVisible() && !action->isSeparator()) {
             const auto title = action->property("pluginTitle").toString();
             choices.append(QVariantMap{{u"command"_s, QVariant::fromValue(action)},
                                        {u"label"_s, title.isEmpty() ? actionCaption(action) : KLocalizedString::removeAcceleratorMarker(title)},
                                        {u"kind"_s, action->property("pluginKind")}, {u"pluginIcon"_s, action->property("pluginIcon")},
                                        {u"example"_s, action->property("example")}, {u"provider"_s, action->property("pluginName")},
-                                       {u"symbol"_s, icon}, {u"external"_s, external}});
+                                       {u"symbol"_s, icon}});
         }
     };
 
     // Keep one command per plugin before offering a second. Use only the
     // leading clip entries on a selection, never generators or update links.
     auto actions = m_monitorMenu->actions();
-    auto *settings = actions.takeLast();
+    actions.removeLast(); // Settings already have a dedicated button in the chat header.
     QList<QAction *> first, more, builtins;
     for (auto *action : std::as_const(actions)) {
         const auto key = action->objectName();
@@ -611,27 +629,6 @@ void TimelineWidget::updateChatContext(const QString &target, const QString &nam
             break;
         }
         append(command, u"tools-wizard"_s);
-    }
-    if (choices.size() < 3 && (!selected || !target.isEmpty())) {
-        QSet<QString> installed;
-        for (const auto &plugin : PluginManager::instance().installedPlugins()) {
-            installed.insert(plugin.id());
-        }
-        for (const auto &entry : PluginCatalog::instance().entries()) {
-            const auto url = QUrl(entry.url);
-            const auto topic = selected ? target : u"generator"_s;
-            if (installed.contains(entry.id) || !entry.topics.contains(topic) || !entry.fitsThisApp()
-                || (!entry.os.isEmpty() && !entry.os.contains(PluginManifest::currentOs())) || url.scheme() != u"https") {
-                continue;
-            }
-            auto *link = new QAction(entry.name, m_monitorMenu);
-            connect(link, &QAction::triggered, m_monitorMenu, [url] { QDesktopServices::openUrl(url); });
-            append(link, u"plugins"_s, true);
-            break;
-        }
-    }
-    if (choices.size() < 3) {
-        append(settings, u"plugins"_s);
     }
     m_chatContext = {{u"selected"_s, selected}, {u"name"_s, name}, {u"choices"_s, choices}};
 }

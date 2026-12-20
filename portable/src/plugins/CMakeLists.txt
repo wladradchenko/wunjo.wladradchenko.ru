@@ -12,6 +12,7 @@ set(wunjo_SRCS
     plugins/pluginsetpanel.cpp
     plugins/pluginsetstore.cpp
     plugins/pluginsettingstab.cpp
+    plugins/pluginsetup.cpp
     plugins/pluginenvironmentsettings.cpp
     plugins/plugincatalog.cpp
     plugins/pluginabout.cpp

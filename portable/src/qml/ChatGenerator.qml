@@ -64,12 +64,27 @@ ChatCard {
                 textFormat: Text.PlainText
             }
             SettingsIconButton {
+                id: exampleButton
+                visible: !root.collapsed && !!root.form.example?.image
+                checkable: true
+                symbol: "media-playback-start"
+                label: KI18n.i18n("Example")
+            }
+            SettingsIconButton {
                 visible: !!root.form.fields
                 objectName: "fold-" + root.cardId
                 symbol: root.collapsed ? "go-next" : "go-down"
                 label: root.collapsed ? KI18n.i18n("Expand") : KI18n.i18n("Collapse")
                 onClicked: root.panel.controller.foldGeneratorCard(root.cardId, !root.collapsed)
             }
+        }
+        PluginPreview {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            example: root.form.example || ({})
+            visible: exampleButton.visible && exampleButton.checked
+            collapsible: true
+            onCollapse: exampleButton.checked = false
         }
         Label {
             Layout.fillWidth: true

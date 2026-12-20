@@ -45,6 +45,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "jobs/melttask.h"
 #include "plugins/plugineffects.h"
 #include "plugins/pluginmanager.h"
+#include "plugins/pluginsetup.h"
 #include "plugins/pluginsetstore.h"
 #include "plugins/spendguard.h"
 #include "wunjosettings.h"
@@ -3463,6 +3464,11 @@ bool MainWindow::scriptChatToolEnd(const QString &id, bool isError, const QStrin
 QString MainWindow::openGeneratorCard(const QString &pluginId, const QString &generatorId, const QJsonObject &values, bool byAssistant)
 {
     if (!m_chatWidget) {
+        return {};
+    }
+    if (!byAssistant && PluginSetup::defer(pluginId, this, [this, pluginId, generatorId, values] {
+            openGeneratorCard(pluginId, generatorId, values);
+        })) {
         return {};
     }
     if (m_chatDock) {

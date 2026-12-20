@@ -13,6 +13,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "plugins/plugineffects.h"
 #include "effects/effectstack/model/effectitemmodel.hpp"
 #include "plugins/pluginmanager.h"
+#include "plugins/pluginsetup.h"
 
 #include <KLocalizedString>
 
@@ -101,6 +102,13 @@ void PluginJobParamWidget::ask()
     if (m_pluginId.isEmpty()) {
         return;
     }
+    if (PluginSetup::defer(m_pluginId, this, [this, request = asked()] {
+            if (asked() == request) {
+                ask();
+            }
+        })) {
+        return;
+    }
     // The answer belongs to the effect, not to this widget, which the stack
     // rebuilds at will: the manager keeps it and tells whoever shows it now.
     if (!PluginEffects::askEffect(m_model, m_pluginId, m_effectItemId, m_action)) {
@@ -146,6 +154,13 @@ void PluginJobParamWidget::updateState()
 void PluginJobParamWidget::runJob()
 {
     if (m_pluginId.isEmpty() || PluginManager::instance().effectJobProgress(m_owner, m_effectItemId) != PluginManager::JobNone) {
+        return;
+    }
+    if (PluginSetup::defer(m_pluginId, this, [this, request = asked()] {
+            if (asked() == request) {
+                runJob();
+            }
+        })) {
         return;
     }
     int price = -1;

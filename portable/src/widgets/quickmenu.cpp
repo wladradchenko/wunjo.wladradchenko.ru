@@ -4,6 +4,8 @@
 
 #include "widgets/menumodel.h"
 #include <QPointer>
+#include <QGuiApplication>
+#include <QScreen>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -53,7 +55,12 @@ QObject *QuickMenu::popup(MenuModel *menu, QQuickItem *anchor, const QPointF &gl
     if (!presenter) {
         presenter = new QuickMenu(menu);
     }
+    auto *screen = QGuiApplication::screenAt(globalPosition.toPoint());
+    if (!screen) {
+        screen = anchor->window()->screen();
+    }
     auto *view = createPopup(u"CommandMenu"_s, anchor, {{u"presenter"_s, QVariant::fromValue(presenter)},
+                                                       {u"availableArea"_s, screen->availableGeometry()},
                                                        {u"source"_s, QVariant::fromValue<QObject *>(menu)}});
     if (!view) {
         return nullptr;

@@ -54,13 +54,7 @@ QString PluginsSettings::message() const { return m_message; }
 
 QVariantMap PluginsSettings::pendingImport() const
 {
-    if (!m_import.valid()) {
-        return {};
-    }
-    const auto &manifest = m_import.manifest;
-    return {{QStringLiteral("name"), manifest.name()}, {QStringLiteral("version"), manifest.version()},
-            {QStringLiteral("description"), manifest.description()}, {QStringLiteral("fields"), manifest.summaryFields()},
-            {QStringLiteral("replace"), m_plugins.contains(manifest.id())}};
+    return m_import.summary();
 }
 
 void PluginsSettings::updatePlugins()
@@ -184,22 +178,10 @@ void PluginsSettings::showPluginTab(const QString &id) { selectPage(id); }
 
 void PluginsSettings::inspectArchive(const QUrl &url)
 {
-    notifyMessage({});
-    discardImport();
-    if (!url.isLocalFile()) {
-        return;
-    }
-    auto candidate = PluginManager::instance().inspect(url.toLocalFile());
-    if (candidate.sourceDir.isEmpty()) {
-        notifyMessage(i18n("This file is not a readable plugin."));
-    } else if (!candidate.valid()) {
-        notifyMessage(i18n("This plugin cannot be installed.\n%1", candidate.manifest.errors().join(QLatin1Char('\n'))));
-    } else if (!candidate.manifest.osSupported()) {
-        notifyMessage(i18n("This plugin does not support %1.", PluginManifest::currentOs()));
-    } else {
-        m_import = std::move(candidate);
-        Q_EMIT importChanged();
-    }
+    QString error;
+    m_import = PluginManager::instance().inspectArchive(url, &error);
+    notifyMessage(error);
+    Q_EMIT importChanged();
 }
 
 void PluginsSettings::discardImport()

@@ -24,9 +24,8 @@
 namespace {
 // The welcome screen runs before MLT is initialized. Read the saved profile
 // fields without constructing the profile repository or changing its defaults.
-QVariantMap savedProfile()
+QVariantMap profileDetails(const QString &id)
 {
-    const QString id = WunjoSettings::default_profile();
     const QString path = QDir(WunjoSettings::mltpath()).filePath(id);
     if (id.isEmpty() || !QFileInfo(path).isFile()) {
         return {};
@@ -73,31 +72,19 @@ Splash::Splash(const QString version, const QStringList urls, const QStringList 
     }
 
     if (showWelcome) {
-        QVariantList installed;
-        QVariantList generators;
-        for (const auto &plugin : PluginManager::instance().installedPlugins()) {
-            m_installedIds.insert(plugin.id());
-            installed.append(QVariantMap{{QStringLiteral("name"), plugin.name()}, {QStringLiteral("group"), plugin.version()},
-                                         {QStringLiteral("installed"), true}});
-            // Individual generator forms are still searchable by their manifest title.
-            if (!plugin.isAgent()) {
-                const auto cards = plugin.generators();
-                for (const auto &card : cards) {
-                    generators.append(QVariantMap{{QStringLiteral("plugin"), plugin.id()}, {QStringLiteral("generator"), card.id},
-                                                  {QStringLiteral("name"), i18n(card.title.toUtf8().constData())}, {QStringLiteral("group"), plugin.name()}});
-                }
-            }
+        QVariantMap recentDetails;
+        for (const auto &id : profileIds) {
+            recentDetails.insert(id, profileDetails(id));
         }
         const bool isPalFps = ProjectManager::getDefaultProjectFormat().endsWith(QLatin1String("_25"));
         m_engine->setInitialProperties({{"version", version},
                                         {"backend", QVariant::fromValue(this)},
                                         {"theme", QVariant::fromValue(WunjoTheme::instance())},
                                         {"hardware", Wizard::hardware()},
-                                        {"savedProfile", savedProfile()},
+                                        {"savedProfile", profileDetails(WunjoSettings::default_profile())},
+                                        {"profileDetails", recentDetails},
                                         {"videoTracks", WunjoSettings::videotracks()},
                                         {"audioTracks", WunjoSettings::audiotracks()},
-                                        {"installed", installed},
-                                        {"tools", generators},
                                         {"fileNames", fileNames},
                                         {"fileDates", fileDates},
                                         {"urls", urls},
@@ -115,7 +102,8 @@ Splash::Splash(const QString version, const QStringList urls, const QStringList 
     m_rootObject = m_engine->rootObjects().at(0);
     if (showWelcome) {
         auto &catalog = PluginCatalog::instance();
-        updateCatalog();
+        updatePlugins();
+        connect(&PluginManager::instance(), &PluginManager::pluginsChanged, this, &Splash::updatePlugins);
         connect(&catalog, &PluginCatalog::changed, this, &Splash::updateCatalog);
         connect(&catalog, &PluginCatalog::refreshed, this, [this](bool success) {
             m_rootObject->setProperty("catalogFailed", !success);
@@ -161,6 +149,62 @@ Splash::Splash(const QString version, const QStringList urls, const QStringList 
         }
     }
     qApp->processEvents(QEventLoop::AllEvents);
+}
+
+void Splash::inspectArchive(const QUrl &url)
+{
+    QString error;
+    m_import = PluginManager::instance().inspectArchive(url, &error);
+    Q_EMIT importChanged();
+    Q_EMIT importMessage(error, !error.isEmpty());
+}
+
+void Splash::discardImport()
+{
+    m_import = {};
+    Q_EMIT importChanged();
+}
+
+void Splash::importPlugin()
+{
+    if (!m_import.valid()) {
+        return;
+    }
+    const auto candidate = std::exchange(m_import, {});
+    Q_EMIT importChanged();
+    QString error;
+    if (!PluginManager::instance().install(candidate, &error)) {
+        Q_EMIT importMessage(i18n("Import failed: %1", error), true);
+        return;
+    }
+    Q_EMIT importMessage(i18n("%1 added.", candidate.manifest.name()), false);
+}
+
+void Splash::updatePlugins()
+{
+    m_installedIds.clear();
+    QVariantList installed;
+    QVariantList generators;
+    for (const auto &plugin : PluginManager::instance().installedPlugins()) {
+        m_installedIds.insert(plugin.id());
+        const bool missing = (plugin.hasDependencies() && PluginManager::venvPython(plugin.venvName()).isEmpty())
+            || (!plugin.models().isEmpty() && !PluginManager::instance().runBlocker(plugin.id()).isEmpty());
+        const QString status = missing ? i18n("Setup on first use") : i18n("Added");
+        installed.append(QVariantMap{{QStringLiteral("name"), plugin.name()}, {QStringLiteral("group"), i18n("%1, %2", plugin.version(), status)},
+                                     {QStringLiteral("missing"), missing},
+                                     {QStringLiteral("installed"), true}});
+        // Individual generator forms are still searchable by their manifest title.
+        if (!plugin.isAgent()) {
+            const auto cards = plugin.generators();
+            for (const auto &card : cards) {
+                generators.append(QVariantMap{{QStringLiteral("plugin"), plugin.id()}, {QStringLiteral("generator"), card.id},
+                                              {QStringLiteral("name"), i18n(card.title.toUtf8().constData())}, {QStringLiteral("group"), plugin.name()}});
+            }
+        }
+    }
+    m_rootObject->setProperty("installed", installed);
+    m_rootObject->setProperty("tools", generators);
+    updateCatalog();
 }
 
 void Splash::updateCatalog()

@@ -134,14 +134,26 @@ of effects applied together, use the plugin ID.
 
 ```json
 "previews": {
+  "animation": {"image": "examples/poster.jpg", "video": "examples/clip.webm",
+                "inputs": ["examples/source.jpg"]},
+  "sample-plugin.edit": {
+    "image": "examples/new.jpg", "before": "examples/old.jpg", "comparison": "examples/pair.webm",
+    "more": [{"image": "examples/other.jpg", "video": "examples/other.webm"}]
+  },
   "illustration": {"image": "examples/sample.jpg"},
   "sample-plugin.restore": {"before": "examples/original.jpg", "image": "examples/result.jpg"},
   "voiceover": {"audio": "examples/voice.wav"}
 }
 ```
 
-Use relative paths within the plugin. Each JPG, PNG, WebP or WAV may be up
+Use relative paths within the plugin. Each JPG, PNG, WebP, WebM, MP4 or WAV may be up
 to 4 MiB. The first illustrated image can be compared by dragging the divider.
+Supply a poster image with video. Clips loop silently on hover or keyboard focus.
+
+For a draggable video comparison, pack each frame as two equal 16:9 views
+side by side (input left, output right). The `before` and `image` posters
+show the same moment when playback is idle. Use `inputs` for up to four
+source stills and `more` for up to five additional visual examples.
 Audio plays on request. Without a preview the card shows the plugin icon,
 action title, plugin name and execution type from `kind` (local or API).
 Opening the chat does not request a quote or send media to the plugin.

@@ -75,6 +75,7 @@ add_subdirectory(layouts)
 ## toplevel source code files
 list(APPEND wunjo_SRCS
     core.cpp
+    previewframerelay.h
     definitions.cpp
     theme.cpp
     mainwindow.cpp
@@ -181,8 +182,11 @@ ecm_target_qml_sources(wunjoLib
     qml/ZoomBar.qml
     qml/ChatPanel.qml
     qml/ChatMessages.qml
+    qml/PluginImportDialog.qml
+    qml/PluginSetupWindow.qml
     qml/PluginConnectWindow.qml
     qml/PluginActionCard.qml
+    qml/PluginPreview.qml
     qml/ChatComposer.qml
     qml/ChatCommands.qml
     qml/ChatCard.qml

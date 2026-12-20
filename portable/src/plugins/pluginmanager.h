@@ -49,6 +49,7 @@ public:
         PluginManifest manifest;
         QSharedPointer<QTemporaryDir> temp;
         QString sourceDir;
+        QVariantMap summary() const;
         bool valid() const { return !sourceDir.isEmpty() && manifest.isValid(); }
     };
 
@@ -130,6 +131,7 @@ public:
     /** @brief Read a folder or `.wunjoplugin` archive without installing it.
      *  The returned candidate carries validation errors for the UI. */
     ImportCandidate inspect(const QString &path) const;
+    ImportCandidate inspectArchive(const QUrl &url, QString *error) const;
     /** @brief Copy a previewed plugin into the user plugins dir. */
     bool install(const ImportCandidate &candidate, QString *errorOut = nullptr);
     /** @brief Remove a user plugin and its private venv. */

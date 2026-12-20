@@ -8,6 +8,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "filedownloader.h"
 #include "plugineffects.h"
 #include "pluginpythonenv.h"
+#include "pluginsetup.h"
 #include "pluginsetstore.h"
 
 #include "bin/clipcreator.hpp"
@@ -584,6 +585,37 @@ void PluginManager::setApiKey(const QString &provider, const QString &key)
     QFile::setPermissions(config.name(), QFileDevice::ReadOwner | QFileDevice::WriteOwner);
 }
 
+QVariantMap PluginManager::ImportCandidate::summary() const
+{
+    if (!valid()) {
+        return {};
+    }
+    return {{QStringLiteral("name"), manifest.name()}, {QStringLiteral("version"), manifest.version()},
+            {QStringLiteral("description"), manifest.description()}, {QStringLiteral("fields"), manifest.summaryFields()},
+            {QStringLiteral("replace"), !PluginManager::instance().plugin(manifest.id()).id().isEmpty()}};
+}
+
+PluginManager::ImportCandidate PluginManager::inspectArchive(const QUrl &url, QString *error) const
+{
+    const QFileInfo file(url.toLocalFile());
+    if (url.isLocalFile() && file.isFile() && (file.suffix().compare(QLatin1String("wmplugin"), Qt::CaseInsensitive) == 0
+        || file.suffix().compare(QLatin1String("zip"), Qt::CaseInsensitive) == 0)) {
+        auto candidate = inspect(file.filePath());
+        if (!candidate.sourceDir.isEmpty()) {
+            if (!candidate.valid()) {
+                *error = i18n("This plugin cannot be installed.\n%1", candidate.manifest.errors().join(QLatin1Char('\n')));
+            } else if (!candidate.manifest.osSupported()) {
+                *error = i18n("This plugin does not support %1.", PluginManifest::currentOs());
+            } else {
+                return candidate;
+            }
+            return {};
+        }
+    }
+    *error = i18n("This file is not a readable plugin.");
+    return {};
+}
+
 PluginManager::ImportCandidate PluginManager::inspect(const QString &path) const
 {
     ImportCandidate candidate;
@@ -925,6 +957,12 @@ bool PluginManager::install(const ImportCandidate &candidate, QString *errorOut)
         }
         return false;
     }
+    if (PluginSetup::pending(candidate.manifest.id()) || m_installing.contains(candidate.manifest.id())) {
+        if (errorOut) {
+            *errorOut = i18n("Wait for this plugin’s current operation before replacing it.");
+        }
+        return false;
+    }
     const QString dest = userPluginsDir() + QLatin1Char('/') + candidate.manifest.id();
     // The weights under models/ are the user's downloads — gigabytes of them,
     // fetched for this plugin's id and not for one version of it. Replacing the
@@ -960,6 +998,12 @@ bool PluginManager::install(const ImportCandidate &candidate, QString *errorOut)
 
 bool PluginManager::uninstall(const QString &id, QString *errorOut)
 {
+    if (PluginSetup::pending(id) || m_installing.contains(id)) {
+        if (errorOut) {
+            *errorOut = i18n("Wait for the current operation to finish.");
+        }
+        return false;
+    }
     if (isBundled(id) && !QFileInfo::exists(userPluginsDir() + QLatin1Char('/') + id)) {
         if (errorOut) {
             *errorOut = i18n("built-in plugins cannot be removed");
@@ -1954,7 +1998,7 @@ void PluginManager::fetchModels(const PluginManifest &manifest, const std::funct
 void PluginManager::installPlugin(const QString &id)
 {
     const PluginManifest manifest = m_plugins.value(id);
-    if (!manifest.isValid() || m_installing.contains(id)) {
+    if (!manifest.isValid() || m_installing.contains(id) || PluginSetup::pending(id)) {
         return;
     }
     // Refuse before writing anything. The message is the whole point: it names

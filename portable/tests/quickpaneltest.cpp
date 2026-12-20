@@ -22,7 +22,10 @@
 #include "plugins/plugineffects.h"
 #include "pythoninterfaces/abstractpythoninterface.h"
 #include <QApplication>
+#include <QDragEnterEvent>
+#include <QMimeData>
 #include <QMenu>
+#include <QScreen>
 #include <KActionCollection>
 #include <QShortcut>
 #include "layouts/editorcommands.h"
@@ -624,7 +627,9 @@ TEST_CASE("Plugin menus replace dynamic groups without removing built-in command
     QFile manifest(folder.filePath(u"plugin.json"_s));
     REQUIRE(manifest.open(QIODevice::WriteOnly));
     manifest.write(R"({"manifest_version":1,"id":"menu-test","name":"Menu test","version":"1.0","kind":"local","target":"video","entry":"entry.py",
-        "previews":{"example":{"image":"sample.jpg","before":"../outside.png"},"broken":{"image":"missing.jpg"},"url":{"audio":"https://example.org/a.wav"}}})");
+        "previews":{"example":{"image":"sample.jpg","before":"../outside.png","video":"example.webm",
+            "inputs":["sample.jpg","../outside.png","https://example.org/a.jpg"],
+            "more":[{"image":"sample.jpg","before":"sample.jpg","comparison":"example.webm"},{"image":"missing.jpg"}]},"broken":{"image":"missing.jpg"},"url":{"audio":"https://example.org/a.wav"}}})");
     manifest.close();
     QFile entry(folder.filePath(u"entry.py"_s));
     REQUIRE(entry.open(QIODevice::WriteOnly));
@@ -632,6 +637,9 @@ TEST_CASE("Plugin menus replace dynamic groups without removing built-in command
     QFile sample(folder.filePath(u"sample.jpg"_s));
     REQUIRE(sample.open(QIODevice::WriteOnly));
     sample.close();
+    QFile video(folder.filePath(u"example.webm"_s));
+    REQUIRE(video.open(QIODevice::WriteOnly));
+    video.close();
     const auto plugin = PluginManifest::fromDir(folder.path(), false);
     REQUIRE(plugin.isValid());
 
@@ -654,6 +662,11 @@ TEST_CASE("Plugin menus replace dynamic groups without removing built-in command
         const auto preview = branch->actions().first()->property("example").toMap();
         CHECK(preview.value(u"image"_s).toUrl().toLocalFile() == QFileInfo(sample).canonicalFilePath());
         CHECK_FALSE(preview.contains(u"before"_s));
+        CHECK(preview.value(u"video"_s).toUrl().toLocalFile() == QFileInfo(video).canonicalFilePath());
+        CHECK(preview.value(u"inputs"_s).toList().size() == 1);
+        const auto more = preview.value(u"more"_s).toList();
+        REQUIRE(more.size() == 1);
+        CHECK(more.first().toMap().value(u"comparison"_s).toUrl().toLocalFile() == QFileInfo(video).canonicalFilePath());
         auto *plain = branch->actions().last();
         CHECK(plain->property("example").toMap().isEmpty());
         CHECK(plain->property("pluginTitle").toString() == second.text);
@@ -1539,6 +1552,20 @@ TEST_CASE("Welcome uses bin commands and keeps setup on the home page", "[quickp
     REQUIRE(item(u"welcomeDark"_s));
     REQUIRE(item(u"welcomeHardware"_s));
 
+    SECTION("Recent profiles display a compact format and open the original file")
+    {
+        const auto path = u"/profiles/customprofile12"_s;
+        window->setProperty("profileNames", QStringList{u"720x1280 24.00fps"_s, u"HD 1080p 25 fps"_s});
+        window->setProperty("profileIds", QStringList{path, u"atsc_1080p_25"_s});
+        click(u"welcomePage2"_s);
+        auto *row = item(u"welcomeResult"_s);
+        REQUIRE(row);
+        CHECK(row->property("text").toString() == u"720 × 1280"_s);
+        QSignalSpy opened(window.get(), SIGNAL(openTemplate(QString)));
+        click(u"welcomeResult"_s);
+        REQUIRE(opened.size() == 1);
+        CHECK(opened.first().first().toString() == path);
+    }
     SECTION("The default cover lines up with both project buttons")
     {
         auto *title = item(u"welcomeTitle"_s);
@@ -1602,6 +1629,71 @@ TEST_CASE("Welcome uses bin commands and keeps setup on the home page", "[quickp
         CHECK(blank.size() == 1);
         CHECK(started.isEmpty());
     }
+    SECTION("Overview and Plugins accept a single plugin archive even before the first import")
+    {
+        const bool overview = GENERATE(true, false);
+        if (!overview) {
+            click(u"welcomePage3"_s);
+        }
+        auto *zone = item(overview ? u"homeAddPlugin"_s : u"welcomeAddPlugin"_s);
+        REQUIRE(zone);
+        REQUIRE(QTest::qWaitFor([zone, overview] { return zone->width() > 80 && zone->height() >= (overview ? 38 : 76); }));
+        const auto point = overview ? QPoint(100, 100) : zone->mapToScene(zone->boundingRect().center()).toPoint();
+        const auto archive = QUrl::fromLocalFile(u"/tmp/example.wmplugin"_s);
+        const auto zip = QUrl::fromLocalFile(u"/tmp/example.zip"_s);
+        auto accepts = [&](const QList<QUrl> &files) {
+            QMimeData mime;
+            mime.setUrls(files);
+            QDragEnterEvent enter(point, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(window.get(), &enter);
+            QDragLeaveEvent leave;
+            QCoreApplication::sendEvent(window.get(), &leave);
+            return enter.isAccepted();
+        };
+        CHECK(accepts({archive}));
+        CHECK(accepts({zip}));
+        CHECK_FALSE(accepts({archive, zip}));
+        CHECK_FALSE(accepts({QUrl::fromLocalFile(u"/tmp/example.mp4"_s)}));
+        click(u"welcomePage1"_s);
+        CHECK_FALSE(accepts({archive}));
+        CHECK_FALSE(item(u"homePluginBar"_s));
+    }
+    SECTION("The two plugin actions stay adjacent and aligned at the right edge")
+    {
+        const int width = GENERATE(720, 1440);
+        window->resize(width, 900);
+        auto *bar = item(u"homePluginBar"_s);
+        auto *add = item(u"homeAddPlugin"_s);
+        auto *plugins = item(u"homePlugins"_s);
+        REQUIRE(bar);
+        REQUIRE(add);
+        REQUIRE(plugins);
+        REQUIRE(QTest::qWaitFor([&] { return bar->width() > width * 0.75 && bar->width() < width && plugins->width() > 0; }));
+        const auto left = add->mapRectToItem(bar, add->boundingRect());
+        const auto right = plugins->mapRectToItem(bar, plugins->boundingRect());
+        CHECK(qAbs(left.center().y() - right.center().y()) <= 1);
+        CHECK(qAbs(left.height() - right.height()) <= 1);
+        CHECK(qAbs(right.left() - left.right() - 14) <= 1);
+        CHECK(qAbs(bar->width() - right.right() - 18) <= 1);
+    }
+    SECTION("The overview keeps its plugin controls after installing a plugin and opens the library internally")
+    {
+        QSignalSpy link(window.get(), SIGNAL(openLink(QString)));
+        REQUIRE(item(u"homePluginBar"_s));
+        REQUIRE(item(u"homeAddPlugin"_s));
+        window->setProperty("installed", QVariantList{QVariantMap{{u"name"_s, u"Local"_s}, {u"installed"_s, true}}});
+        REQUIRE(item(u"homeAddPlugin"_s));
+        window->setProperty("importNotice", u"Imported"_s);
+        REQUIRE(item(u"homePluginNotice"_s));
+        CHECK_FALSE(window->property("catalogRequested").toBool());
+        click(u"homePlugins"_s);
+        CHECK(window->property("page").toInt() == 3);
+        CHECK(window->property("catalogRequested").toBool());
+        CHECK_FALSE(item(u"homePluginBar"_s));
+        REQUIRE(item(u"installedPlugin"_s));
+        REQUIRE(item(u"welcomeAddPlugin"_s));
+        CHECK(link.isEmpty());
+    }
     SECTION("Installed rows are informational and only catalog links open the browser")
     {
         QSignalSpy link(window.get(), SIGNAL(openLink(QString)));
@@ -1610,6 +1702,7 @@ TEST_CASE("Welcome uses bin commands and keeps setup on the home page", "[quickp
         window->setProperty("installed", QVariantList{local});
         window->setProperty("available", QVariantList{remote});
         click(u"welcomePage3"_s);
+        REQUIRE(item(u"welcomeAddPlugin"_s));
         REQUIRE(item(u"installedPlugin"_s));
         CHECK_FALSE(item(u"installedPlugin"_s)->isEnabled());
         click(u"storePlugin"_s);
@@ -1620,4 +1713,70 @@ TEST_CASE("Welcome uses bin commands and keeps setup on the home page", "[quickp
         click(u"welcomePage0"_s);
         REQUIRE(item(u"welcomeProfile"_s));
     }
+}
+
+TEST_CASE("Quick suggestions exclude generators requiring media without a selection", "[quickpanel][plugins]")
+{
+    PluginGenerator card;
+    PluginField field;
+    field.type = GENERATE(u"media"_s, u"media_list"_s);
+    card.fields.append(field);
+    CHECK_FALSE(card.requiresMedia());
+    card.fields.first().required = true;
+    CHECK(card.requiresMedia());
+    card.fields.first().type = u"text"_s;
+    CHECK_FALSE(card.requiresMedia());
+}
+
+TEST_CASE("Tall nested command menus keep their last action reachable", "[quickpanel][menu]")
+{
+    QQmlEngine engine;
+    KLocalization::setupLocalizedContext(&engine);
+    QQuickWindow window;
+    window.resize(480, 300);
+    QQmlComponent surface(&engine);
+    surface.setData("import QtQuick\nItem { width: 480; height: 300 }", QUrl());
+    std::unique_ptr<QObject> owner(surface.create());
+    auto *anchor = qobject_cast<QQuickItem *>(owner.get());
+    REQUIRE(anchor);
+    anchor->setParentItem(window.contentItem());
+    window.show();
+    REQUIRE(QTest::qWaitForWindowExposed(&window));
+    MenuModel menu;
+    auto *branch = menu.addMenu(u"Artificial Intelligence"_s);
+    auto *tools = branch->addMenu(u"Tools"_s);
+    const auto area = window.screen()->availableGeometry();
+    const int count = area.height() / 24 + 10;
+    for (int i = 0; i < count; ++i) {
+        tools->addAction(QString::number(i));
+    }
+    auto *last = tools->addAction(u"Last"_s);
+    last->setObjectName(u"lastAction"_s);
+    QSignalSpy clicked(last, &QAction::triggered);
+    QPointer<QObject> view = QuickMenu::popup(&menu, anchor, area.bottomRight() - QPoint(30, 20));
+    REQUIRE(view);
+    auto *content = view->property("contentItem").value<QQuickItem *>();
+    REQUIRE(content);
+    REQUIRE(QTest::qWaitFor([&] { return content->window() && view->property("opened").toBool(); }));
+    QWindow *popup = content->window();
+    QTest::keyClick(popup, Qt::Key_Down);
+    for (int depth = 0; depth < 2; ++depth) {
+        auto *previous = popup;
+        QTest::keyClick(previous, Qt::Key_Right);
+        REQUIRE(QTest::qWaitFor([&] {
+            popup = QGuiApplication::focusWindow();
+            return popup && popup != previous && popup != &window;
+        }));
+    }
+    auto *item = view->findChild<QQuickItem *>(u"lastAction"_s);
+    REQUIRE(item);
+    REQUIRE(QTest::qWaitFor([&] { return item->window() && item->window()->isVisible(); }));
+    CHECK(item->window()->geometry().bottom() <= area.bottom());
+    CHECK(item->window()->geometry().top() >= area.top());
+    for (int i = 0; i < count; ++i) {
+        QTest::keyClick(popup, Qt::Key_Down);
+    }
+    REQUIRE(QTest::qWaitFor([&] { return item->hasActiveFocus() && area.contains(item->mapToGlobal(item->boundingRect().center()).toPoint()); }));
+    QTest::keyClick(popup, Qt::Key_Return);
+    CHECK(QTest::qWaitFor([&] { return clicked.count() == 1; }));
 }

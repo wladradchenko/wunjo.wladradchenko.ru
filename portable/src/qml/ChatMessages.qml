@@ -44,6 +44,8 @@ Item {
         visible: list.count === 0 && !root.panel.thinking && !root.panel.busy && !root.panel.draft && !root.panel.attachments.length
         readonly property var timeline: root.panel.projectMonitor?.timeline
         readonly property var context: timeline?.chatContext ?? ({})
+        readonly property var choices: context.choices ?? []
+        readonly property var addClip: choices.find(item => item.command?.objectName === "add_clip")
         readonly property bool editing: !context.selected && !!root.panel.binPanel?.hasMedia
         contentHeight: cards.implicitHeight + 28
         clip: true
@@ -75,30 +77,39 @@ Item {
                 id: choice
                 width: cards.width
                 display: width < 171 ? AbstractButton.TextOnly : AbstractButton.TextBesideIcon
-                horizontalPadding: width < 171 ? 6 : 10
+                horizontalPadding: width < 245 ? 8 : 10
+                spacing: 9
                 font.pixelSize: width < 171 ? 12 : 14
                 alignToStart: true
-                implicitHeight: Math.max(40, implicitContentHeight + 14)
+                implicitHeight: Math.max(40, implicitContentHeight + 14 + topPadding)
                 background: Rectangle {
-                    radius: 7
+                    radius: 8
                     color: choice.down || choice.hovered ? Qt.alpha(choice.palette.link, 0.10) : choice.palette.window
                     border.color: choice.visualFocus || choice.hovered ? choice.palette.link : root.panel.divider
                 }
             }
             Choice {
-                objectName: "chatEditDraft"
-                visible: start.editing && !root.panel.motionMode
-                text: KI18n.i18n("Make a 15-second video")
-                icon.name: "edit-cut"
-                palette.buttonText: root.palette.link
-                onClicked: root.panel.prepareEdit(KI18n.i18n("Make a 15-second video from the clips in this project."))
-            }
-            Choice {
                 objectName: "chatMotion"
-                visible: !root.panel.motionMode
+                visible: !root.panel.motionMode && !start.context.selected
                 icon.name: "motion_path_animations"
                 text: KI18n.i18n("Create motion graphics")
                 onClicked: root.panel.prepareEdit(KI18n.i18n("Create a 5-second animated intro for this project in Wunjo Motion. Render it and place it at the start of the timeline."))
+            }
+            Choice {
+                objectName: "chatEditDraft"
+                visible: !start.context.selected && !root.panel.motionMode
+                text: KI18n.i18n("Make a 15-second video")
+                icon.name: "edit-cut"
+                palette.buttonText: root.palette.link
+                onClicked: root.panel.prepareEdit(start.editing ? KI18n.i18n("Make a 15-second video from the clips in this project.")
+                    : KI18n.i18n("Help me make a 15-second video. Ask which clips to import first."))
+            }
+            Choice {
+                objectName: "chatAddClip"
+                visible: !start.editing && !start.context.selected && !root.panel.motionMode && !!start.addClip
+                text: start.addClip?.label ?? ""
+                icon.name: "list-add"
+                onClicked: start.timeline?.triggerChatAction(start.addClip.command, this)
             }
             Label {
                 width: cards.width
@@ -107,7 +118,7 @@ Item {
                 text: KI18n.i18n("Describe a title, chart or animation. Include the text, duration and style.")
             }
             Repeater {
-                model: root.panel.motionMode ? [] : (start.context.choices ?? []).filter(item => !start.editing || item.command?.objectName !== "add_clip")
+                model: root.panel.motionMode ? [] : start.choices.filter(item => item.command?.objectName !== "add_clip")
                 delegate: PluginActionCard {
                     required property var modelData
                     required property int index
@@ -115,7 +126,7 @@ Item {
                     width: cards.width
                     entry: modelData
                     divider: root.panel.divider
-                    featured: index === 0 || (!start.editing && index === 1 && start.context.choices?.[0]?.command?.objectName === "add_clip")
+                    featured: index === 0
                     onClicked: start.timeline?.triggerChatAction(modelData.command, this)
                 }
             }

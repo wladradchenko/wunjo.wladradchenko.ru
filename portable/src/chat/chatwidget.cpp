@@ -16,6 +16,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "mainwindow.h"
 #include "pluginchatbackend.h"
 #include "plugins/pluginmanager.h"
+#include "plugins/pluginsetup.h"
 #include "plugins/spendguard.h"
 #include "project/dialogs/mediapicker.h"
 
@@ -215,6 +216,13 @@ int ChatWidget::askGeneratorCard(const QString &cardId, const QString &action, b
         return 0;
     }
     const QString pluginId = payload.value(QStringLiteral("plugin")).toString();
+    if (interactive && PluginSetup::defer(pluginId, this, [this, cardId, action, payload] {
+            if (m_model.payload(cardId) == payload) {
+                askGeneratorCard(cardId, action);
+            }
+        })) {
+        return 0;
+    }
     const auto generator = PluginManager::instance().plugin(pluginId).generator(payload[u"generator"_s].toString());
     const auto asked = generator.withDefaults(payload[u"values"_s].toObject());
     QJsonObject input;
@@ -319,6 +327,14 @@ void ChatWidget::editCard(const QString &cardId, const QString &key, const QVari
 
 void ChatWidget::generate(const QString &cardId)
 {
+    const auto payload = m_model.payload(cardId);
+    if (PluginSetup::defer(payload.value(u"plugin"_s).toString(), this, [this, cardId, payload] {
+            if (m_model.payload(cardId) == payload) {
+                generate(cardId);
+            }
+        })) {
+        return;
+    }
     if (!m_pendingAnswers.contains(cardId)) {
         persistSession();
         runGeneratorCard(cardId);
@@ -412,6 +428,11 @@ void ChatWidget::refreshRegistry()
 void ChatWidget::chooseModel(const QString &id, const QString &name, bool installed)
 {
     if (id.isEmpty()) {
+        return;
+    }
+    if (!id.startsWith(ChatBrain::AcpPrefix()) && PluginSetup::defer(id, this, [this, id, name] {
+            chooseModel(id, name, true);
+        })) {
         return;
     }
     ChatBrain::setCurrent(id);

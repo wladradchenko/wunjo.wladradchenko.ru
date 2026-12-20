@@ -11,7 +11,10 @@ EditorMenu {
     objectName: "commandMenu"
     required property var presenter
     required property var source
+    required property rect availableArea
     property Item accessory
+    contentItem: MenuList { owner: root }
+    onOpened: fitWindow(root)
     popupType: Popup.Window
     cascade: true
     padding: 5
@@ -28,20 +31,45 @@ EditorMenu {
             if (item)
                 width = Math.max(width, item.implicitWidth + menu.leftPadding + menu.rightPadding)
         }
-        return Math.min(640, root.parent ? root.parent.Screen.desktopAvailableWidth - 2 * margins : 640, Math.ceil(width))
+        return Math.min(640, root.availableArea.width - 2 * margins, Math.ceil(width))
     }
 
     function showAt(position: point) {
         if (accessory)
             addItem(accessory)
         populate(root)
-        // Native popup placement runs before the ListView polishes its delegates.
-        // Measure all rows so the last actions stay within the available screen.
-        let content = topPadding + bottomPadding
-        for (let i = 0; i < count; ++i)
-            content += itemAt(i).implicitHeight
-        height = Math.min(content, parent.Screen.desktopAvailableHeight - 2 * margins)
         popup(position.x, position.y)
+    }
+
+    component MenuList: ListView {
+        required property Menu owner
+        model: owner.contentModel
+        currentIndex: owner.currentIndex
+        clip: true
+        interactive: contentHeight > height
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar { width: 7 }
+    }
+
+    // Submenus populate lazily. Size every level before Qt positions its
+    // popup window, and account for captions that wrap during layout.
+    function measure(branch: Menu) {
+        const list = branch.contentItem as ListView
+        list.forceLayout()
+        let total = branch.topPadding + branch.bottomPadding
+        for (let i = 0; i < branch.count; ++i)
+            total += branch.itemAt(i).implicitHeight
+        branch.height = Math.min(Math.ceil(total), root.availableArea.height - 2 * margins)
+    }
+
+    function fitWindow(branch: Menu) {
+        // A lazy submenu can still report only its padding on opening.
+        // The native popup already has the size calculated in populate().
+        const win = branch.contentItem.Window.window
+        if (!win || (win.flags & Qt.WindowType_Mask) !== Qt.Popup) return
+        const area = root.availableArea
+        win.y = Math.max(area.y + margins, Math.min(win.y, area.y + area.height - win.height - margins))
+        win.x = Math.max(area.x + margins, Math.min(win.x, area.x + area.width - win.width - margins))
     }
 
     function populate(branch) {
@@ -54,6 +82,8 @@ EditorMenu {
             else
                 branch.addItem(leaf.createObject(branch.contentItem, {command: row.command, section: row.section, swatch: row.swatch ?? "transparent"}))
         }
+        measure(branch)
+        branch.contentItem.positionViewAtBeginning()
     }
 
     component MenuBackground: Rectangle {
@@ -94,6 +124,7 @@ EditorMenu {
         padding: root.padding
         margins: root.margins
         implicitWidth: root.menuWidth(branch, 180)
+        contentItem: MenuList { owner: branch }
         delegate: Entry {}
         onAboutToShow: root.populate(branch)
         onClosed: {
@@ -107,6 +138,7 @@ EditorMenu {
             }
         }
         onOpened: {
+            root.fitWindow(branch)
             // Entries were created after keyboard navigation entered the submenu.
             if (currentIndex < 0 && !(parent as MenuItem)?.hovered) {
                 for (let i = 0; i < count; ++i) {
@@ -124,6 +156,7 @@ EditorMenu {
 
     component Entry: MenuItem {
         id: entry
+        hoverEnabled: true
         property var command: (subMenu as Branch)?.command ?? null
         property bool section: false
         property color swatch: "transparent"

@@ -10,6 +10,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Shapes
 import QtQuick.Window
 
 import org.kde.ki18n
@@ -25,6 +26,7 @@ Window {
     property var fileDates: []
     property var profileIds: []
     property var profileNames: []
+    property var profileDetails: ({})
     property var backend: null
     property var theme: null
     property var hardware: ({options: [], decoder: "", codec: ""})
@@ -33,6 +35,67 @@ Window {
     property int audioTracks: 2
     property var installed: []
     property var available: []
+    property string importNotice
+    property bool importWarning: false
+    PluginImportDialog {
+        id: pluginImport
+        backend: splash.backend
+        onImported: search.clear()
+    }
+    Connections {
+        target: splash.backend
+        ignoreUnknownSignals: true
+        function onImportMessage(message, warning) {
+            splash.importNotice = message
+            splash.importWarning = warning
+            if (message && splash.overview) Qt.callLater(function() {
+                scroll.contentY = Math.max(0, notice.y + notice.height + 8 - scroll.height)
+                scroll.returnToBounds()
+            })
+        }
+    }
+    DropArea {
+        id: pluginDrop
+        anchors.fill: parent
+        z: 100
+        enabled: (splash.overview || splash.page === 3) && splash.actionsEnabled && !splash.starting && !quick.testing
+        onEntered: drag => {
+            drag.accepted = drag.hasUrls && drag.urls.length === 1 && /\.(wmplugin|zip)$/i.test(drag.urls[0].toString())
+        }
+        onDropped: drop => {
+            if (drop.urls.length === 1) {
+                pluginImport.inspect(drop.urls[0])
+                drop.accept(Qt.CopyAction)
+            }
+        }
+        onContainsDragChanged: if (containsDrag && splash.page === 3) scroll.contentY = 0
+        Rectangle {
+            visible: pluginDrop.containsDrag && splash.overview
+            anchors.fill: parent
+            anchors.margins: 10
+            color: Qt.alpha(splash.palette.window, 0.94)
+            radius: 10
+            border.color: splash.palette.link
+            border.width: 2
+            ColumnLayout {
+                anchors.centerIn: parent
+                width: parent.width - 48
+                spacing: 14
+                Glyph {
+                    Layout.alignment: Qt.AlignHCenter
+                    implicitWidth: 42
+                    implicitHeight: 42
+                    source: "plugins"
+                    color: splash.palette.link
+                }
+                SectionTitle {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
+                    text: KI18n.i18n("Drop the file to add the plugin")
+                }
+            }
+        }
+    }
     property bool catalogLoading: false
     property bool catalogFailed: false
     property bool catalogRequested: false
@@ -64,6 +127,7 @@ Window {
     property string progress
     property int page: 0
     readonly property bool compact: width < 980
+    readonly property bool shortOverview: overview && height < 800
     readonly property string query: search.text.trim().toLowerCase()
     readonly property string projectLabel: KI18n.i18n("Open Recent")
     readonly property string profileLabel: KI18n.i18n("Recent project profiles")
@@ -84,15 +148,34 @@ Window {
     readonly property var projects: urls.map((url, i) => ({
         name: fileNames[i], group: fileDates[i], key: url, type: 1, symbol: "video-mlt-playlist"
     }))
-    readonly property var profiles: profileIds.map((id, i) => ({
-        name: profileNames[i] || id, group: id, key: id, type: 2, symbol: "video-display"
-    }))
+    function recentProfile(id: string, title: string): var {
+        const info = profileDetails[id]
+        const name = title || id.split(/[\\/]/).pop()
+        const rate = name.match(/\s+(\d+(?:[.,]\d+)?)\s*fps$/i)
+        const base = rate ? name.slice(0, rate.index) : name
+        const size = base.match(/^(\d+)\s*[x×]\s*(\d+)$/i)
+        const fields = (info?.resolution || "").split("x").map(Number)
+        const w = fields[5] || fields[0] || Number(size?.[1])
+        const h = fields[6] || fields[1] || Number(size?.[2])
+        let ratio = ""
+        if (w > 0 && h > 0) {
+            let a = w, b = h
+            while (b) [a, b] = [b, a % b]
+            ratio = (w / a) + ":" + (h / a)
+        }
+        const parts = (info?.fps || "").split("/").map(Number)
+        const fps = parts[0] / (parts[1] || 1) || Number(rate?.[1].replace(",", "."))
+        const detail = [ratio, fps ? KI18n.i18n("%1 fps", Number(fps.toFixed(3)).toString()) : ""].filter(Boolean).join("    ")
+        return {name: size ? size[1] + " × " + size[2] : base, group: detail, aspect: w / h,
+                key: id, type: 2, targets: name}
+    }
+    readonly property var profiles: profileIds.map((id, i) => recentProfile(id, profileNames[i] || ""))
     readonly property var groups: [
         {title: projectLabel, items: projects, page: 1, clear: KI18n.i18n("Clear History of Recent Projects")},
         {title: profileLabel, items: profiles, page: 2, clear: KI18n.i18n("Clear History of Recent Profiles")},
         {title: KI18n.i18n("Quick actions"), items: tasks.concat(tools), page: 0},
         {title: KI18n.i18nc("plugins the user added", "Installed"), items: installed, page: 3},
-        {title: KI18n.i18n("Available in the store"), items: available, page: 3}
+        {title: KI18n.i18n("Library"), items: available, page: 3}
     ]
     readonly property string discussionsUrl: "https://github.com/wladradchenko/wunjo.wladradchenko.ru/discussions"
     readonly property string communityUrl: "https://www.patreon.com/wladradchenko"
@@ -145,6 +228,8 @@ Window {
     function moveResult(step) {
         const buttons = []
         const collect = section => {
+            if (!splash.query && section.importCard.visible && section.importCard.enabled)
+                buttons.push(section.importCard)
             for (let j = 0; j < section.buttons.count; ++j)
                 if (section.buttons.itemAt(j)?.enabled) buttons.push(section.buttons.itemAt(j))
         }
@@ -218,6 +303,76 @@ Window {
         isMask: true
         color: splash.palette.windowText
     }
+    component PluginDropCard: AbstractButton {
+        id: zone
+        property bool inlineMode: false
+        objectName: inlineMode ? "homeAddPlugin" : "welcomeAddPlugin"
+        enabled: pluginDrop.enabled
+        hoverEnabled: true
+        readonly property bool active: pluginDrop.containsDrag || hovered || visualFocus || down
+        text: KI18n.i18n("Add plugin")
+        Accessible.description: hint.text
+        padding: inlineMode ? 8 : 12
+        horizontalPadding: inlineMode ? 14 : 12
+        implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding
+        implicitHeight: Math.max(inlineMode ? 38 : 76, contentItem.implicitHeight + topPadding + bottomPadding)
+        Keys.onDownPressed: splash.moveResult(1)
+        Keys.onUpPressed: splash.moveResult(-1)
+        Keys.onReturnPressed: click()
+        Keys.onEnterPressed: click()
+        onClicked: pluginImport.open()
+        background: Shape {
+            layer.enabled: zone.inlineMode && splash.compact
+            ShapePath {
+                strokeStyle: ShapePath.DashLine
+                dashPattern: [5, 4]
+                strokeWidth: pluginDrop.containsDrag || zone.visualFocus ? 2 : 1
+                strokeColor: Qt.alpha(splash.palette.link, zone.active ? 1 : 0.65)
+                fillColor: Qt.alpha(splash.palette.link, pluginDrop.containsDrag || zone.down ? 0.16 : zone.active ? 0.09 : 0.035)
+                PathRectangle {
+                    x: pluginDrop.containsDrag || zone.visualFocus ? 1 : 0.5
+                    y: x
+                    width: Math.max(0, zone.width - 2 * x)
+                    height: Math.max(0, zone.height - 2 * y)
+                    radius: 7
+                }
+            }
+        }
+        contentItem: RowLayout {
+            spacing: zone.inlineMode ? 7 : 10
+            Rectangle {
+                implicitWidth: zone.inlineMode ? 16 : 37
+                implicitHeight: implicitWidth
+                radius: 6
+                color: zone.inlineMode ? "transparent" : Qt.alpha(splash.palette.link, zone.active ? 0.2 : 0.12)
+                Glyph {
+                    anchors.centerIn: parent
+                    source: "list-add"
+                    color: splash.palette.link
+                }
+            }
+            ColumnLayout {
+                spacing: 3
+                Layout.fillWidth: true
+                Label {
+                    Layout.fillWidth: true
+                    text: zone.text
+                    color: zone.inlineMode ? splash.palette.link : splash.palette.windowText
+                    font.weight: zone.inlineMode ? Font.Medium : Font.DemiBold
+                    wrapMode: Text.Wrap
+                }
+                Label {
+                    id: hint
+                    visible: !zone.inlineMode
+                    Layout.fillWidth: true
+                    color: splash.muted
+                    font.pixelSize: 12
+                    text: KI18n.i18n("Click or drop a .wmplugin or .zip file here")
+                    wrapMode: Text.Wrap
+                }
+            }
+        }
+    }
     component SectionTitle: Label {
         font.pixelSize: 21
         font.weight: Font.DemiBold
@@ -282,7 +437,7 @@ Window {
                 }
                 RailButton {
                     label: splash.title
-                    symbol: "qrc:/pics/logo-mark-white.svg"
+                    symbol: splash.palette.window.hslLightness < 0.5 ? "qrc:/pics/logo-mark-white.svg" : "qrc:/pics/logo-mark-black.svg"
                     onClicked: splash.navigate(0)
                 }
                 Repeater {
@@ -319,7 +474,7 @@ Window {
             id: home
             anchors.fill: parent
             anchors.leftMargin: rail.width
-            anchors.topMargin: splash.compact ? 12 : 22
+            anchors.topMargin: splash.compact || splash.shortOverview ? 12 : 22
             anchors.bottomMargin: 6
             readonly property int inset: Math.max(splash.compact ? 16 : Math.round(width * 0.045), Math.floor((width - 1500) / 2))
             spacing: 12
@@ -406,7 +561,7 @@ Window {
                     id: pages
                     x: home.inset
                     width: Math.max(0, scroll.width - 2 * home.inset)
-                    spacing: splash.compact ? 14 : 20
+                    spacing: splash.shortOverview ? 12 : splash.compact ? 14 : 18
                     Flow {
                         visible: splash.page === 1
                         Layout.fillWidth: true
@@ -435,7 +590,7 @@ Window {
                             Layout.fillHeight: true
                             Layout.preferredWidth: 585
                             Layout.minimumWidth: 0
-                            Layout.preferredHeight: mainBlock.columns === 1 ? 235 : Math.min(500, splash.height * 0.48, pages.width * 0.40)
+                            Layout.preferredHeight: mainBlock.columns === 1 ? 235 : Math.min(465, splash.height * 0.40, pages.width * 0.36)
                             Layout.minimumHeight: headline.implicitHeight + 60
                             zoom: 1.37
                             focusX: 0
@@ -493,11 +648,14 @@ Window {
                                     columns: headline.width < newButton.implicitWidth + openButton.implicitWidth + 10 ? 1 : 2
                                     columnSpacing: 10
                                     rowSpacing: 6
-                                    component CoverButton: SettingsActionButton {
+                                    component CoverButton: Button {
                                         id: coverButton
                                         required property bool primary
                                         Layout.minimumHeight: 40
                                         horizontalPadding: 16
+                                        icon.width: 16
+                                        icon.height: 16
+                                        icon.color: coverButton.primary ? "#18191e" : "white"
                                         font.weight: Font.DemiBold
                                         palette.buttonText: primary ? "#18191e" : "white"
                                         background: Rectangle {
@@ -545,16 +703,137 @@ Window {
                             onCreate: advanced => splash.launch(advanced ? {type: 2, key: ""} : {type: 4})
                         }
                     }
-                    RowLayout {
+                    Rectangle {
+                        id: pluginBar
+                        objectName: "homePluginBar"
                         Layout.fillWidth: true
                         visible: splash.overview
-                        SectionTitle { Layout.fillWidth: true; text: KI18n.i18n("Quick actions") }
-                        SettingsActionButton {
-                            flat: true
-                            text: splash.pluginLabel
-                            icon.name: "plugins"
-                            onClicked: splash.navigate(3)
+                        implicitHeight: pluginLayout.implicitHeight + 2 * pluginLayout.anchors.topMargin
+                        radius: 8
+                        border.color: Qt.alpha(splash.palette.link, 0.24)
+                        gradient: Gradient {
+                            orientation: Gradient.Horizontal
+                            GradientStop { position: 0; color: Qt.alpha(splash.palette.link, 0.10) }
+                            GradientStop { position: 1; color: Qt.alpha(splash.palette.link, 0.035) }
                         }
+                        GridLayout {
+                            id: pluginLayout
+                            anchors.fill: parent
+                            anchors.margins: splash.shortOverview ? 8 : 12
+                            anchors.leftMargin: 18
+                            anchors.rightMargin: 18
+                            columns: width < pluginActions.implicitWidth + 440 ? 1 : 2
+                            columnSpacing: 16
+                            rowSpacing: 10
+                            AbstractButton {
+                                id: pluginIntro
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                implicitHeight: contentItem.implicitHeight
+                                text: KI18n.i18n("Extend the editor")
+                                Accessible.description: pluginHint.text
+                                hoverEnabled: true
+                                onClicked: splash.navigate(3)
+                                contentItem: RowLayout {
+                                    spacing: 16
+                                    Item {
+                                        Layout.preferredWidth: 86
+                                        Layout.preferredHeight: 40
+                                        Repeater {
+                                            model: ["video", "plugins", "waveform"]
+                                            delegate: Rectangle {
+                                                required property int index
+                                                required property string modelData
+                                                width: 36
+                                                height: 36
+                                                y: 2
+                                                x: index * 25
+                                                z: index === 1 ? 1 : 0
+                                                rotation: (index - 1) * 12
+                                                radius: 7
+                                                color: index === 1 ? splash.palette.highlight : splash.palette.window
+                                                border.color: Qt.alpha(splash.palette.windowText, 0.10)
+                                                Glyph {
+                                                    anchors.centerIn: parent
+                                                    source: modelData
+                                                    color: index === 1 ? splash.palette.highlightedText : splash.palette.link
+                                                }
+                                            }
+                                        }
+                                    }
+                                    ColumnLayout {
+                                        spacing: 3
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: pluginIntro.text
+                                            color: pluginIntro.hovered || pluginIntro.visualFocus ? splash.palette.link : splash.palette.windowText
+                                            font.pixelSize: 16
+                                            font.weight: Font.DemiBold
+                                            wrapMode: Text.Wrap
+                                        }
+                                        Label {
+                                            id: pluginHint
+                                            Layout.fillWidth: true
+                                            text: KI18n.i18n("Choose a plugin from the library or drop a file here")
+                                            color: splash.muted
+                                            font.pixelSize: 12
+                                            wrapMode: Text.Wrap
+                                        }
+                                    }
+                                }
+                            }
+                            RowLayout {
+                                id: pluginActions
+                                Layout.alignment: Qt.AlignRight
+                                Layout.fillWidth: false
+                                Layout.maximumWidth: Math.min(implicitWidth, pluginLayout.width)
+                                spacing: 14
+                                PluginDropCard {
+                                    inlineMode: true
+                                    Layout.minimumWidth: 0
+                                }
+                                Button {
+                                    id: pluginsButton
+                                    objectName: "homePlugins"
+                                    text: splash.pluginLabel
+                                    icon.name: "arrow-right"
+                                    icon.width: 16
+                                    icon.height: 16
+                                    icon.color: splash.palette.window
+                                    LayoutMirroring.enabled: true
+                                    horizontalPadding: 15
+                                    spacing: 9
+                                    implicitHeight: Math.max(38, implicitContentHeight + 16)
+                                    font.weight: Font.Medium
+                                    palette.buttonText: splash.palette.window
+                                    background: Rectangle {
+                                        radius: 6
+                                        color: splash.palette.windowText
+                                        opacity: pluginsButton.down ? 0.72 : pluginsButton.hovered ? 0.87 : 1
+                                        border.width: pluginsButton.visualFocus ? 2 : 0
+                                        border.color: splash.palette.link
+                                    }
+                                    onClicked: splash.navigate(3)
+                                }
+                            }
+                        }
+                    }
+                    SettingsNotice {
+                        id: notice
+                        objectName: "homePluginNotice"
+                        visible: (splash.overview || splash.page === 3) && !!text
+                        text: splash.importNotice
+                        warning: splash.importWarning
+                        positive: !warning
+                        actionText: KI18n.i18n("Close")
+                        onActionTriggered: splash.importNotice = ""
+                    }
+                    SectionTitle {
+                        Layout.fillWidth: true
+                        visible: splash.overview
+                        text: KI18n.i18n("Quick actions")
                     }
                     GridLayout {
                         Layout.fillWidth: true
@@ -579,7 +858,7 @@ Window {
                                     spacing: 6
                                     WelcomeCover {
                                         Layout.fillWidth: true
-                                        Layout.preferredHeight: Math.min(width * 0.54, Math.max(105, splash.height * 0.22))
+                                        Layout.preferredHeight: Math.min(width * 0.54, Math.max(82, splash.height - 636))
                                         focusY: feature.modelData.image === "portrait" ? 0.16 : 0.5
                                         source: "qrc:/pics/welcome-" + feature.modelData.image + ".webp"
                                         shaded: false
@@ -591,7 +870,17 @@ Window {
                                             height: 32
                                             radius: 7
                                             color: "#b5111419"
-                                            Glyph { anchors.centerIn: parent; source: feature.modelData.symbol; color: "white" }
+                                            ToolButton {
+                                                anchors.centerIn: parent
+                                                enabled: false
+                                                Accessible.ignored: true
+                                                background: null
+                                                padding: 0
+                                                icon.name: feature.modelData.symbol
+                                                icon.color: "white"
+                                                icon.width: 18
+                                                icon.height: 18
+                                            }
                                         }
                                         Rectangle {
                                             anchors.fill: parent
@@ -646,6 +935,7 @@ Window {
                         delegate: ColumnLayout {
                             id: section
                             readonly property alias buttons: entries
+                            readonly property alias importCard: addPlugin
                             required property var modelData
                             required property int index
                             readonly property var rows: splash.visibleGroups[index] ?? []
@@ -683,18 +973,34 @@ Window {
                             }
                             Label {
                                 Layout.fillWidth: true
-                                visible: splash.page === 3 && (section.rows.length === 0 || (section.index === 4 && splash.catalogFailed))
+                                visible: splash.page === 3 && ((section.rows.length === 0 && (section.index !== 3 || !!splash.query))
+                                          || (section.index === 4 && splash.catalogFailed))
                                 color: splash.muted
                                 wrapMode: Text.Wrap
                                 text: section.index === 4 && splash.catalogLoading ? KI18n.i18n("Loading…")
                                     : section.index === 4 && splash.catalogFailed ? (splash.available.length ? KI18n.i18n("Showing the last available catalog.") : KI18n.i18n("Catalog unavailable."))
-                                    : section.index === 3 && !splash.query ? KI18n.i18n("No plugins installed yet.") : KI18n.i18n("No results")
+                                    : KI18n.i18n("No results")
                             }
                             Flow {
                                 id: cards
                                 Layout.fillWidth: true
                                 spacing: 10
                                 readonly property int columns: Math.max(1, Math.min(4, Math.floor(width / (section.index >= 3 ? 340 : 260))))
+                                readonly property real cardWidth: Math.floor((width - (columns - 1) * spacing) / columns)
+                                // Keep the eight recent profiles aligned even when a translated name wraps.
+                                readonly property real profileHeight: {
+                                    let tallest = 44
+                                    if (section.index === 1) {
+                                        for (let i = 0; i < entries.count; ++i)
+                                            tallest = Math.max(tallest, entries.itemAt(i)?.contentItem.implicitHeight ?? 0)
+                                    }
+                                    return Math.ceil(tallest) + 22
+                                }
+                                PluginDropCard {
+                                    id: addPlugin
+                                    visible: section.index === 3 && splash.page === 3
+                                    width: cards.cardWidth
+                                }
                                 Repeater {
                                     id: entries
                                     model: section.rows
@@ -709,8 +1015,8 @@ Window {
                                         enabled: !modelData.installed
                                         objectName: modelData.installed ? "installedPlugin" : modelData.url ? "storePlugin" : "welcomeResult"
                                         Accessible.name: text
-                                        width: Math.floor((cards.width - (cards.columns - 1) * cards.spacing) / cards.columns)
-                                        height: Math.max(76, contentItem.implicitHeight + 24)
+                                        width: cards.cardWidth
+                                        height: section.index === 1 ? cards.profileHeight : Math.max(76, contentItem.implicitHeight + 24)
                                         padding: 12
                                         hoverEnabled: true
                                         ToolTip.visible: hovered && !remove.hovered
@@ -727,7 +1033,19 @@ Window {
                                                 implicitHeight: 37
                                                 radius: 6
                                                 color: Qt.alpha(splash.palette.link, 0.11)
+                                                Rectangle {
+                                                    visible: section.index === 1
+                                                    anchors.centerIn: parent
+                                                    readonly property real aspect: row.modelData.aspect || 16 / 9
+                                                    width: Math.round(20 * Math.min(1, aspect))
+                                                    height: Math.round(20 * Math.min(1, 1 / aspect))
+                                                    color: "transparent"
+                                                    radius: 2
+                                                    border.color: splash.palette.link
+                                                    border.width: 2
+                                                }
                                                 Glyph {
+                                                    visible: section.index !== 1
                                                     anchors.centerIn: parent
                                                     color: splash.palette.link
                                                     source: row.modelData.symbol || (row.modelData.generator ? "tools-wizard" : "plugins")
@@ -759,17 +1077,17 @@ Window {
                                             }
                                             Label {
                                                 visible: !!row.modelData.url
-                                                text: KI18n.i18n("Store")
+                                                text: KI18n.i18n("Details")
                                                 color: splash.palette.link
                                                 wrapMode: Text.Wrap
                                                 Layout.maximumWidth: row.width * 0.3
                                             }
                                             Glyph {
                                                 visible: section.index >= 3
-                                                source: row.modelData.installed ? "dialog-ok" : "arrow-right"
+                                                source: row.modelData.installed ? (row.modelData.missing ? "download" : "dialog-ok") : "arrow-right"
                                                 opacity: 1
                                                 rotation: row.modelData.installed ? 0 : -45
-                                                color: row.modelData.installed ? "#18ac70" : splash.palette.link
+                                                color: splash.palette.link
                                             }
                                             SettingsIconButton {
                                                 id: remove

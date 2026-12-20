@@ -215,6 +215,7 @@ struct PluginGenerator {
      *  the edit (a picture to use as a reference), and stays off the timeline. */
     bool binOnly = false;
     bool isValid() const { return !id.isEmpty() && !fields.isEmpty(); }
+    bool requiresMedia() const;
     /** @brief @p values with every field they leave out at its default. A card
      *  writes the defaults into its own copy as it builds the form, and into the
      *  chat's only on the next edit — folding it is one — so the same settings

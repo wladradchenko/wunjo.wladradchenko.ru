@@ -948,7 +948,10 @@ TEST_CASE("Quick docks preserve project edits, column settings and panel state",
     REQUIRE(QMetaObject::invokeMethod(exitMotion, "click"));
     CHECK_FALSE(chat->rootObject()->property("motionMode").toBool());
     CHECK(motion->isVisible());
-    CHECK_FALSE(draft->isVisible());
+    REQUIRE(draft->isVisible());
+    REQUIRE(QMetaObject::invokeMethod(draft, "click"));
+    CHECK_FALSE(chat->rootObject()->property("draft").toString().isEmpty());
+    REQUIRE(chat->rootObject()->setProperty("draft", QString()));
     REQUIRE(chat->rootObject()->setProperty("binPanel", QVariant::fromValue(bin->rootObject())));
     REQUIRE(bin->rootObject()->setProperty("hasMedia", true));
     REQUIRE(QTest::qWaitFor([&] { return draft->isVisible() && draft->width() > 0; }));
@@ -963,6 +966,7 @@ TEST_CASE("Quick docks preserve project edits, column settings and panel state",
     REQUIRE(chat->rootObject()->setProperty("projectMonitor", QVariantMap{{u"timeline"_s, chatTimeline}}));
     CHECK(quick->isVisible());
     CHECK_FALSE(draft->isVisible());
+    CHECK_FALSE(motion->isVisible());
     CHECK_FALSE(chat->rootObject()->findChild<QObject *>(u"setupModel"_s));
     // Reformat a streaming reply in place without changing the stored Markdown.
     chat->externalStreamAssistant(u"**First"_s);

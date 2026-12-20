@@ -314,7 +314,8 @@ QVariantMap ChatPanelData::form(const QString &plugin, const QString &generator)
     for (const auto &action : card.actions) {
         actions << QVariantMap{{u"id"_s, action.id}, {u"label"_s, translated(action.label)}, {u"gate"_s, action.gate}};
     }
-    return {{u"title"_s, translated(card.title)}, {u"icon"_s, manifest.icon()}, {u"fields"_s, fields}, {u"actions"_s, actions}};
+    return {{u"title"_s, translated(card.title)}, {u"icon"_s, manifest.icon()}, {u"fields"_s, fields}, {u"actions"_s, actions},
+            {u"example"_s, manifest.preview(generator)}};
 }
 
 namespace {

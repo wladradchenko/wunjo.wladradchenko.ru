@@ -9985,10 +9985,6 @@ msgid "Turn a sequence of frames into a video"
 msgstr "Видео из последовательности кадров"
 
 #: src/dialogs/Splash.qml
-msgid "Store"
-msgstr "В магазин"
-
-#: src/dialogs/Splash.qml
 msgid "Showing the last available catalog."
 msgstr "Показан последний загруженный каталог."
 
@@ -10025,8 +10021,16 @@ msgid "Catalog unavailable."
 msgstr "Каталог недоступен."
 
 #: src/dialogs/Splash.qml
-msgid "Available in the store"
-msgstr "Доступные в магазине"
+msgid "Extend the editor"
+msgstr "Расширьте возможности редактора"
+
+#: src/dialogs/Splash.qml
+msgid "Choose a plugin from the library or drop a file here"
+msgstr "Выберите плагин в библиотеке или перетащите файл сюда"
+
+#: src/dialogs/Splash.qml
+msgid "Drop the file to add the plugin"
+msgstr "Отпустите файл, чтобы добавить плагин"
 
 #: src/dialogs/Splash.qml
 msgid "A solid background for your video"
@@ -50259,8 +50263,6 @@ msgstr "Прослушать пример"
 #~ "%1.\n"
 #~ "Такая установка не затронет системные библиотеки."
 
-#~ msgid "Python environment"
-#~ msgstr "Окружение Python"
 
 #~ msgid "Use virtual environment (recommended)"
 #~ msgstr "Использовать виртуальную среду (рекомендуется)"
@@ -53529,3 +53531,66 @@ msgstr "Установка пакетов Python…"
 #: src/plugins/pluginenvironmentsettings.cpp
 msgid "Updating Python packages…"
 msgstr "Обновление пакетов Python…"
+
+msgid "Setup on first use"
+msgstr "Настройка при первом запуске"
+
+msgid "Added"
+msgstr "Добавлен"
+
+msgid "%1 added."
+msgstr "Плагин «%1» добавлен."
+
+msgid "%1, %2"
+msgstr "%1, %2"
+
+msgid "Click or drop a .wmplugin or .zip file here"
+msgstr "Нажмите или перетащите .wmplugin или .zip"
+
+msgid "Help me make a 15-second video. Ask which clips to import first."
+msgstr "Помоги мне смонтировать ролик на 15 секунд. Сначала спроси, какие клипы импортировать."
+
+msgid "Set up %1"
+msgstr "Настройка %1"
+
+msgid "Ready to use"
+msgstr "Готов к работе"
+
+msgid "Preparing the plugin…"
+msgstr "Подготовка плагина…"
+
+msgid "Download the components needed for first use."
+msgstr "Загрузите компоненты для первого запуска."
+
+msgid "Required files (%1)"
+msgstr "Необходимые файлы (%1)"
+
+msgid "Some files are unavailable. Check the plugin settings."
+msgstr "Некоторые файлы недоступны. Проверьте настройки плагина."
+
+msgid "Could not open the plugin setup window."
+msgstr "Не удалось открыть окно настройки плагина."
+
+msgid "The plugin is ready. Select the action again."
+msgstr "Плагин готов. Выберите действие ещё раз."
+
+msgid "Wait for the current operation to finish."
+msgstr "Дождитесь завершения текущей операции."
+
+msgid "Python environment"
+msgstr "Окружение Python"
+
+msgid "%1, %2%"
+msgstr "%1, %2%"
+
+msgid "Previous example"
+msgstr "Предыдущий пример"
+
+msgid "Next example"
+msgstr "Следующий пример"
+
+msgid "Source images"
+msgstr "Исходники"
+
+msgid "%1 fps"
+msgstr "%1 кадров/с"

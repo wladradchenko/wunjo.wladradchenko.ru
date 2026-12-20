@@ -117,7 +117,7 @@ private:
     void refreshMonitorActions();
     bool monitorContextCurrent();
     QVariantMap m_chatContext;
-    void updateChatContext(const QString &target, const QString &name);
+    void updateChatContext(const QString &name);
     MenuModel *m_monitorMenu{nullptr};
     QList<int> m_monitorSelection;
     int m_monitorMainItem{-1};

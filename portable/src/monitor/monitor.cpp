@@ -16,6 +16,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "core.h"
 #include "plugins/plugineffects.h"
 #include "plugins/pluginmanager.h"
+#include "plugins/pluginsetup.h"
 #include "dialogs/markerdialog.h"
 #include "doc/wunjodoc.h"
 #include "doc/kthumb.h"
@@ -628,6 +629,20 @@ void Monitor::showFaceMenu(int index)
                                     input.insert(QStringLiteral("face"), face);
                                     PluginManager::instance().runPlugin(pluginId, input);
                                 }});
+            }
+            for (auto &entry : entries) {
+                entry.trigger = [this, id = plugin.id(), binId, position, faces, trigger = std::move(entry.trigger)] {
+                    const auto resume = [this, binId, position, faces, trigger] {
+                        if (m_faceOverlayBinId == binId && m_faceOverlaySourcePos == position && m_glMonitor->getControllerProxy()->detectedFaces() == faces) {
+                            trigger();
+                        } else {
+                            pCore->displayMessage(i18n("The plugin is ready. Select the action again."), InformationMessage);
+                        }
+                    };
+                    if (!PluginSetup::defer(id, this, resume)) {
+                        trigger();
+                    }
+                };
             }
             PluginEffects::addToMenu(menu, plugin, entries);
         }

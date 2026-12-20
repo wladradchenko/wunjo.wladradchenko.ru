@@ -11,6 +11,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include <KLocalizedString>
 
+#include <algorithm>
 #include <QDir>
 #include <QUrl>
 #include <QDomDocument>
@@ -43,29 +44,87 @@ const QStringList kTargets = {QStringLiteral("video"), QStringLiteral("audio"), 
 const QStringList kKnownOs = {QStringLiteral("linux"), QStringLiteral("windows"), QStringLiteral("macos")};
 } // namespace
 
+bool PluginGenerator::requiresMedia() const
+{
+    return std::any_of(fields.cbegin(), fields.cend(), [](const PluginField &field) {
+        return field.required && (field.type == QLatin1String("media") || field.type == QLatin1String("media_list"));
+    });
+}
+
 QVariantMap PluginManifest::preview(const QString &action) const
 {
     using namespace Qt::StringLiterals;
     const auto entry = m_previews.value(action).toObject();
-    QVariantMap result;
     if (entry.isEmpty()) {
-        return result;
+        return {};
     }
     const auto base = QDir(m_rootDir).canonicalPath();
-    for (const auto &key : {u"image"_s, u"before"_s, u"audio"_s}) {
-        const auto name = entry.value(key).toString();
+    const auto asset = [&base](const QString &name, const QString &kind) -> QUrl {
         if (base.isEmpty() || name.isEmpty() || QDir::isAbsolutePath(name)) {
-            continue;
+            return {};
         }
         const QFileInfo file(QDir(base), name);
         const auto path = file.canonicalFilePath();
         const auto suffix = QFileInfo(path).suffix().toLower();
-        const bool supported = key == u"audio" ? suffix == u"wav" : suffix == u"webp" || suffix == u"jpg" || suffix == u"png";
+        const bool supported = kind == u"video" ? suffix == u"webm" || suffix == u"mp4"
+                               : kind == u"audio" ? suffix == u"wav" : suffix == u"webp" || suffix == u"jpg" || suffix == u"png";
         if (supported && path.startsWith(base + u'/') && file.isFile() && file.size() <= 4 * 1024 * 1024) {
-            result.insert(key, QUrl::fromLocalFile(path));
+            return QUrl::fromLocalFile(path);
+        }
+        return {};
+    };
+    const auto picture = [&asset](const QJsonObject &item) {
+        QVariantMap values;
+        const auto image = asset(item[u"image"_s].toString(), u"image"_s);
+        if (image.isEmpty()) {
+            return values;
+        }
+        values.insert(u"image"_s, image);
+        const auto before = asset(item[u"before"_s].toString(), u"image"_s);
+        if (!before.isEmpty()) {
+            values.insert(u"before"_s, before);
+            const auto comparison = asset(item[u"comparison"_s].toString(), u"video"_s);
+            if (!comparison.isEmpty()) {
+                values.insert(u"comparison"_s, comparison);
+            }
+        } else {
+            const auto video = asset(item[u"video"_s].toString(), u"video"_s);
+            if (!video.isEmpty()) {
+                values.insert(u"video"_s, video);
+            }
+        }
+        QVariantList references;
+        const auto inputs = item[u"inputs"_s].toArray();
+        for (int i = 0; i < inputs.size() && i < 4; ++i) {
+            const auto url = asset(inputs[i].toString(), u"image"_s);
+            if (!url.isEmpty()) {
+                references.append(url);
+            }
+        }
+        if (!references.isEmpty()) {
+            values.insert(u"inputs"_s, references);
+        }
+        return values;
+    };
+    auto result = picture(entry);
+    if (!result.isEmpty()) {
+        QVariantList alternatives;
+        const auto more = entry[u"more"_s].toArray();
+        for (int i = 0; i < more.size() && i < 5; ++i) {
+            const auto slide = picture(more[i].toObject());
+            if (!slide.isEmpty()) {
+                alternatives.append(slide);
+            }
+        }
+        if (!alternatives.isEmpty()) {
+            result.insert(u"more"_s, alternatives);
         }
     }
-    return result.contains(u"image"_s) || result.contains(u"audio"_s) ? result : QVariantMap{};
+    const auto audio = asset(entry[u"audio"_s].toString(), u"audio"_s);
+    if (!audio.isEmpty()) {
+        result.insert(u"audio"_s, audio);
+    }
+    return result;
 }
 
 PluginManifest PluginManifest::fromDir(const QString &dir, bool checkFolderName)

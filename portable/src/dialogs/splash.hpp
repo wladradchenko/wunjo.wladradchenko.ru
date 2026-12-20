@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "plugins/pluginmanager.h"
 #include <QQmlApplicationEngine>
 #include <QSet>
 
@@ -13,6 +14,7 @@ class QQmlComponent;
 class Splash : public QObject
 {
     Q_OBJECT
+    Q_PROPERTY(QVariantMap pendingImport READ pendingImport NOTIFY importChanged)
 
 public:
     Splash(const QString version, const QStringList urls, const QStringList profileIds, const QStringList profileNames, bool showWelcome, bool firstRun,
@@ -23,10 +25,16 @@ public:
     bool hasEventLoop() const;
     void setReady();
     Q_INVOKABLE void refreshCatalog();
+    QVariantMap pendingImport() const { return m_import.summary(); }
+    Q_INVOKABLE void inspectArchive(const QUrl &url);
+    Q_INVOKABLE void discardImport();
+    Q_INVOKABLE void importPlugin();
     Q_INVOKABLE QVariantMap checkHardware(bool decoding);
     Q_INVOKABLE QString setDecoding(bool enabled, const QStringList &selected);
 
 private:
+    void updatePlugins();
+    PluginManager::ImportCandidate m_import;
     void updateCatalog();
     QSet<QString> m_installedIds;
     QQmlApplicationEngine *m_engine;
@@ -49,6 +57,8 @@ private Q_SLOTS:
     void forgetProfile(const QString &path);
 
 Q_SIGNALS:
+    void importChanged();
+    void importMessage(const QString &message, bool warning);
     void openBlank();
     void openTool(QString target, QString plugin, QString generator);
     void openOtherFile();

@@ -18,17 +18,20 @@ Button {
     readonly property bool local: entry.kind === "local"
     readonly property string execution: local ? KI18n.i18nc("Plugin execution", "Local")
                                               : entry.kind === "api" ? KI18n.i18nc("Plugin execution", "Online") : ""
-    readonly property bool expanded: featured && !!sample.image && width >= 175 && !hero.failed
+    property bool enlarged: false
+    readonly property bool expanded: (featured || enlarged) && !!sample.image && width >= 175 && !hero.failed
     readonly property bool compact: plugin && !expanded && width >= 171
     readonly property int tileWidth: width >= 365 ? 78 : width >= 300 ? 62 : width >= 245 ? 48 : 36
     readonly property bool inlineStatus: width >= 325
-    text: entry.external ? KI18n.i18n("Learn more about %1", entry.label) : entry.label
+    text: entry.label
     Accessible.description: plugin ? [entry.provider, execution].join(", ") : ""
     icon.name: entry.symbol
     enabled: !!entry.command?.enabled && !!entry.command?.visible
     hoverEnabled: true
     padding: 0
-    implicitHeight: body.implicitHeight
+    horizontalPadding: width < 245 ? 8 : 10
+    topPadding: expanded ? horizontalPadding : 0
+    implicitHeight: body.implicitHeight + topPadding
     background: Rectangle {
         radius: 8
         color: card.down ? Qt.alpha(card.palette.link, 0.13)
@@ -37,125 +40,38 @@ Button {
         border.color: card.visualFocus || card.hovered ? card.palette.link : card.divider
     }
 
-    component Badge: Label {
-        padding: 3
-        leftPadding: 5
-        rightPadding: 5
-        font.pixelSize: 11
-        color: "white"
-        background: Rectangle { color: "#990b1017"; radius: 4 }
-    }
-
-    component Picture: Item {
-        id: picture
-        property bool large: false
-        property real split: 0.49
-        readonly property bool hasBefore: !!card.sample.before && originalImage.status === Image.Ready
-        readonly property bool failed: resultImage.status === Image.Error
-        clip: true
-        Image {
-            id: resultImage
-            anchors.fill: parent
-            source: card.sample.image || ""
-            sourceSize.width: 720
-            fillMode: Image.PreserveAspectCrop
-            asynchronous: true
-        }
-        Item {
-            height: parent.height
-            width: Math.round(parent.width * picture.split)
-            visible: picture.hasBefore
-            clip: true
-            Image {
-                id: originalImage
-                width: picture.width
-                height: picture.height
-                source: card.sample.before || ""
-                sourceSize.width: 720
-                fillMode: Image.PreserveAspectCrop
-                asynchronous: true
-            }
-        }
-        Rectangle {
-            visible: picture.hasBefore
-            width: 2
-            color: "white"
-            height: parent.height
-            x: Math.round(parent.width * picture.split) - 1
-            Rectangle {
-                anchors.centerIn: parent
-                visible: picture.large
-                width: 24
-                height: width
-                radius: 12
-                color: "white"
-                Row {
-                    anchors.centerIn: parent
-                    spacing: 2
-                    Repeater {
-                        model: 3
-                        delegate: Rectangle { width: 2; height: 9; radius: 1; color: "#333841" }
-                    }
-                }
-            }
-        }
-        Badge {
-            visible: picture.large
-            x: 7
-            y: 7
-            text: KI18n.i18n("Example")
-        }
-        Badge {
-            visible: picture.large && picture.hasBefore
-            x: 7
-            y: parent.height - height - 7
-            text: KI18n.i18nc("Plugin example", "Before")
-        }
-        Badge {
-            visible: picture.large && picture.hasBefore
-            x: parent.width - width - 7
-            y: parent.height - height - 7
-            text: KI18n.i18nc("Plugin example", "After")
-        }
-        HoverHandler {
-            enabled: slider.enabled
-            cursorShape: Qt.SplitHCursor
-        }
-        DragHandler {
-            id: slider
-            enabled: picture.large && picture.hasBefore
-            target: null
-            yAxis.enabled: false
-            cursorShape: Qt.SplitHCursor
-            onActiveTranslationChanged: {
-                if (active) picture.split = Math.min(0.94, Math.max(0.06, centroid.position.x / picture.width))
-            }
-        }
-    }
-
     contentItem: Column {
         id: body
-        Picture {
+        PluginPreview {
             id: hero
-            large: true
+            example: card.sample
+            playing: card.hovered || card.visualFocus
+            collapsible: !card.featured
+            onCollapse: card.enlarged = false
             visible: card.expanded
-            width: Math.max(0, parent.width - 2)
-            x: 1
-            height: visible ? Math.round(width * 0.45) : 0
+            width: parent.width
+            height: visible ? implicitHeight : 0
         }
         RowLayout {
             width: parent.width
             height: Math.max(40, implicitHeight + (card.plugin ? 20 : 16))
             spacing: card.width < 245 ? 6 : 9
-            Item { Layout.preferredWidth: 2 }
             Rectangle {
                 visible: card.compact && !card.sample.audio
                 Layout.preferredWidth: card.tileWidth
                 Layout.preferredHeight: card.width < 245 ? 40 : 48
                 color: Qt.alpha(card.palette.windowText, 0.055)
                 radius: 5
-                Picture {
+                PluginPreview {
                     id: thumbnail
+                    example: card.sample
+                    compact: true
+                    playing: card.hovered || card.visualFocus
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: card.enlarged = true
+                    }
                     anchors.fill: parent
                     visible: !!card.sample.image && !failed
                 }
@@ -196,6 +112,7 @@ Button {
                     radius: 5
                     color: Qt.alpha(card.palette.link, listen.hovered ? 0.23 : 0.13)
                     Row {
+                        id: waveform
                         anchors.centerIn: parent
                         visible: parent.width >= 60
                         spacing: 1
@@ -205,7 +122,7 @@ Button {
                                 required property int index
                                 width: 1
                                 height: 4 + 26 * Math.abs(Math.sin(index * 7.4) * Math.cos(index * 0.42))
-                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.verticalCenter: waveform.verticalCenter
                                 color: card.palette.link
                             }
                         }
@@ -300,7 +217,6 @@ Button {
                 color: card.palette.windowText
                 opacity: 0.65
             }
-            Item { Layout.preferredWidth: 1 }
         }
     }
 }
