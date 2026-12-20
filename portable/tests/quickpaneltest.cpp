@@ -1023,6 +1023,73 @@ TEST_CASE("Effect presets have a clickable row and load the selected preset", "[
     CHECK(window->property("currentPreset").toString() == u"Cool"_s);
 }
 
+TEST_CASE("A command over the timeline does not seek the track underneath", "[quickpanel][menu][pointer]")
+{
+    QQmlEngine engine;
+    KLocalization::setupLocalizedContext(&engine);
+    QQuickWindow window;
+    window.resize(660, 420);
+    QQmlComponent surface(&engine);
+    surface.setData(R"(
+        import QtQuick
+        MouseArea {
+            width: 660; height: 420
+            property int frame: 77
+            onPressed: mouse => frame = Math.round(mouse.x)
+        }
+    )", QUrl());
+    std::unique_ptr<QQuickItem> track(qobject_cast<QQuickItem *>(surface.create()));
+    REQUIRE(track);
+    track->setParentItem(window.contentItem());
+    window.show();
+    REQUIRE(QTest::qWaitForWindowExposed(&window));
+    MenuModel menu;
+    QAction *command = nullptr;
+    SECTION("Cut Clip")
+    {
+        command = menu.addAction(u"Cut Clip"_s);
+    }
+    SECTION("Markers submenu")
+    {
+        command = menu.addMenu(u"Markers"_s)->addAction(u"Add Marker"_s);
+    }
+    REQUIRE(command);
+    command->setObjectName(u"trackCommand"_s);
+    int frame = -1;
+    QObject::connect(command, &QAction::triggered, &window, [&] { frame = track->property("frame").toInt(); });
+    auto *popup = QuickMenu::popup(&menu, track.get(), track->mapToGlobal({160, 160}));
+    REQUIRE(popup);
+    REQUIRE(QTest::qWaitFor([&] { return popup->property("opened").toBool(); }));
+    if (menu.actions().first() != command) {
+        auto *content = popup->property("contentItem").value<QQuickItem *>();
+        REQUIRE(content);
+        QTest::keyClick(content->window(), Qt::Key_Down);
+        QTest::keyClick(content->window(), Qt::Key_Right);
+    }
+    QQuickItem *row = nullptr;
+    REQUIRE(QTest::qWaitFor([&] {
+        row = popup->findChild<QQuickItem *>(u"trackCommand"_s);
+        return row && row->window() && row->isVisible();
+    }));
+    const auto point = window.mapFromGlobal(row->mapToGlobal(row->boundingRect().center()).toPoint());
+    REQUIRE(track->contains(point));
+    auto *menuWindow = row->window();
+    REQUIRE(menuWindow);
+    const auto menuPoint = row->mapToScene(row->boundingRect().center()).toPoint();
+    QTest::mousePress(menuWindow, Qt::LeftButton, Qt::NoModifier, menuPoint);
+    if (menuWindow != &window) {
+        // Replay the extra owner-window delivery observed with an X11 popup grab.
+        QMouseEvent replay(QEvent::MouseButtonPress, point, window.mapToGlobal(point), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(&window, &replay);
+    }
+    QTest::mouseRelease(menuWindow, Qt::LeftButton, Qt::NoModifier, menuPoint);
+    REQUIRE(QTest::qWaitFor([&] { return frame >= 0; }));
+    CHECK(frame == 77);
+    CHECK(track->property("frame").toInt() == 77);
+    QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, {111, 120});
+    CHECK(track->property("frame").toInt() == 111);
+}
+
 TEST_CASE("Menu actions can open a modal dialog and replace their menu host", "[quickpanel][menu]")
 {
     QQmlEngine engine;
@@ -1450,6 +1517,187 @@ TEST_CASE("Shortcut files preserve toolbar order, unknown actions and cleared ke
     CHECK(loaded.value(u"razor_tool"_s) == keys);
     CHECK(loaded.value(u"plugin_command"_s).first() == QKeySequence(Qt::Key_F8));
     CHECK(CommandFile::schemePath(u"../other"_s).isEmpty());
+}
+
+TEST_CASE("Chat preview thumbnails activate the same draft as their captions", "[quickpanel][chat][pointer]")
+{
+    QQmlEngine engine;
+    KLocalization::setupLocalizedContext(&engine);
+    QQmlComponent component(&engine);
+    component.setData(R"(
+        import QtQuick
+        import online.wunjo.make
+        Window {
+            visible: true
+            width: 360
+            height: 360
+            property string result
+            ChatMessages {
+                objectName: "suggestionsThread"
+                anchors.fill: parent
+                panel: QtObject {
+                    id: panel
+                    objectName: "suggestionsPanel"
+                    property var projectMonitor: ({timeline: panel})
+                    property var chatContext: ({choices: [
+                        {label: "Import", symbol: "list-add", command: {objectName: "add_clip"}},
+                        {label: "Mask", symbol: "edit-cut", command: {visible: true, enabled: true}},
+                        {label: "Effect", symbol: "plugins", provider: "Example", command: {visible: true, enabled: true}},
+                        {label: "Audio", symbol: "plugins", provider: "Example", example: {audio: "sample.wav"},
+                         command: {visible: true, enabled: true}}
+                    ]})
+                    function triggerChatAction(command) { result = command.objectName }
+                    property bool motionMode: false
+                    property bool thinking: false
+                    property bool busy: false
+                    property string draft: ""
+                    property var attachments: []
+                    property var messages: []
+                    property color divider: "gray"
+                    function prepareEdit(prompt) { result = prompt }
+                }
+            }
+        }
+    )", QUrl());
+    INFO(component.errorString().toStdString());
+    std::unique_ptr<QQuickWindow> window(qobject_cast<QQuickWindow *>(component.create()));
+    REQUIRE(window);
+    REQUIRE(QTest::qWaitForWindowExposed(window.get()));
+    for (int width : {360, 285, 200}) {
+        window->setWidth(width);
+        auto *add = window->findChild<QQuickItem *>(u"chatAddClip"_s);
+        REQUIRE(add);
+        REQUIRE(QTest::qWaitFor([&] { return add->isVisible() && add->width() == width - 14; }));
+        QSignalSpy frame(window.get(), &QQuickWindow::afterAnimating);
+        window->update();
+        REQUIRE(frame.wait(1500));
+        auto *placeholder = add->findChild<QQuickItem *>(u"actionPlaceholder"_s);
+        REQUIRE(placeholder);
+        REQUIRE(placeholder->isVisible());
+        QTest::mouseClick(window.get(), Qt::LeftButton, {}, placeholder->mapToScene(placeholder->boundingRect().center()).toPoint());
+        CHECK(window->property("result").toString() == u"add_clip"_s);
+        window->setProperty("result", QString());
+        auto *others = window->findChild<QQuickItem *>(u"chatOtherActions"_s);
+        REQUIRE(others);
+        REQUIRE(others->isVisible());
+        auto *reference = add->findChild<QQuickItem *>(u"actionTile"_s);
+        REQUIRE(reference);
+        for (const auto &caption : {u"Mask"_s, u"Effect"_s, u"Audio"_s}) {
+            int count = 0;
+            bool found = false;
+            for (auto *card : add->parentItem()->childItems()) {
+                auto *tile = card->findChild<QQuickItem *>(u"actionTile"_s);
+                if (!card->isVisible() || !tile) {
+                    continue;
+                }
+                if (!tile->isVisible()) {
+                    tile = card->findChild<QQuickItem *>(u"audioTile"_s);
+                }
+                REQUIRE(tile);
+                REQUIRE(tile->isVisible());
+                CHECK(tile->size() == reference->size());
+                auto *title = card->findChild<QQuickItem *>(u"actionTitle"_s);
+                REQUIRE(title);
+                const auto rect = tile->mapRectToItem(card, tile->boundingRect());
+                CHECK(rect.left() > 0);
+                CHECK(rect.right() < title->mapToItem(card, QPointF()).x());
+                CHECK(rect.top() > 0);
+                CHECK(rect.bottom() < card->height());
+                found |= title->property("text").toString() == caption;
+                ++count;
+            }
+            CHECK(count == 4);
+            CHECK(found);
+            QTest::mouseClick(window.get(), Qt::LeftButton, {}, others->mapToScene(others->boundingRect().center()).toPoint());
+            window->update();
+            REQUIRE(frame.wait(1500));
+        }
+        for (const auto &name : {u"chatMotion"_s, u"chatEditDraft"_s}) {
+            auto *button = window->findChild<QQuickItem *>(name);
+            REQUIRE(button);
+            auto *thumb = button->findChild<QQuickItem *>(u"actionPreview"_s);
+            REQUIRE(thumb);
+            REQUIRE(QTest::qWaitFor([&] { return thumb->isVisible() && button->width() == width - 14; }));
+            const auto base = name == u"chatMotion"_s ? u"motion"_s : u"cut"_s;
+            CHECK(button->property("preview").toString() == base);
+            CHECK(QFileInfo(u":/previews/"_s + base + u".webm"_s).size() > 0);
+            CHECK_FALSE(QImage(u":/previews/"_s + base + u".jpg"_s).isNull());
+            CHECK(thumb->size() == reference->size());
+            const auto point = thumb->mapToScene(thumb->boundingRect().center()).toPoint();
+            QTest::mouseMove(window.get(), point);
+            REQUIRE(QTest::qWaitFor([&] { return thumb->property("playing").toBool(); }));
+            QTest::mouseClick(window.get(), Qt::LeftButton, Qt::NoModifier, point);
+            const QString prompt = window->property("result").toString();
+            REQUIRE_FALSE(prompt.isEmpty());
+            window->setProperty("result", QString());
+            const auto label = button->mapToScene({button->width() - 16, button->height() / 2}).toPoint();
+            QTest::mouseClick(window.get(), Qt::LeftButton, Qt::NoModifier, label);
+            CHECK(window->property("result").toString() == prompt);
+            window->setProperty("result", QString());
+        }
+    }
+    auto *actions = window->findChild<QQuickItem *>(u"chatQuickActions"_s);
+    auto *add = window->findChild<QQuickItem *>(u"chatAddClip"_s);
+    REQUIRE(actions);
+    REQUIRE(add);
+    auto *cards = add->parentItem();
+    const int bottom = qCeil(cards->mapToItem(actions, QPointF(0, cards->height())).y());
+    window->setHeight(bottom + 4);
+    REQUIRE(QTest::qWaitFor([&] { return actions->height() == bottom + 4; }));
+    CHECK(actions->property("contentHeight").toReal() <= actions->height());
+    window->setHeight(bottom - 8);
+    REQUIRE(QTest::qWaitFor([&] { return actions->height() == bottom - 8; }));
+    CHECK(actions->property("contentHeight").toReal() >= bottom);
+
+    SECTION("Video and audio page independently and use the newly selected clip's commands")
+    {
+        auto *panel = window->findChild<QObject *>(u"suggestionsPanel"_s);
+        auto *thread = window->findChild<QObject *>(u"suggestionsThread"_s);
+        auto *others = window->findChild<QQuickItem *>(u"chatOtherActions"_s);
+        REQUIRE(panel);
+        REQUIRE(thread);
+        REQUIRE(others);
+        auto select = [&](const QString &kind, const QString &name, int count) {
+            QVariantList choices;
+            for (int i = 0; i < count; ++i) {
+                const auto number = QString::number(i);
+                const QVariantMap command{{u"objectName"_s, QString(name + number)}, {u"visible"_s, true}, {u"enabled"_s, true}};
+                choices.append(QVariantMap{{u"command"_s, command}, {u"label"_s, QString(kind + number)}, {u"symbol"_s, u"plugins"_s}});
+            }
+            const QVariantMap context{{u"choices"_s, choices}, {u"selected"_s, true}, {u"target"_s, kind}, {u"name"_s, name}};
+            REQUIRE(panel->setProperty("chatContext", context));
+        };
+        auto labels = [&]() {
+            QStringList result;
+            for (auto *item : cards->childItems()) {
+                if (item->isVisible() && item->objectName().startsWith(u"chatChoice")) {
+                    result << item->property("text").toString();
+                }
+            }
+            return result.join(u',');
+        };
+        select(u"video"_s, u"first"_s, 7);
+        CHECK(labels() == u"video0,video1,video2,video3"_s);
+        REQUIRE(QMetaObject::invokeMethod(others, "click"));
+        CHECK(labels() == u"video4,video5,video6"_s);
+        select(u"audio"_s, u"voice"_s, 6);
+        CHECK(labels() == u"audio0,audio1,audio2"_s);
+        select(u"video"_s, u"second"_s, 7);
+        CHECK(labels() == u"video4,video5,video6"_s);
+        for (auto *item : cards->childItems()) {
+            if (item->objectName() == u"chatChoice0"_s) {
+                REQUIRE(QMetaObject::invokeMethod(item, "click"));
+            }
+        }
+        CHECK(window->property("result").toString() == u"second4"_s);
+        REQUIRE(QMetaObject::invokeMethod(thread, "advanceSuggestions"));
+        CHECK(labels() == u"video0,video1,video2,video3"_s);
+        select(u"audio"_s, u"voice"_s, 6);
+        CHECK(labels() == u"audio3,audio4,audio5"_s);
+        select(u"audio"_s, u"short"_s, 2);
+        CHECK(labels() == u"audio0,audio1"_s);
+        CHECK_FALSE(others->isVisible());
+    }
 }
 
 TEST_CASE("Monitor timecodes fit beside the frame arrows in both toolbar layouts", "[quickpanel][monitor]")

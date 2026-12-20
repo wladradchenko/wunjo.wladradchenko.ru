@@ -71,6 +71,9 @@ endforeach()
 
 find_package(Qt${QT_MAJOR_VERSION}Test REQUIRED CONFIG)
 target_link_libraries(quickpaneltest wunjoLibplugin Qt${QT_MAJOR_VERSION}::Test)
+qt_add_resources(quickpaneltest "chat_previews" PREFIX "/previews" BASE "${CMAKE_SOURCE_DIR}/data/previews"
+    FILES "${CMAKE_SOURCE_DIR}/data/previews/cut.jpg" "${CMAKE_SOURCE_DIR}/data/previews/cut.webm"
+        "${CMAKE_SOURCE_DIR}/data/previews/motion.jpg" "${CMAKE_SOURCE_DIR}/data/previews/motion.webm")
 qt_add_resources(quickpaneltest "quickpanel_marks" PREFIX "/pics" BASE "${CMAKE_SOURCE_DIR}/data/pics"
     FILES "${CMAKE_SOURCE_DIR}/data/pics/welcome.webp"
         "${CMAKE_SOURCE_DIR}/data/pics/welcome-falls.webp"

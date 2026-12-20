@@ -71,6 +71,11 @@ Control {
         thread.followLatest()
     }
 
+    function startNewSession() {
+        thread.advanceSuggestions()
+        controller.startNewSession()
+    }
+
     function prepareEdit(text: string) {
         if (!composer.draft.length) composer.insertTranscript(text)
     }
@@ -108,7 +113,7 @@ Control {
             SettingsIconButton {
                 symbol: "list-add"
                 label: KI18n.i18n("New chat")
-                onClicked: root.controller.startNewSession()
+                onClicked: root.startNewSession()
             }
             SettingsIconButton {
                 objectName: "chatHistory"

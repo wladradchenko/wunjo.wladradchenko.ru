@@ -125,6 +125,17 @@ msgstr "Что создать?"
 
 #: src/qml/ChatMessages.qml
 #, kde-format
+msgctxt "Show another set of chat suggestions"
+msgid "Others"
+msgstr "Другие"
+
+#: src/qml/ChatMessages.qml
+#, kde-format
+msgid "Show other actions"
+msgstr "Показать другие действия"
+
+#: src/qml/ChatMessages.qml
+#, kde-format
 msgid "Make a 15-second video"
 msgstr "Собрать ролик на 15 с"
 

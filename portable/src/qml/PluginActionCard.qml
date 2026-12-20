@@ -20,8 +20,9 @@ Button {
                                               : entry.kind === "api" ? KI18n.i18nc("Plugin execution", "Online") : ""
     property bool enlarged: false
     readonly property bool expanded: (featured || enlarged) && !!sample.image && width >= 175 && !hero.failed
-    readonly property bool compact: plugin && !expanded && width >= 171
-    readonly property int tileWidth: width >= 365 ? 78 : width >= 300 ? 62 : width >= 245 ? 48 : 36
+    readonly property bool compact: !expanded && (width >= 150 || !!sample.audio)
+    readonly property int tileWidth: width >= 300 ? 80 : width >= 245 ? 64 : 48
+    readonly property int tileHeight: tileWidth * 9 / 16
     readonly property bool inlineStatus: width >= 325
     text: entry.label
     Accessible.description: plugin ? [entry.provider, execution].join(", ") : ""
@@ -54,18 +55,23 @@ Button {
         }
         RowLayout {
             width: parent.width
-            height: Math.max(40, implicitHeight + (card.plugin ? 20 : 16))
+            height: Math.max(40, implicitHeight + (card.expanded ? 20 : 16))
             spacing: card.width < 245 ? 6 : 9
             Rectangle {
+                objectName: "actionTile"
                 visible: card.compact && !card.sample.audio
+                Layout.minimumWidth: card.tileWidth
                 Layout.preferredWidth: card.tileWidth
-                Layout.preferredHeight: card.width < 245 ? 40 : 48
+                Layout.preferredHeight: card.tileHeight
                 color: Qt.alpha(card.palette.windowText, 0.055)
                 radius: 5
                 PluginPreview {
                     id: thumbnail
+                    objectName: "actionPreview"
                     example: card.sample
                     compact: true
+                    // Built-in prompts use the entire card as one click target.
+                    enabled: card.plugin
                     playing: card.hovered || card.visualFocus
                     MouseArea {
                         anchors.fill: parent
@@ -76,6 +82,7 @@ Button {
                     visible: !!card.sample.image && !failed
                 }
                 Kirigami.Icon {
+                    objectName: "actionPlaceholder"
                     anchors.centerIn: parent
                     visible: !thumbnail.visible
                     width: 18
@@ -88,8 +95,10 @@ Button {
             }
             Button {
                 id: listen
+                objectName: "audioTile"
+                Layout.minimumWidth: card.tileWidth
                 Layout.preferredWidth: card.tileWidth
-                Layout.preferredHeight: 48
+                Layout.preferredHeight: card.tileHeight
                 visible: !!card.sample.audio
                 Accessible.name: playing ? KI18n.i18n("Stop") : KI18n.i18n("Play example")
                 readonly property bool playing: !!(player.item as MediaPlayer)?.playing
@@ -146,22 +155,16 @@ Button {
                     }
                 }
             }
-            Kirigami.Icon {
-                visible: !card.plugin && card.width >= 171
-                Layout.preferredWidth: 16
-                Layout.preferredHeight: 16
-                source: card.icon.name
-                isMask: true
-                color: card.palette.windowText
-            }
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 spacing: 3
                 Label {
+                    objectName: "actionTitle"
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     text: card.text
+                    color: card.palette.buttonText
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
                     font.pixelSize: card.width < 245 ? 12 : 14

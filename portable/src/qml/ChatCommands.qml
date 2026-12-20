@@ -151,7 +151,7 @@ EditorPopup {
                     symbol: "list-add"
                     command: "/new"
                     text: KI18n.i18n("New chat")
-                    onActivated: popup.panel.controller.startNewSession()
+                    onActivated: popup.panel.startNewSession()
                 }
                 Entry {
                     symbol: "document-open-recent"

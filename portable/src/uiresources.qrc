@@ -13,6 +13,12 @@
     <qresource prefix="/kxmlgui5/wunjo">
         <file>ui.rc</file>
     </qresource>
+    <qresource prefix="/previews">
+        <file alias="cut.jpg">../data/previews/cut.jpg</file>
+        <file alias="cut.webm">../data/previews/cut.webm</file>
+        <file alias="motion.jpg">../data/previews/motion.jpg</file>
+        <file alias="motion.webm">../data/previews/motion.webm</file>
+    </qresource>
     <qresource prefix="/data">
         <file alias="asset-help.json">../data/asset-help.json</file>
         <file alias="included_effects.txt">../data/included_effects.txt</file>

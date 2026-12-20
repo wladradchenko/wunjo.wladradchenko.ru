@@ -551,6 +551,7 @@ void TimelineWidget::refreshMonitorActions()
         }
     });
     updateChatContext(name);
+    m_chatContext.insert(QStringLiteral("target"), filter);
     Q_EMIT monitorActionsChanged();
 }
 
@@ -586,7 +587,8 @@ void TimelineWidget::updateChatContext(const QString &name)
     // leading clip entries on a selection, never generators or update links.
     auto actions = m_monitorMenu->actions();
     actions.removeLast(); // Settings already have a dedicated button in the chat header.
-    QList<QAction *> first, more, builtins;
+    QList<QList<QAction *>> rounds;
+    QList<QAction *> builtins;
     for (auto *action : std::as_const(actions)) {
         const auto key = action->objectName();
         if (key == u"add_clip") {
@@ -598,37 +600,32 @@ void TimelineWidget::updateChatContext(const QString &name)
             const auto commands = menu ? menu->actions() : QList<QAction *>{action};
             const int count = selected ? action->property("clipActionCount").toInt() : commands.size();
             for (int i = 0; i < count && i < commands.size() && !commands[i]->isSeparator(); ++i) {
-                (i ? more : first).append(commands[i]);
+                if (i == rounds.size()) {
+                    rounds.append(QList<QAction *>{});
+                }
+                rounds[i].append(commands[i]);
             }
         }
     }
-    // Reserve one place for a visual example without hiding the other plugins.
-    auto example = std::find_if(first.begin(), first.end(), [](QAction *entry) { return !entry->property("example").toMap().isEmpty(); });
-    if (example != first.end()) {
-        std::rotate(first.begin(), example, example + 1);
-    }
-    for (auto *command : std::as_const(first)) {
-        append(command, u"tools-wizard"_s);
-    }
-    // Keep illustrated clip commands accessible even with several plugins installed.
-    if (selected) {
-        more.removeIf([&append](QAction *entry) {
-            if (entry->property("example").toMap().isEmpty()) {
-                return false;
-            }
-            append(entry, u"tools-wizard"_s);
-            return true;
-        });
+    // Keep the complete sequence for the chat to page through, including
+    // secondary actions without examples. The monitor menu keeps its order.
+    if (!rounds.isEmpty()) {
+        auto first = rounds.takeFirst();
+        auto example = std::find_if(first.begin(), first.end(), [](QAction *entry) { return !entry->property("example").toMap().isEmpty(); });
+        if (example != first.end()) {
+            std::rotate(first.begin(), example, example + 1);
+        }
+        for (auto *command : std::as_const(first)) {
+            append(command, u"tools-wizard"_s);
+        }
     }
     for (auto *action : std::as_const(builtins)) {
         append(action, action->objectName() == u"audio_recognition" ? u"waveform"_s : u"tools-wizard"_s);
     }
-    for (auto *command : std::as_const(more)) {
-        // Only limit secondary suggestions, never the first action of a compatible plugin.
-        if (choices.size() >= 4) {
-            break;
+    for (const auto &round : std::as_const(rounds)) {
+        for (auto *command : round) {
+            append(command, u"tools-wizard"_s);
         }
-        append(command, u"tools-wizard"_s);
     }
     m_chatContext = {{u"selected"_s, selected}, {u"name"_s, name}, {u"choices"_s, choices}};
 }

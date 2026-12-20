@@ -3,6 +3,7 @@
 #include "core.h"
 
 #include "widgets/menumodel.h"
+#include <QMouseEvent>
 #include <QPointer>
 #include <QGuiApplication>
 #include <QScreen>
@@ -14,6 +15,42 @@
 using namespace Qt::StringLiterals;
 
 namespace {
+// With a native popup grab Qt can deliver the same press to the menu and
+// then its owner. A track under the menu would seek before the action runs.
+class PopupPressFilter final : public QObject
+{
+public:
+    explicit PopupPressFilter(QObject *popup)
+        : QObject(popup)
+    {
+    }
+
+private:
+    bool eventFilter(QObject *owner, QEvent *event) override
+    {
+        if (event->type() != QEvent::MouseButtonPress && event->type() != QEvent::MouseButtonDblClick) {
+            return false;
+        }
+        auto *content = parent()->property("contentItem").value<QQuickItem *>();
+        auto *popup = content ? content->window() : nullptr;
+        if (!popup || popup == owner || !popup->isVisible()) {
+            return false;
+        }
+        const auto point = static_cast<QMouseEvent *>(event)->globalPosition().toPoint();
+        if (popup->geometry().contains(point)) {
+            return true;
+        }
+        // Cascading submenus have separate windows outside the first menu.
+        for (auto *window : QGuiApplication::allWindows()) {
+            if (window->type() == Qt::Popup && window->isVisible() && window->geometry().contains(point)
+                && popup->isAncestorOf(window, QWindow::IncludeTransients)) {
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
 QObject *createPopup(const QString &componentName, QQuickItem *anchor, const QVariantMap &properties)
 {
     auto *engine = qmlEngine(anchor);
@@ -26,6 +63,7 @@ QObject *createPopup(const QString &componentName, QQuickItem *anchor, const QVa
     }
     popup->setParent(anchor);
     popup->setProperty("parent", QVariant::fromValue(anchor));
+    anchor->window()->installEventFilter(new PopupPressFilter(popup));
     QObject::connect(popup, SIGNAL(closed()), popup, SLOT(deleteLater()));
     return popup;
 }

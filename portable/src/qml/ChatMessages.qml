@@ -22,6 +22,11 @@ Item {
         Qt.callLater(scrollToLatest)
     }
 
+    function advanceSuggestions() {
+        start.offsets = Object.assign({}, start.nextOffsets)
+        start.contentY = 0
+    }
+
     function focusCard(cardId: string) {
         followLatest()
         Qt.callLater(() => {
@@ -47,7 +52,43 @@ Item {
         readonly property var choices: context.choices ?? []
         readonly property var addClip: choices.find(item => item.command?.objectName === "add_clip")
         readonly property bool editing: !context.selected && !!root.panel.binPanel?.hasMedia
-        contentHeight: cards.implicitHeight + 28
+        readonly property bool offerImport: !editing && !context.selected && !!addClip
+        // Keep only positions across context changes. The timeline recreates
+        // the actions and their clip-specific callbacks on each selection.
+        property var offsets: ({})
+        property var nextOffsets: ({})
+        readonly property var page: {
+            const group = context.selected ? context.target || "selection" : "empty"
+            const candidates = (context.choices ?? []).filter(item => item.command?.objectName !== "add_clip")
+            const total = candidates.length
+            const limit = context.selected ? 4 : offerImport ? 1 : 2
+            if (total <= limit) return { items: candidates, more: false }
+            // Balance pages so seven actions give 4 + 3 and six give 3 + 3.
+            // Only start another cycle after the last unseen action.
+            const offset = (offsets[group] ?? 0) % total
+            const remaining = total - offset
+            const pages = Math.ceil(remaining / limit)
+            const count = Math.max(limit - 1, Math.ceil(remaining / pages))
+            const items = []
+            for (let i = 0; i < count; ++i)
+                items.push(candidates[(offset + i) % total])
+            const example = items.findIndex(item => !!item.example?.image)
+            if (example > 0) items.unshift(items.splice(example, 1)[0])
+            return { items, group, more: true, next: (offset + count) % total }
+        }
+        // Advance only contexts actually shown during this chat.
+        readonly property var displayedPage: visible && !root.panel.motionMode ? page : null
+        onDisplayedPageChanged: {
+            if (displayedPage?.more) nextOffsets[displayedPage.group] = displayedPage.next
+        }
+        function showOthers() {
+            const updated = Object.assign({}, offsets)
+            updated[page.group] = page.next
+            offsets = updated
+            contentY = 0
+        }
+        readonly property real cardsBottom: cards.y + cards.implicitHeight
+        contentHeight: cardsBottom + (cardsBottom > height ? 12 : 0)
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar { width: 6 }
@@ -58,38 +99,54 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             width: Math.max(0, Math.min(400, start.width - 14))
             spacing: 8
-            Label {
+            RowLayout {
                 width: parent.width
-                bottomPadding: 5
-                text: root.panel.motionMode ? KI18n.i18n("What would you like to animate?") : start.context.name || (start.context.selected ? KI18n.i18n("Artificial Intelligence")
-                      : start.editing ? KI18n.i18n("What would you like to edit?") : KI18n.i18n("What would you like to create?"))
-                textFormat: Text.PlainText
-                wrapMode: Text.Wrap
-                maximumLineCount: 2
-                elide: Text.ElideMiddle
-                font.weight: Font.DemiBold
-                font.pixelSize: 16
-                HoverHandler { id: titleHover }
-                ToolTip.visible: titleHover.hovered && truncated
-                ToolTip.text: text
-            }
-            component Choice: SettingsActionButton {
-                id: choice
-                width: cards.width
-                display: width < 171 ? AbstractButton.TextOnly : AbstractButton.TextBesideIcon
-                horizontalPadding: width < 245 ? 8 : 10
-                spacing: 9
-                font.pixelSize: width < 171 ? 12 : 14
-                alignToStart: true
-                implicitHeight: Math.max(40, implicitContentHeight + 14 + topPadding)
-                background: Rectangle {
-                    radius: 8
-                    color: choice.down || choice.hovered ? Qt.alpha(choice.palette.link, 0.10) : choice.palette.window
-                    border.color: choice.visualFocus || choice.hovered ? choice.palette.link : root.panel.divider
+                spacing: 4
+                Label {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    bottomPadding: others.visible ? 0 : 5
+                    text: root.panel.motionMode ? KI18n.i18n("What would you like to animate?") : start.context.name || (start.context.selected ? KI18n.i18n("Artificial Intelligence")
+                          : start.editing ? KI18n.i18n("What would you like to edit?") : KI18n.i18n("What would you like to create?"))
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
+                    elide: Text.ElideMiddle
+                    font.weight: Font.DemiBold
+                    font.pixelSize: others.visible ? 15 : 16
+                    HoverHandler { id: titleHover }
+                    ToolTip.visible: titleHover.hovered && truncated
+                    ToolTip.text: text
                 }
+                SettingsActionButton {
+                    id: others
+                    objectName: "chatOtherActions"
+                    visible: !root.panel.motionMode && start.page.more
+                    flat: true
+                    horizontalPadding: 5
+                    icon.name: "view-refresh"
+                    text: KI18n.i18nc("Show another set of chat suggestions", "Others")
+                    display: cards.width < 270 ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
+                    Layout.maximumWidth: Math.max(34, cards.width * 0.36)
+                    font.pixelSize: 12
+                    ToolTip.visible: hovered
+                    ToolTip.text: KI18n.i18n("Show other actions")
+                    Accessible.name: ToolTip.text
+                    onClicked: start.showOthers()
+                }
+            }
+            component Choice: PluginActionCard {
+                property string preview: ""
+                width: cards.width
+                featured: false
+                divider: root.panel.divider
+                enabled: true
+                entry: ({ example: preview ? { image: "qrc:/previews/" + preview + ".jpg",
+                                              video: "qrc:/previews/" + preview + ".webm" } : {} })
             }
             Choice {
                 objectName: "chatMotion"
+                preview: "motion"
                 visible: !root.panel.motionMode && !start.context.selected
                 icon.name: "motion_path_animations"
                 text: KI18n.i18n("Create motion graphics")
@@ -97,6 +154,7 @@ Item {
             }
             Choice {
                 objectName: "chatEditDraft"
+                preview: "cut"
                 visible: !start.context.selected && !root.panel.motionMode
                 text: KI18n.i18n("Make a 15-second video")
                 icon.name: "edit-cut"
@@ -106,7 +164,7 @@ Item {
             }
             Choice {
                 objectName: "chatAddClip"
-                visible: !start.editing && !start.context.selected && !root.panel.motionMode && !!start.addClip
+                visible: start.offerImport && !root.panel.motionMode
                 text: start.addClip?.label ?? ""
                 icon.name: "list-add"
                 onClicked: start.timeline?.triggerChatAction(start.addClip.command, this)
@@ -118,7 +176,7 @@ Item {
                 text: KI18n.i18n("Describe a title, chart or animation. Include the text, duration and style.")
             }
             Repeater {
-                model: root.panel.motionMode ? [] : start.choices.filter(item => item.command?.objectName !== "add_clip")
+                model: root.panel.motionMode ? [] : start.page.items
                 delegate: PluginActionCard {
                     required property var modelData
                     required property int index
