@@ -15,6 +15,6 @@ QString revision(const QString &source);
 QJsonObject example(const QString &runtime);
 QJsonObject decodeScenes(const QString &json);
 QString addScene(QJsonObject &scenes, const QString &name, const QJsonObject &files);
-bool exportScene(const QString &parent, const QString &sceneId, const QJsonObject &files);
+bool exportScene(const QString &parent, const QString &sceneId, const QJsonObject &files, const QJsonObject &assets = {});
 QString idFromMedia(QString path, const QJsonObject &scenes);
 }

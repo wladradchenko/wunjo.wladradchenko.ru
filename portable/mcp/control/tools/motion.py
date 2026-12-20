@@ -60,6 +60,27 @@ def register(mcp, helpers):
         return send(ctx, "remove", scene_id=scene_id)
 
     @mcp.tool()
+    def motion_assets(ctx: Context, scene_id: str, include_bin: bool = False) -> str:
+        """List Motion media links and missing sources. Set include_bin for eligible Project Bin clips and bin_id values.
+        Returns metadata only. Read motion_skills("motion-media") before using media.
+        """
+        return send(ctx, "assets", scene_id=scene_id, include_bin=include_bin)
+
+    @mcp.tool()
+    def motion_attach_asset(ctx: Context, scene_id: str, bin_id: str, alias: str = "") -> str:
+        """Link a Project Bin image or video to a scene. An optional alias such as dancer must be unique.
+        Use the returned asset:// source in Picture or Video via motion_write. Does not edit JSX.
+        """
+        return send(ctx, "attach_asset", scene_id=scene_id, bin_id=bin_id, alias=alias)
+
+    @mcp.tool()
+    def motion_replace_asset(ctx: Context, scene_id: str, alias: str, bin_id: str, expected_uuid: str) -> str:
+        """Relink one alias to a new clip of the same kind. Pass the old link's uuid from motion_assets.
+        Preserves the JSX, animation and original Project Bin clip. Preview the result before rendering.
+        """
+        return send(ctx, "replace_asset", scene_id=scene_id, alias=alias, bin_id=bin_id, expected_uuid=expected_uuid)
+
+    @mcp.tool()
     def motion_read(ctx: Context, scene_id: str, file: str = "Scene.jsx") -> str:
         """Read a scene file and the revision needed to change it."""
         return send(ctx, "read", scene_id=scene_id, file=file)

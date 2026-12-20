@@ -227,6 +227,59 @@ class MotionTest(unittest.TestCase):
                                     for key in controls if key in colors))
                 self.assertNotEqual(rgba(preview, 0), bytes(w*h*4))
 
+    def test_project_bin_media(self):
+        files = {"Scene.jsx": """
+            import {Picture, Video} from 'wunjo'
+            export default function Scene({frame, fps, width, height}) {
+              return <>
+                <Video src="asset://dancer" width={width} height={height} time={frame/fps}/>
+                <Picture src="asset://logo" width="20" height="12"/>
+              </>
+            }
+        """}
+        with tempfile.TemporaryDirectory() as tmp:
+            movie = Path(tmp) / "video with spaces.mp4"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=96x54:r=24",
+                            "-frames:v", "12", "-c:v", "libx264", str(movie)], check=True)
+            original = movie.read_bytes()
+            photo = Path(tmp) / "фото.png"
+            with closing(Scene(snapshot(FIXTURES / "chart"), 160, 90, 25)) as chart:
+                photo.write_bytes(chart.png(15))
+            # A bin duration rounded up by one frame must still hold the last picture.
+            links = {"asset://dancer": dict(kind="video", path=str(movie), fps=24, seconds=.54),
+                     "asset://logo": dict(kind="image", path=str(photo))}
+            with closing(Scene(files, 96, 54, 24, bin_assets=links)) as scene:
+                last = scene.png(90)
+                self.assertNotEqual(scene.png(0), last)
+                self.assertEqual(scene.png(11), last)
+            trimmed = {"Scene.jsx": """
+                import {Sequence, Video} from 'wunjo'
+                export default function Scene({frame,fps,width,height}) {
+                  return <Sequence frame={frame} start={2} duration={4}>
+                    {local => <Video src="asset://dancer" time={(8+local)/fps} width={width} height={height}/>}
+                  </Sequence>
+                }
+            """}
+            with closing(Scene(trimmed, 96, 54, 24, bin_assets=links)) as scene:
+                self.assertNotEqual(scene.png(1), scene.png(2))
+                self.assertNotEqual(scene.png(5), scene.png(6))
+                self.assertEqual(scene.png(1), scene.png(6))
+            output = Path(tmp) / "preview.png"
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "render.py"), "-", "--bin-assets", "--width", "96", "--height", "54",
+                 "--fps", "24", "--output", str(output), "--frame", "11", "--pick"],
+                input=(json.dumps(links) + "\n" + json.dumps(files)).encode(), capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(output.read_bytes(), last)
+            self.assertIn(b'"dancer"', result.stdout)
+            self.assertIn(b'"logo"', result.stdout)
+            self.assertEqual(movie.read_bytes(), original)
+            self.assertTrue(photo.exists())
+            # A scene cannot manufacture a host link by supplying a JSON source.
+            files["links.json"] = json.dumps(links)
+            with closing(Scene(files, 96, 54, 24)) as scene, self.assertRaisesRegex(ValueError, "Missing asset://dancer"):
+                scene.png(0)
+
     def test_video_seek_and_blur(self):
         files = snapshot(FIXTURES / "lesson")
         with closing(Scene(files, 320, 180, 25)) as scene:

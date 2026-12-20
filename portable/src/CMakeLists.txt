@@ -81,6 +81,7 @@ list(APPEND wunjo_SRCS
     mainwindow.cpp
     mainwindowscripting.cpp
     motion/motionworkspace.cpp
+    motion/motionassets.cpp
     motion/motionfiles.cpp
     motion/motionselection.cpp
     mltconnection.cpp

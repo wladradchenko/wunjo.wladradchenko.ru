@@ -100,6 +100,11 @@ void checkMotionTabs(WunjoDoc &document, QQuickWindow *owner)
     }
     QJsonObject scenes;
     const auto id = MotionFiles::addScene(scenes, u"Titles"_s, files);
+    auto scene = scenes.value(id).toObject();
+    const auto missing = QUuid::createUuid().toString();
+    const QJsonObject links{{u"poster"_s, QJsonObject{{u"uuid"_s, missing}, {u"kind"_s, u"image"_s}, {u"name"_s, u"Old.png"_s}}}};
+    scene.insert(u"assets"_s, links);
+    scenes.insert(id, scene);
     document.setDocumentProperty(u"motionSources"_s, QString::fromUtf8(QJsonDocument(scenes).toJson(QJsonDocument::Compact)));
     auto *workspace = MotionWorkspace::current();
     REQUIRE(workspace);
@@ -119,6 +124,7 @@ void checkMotionTabs(WunjoDoc &document, QQuickWindow *owner)
         return result.toBool();
     };
     REQUIRE(run(u"refresh(); selectScene(scenes[0].scene_id); !dirty && editor.text.startsWith('export')"_s));
+    REQUIRE(run(u"assets.length === 1 && assets[0].missing && assets[0].src === 'asset://poster'"_s));
     REQUIRE(run(u"for (const path of files) load(path); tabs.length === 100"_s));
     auto *bar = view->findChild<QQuickItem *>(u"motionTabs"_s);
     REQUIRE(bar);
@@ -139,6 +145,13 @@ void checkMotionTabs(WunjoDoc &document, QQuickWindow *owner)
     const auto saved = MotionFiles::decodeScenes(document.getDocumentProperty(u"motionSources"_s));
     const auto sources = saved.value(id).toObject().value(u"files"_s).toObject();
     CHECK(sources.value(u"layer1/Caption.jsx"_s).toString().startsWith(u"// layer"));
+    CHECK(saved.value(id).toObject().value(u"assets"_s).toObject() == links);
+    const auto copy = workspace->request({{u"action"_s, u"duplicate"_s}, {u"scene_id"_s, id}}).value(u"scene_id"_s).toString();
+    REQUIRE(MotionFiles::validId(copy));
+    const auto detached = workspace->request({{u"action"_s, u"detach_asset"_s}, {u"scene_id"_s, copy},
+                                              {u"alias"_s, u"poster"_s}, {u"expected_uuid"_s, missing}});
+    CHECK(detached.value(u"removed"_s).toString() == u"poster"_s);
+    CHECK(run(u"refreshAssets(); assets.length === 1"_s));
     REQUIRE(view->close());
     QCoreApplication::sendPostedEvents(view, QEvent::DeferredDelete);
 }

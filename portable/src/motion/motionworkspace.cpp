@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "motionworkspace.h"
 #include "motionfiles.h"
+#include "motionassets.h"
 #include "bin/bin.h"
 #include "bin/clipcreator.hpp"
 #include "bin/projectfolder.h"
@@ -75,7 +76,7 @@ QVariantMap failure(const QString &message)
     return {{u"error"_s, message}};
 }
 
-void startRenderer(QProcess *worker, const QString &runtime, const QJsonObject &files, const QStringList &options)
+void startRenderer(QProcess *worker, const QString &runtime, const QJsonObject &files, const QJsonObject &inputs, const QStringList &options)
 {
     QStringList args;
     const auto uv = AbstractPythonInterface::uvExec();
@@ -93,8 +94,14 @@ void startRenderer(QProcess *worker, const QString &runtime, const QJsonObject &
     if (!WunjoSettings::ffmpegpath().isEmpty()) {
         args << u"--ffmpeg"_s << WunjoSettings::ffmpegpath();
     }
+    if (!inputs.isEmpty()) {
+        args << u"--bin-assets"_s;
+    }
     worker->setWorkingDirectory(runtime);
     worker->start(uv.isEmpty() ? u"python3"_s : uv, args + options);
+    if (!inputs.isEmpty()) {
+        worker->write(QJsonDocument(inputs).toJson(QJsonDocument::Compact) + '\n');
+    }
     worker->write(QJsonDocument(files).toJson(QJsonDocument::Compact) + '\n');
 }
 
@@ -247,7 +254,7 @@ QString MotionWorkspace::startPlayback(const QString &sceneId, int frame)
     }
     stopPlayback();
     m_playback = new MotionPlayback(this, frame, pCore->getCurrentFps());
-    startRenderer(m_playback, m_runtime, files, {u"--playback-from"_s, QString::number(frame)});
+    startRenderer(m_playback, m_runtime, files, MotionAssets::resolve(m_scenes.value(sceneId).toObject()), {u"--playback-from"_s, QString::number(frame)});
     m_playback->prime();
     return {};
 }
@@ -286,7 +293,8 @@ QString MotionWorkspace::pickElement(const QString &jobId, double x, double y) c
 
 bool MotionWorkspace::exportScene(const QString &sceneId, const QUrl &directory) const
 {
-    return directory.isLocalFile() && MotionFiles::exportScene(directory.toLocalFile(), sceneId, m_scenes.value(sceneId).toObject().value(u"files"_s).toObject());
+    const auto scene = m_scenes.value(sceneId).toObject();
+    return directory.isLocalFile() && MotionFiles::exportScene(directory.toLocalFile(), sceneId, scene.value(u"files"_s).toObject(), scene.value(u"assets"_s).toObject());
 }
 
 QString MotionWorkspace::sceneIdFromMedia(const QString &path)
@@ -495,6 +503,24 @@ QVariantMap MotionWorkspace::request(const QVariantMap &args)
     } else if (!validId(sceneId) || !validName(name)) {
         return failure(i18n("Scene not found."));
     }
+    if (action == u"assets") {
+        QVariantMap result{{u"assets"_s, MotionAssets::list(scene)}};
+        if (args.value(u"include_bin"_s).toBool()) {
+            result.insert(u"candidates"_s, MotionAssets::candidates());
+        }
+        return result;
+    }
+    if (action == u"attach_asset" || action == u"replace_asset" || action == u"detach_asset") {
+        auto result = MotionAssets::change(scene, args);
+        if (!result.contains(u"error"_s)) {
+            if (action == u"attach_asset" && files.value(u"Scene.jsx"_s) == example(m_runtime).value(u"Scene.jsx"_s)) {
+                result.insert(u"blank"_s, true);
+            }
+            m_scenes.insert(sceneId, scene);
+            saveScenes(sceneId);
+        }
+        return result;
+    }
     if (action == u"remove") {
         if (m_window && m_window->property("sceneId").toString() == sceneId && m_window->property("dirty").toBool()) {
             return failure(i18n("Save or discard the open draft before deleting this composition."));
@@ -536,6 +562,11 @@ QVariantMap MotionWorkspace::request(const QVariantMap &args)
     if (action == u"create" || action == u"write" || action == u"duplicate") {
         if (action != u"write") {
             sceneId = addScene(m_scenes, name, files);
+            if (action == u"duplicate" && scene.contains(u"assets"_s)) {
+                auto copy = m_scenes.value(sceneId).toObject();
+                copy.insert(u"assets"_s, scene.value(u"assets"_s));
+                m_scenes.insert(sceneId, copy);
+            }
         } else {
             scene.insert(u"files"_s, files);
             m_scenes.insert(sceneId, scene);
@@ -624,7 +655,8 @@ QVariantMap MotionWorkspace::render(const QString &sceneId, const QVariantMap &o
         }
     });
     const auto files = scene.value(u"files"_s).toObject();
-    connect(worker, &QProcess::finished, this, [this, worker, output, frame, sceneId, files, sheet, inspect, stem, sequence, position, playhead](int code, QProcess::ExitStatus status) {
+    const auto inputs = MotionAssets::resolve(scene);
+    connect(worker, &QProcess::finished, this, [this, worker, output, frame, sceneId, scene, inputs, sheet, inspect, stem, sequence, position, playhead](int code, QProcess::ExitStatus status) {
         worker->deleteLater();
         m_job[u"state"_s] = u"failed"_s;
         if (code || status != QProcess::NormalExit || !QFile::exists(output)) {
@@ -632,7 +664,7 @@ QVariantMap MotionWorkspace::render(const QString &sceneId, const QVariantMap &o
             m_job[u"error"_s] = error.isEmpty() ? i18n("Motion render failed.") : error.right(900);
             return;
         }
-        if (m_scenes.value(sceneId).toObject().value(u"files"_s).toObject() != files) {
+        if (m_scenes.value(sceneId).toObject() != scene || MotionAssets::resolve(scene) != inputs) {
             m_job[u"error"_s] = i18n("Scene changed during rendering. Render the new version.");
             return;
         }
@@ -681,7 +713,7 @@ QVariantMap MotionWorkspace::render(const QString &sceneId, const QVariantMap &o
         }
         m_job[u"state"_s] = u"done"_s;
     });
-    startRenderer(worker, m_runtime, files, args);
+    startRenderer(worker, m_runtime, files, inputs, args);
     worker->closeWriteChannel();
     return m_job;
 }

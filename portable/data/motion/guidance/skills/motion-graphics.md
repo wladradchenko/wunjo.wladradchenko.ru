@@ -13,7 +13,9 @@ nine indices. If you cannot open a returned path, request inline_image=true.
 Check the source when the client cannot see images. Do not guess from names.
 Read motion_skills(name) for each relevant part of the job.
 Use motion-timing for sequences, motion-controls for editable fields,
-motion-type for titles, motion-vectors for charts and motion-media for crops.
+motion-type for titles and motion-vectors for charts. Read motion-media for
+user images, footage, replacing media, tracking, object masks or compositing.
+Inspect motion_assets(scene_id) before editing a scene with project media.
 Names may repeat. Use the full scene_id for all operations on a scene.
 For a variation, use motion_duplicate(scene_id, name) and edit the returned
 new ID. The original and its linked clips stay intact. Only use motion_delete
@@ -37,8 +39,10 @@ the built-in 'wunjo' module. The latter exports Canvas, Group, Text, Path,
 Sequence, spring(frame, fps, options) and bezier(x1, y1, x2, y2).
 Limit the scene to 100 files and 6 MiB total, up to 128 KiB per code file
 and 4 MiB per JSON file.
-Use Picture or Video from 'wunjo' with an embedded src such as
-"media/lake.json", width, height and, for Video, time in source seconds.
+For Project Bin media, call motion_attach_asset and use its exact src,
+such as "asset://dancer", in Picture or Video from 'wunjo'. Supply width,
+height and, for Video, time in source seconds. Reuse existing embedded
+media paths such as "media/lake.json".
 Use Crop with a unique name and view={[x,y,width,height]} for a close-up.
 Blur accepts a unique name and radius 0 to 32. Use Label, Button, Cursor,
 Selection, measure, track and wrap from 'wunjo/ui'. Avoid reading large

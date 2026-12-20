@@ -63,6 +63,23 @@ uv run --script tests/motion/benchmark.py --fps 1 3600
    preserve both local drafts and leave the first project file untouched.
    Reload only the conflicting file and save again.
 
+## Project Bin media
+
+1. Import two local MP4 clips and one PNG. Include a video larger than the
+   scene source limit. Open a new scene, link the video as dancer and check
+   the preview, timeline scrub and playback. Check that its UUID and alias
+   survive saving and reopening the project.
+2. Select the video in the preview, replace it with the shorter video and
+   inspect its final frame. The source code should stay unchanged. Drag the
+   PNG into Motion, insert it into a JSX group and render both layers.
+3. Duplicate the scene. Use motion_assets, motion_attach_asset and
+   motion_replace_asset to edit just the copy. Reject an outdated UUID and
+   incompatible type. Delete an input from the bin in the disposable project
+   and replace the missing link with an existing clip.
+4. Check the compact and desktop layouts with both themes. Check that
+   unlinking never removes the original. Inspect the source export for the
+   link manifest and verify that original media bytes are absent.
+
 ## Agent checks in a disposable project
 
 Use the Motion quick action in an empty chat. Verify that the intro request

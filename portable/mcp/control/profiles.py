@@ -83,6 +83,9 @@ CORE_TOOLS = {
     # Motion has a dedicated guide index outside the general skills library.
     "motion_skills",
     "motion_scenes",
+    "motion_assets",
+    "motion_attach_asset",
+    "motion_replace_asset",
     "motion_create",
     "motion_duplicate",
     "motion_delete",
@@ -169,6 +172,7 @@ HOW TO WORK
      chat_tool_start, then chat_tool_end when it finishes, so the user sees it.
   For a Wunjo Motion request, read motion_skills("motion-graphics") first.
   Use motion_scenes to find compositions and motion_frames to inspect them.
+  Read motion_skills("motion-media") for Project Bin links, masks and tracking.
   Finish with motion_render (position=0 for an intro) and check motion_status.
   It places the clip on the timeline. Respect preview-only or bin-only requests.
 

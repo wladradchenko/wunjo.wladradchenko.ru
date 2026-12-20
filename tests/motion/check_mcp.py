@@ -39,6 +39,14 @@ class Editor:
             return json.dumps({"scene_id": SECOND, "name": "Вариант"})
         if request["action"] != "status":
             assert request["scene_id"] == SECOND and "name" not in request
+        if request["action"] == "assets":
+            assert request["include_bin"]
+            return '{"assets":[],"candidates":[{"bin_id":"7"}]}'
+        if request["action"] in ("attach_asset", "replace_asset"):
+            assert request["alias"] == "dancer" and request["bin_id"] == "7"
+            if request["action"] == "replace_asset":
+                assert request["expected_uuid"] == FIRST
+            return '{"src":"asset://dancer"}'
         if request["action"] == "remove":
             return json.dumps({"removed": SECOND})
         if request["action"] == "frames":
@@ -65,7 +73,7 @@ async def check():
         profiles.apply(mcp)
     tools = {item.name: item for item in await mcp.list_tools()}
     assert set(tools) == {"motion_" + action for action in (
-        "skills", "scenes", "create", "duplicate", "delete", "frames", "read", "write", "preview", "render", "status")}
+        "skills", "scenes", "assets", "attach_asset", "replace_asset", "create", "duplicate", "delete", "frames", "read", "write", "preview", "render", "status")}
     assert tools["motion_delete"].annotations.destructiveHint
     assert set(tools["motion_create"].inputSchema["properties"]) == {"name"}
     assert "React and SVG" in str(await mcp.call_tool("motion_skills", dict(name="motion-graphics")))
@@ -73,6 +81,10 @@ async def check():
     scenes = str(await mcp.call_tool("motion_scenes", {}))
     assert FIRST in scenes and SECOND in scenes
     assert SECOND in str(await mcp.call_tool("motion_duplicate", dict(scene_id=FIRST, name="Вариант")))
+    assert "candidates" in str(await mcp.call_tool("motion_assets", dict(scene_id=SECOND, include_bin=True)))
+    link = dict(scene_id=SECOND, alias="dancer", bin_id="7")
+    assert "asset://dancer" in str(await mcp.call_tool("motion_attach_asset", link))
+    assert "asset://dancer" in str(await mcp.call_tool("motion_replace_asset", dict(**link, expected_uuid=FIRST)))
     with patch.dict("os.environ", WUNJO_VISION="0"):
         assert "sheet.png" in str(await mcp.call_tool("motion_frames", dict(scene_id=SECOND)))
         assert "sheet.png" in str(await mcp.call_tool("motion_frames", dict(scene_id=SECOND, frames=[1, 12, 24])))
@@ -90,7 +102,7 @@ async def check():
     preview = await mcp.call_tool("motion_preview", dict(scene_id=SECOND, frame=3))
     assert "ERROR: Invalid JSX" in str(preview)
     assert SECOND in str(await mcp.call_tool("motion_delete", dict(scene_id=SECOND)))
-    print("All eleven Motion tools available in core. Scene IDs, conflicts, frames and lifecycle OK.")
+    print("All fourteen Motion tools available in core. Scene IDs, conflicts, frames and lifecycle OK.")
 
 
 if __name__ == "__main__":

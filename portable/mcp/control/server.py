@@ -64,6 +64,7 @@ ATOMIC TOOLS (use when composite tools don't cover your case):
   add_title,
   For Wunjo Motion compositions only, start with motion_skills("motion-graphics").
   motion_scenes, motion_frames, motion_create, motion_duplicate, motion_delete,
+  motion_assets, motion_attach_asset, motion_replace_asset for Project Bin links.
   motion_read, motion_write, motion_preview, motion_render, motion_status.
   Finish animations with motion_render (position=0 for an intro). It places
   the clip on the timeline. Check motion_status. Respect preview-only or

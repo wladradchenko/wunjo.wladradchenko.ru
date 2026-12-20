@@ -39,6 +39,47 @@ The arrow beside **Render clip** opens save, batch render, duplicate, export
 and delete actions. Duplicating assigns a fresh UUID. Remove linked clips
 from the bin before deleting the composition.
 
+## Project Bin media
+
+Click **+** in **Media** or drag a full image or video from the Project Bin.
+Choose the clip, optionally give it a short alias and click **Link**.
+A new alias starts with a Latin letter and can contain letters, digits,
+underscores and dashes. The editor supplies a name if the field is empty.
+The first link in the untouched starter appears full frame when Scene.jsx
+is open. For custom scenes put the cursor inside a JSX group and click
+the insert icon next to the alias. Video snippets use frame and fps.
+
+Click a media row or select a linked element in the preview and use
+**Replace media**. Choose another image for an image or video for a video.
+The reference stays the same in every component of this composition.
+The minus button in the replacement dialog removes the link after confirmation.
+The original stays in the bin. Remove any uses from the code as well.
+
+Links use Project Bin clip UUIDs. Saving the project stores the bindings
+beside the scene files without copying media or adding paths to JSX.
+When moving a project include the original files. Relink offline clips in
+the bin or replace a missing alias in Motion. Duplicating a composition
+copies its bindings independently. Source export writes the references
+to .motion-assets.json for inspection. It does not bundle linked originals.
+
+The renderer reads local PNG/JPEG images and video from MP4, MOV and M4V
+originals supported by FFmpeg. Use constant frame rates up to 120 fps.
+Video time starts at the beginning of the original and holds the last
+frame after its end. Timeline cuts, effects, masks and sound stay in the
+editor. For an overlay that needs no source pixels, leave the footage on
+the timeline and render a transparent composition above it.
+
+```jsx
+import {Picture, Video} from 'wunjo'
+
+export default function Scene({width, height, frame, fps}) {
+  return <>
+    <Video src="asset://dancer" width={width} height={height} time={frame / fps}/>
+    <Picture src="asset://logo" x={20} y={20} width={160} height={80} fit="contain"/>
+  </>
+}
+```
+
 ## Chat and MCP
 
 Choose **Create motion graphics** in a new chat to draft a request for a
@@ -62,6 +103,14 @@ Set `inline_image=true` to return the picture to a client without file access.
 Paths refer to temporary previews and can be reused by subsequent calls.
 Open the virtual file list with `motion_scenes(scene_id)` and read a file
 with `motion_read` before passing its revision to `motion_write`.
+
+Read motion_skills("motion-media") for media, tracking and masks.
+Use motion_assets(scene_id, include_bin=true) to list links and eligible
+clips. Call motion_attach_asset(scene_id, bin_id, alias="dancer"), then
+use its src in JSX with motion_write. To replace a link, pass its current
+uuid as expected_uuid to motion_replace_asset(scene_id, alias, bin_id,
+expected_uuid). Refresh links after a conflict. These calls exchange
+metadata only. The renderer resolves links for each preview or render.
 
 `motion_render(scene_id)` puts the rendered clip on the active timeline at
 the playhead captured when rendering starts. Pass `position=0` to place an

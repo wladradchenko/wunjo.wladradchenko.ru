@@ -53413,8 +53413,8 @@ msgid "Make scene properties editable by clicking objects in the preview."
 msgstr "Настройка параметров объектов и выбора по щелчку в окне предпросмотра."
 
 #: data/motion/guidance/skills/motion-media.md
-msgid "Place embedded pictures and video, crop, zoom and retime footage."
-msgstr "Работа с фото и видео, кадрирование, масштаб и скорость."
+msgid "Link Project Bin media, replace photos or videos and plan overlays with tracking and masks."
+msgstr "Подключение и замена медиа из корзины проекта, работа с трекингом и масками."
 
 #: data/motion/guidance/skills/motion-vectors.md
 msgid "Build charts, icons, paths, masks and gradients with native SVG."
@@ -53594,3 +53594,103 @@ msgstr "Исходники"
 
 msgid "%1 fps"
 msgstr "%1 кадров/с"
+
+#: src/motion/motionassets.cpp
+#, kde-format
+msgid "This media link changed. Refresh the list and try again."
+msgstr "Связь с медиа изменилась. Обновите список и повторите попытку."
+
+#: src/motion/motionassets.cpp
+#, kde-format
+msgid "Choose an available PNG, JPEG, MP4, MOV or M4V clip in the Project Bin."
+msgstr "Выберите доступный файл PNG, JPEG, MP4, MOV или M4V в корзине проекта."
+
+#: src/motion/motionassets.cpp
+#, kde-format
+msgid "Replace an image with an image or a video with a video."
+msgstr "Изображение можно заменить изображением, а видео — другим видео."
+
+#: src/motion/motionassets.cpp
+#, kde-format
+msgid "Choose a unique media alias starting with a letter. Use up to 64 Latin letters, digits, underscores or dashes."
+msgstr "Задайте уникальное имя для кода. Начните с буквы. Допустимы до 64 латинских букв, цифр, подчёркиваний и дефисов."
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Linked %1. Use the insert button in Media to add it to JSX."
+msgstr "Подключено %1. Для вставки в JSX используйте кнопку рядом с файлом в разделе «Мультимедиа»."
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Media unlinked. Update any remaining references in the code."
+msgstr "Связь удалена. Обновите оставшиеся ссылки в коде."
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Media replaced. Preview when your edits are ready."
+msgstr "Медиа заменено. Когда закончите правки, обновите предпросмотр."
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Drag one full image or video clip from the Project Bin."
+msgstr "Перетащите из корзины проекта одно изображение или видео целиком."
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Link media from the Project Bin"
+msgstr "Подключить медиа из корзины проекта"
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "This clip is unavailable or unsupported."
+msgstr "Клип недоступен или его формат не поддерживается."
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Replace %1"
+msgstr "Заменить %1"
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Search Project Bin"
+msgstr "Поиск в корзине проекта"
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "No matching media. Import PNG, JPEG, MP4, MOV or M4V into the Project Bin."
+msgstr "Подходящих файлов нет. Добавьте PNG, JPEG, MP4, MOV или M4V в корзину проекта."
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Optional alias, e.g. dancer"
+msgstr "Имя для кода, например dancer (необязательно)"
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Unlink media"
+msgstr "Отключить медиа"
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Link"
+msgstr "Подключить"
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Unlink %1? Code using this reference will need updating. The original stays in the Project Bin."
+msgstr "Отключить %1? Ссылки в коде потребуется обновить. Оригинал останется в корзине проекта."
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Media offline"
+msgstr "Файл недоступен"
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Insert at cursor"
+msgstr "Вставить в позицию курсора"
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Replace media"
+msgstr "Заменить медиа"

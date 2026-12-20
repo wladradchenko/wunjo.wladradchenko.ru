@@ -141,7 +141,7 @@ QString addScene(QJsonObject &scenes, const QString &name, const QJsonObject &fi
     return id;
 }
 
-bool exportScene(const QString &parent, const QString &sceneId, const QJsonObject &files)
+bool exportScene(const QString &parent, const QString &sceneId, const QJsonObject &files, const QJsonObject &assets)
 {
     const QDir dir(parent);
     if (parent.isEmpty() || !dir.exists() || !validId(sceneId) || !validScene(files) || dir.exists(sceneId)) {
@@ -155,6 +155,13 @@ bool exportScene(const QString &parent, const QString &sceneId, const QJsonObjec
         QFile file(staging.filePath(it.key()));
         const auto bytes = it.value().toString().toUtf8();
         if (!QDir().mkpath(QFileInfo(file).absolutePath()) || !file.open(QIODevice::WriteOnly | QIODevice::NewOnly) || file.write(bytes) != bytes.size()) {
+            return false;
+        }
+    }
+    if (!assets.isEmpty()) {
+        QFile links(staging.filePath(u".motion-assets.json"_s));
+        const auto bytes = QJsonDocument(assets).toJson();
+        if (!links.open(QIODevice::WriteOnly | QIODevice::NewOnly) || links.write(bytes) != bytes.size()) {
             return false;
         }
     }

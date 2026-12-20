@@ -184,7 +184,7 @@ def compile_project(vm, files):
 
 
 class Scene:
-    def __init__(self, files, width, height, fps, ffmpeg="ffmpeg", proxy=False):
+    def __init__(self, files, width, height, fps, ffmpeg="ffmpeg", proxy=False, bin_assets=None):
         validate_files(files)
         self.files = dict(files)
         self.width, self.height = width, height
@@ -198,7 +198,7 @@ class Scene:
         if not 0 < self.fps <= 120:
             raise ValueError("Use a frame rate greater than 0 and at most 120 fps")
         frames = self.frames = max(1, math.floor(self.fps * seconds + 0.5))
-        self.media = Media(self.files, ffmpeg)
+        self.media = Media(self.files, ffmpeg, bin_assets)
         self.props = json.dumps(dict(width=width, height=height, frames=frames, fps=float(self.fps)))
         self.program = compile_project(context(), files)
 
@@ -230,10 +230,10 @@ class Scene:
             raise ValueError(f"Frame {frame}, {error}") from error
 
 
-def init_worker(files, width, height, fps, ffmpeg, proxy):
+def init_worker(files, width, height, fps, ffmpeg, proxy, bin_assets):
     # Compile locally. QuickJS bytecode never comes from a project or another process.
     global _worker_scene
-    _worker_scene = Scene(files, width, height, fps, ffmpeg, proxy)
+    _worker_scene = Scene(files, width, height, fps, ffmpeg, proxy, bin_assets)
     from multiprocessing.util import Finalize
     Finalize(None, _worker_scene.close, exitpriority=10)
 
@@ -248,7 +248,7 @@ def ordered_frames(scene, jobs, batches):
             for frame in batch:
                 yield scene.png(frame)
         return
-    init = (scene.files, scene.width, scene.height, str(scene.fps), scene.media.ffmpeg, scene.proxy)
+    init = (scene.files, scene.width, scene.height, str(scene.fps), scene.media.ffmpeg, scene.proxy, scene.media.bin_assets)
     with ProcessPoolExecutor(jobs, mp_context=multiprocessing.get_context("spawn"),
                              initializer=init_worker, initargs=init) as workers:
         # Limit outstanding frames, including completed PNGs waiting for a slower predecessor.
@@ -362,15 +362,20 @@ def main():
     destination = parser.add_mutually_exclusive_group(required=True)
     destination.add_argument("--output", type=Path)
     destination.add_argument("--playback-from", type=int, help="Stream requested preview fragments from this frame")
+    parser.add_argument("--bin-assets", action="store_true", help="Read a separate trusted editor asset map before the source line")
     parser.add_argument("--ffmpeg", default="ffmpeg")
     parser.add_argument("--jobs", type=int, choices=range(1, 13), default=min(4, max(1, (os.cpu_count() or 2) // 2)))
     args = parser.parse_args()
     stream = args.source == Path("-")
+    if args.bin_assets and not stream:
+        parser.error("Only the editor can supply bin assets on stdin")
+    # Keep the host's paths separate from project files and the JavaScript VM.
+    assets = json.loads(sys.stdin.buffer.readline()) if args.bin_assets else {}
     if args.playback_from is not None:
         if not stream or args.frame is not None or args.frames is not None or args.pick:
             parser.error("Playback requires a scene on stdin and no still-frame options")
         source = json.loads(sys.stdin.buffer.readline())
-        with closing(Scene(source, args.width, args.height, args.fps, args.ffmpeg, proxy=True)) as scene:
+        with closing(Scene(source, args.width, args.height, args.fps, args.ffmpeg, proxy=True, bin_assets=assets)) as scene:
             playback(scene, args.playback_from, args.jobs, sys.stdin.buffer, sys.stdout.buffer)
         return
     source = json.load(sys.stdin.buffer) if stream else snapshot(args.source)
@@ -378,7 +383,7 @@ def main():
     if args.output.suffix.lower() != suffix or args.output.resolve() == args.source.resolve():
         raise ValueError(f"Expected a separate {suffix} output file")
     # Publish only complete results. Editors can keep reading the last good clip.
-    with closing(Scene(source, args.width, args.height, args.fps, args.ffmpeg, args.proxy or args.frames is not None)) as scene, \
+    with closing(Scene(source, args.width, args.height, args.fps, args.ffmpeg, args.proxy or args.frames is not None, assets)) as scene, \
             tempfile.TemporaryDirectory(dir=args.output.parent) as staging:
         result = Path(staging) / ("frame" + suffix)
         pick = None

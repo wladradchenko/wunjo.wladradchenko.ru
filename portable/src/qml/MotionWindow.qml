@@ -49,6 +49,49 @@ ApplicationWindow {
     property bool localChange: false
     property bool refreshPending: false
 
+    property var assets: []
+    readonly property var selectedAsset: assets.find(item => item.alias === selectedId)
+    function refreshAssets() {
+        assets = sceneId ? (backend.request({action: "assets", scene_id: sceneId}).assets ?? []) : []
+    }
+    function assetTag(item) {
+        const time = item.kind === "video" ? " data-time={frame / fps}" : ""
+        return '<image data-media="' + item.src + '"' + time + ' width="100%" height="100%" preserveAspectRatio="xMidYMid slice" />'
+    }
+    function changeAsset(action, item, binId, key) {
+        const result = call({action, scene_id: sceneId, bin_id: binId, alias: key, expected_uuid: item?.uuid ?? ""})
+        if (!result) return false
+        refreshAssets()
+        stopPlayback()
+        if (action === "attach_asset") {
+            // Only populate the untouched starter. Custom JSX belongs to its author.
+            const marker = "{/* Add SVG elements here. */}"
+            if (result.blank && file === "Scene.jsx" && !dirty && editor.text.includes(marker) && assets.length === 1) {
+                const pos = editor.text.indexOf(marker)
+                editor.insert(pos, assetTag(result) + "\n      ")
+            } else {
+                message = KI18n.i18n("Linked %1. Use the insert button in Media to add it to JSX.", result.src)
+                return true
+            }
+        }
+        previewId = ""
+        elements = []
+        if (action === "detach_asset") {
+            selectedId = ""
+            preview.source = ""
+            message = KI18n.i18n("Media unlinked. Update any remaining references in the code.")
+            return true
+        } else if (action === "replace_asset" && dirty) {
+            preview.source = ""
+            showingPlayback = false
+            message = KI18n.i18n("Media replaced. Preview when your edits are ready.")
+            return true
+        }
+        render(true)
+        return true
+    }
+    onActiveChanged: if (active && sceneId) refreshAssets()
+
     function clock(n) {
         const t = Math.floor(n / fps)
         return [Math.floor(t/60), t%60, Math.max(0,n-Math.round(t*fps))].map(x=>String(x).padStart(2,"0")).join(":")
@@ -198,7 +241,7 @@ ApplicationWindow {
     }
 
     function call(args) {
-        localChange = ["create","duplicate","remove","write"].includes(args.action)
+        localChange = ["create","duplicate","remove","write","attach_asset","replace_asset","detach_asset"].includes(args.action)
         const result = backend.request(args)
         localChange = false
         message = result.error || ""
@@ -223,6 +266,7 @@ ApplicationWindow {
             const info = call({action: "files", scene_id: sceneId})
             if (!info) return
             files = info.files
+            refreshAssets()
             readParameters()
             updateDuration()
         }
@@ -246,6 +290,7 @@ ApplicationWindow {
         seconds = 4
         frame.value = 0
         files = []
+        assets = []
         collapsed = ["media"]
         file = ""
         preview.source = ""
@@ -377,6 +422,7 @@ ApplicationWindow {
             if (root.busy) { root.refreshPending = true; return }
             if (id !== root.sceneId) { root.refresh(); return }
             if (root.dirty) {
+                root.refreshAssets()
                 root.message = KI18n.i18n("Another editor updated the scene. Your draft is still open.")
                 return
             }
@@ -487,6 +533,140 @@ ApplicationWindow {
                 } else root.message = KI18n.i18n("Clip updated in the project bin.")
             }
         }
+    }
+    DropArea {
+        z: 5
+        anchors.fill: parent
+        keys: ["text/producerslist"]
+        enabled: !!root.sceneId && !root.busy && !mediaDialog.visible && !saveDialog.visible
+        onDropped: drop => {
+            const id = drop.getDataAsString("text/producerslist").replace(/^V/, "")
+            if (/^\d+$/.test(id)) {
+                mediaDialog.show(null, id)
+                drop.accept(Qt.CopyAction)
+            } else root.message = KI18n.i18n("Drag one full image or video clip from the Project Bin.")
+        }
+        Rectangle {
+            anchors.fill: parent
+            visible: parent.containsDrag
+            color: Qt.alpha(root.palette.window, .87)
+            border.width: 2
+            border.color: root.accent
+            Label { anchors.centerIn: parent; text: KI18n.i18n("Link media from the Project Bin") }
+        }
+    }
+    Dialog {
+        id: mediaDialog
+        objectName: "motionMediaDialog"
+        property var item: null
+        property var candidates: []
+        property string error: ""
+        readonly property var filtered: candidates.filter(c => c.name.toLowerCase().includes(search.text.toLowerCase()))
+        readonly property var selected: filtered[binChoices.currentIndex]
+        function show(link, dropId = "") {
+            item = link
+            search.clear()
+            aliasField.clear()
+            const result = root.call({action: "assets", scene_id: root.sceneId, include_bin: true})
+            if (!result) return
+            candidates = result.candidates.filter(c => !link || c.kind === link.kind)
+            binChoices.currentIndex = candidates.findIndex(c => c.bin_id === dropId)
+            error = dropId && binChoices.currentIndex < 0 ? KI18n.i18n("This clip is unavailable or unsupported.") : ""
+            open()
+            if (binChoices.currentIndex >= 0) binChoices.positionViewAtIndex(binChoices.currentIndex, ListView.Contain)
+        }
+        function commit() {
+            if (!selected) return
+            if (root.changeAsset(item ? "replace_asset" : "attach_asset", item, selected.bin_id, item?.alias ?? aliasField.text.trim())) close()
+            else error = root.message
+        }
+        anchors.centerIn: parent
+        modal: true
+        width: Math.min(520, root.width - 40)
+        height: Math.min(480, root.height - 36, 226 + Math.min(8, Math.max(3, candidates.length)) * 32 + (error ? 48 : 0))
+        title: item ? KI18n.i18n("Replace %1", item.src) : KI18n.i18n("Link media from the Project Bin")
+        contentItem: ColumnLayout {
+            spacing: 6
+            SettingsField {
+                id: search
+                placeholderText: KI18n.i18n("Search Project Bin")
+                onTextChanged: binChoices.currentIndex = -1
+            }
+            ListView {
+                id: binChoices
+                objectName: "motionMediaChoices"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.minimumHeight: 48
+                clip: true
+                currentIndex: -1
+                model: mediaDialog.filtered
+                ScrollBar.vertical: ScrollBar {}
+                delegate: SceneItem {
+                    required property var modelData
+                    required property int index
+                    icon.name: modelData.kind === "video" ? "camera-video" : "image-x-generic"
+                    text: "[" + modelData.bin_id + "] " + modelData.name
+                    highlighted: ListView.isCurrentItem
+                    onClicked: binChoices.currentIndex = index
+                    ToolTip.visible: hovered
+                    ToolTip.text: modelData.name + " (" + modelData.width + " × " + modelData.height + ")"
+                }
+                Label {
+                    anchors.centerIn: parent
+                    width: parent.width - 16
+                    visible: !binChoices.count
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    text: KI18n.i18n("No matching media. Import PNG, JPEG, MP4, MOV or M4V into the Project Bin.")
+                }
+            }
+            SettingsField {
+                id: aliasField
+                visible: !mediaDialog.item
+                maximumLength: 64
+                placeholderText: KI18n.i18n("Optional alias, e.g. dancer")
+                onAccepted: mediaDialog.commit()
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: !!mediaDialog.error
+                text: mediaDialog.error
+                wrapMode: Text.Wrap
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Tool {
+                    visible: !!mediaDialog.item
+                    symbol: "list-remove"
+                    label: KI18n.i18n("Unlink media")
+                    onClicked: unlinkDialog.open()
+                }
+                Item { Layout.fillWidth: true }
+                SettingsActionButton { text: KI18n.i18n("Cancel"); onClicked: mediaDialog.close() }
+                SettingsActionButton {
+                    objectName: "motionMediaCommit"
+                    text: mediaDialog.item ? KI18n.i18n("Replace") : KI18n.i18n("Link")
+                    enabled: !!mediaDialog.selected && !root.busy
+                    highlighted: true
+                    onClicked: mediaDialog.commit()
+                }
+            }
+        }
+    }
+    Dialog {
+        id: unlinkDialog
+        anchors.centerIn: parent
+        modal: true
+        width: Math.min(420, root.width - 40)
+        title: KI18n.i18n("Unlink media")
+        standardButtons: Dialog.Yes | Dialog.Cancel
+        Label {
+            width: parent.width
+            wrapMode: Text.Wrap
+            text: KI18n.i18n("Unlink %1? Code using this reference will need updating. The original stays in the Project Bin.", mediaDialog.item?.src ?? "")
+        }
+        onAccepted: if (root.changeAsset("detach_asset", mediaDialog.item, "", mediaDialog.item.alias)) mediaDialog.close()
     }
     Dialog {
         id: newScene
@@ -681,6 +861,58 @@ ApplicationWindow {
                         }
                         ToolTip.text: modelData.path
                         ToolTip.visible: hovered
+                    }
+                }
+                Rule { visible: !!root.sceneId }
+                RowLayout {
+                    visible: !!root.sceneId
+                    Heading { leftPadding: 4; text: KI18n.i18n("Media") }
+                    Tool {
+                        objectName: "motionAddMedia"
+                        symbol: "list-add"
+                        label: KI18n.i18n("Link media from the Project Bin")
+                        enabled: !root.busy
+                        onClicked: mediaDialog.show(null)
+                    }
+                }
+                ListView {
+                    objectName: "motionAssets"
+                    visible: root.assets.length > 0
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(contentHeight, root.height * .23)
+                    clip: true
+                    model: root.assets
+                    ScrollBar.vertical: ScrollBar {}
+                    delegate: RowLayout {
+                        id: linkRow
+                        required property var modelData
+                        width: ListView.view.width
+                        spacing: 0
+                        SettingsListItem {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            enabled: !root.busy
+                            icon.name: linkRow.modelData.missing ? "image-missing" : linkRow.modelData.kind === "video" ? "camera-video" : "image-x-generic"
+                            icon.width: 15
+                            icon.height: 15
+                            implicitHeight: 44
+                            font.pixelSize: 12
+                            text: linkRow.modelData.alias + "\n" + (linkRow.modelData.missing ? KI18n.i18n("Media offline") : linkRow.modelData.name)
+                            highlighted: root.selectedId === linkRow.modelData.alias
+                            onClicked: mediaDialog.show(linkRow.modelData)
+                            ToolTip.visible: hovered
+                            ToolTip.text: linkRow.modelData.src + "\n" + (linkRow.modelData.missing ? KI18n.i18n("Media offline") : linkRow.modelData.name)
+                        }
+                        Tool {
+                            symbol: "insert-text"
+                            label: KI18n.i18n("Insert at cursor")
+                            enabled: !root.busy && !linkRow.modelData.missing && root.file.endsWith(".jsx")
+                            onClicked: {
+                                root.showCode = true
+                                editor.insert(editor.cursorPosition, root.assetTag(linkRow.modelData))
+                                editor.forceActiveFocus()
+                            }
+                        }
                     }
                 }
             }
@@ -1128,6 +1360,14 @@ ApplicationWindow {
                                 onValueModified: root.seek(value)
                             }
                         }
+                        SettingsActionButton {
+                            visible: !!root.selectedAsset
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            icon.name: "edit-find-replace"
+                            text: KI18n.i18n("Replace media")
+                            onClicked: mediaDialog.show(root.selectedAsset)
+                        }
                         Repeater {
                             model: root.fields
                             delegate: ColumnLayout {
@@ -1158,7 +1398,7 @@ ApplicationWindow {
                             }
                         }
                         Label {
-                            visible: !!root.selectedId && !root.fields.length
+                            visible: !!root.selectedId && !root.fields.length && !root.selectedAsset
                             Layout.fillWidth: true
                             wrapMode: Text.Wrap
                             text: KI18n.i18n("Edit this object in the source.")
