@@ -22,8 +22,8 @@ ApplicationWindow {
     readonly property int sceneIndex: scenes.findIndex(item => item.scene_id === sceneId)
     readonly property string sceneLabel: sceneIndex < 0 ? "" : scenes[sceneIndex].label
     property string file: ""
-    property string revision: ""
-    property string original: ""
+    property var modified: []
+    property var positions: ({})
     property string message: ""
     property string job: ""
     property string operation: ""
@@ -129,7 +129,7 @@ ApplicationWindow {
         return rows
     }
     property var scenes: []
-    readonly property bool dirty: editor.text !== original
+    readonly property bool dirty: modified.length > 0
     onDirtyChanged: if (dirty && playing) stopPlayback()
     readonly property bool busy: job.length > 0
 
@@ -234,7 +234,11 @@ ApplicationWindow {
         }
         stopPlayback()
         showingPlayback = false
+        if (id && id === sceneId) { refresh(); return }
         tabs = []
+        modified = []
+        positions = {}
+        backend.editSource(id, "")
         sceneId = id
         selectedId = ""
         elements = []
@@ -244,9 +248,6 @@ ApplicationWindow {
         files = []
         collapsed = ["media"]
         file = ""
-        revision = ""
-        original = ""
-        editor.text = ""
         preview.source = ""
         refresh()
         if (!id) { controls = {}; values = {}; return }
@@ -261,32 +262,53 @@ ApplicationWindow {
         }
         if (files.includes("Scene.jsx")) load("Scene.jsx")
     }
-    function load(path) {
-        const result = call({action: "read", scene_id: sceneId, file: path})
-        if (!result) return
-        showCode = true
-        if (!tabs.includes(path)) tabs = tabs.concat([path]).slice(-5)
+    function load(path, discard = false) {
+        const view = scroll.contentItem as Flickable
+        if (file) positions[file] = {cursor: editor.cursorPosition, x: view.contentX, y: view.contentY}
+        if (!backend.editSource(sceneId, path, discard)) return false
+        if (path && !tabs.includes(path)) tabs = tabs.concat([path])
         file = path
-        revision = result.revision
-        original = result.source
-        editor.text = original
-        editor.cursorPosition = 0
+        if (path) showCode = true
+        const state = positions[path]
+        editor.cursorPosition = Math.min(editor.length, state?.cursor ?? 0)
         Qt.callLater(() => {
-            const view = scroll.contentItem as Flickable
-            view.contentX = view.originX
-            view.contentY = view.originY
+            if (file !== path) return
+            view.contentX = state?.x ?? view.originX
+            view.contentY = state?.y ?? view.originY
+            view.returnToBounds()
+            tabBar.reveal()
         })
+        return true
     }
-    function save() {
-        if (!dirty) return true
-        const result = call({action: "write", scene_id: sceneId, file: file, source: editor.text, revision: revision})
-        if (!result) return false
+    function tabLabel(path) {
+        const name = path.split("/").pop()
+        const duplicate = tabs.some(other => other !== path && (other === name || other.endsWith("/" + name)))
+        return (modified.includes(path) ? "* " : "") + (duplicate ? path : name)
+    }
+    function closeTab(path, discard = false) {
+        const index = tabs.indexOf(path)
+        if (index < 0 || busy) return
+        if (!discard && modified.includes(path)) {
+            saveDialog.ask(path)
+            return
+        }
+        const remaining = tabs.filter(item => item !== path)
+        if (path === file && !load(remaining[Math.min(index, remaining.length-1)] ?? "")) return
+        tabs = remaining
+        modified = modified.filter(item => item !== path)
+        delete positions[path]
+        backend.closeSource(path)
+        Qt.callLater(tabBar.reveal)
+    }
+    function save(paths = modified) {
+        if (!paths.length) return true
+        localChange = true
+        const error = backend.saveSources(sceneId, paths)
+        localChange = false
+        if (error) { message = error; return false }
         previewId = ""
         elements = []
-        original = editor.text
-        revision = result.revision
-        readParameters()
-        updateDuration()
+        refresh()
         message = KI18n.i18n("Source saved. Render to update the clip.")
         return true
     }
@@ -311,11 +333,11 @@ ApplicationWindow {
         selectScene(id)
         if (sceneId && file) render(true)
     }
-    function reload() {
+    function reload(discard = false) {
         stopPlayback()
         showingPlayback = false
         refresh()
-        if (file) load(file)
+        if (file) load(file, discard)
         previewId = ""
         elements = []
     }
@@ -340,6 +362,14 @@ ApplicationWindow {
             root.stopPlayback()
             if (error) root.message = error
             else root.seek(frame.value)
+        }
+        function onSourceHistoryChanged(canUndo, canRedo) {
+            undoEdit.available = canUndo
+            redoEdit.available = canRedo
+        }
+        function onSourceModified(path, changed) {
+            if (changed && !root.modified.includes(path)) root.modified = root.modified.concat([path])
+            else if (!changed) root.modified = root.modified.filter(item => item !== path)
         }
         function onFilesChanged(id) {
             if (id === root.sceneId) root.stopPlayback()
@@ -370,19 +400,42 @@ ApplicationWindow {
     onClosing: close => {
         if (dirty) {
             close.accepted = false
-            discard.open()
+            saveDialog.ask("")
         }
     }
     Dialog {
-        id: discard
-        anchors.centerIn: parent
-        modal: true
-        title: KI18n.i18n("Discard unsaved changes?")
-        standardButtons: Dialog.Discard | Dialog.Cancel
-        onDiscarded: {
-            root.original = editor.text
-            root.close()
+        id: saveDialog
+        objectName: "motionSaveChanges"
+        property string path: ""
+        function ask(file) {
+            path = file
+            open()
         }
+        function finish() {
+            close()
+            if (path) root.closeTab(path, true)
+            else {
+                root.modified = []
+                root.close()
+            }
+        }
+        anchors.centerIn: parent
+        width: Math.min(440, root.width - 40)
+        modal: true
+        title: KI18n.i18n("Save source changes?")
+        standardButtons: Dialog.Save | Dialog.Discard | Dialog.Cancel
+        Label {
+            width: parent.width
+            text: saveDialog.path || root.modified.join(", ")
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            maximumLineCount: 6
+            elide: Text.ElideRight
+        }
+        onAccepted: {
+            if (root.save(path ? [path] : root.modified)) finish()
+        }
+        onDiscarded: finish()
     }
     Dialog {
         id: reloadDialog
@@ -390,8 +443,9 @@ ApplicationWindow {
         modal: true
         title: KI18n.i18n("Discard changes and reload the file?")
         standardButtons: Dialog.Discard | Dialog.Cancel
-        onDiscarded: root.reload()
+        onDiscarded: { close(); root.reload(true) }
     }
+    Shortcut { sequences: [StandardKey.Close]; enabled: !!root.file && !root.busy && !saveDialog.visible; onActivated: root.closeTab(root.file) }
     Shortcut { sequence: "Space"; enabled: !!root.sceneId && !root.busy && !root.typing; onActivated: root.togglePlay() }
     Shortcut { sequence: "Left"; enabled: !!root.sceneId && !root.busy && !root.typing; onActivated: root.seek(frame.value-1) }
     Shortcut { sequence: "Right"; enabled: !!root.sceneId && !root.busy && !root.typing; onActivated: root.seek(frame.value+1) }
@@ -601,7 +655,7 @@ ApplicationWindow {
                     Tool {
                         symbol: "document-new"
                         label: KI18n.i18n("Add file")
-                        enabled: !!root.sceneId && !root.busy && !root.dirty
+                        enabled: !!root.sceneId && !root.busy
                         onClicked: addFile.open()
                     }
                 }
@@ -617,8 +671,8 @@ ApplicationWindow {
                         leftPadding: 8 + modelData.depth * 14
                         highlighted: root.file === modelData.path
                         icon.name: !modelData.directory ? "file" : root.collapsed.includes(modelData.path) ? "folder" : "folder-open"
-                        text: modelData.label
-                        enabled: modelData.directory || (!root.dirty && !root.busy)
+                        text: (root.modified.includes(modelData.path) ? "* " : "") + modelData.label
+                        enabled: modelData.directory || !root.busy
                         onClicked: {
                             const path = modelData.path
                             if (!modelData.directory) root.load(path)
@@ -843,32 +897,106 @@ ApplicationWindow {
                     RowLayout {
                         spacing: 0
                         Layout.fillWidth: true
-                        ListView {
-                            id: tabBar
+                        RowLayout {
+                            id: tabSpace
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
-                            Layout.preferredHeight: 34
-                            clip: true
-                            orientation: ListView.Horizontal
-                            model: root.tabs
-                            currentIndex: root.tabs.indexOf(root.file)
-                            delegate: UnderlineTabButton {
-                                required property string modelData
-                                height: tabBar.height
-                                text: modelData.split("/").pop() + (checked && root.dirty ? " *" : "")
-                                checked: root.file === modelData
-                                checkable: false
-                                enabled: !root.dirty && !root.busy
-                                onClicked: root.load(modelData)
-                                ToolTip.visible: hovered
-                                ToolTip.text: modelData
+                            spacing: 0
+                            Tool {
+                                objectName: "motionTabsBack"
+                                visible: tabBar.overflow
+                                symbol: "go-previous"
+                                label: KI18n.i18n("Scroll tabs left")
+                                enabled: !tabBar.atXBeginning
+                                onClicked: tabBar.shift(-tabBar.width * .8)
+                            }
+                            ListView {
+                                id: tabBar
+                                objectName: "motionTabs"
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                Layout.preferredHeight: 34
+                                clip: true
+                                orientation: ListView.Horizontal
+                                boundsBehavior: Flickable.StopAtBounds
+                                highlightMoveDuration: 0
+                                model: root.tabs
+                                currentIndex: root.tabs.indexOf(root.file)
+                                readonly property bool overflow: contentWidth > tabSpace.width
+                                function reveal() {
+                                    if (currentIndex >= 0) positionViewAtIndex(currentIndex, ListView.Contain)
+                                }
+                                function shift(delta) {
+                                    contentX = Math.max(originX, Math.min(originX + contentWidth - width, contentX + delta))
+                                }
+                                onWidthChanged: Qt.callLater(reveal)
+                                WheelHandler {
+                                    enabled: tabBar.overflow
+                                    onWheel: event => tabBar.shift(-(event.angleDelta.x || event.angleDelta.y))
+                                }
+                                delegate: Row {
+                                    id: tab
+                                    required property string modelData
+                                    height: tabBar.height
+                                    onWidthChanged: if (root.file === modelData) Qt.callLater(tabBar.reveal)
+                                    UnderlineTabButton {
+                                        objectName: "motionTab-" + tab.modelData
+                                        width: Math.max(48, Math.min(implicitWidth, 190, tabBar.width - 26))
+                                        leftPadding: 9
+                                        rightPadding: 5
+                                        text: root.tabLabel(tab.modelData)
+                                        palette.link: Math.abs(root.accent.hslLightness - root.color.hslLightness) < .3
+                                            ? Qt.tint(root.accent, Qt.alpha(root.palette.windowText, .55)) : root.accent
+                                        checked: root.file === tab.modelData
+                                        checkable: false
+                                        enabled: !root.busy
+                                        onClicked: root.load(tab.modelData)
+                                        ToolTip.visible: hovered
+                                        ToolTip.delay: 450
+                                        ToolTip.text: tab.modelData
+                                        TapHandler {
+                                            acceptedButtons: Qt.MiddleButton
+                                            onTapped: root.closeTab(tab.modelData)
+                                        }
+                                    }
+                                    Tool {
+                                        objectName: "motionClose-" + tab.modelData
+                                        implicitWidth: 26
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        symbol: "window-close"
+                                        symbolSize: 13
+                                        label: KI18n.i18n("Close %1", tab.modelData)
+                                        enabled: !root.busy
+                                        onClicked: root.closeTab(tab.modelData)
+                                    }
+                                }
+                            }
+                            Tool {
+                                objectName: "motionTabsForward"
+                                visible: tabBar.overflow
+                                symbol: "go-next"
+                                label: KI18n.i18n("Scroll tabs right")
+                                enabled: !tabBar.atXEnd
+                                onClicked: tabBar.shift(tabBar.width * .8)
                             }
                         }
                         Tool {
+                            id: undoEdit
+                            property bool available: false
+                            objectName: "motionUndo"
                             symbol: "edit-undo"
-                            label: KI18n.i18n("Reload")
-                            enabled: !root.busy
-                            onClicked: root.dirty ? reloadDialog.open() : root.reload()
+                            label: KI18n.i18n("Undo last edit")
+                            enabled: !!root.file && available && !root.busy
+                            onClicked: editor.undo()
+                        }
+                        Tool {
+                            id: redoEdit
+                            property bool available: false
+                            objectName: "motionRedo"
+                            symbol: "edit-redo"
+                            label: KI18n.i18n("Redo last edit")
+                            enabled: !!root.file && available && !root.busy
+                            onClicked: editor.redo()
                         }
                         Tool {
                             visible: root.width >= 1130
@@ -883,8 +1011,18 @@ ApplicationWindow {
                         }
                     }
                     Rule {}
+                    Label {
+                        visible: root.showCode && !root.file
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        color: root.muted
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        text: KI18n.i18n("Select a scene file to edit it.")
+                        wrapMode: Text.Wrap
+                    }
                     RowLayout {
-                        visible: root.showCode
+                        visible: root.showCode && !!root.file
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         Layout.minimumHeight: 0
@@ -1063,6 +1201,12 @@ ApplicationWindow {
                             x: parent.width - width
                             y: -height - 4
                             MenuItem { text: KI18n.i18n("Save source"); icon.name: "document-save"; enabled: root.dirty; onTriggered: root.save() }
+                            MenuItem {
+                                text: KI18n.i18n("Reload current file")
+                                icon.name: "view-refresh"
+                                enabled: !!root.file
+                                onTriggered: root.modified.includes(root.file) ? reloadDialog.open() : root.reload(true)
+                            }
                             MenuItem {
                                 text: KI18n.i18n("Render all compositions")
                                 icon.name: "document-save-all"

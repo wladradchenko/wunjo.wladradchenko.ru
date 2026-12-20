@@ -53363,3 +53363,43 @@ msgstr "Время появления слоёв, последовательно
 #: data/motion/guidance/skills/motion-type.md
 msgid "Fit animated text, highlights and lower thirds to the frame."
 msgstr "Анимация текста, выделение слов и титры в нижней трети кадра."
+
+#: src/motion/motionworkspace.cpp
+#, kde-format
+msgid "Another editor changed %1. Your draft is still open."
+msgstr "Другой редактор изменил файл %1. Ваш черновик остался открытым."
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Save source changes?"
+msgstr "Сохранить изменения в исходниках?"
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Scroll tabs left"
+msgstr "Прокрутить вкладки влево"
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Scroll tabs right"
+msgstr "Прокрутить вкладки вправо"
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Undo last edit"
+msgstr "Отменить последнее изменение"
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Redo last edit"
+msgstr "Повторить последнее изменение"
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Select a scene file to edit it."
+msgstr "Выберите файл сцены для редактирования."
+
+#: src/qml/MotionWindow.qml
+#, kde-format
+msgid "Reload current file"
+msgstr "Загрузить текущий файл заново"

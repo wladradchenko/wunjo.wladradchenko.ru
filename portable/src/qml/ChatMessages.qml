@@ -187,15 +187,27 @@ Item {
                     }
                     TextEdit {
                         id: message
+                        objectName: "chatMessage"
+                        readonly property bool reply: row.author === 1
+                        readonly property string sourceText: row.text
+                        function formatReply() {
+                            if (reply) root.panel.backend.formatReply(textDocument, sourceText)
+                        }
+                        Component.onCompleted: Qt.callLater(formatReply)
+                        onSourceTextChanged: Qt.callLater(formatReply)
                         width: bubbleBody.user ? Math.max(0, parent.width * 0.9 - 26) : Math.max(0, parent.width - (bubbleBody.error ? 26 : 8))
                         x: bubbleBody.user ? bubbleBackground.x + 13 : bubbleBody.error ? 13 : 4
                         anchors.verticalCenter: parent.verticalCenter
-                        text: row.text
+                        text: reply ? "" : sourceText
                         color: root.panel.palette.windowText
                         selectedTextColor: root.panel.palette.highlightedText
                         selectionColor: root.panel.palette.highlight
                         readOnly: true
-                        textFormat: TextEdit.PlainText
+                        textFormat: reply ? TextEdit.RichText : TextEdit.PlainText
+                        onLinkActivated: link => {
+                            if (reply && /^https?:\/\//i.test(link))
+                                Qt.openUrlExternally(link)
+                        }
                         selectByMouse: true
                         wrapMode: TextEdit.Wrap
                     }

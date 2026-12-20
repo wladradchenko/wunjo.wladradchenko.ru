@@ -3,6 +3,7 @@
 
 #include "motionselection.h"
 #include <QObject>
+#include <QHash>
 #include <QJsonObject>
 #include <QUrl>
 #include <QPointer>
@@ -10,6 +11,7 @@
 #include <QTemporaryDir>
 
 class QWindow;
+class QTextDocument;
 class MotionPlayback;
 class WunjoDoc;
 
@@ -25,8 +27,13 @@ public:
     Q_INVOKABLE QVariantMap request(const QVariantMap &args);
     Q_INVOKABLE QString startPlayback(const QString &sceneId, int frame);
     Q_INVOKABLE void stopPlayback();
+    Q_INVOKABLE bool editSource(const QString &sceneId, const QString &path, bool discard = false);
+    Q_INVOKABLE void closeSource(const QString &path);
+    Q_INVOKABLE QString saveSources(const QString &sceneId, const QStringList &paths);
 
 Q_SIGNALS:
+    void sourceModified(const QString &path, bool modified);
+    void sourceHistoryChanged(bool canUndo, bool canRedo);
     void filesChanged(const QString &sceneId);
     void openScene(const QString &sceneId);
     void playbackFrame(int frame, const QUrl &url);
@@ -43,6 +50,12 @@ private:
     QJsonObject m_scenes;
     QString m_runtime;
     QPointer<QWindow> m_window;
+    struct SourceTab {
+        QTextDocument *document = nullptr;
+        QString revision;
+    };
+    QHash<QString, SourceTab> m_tabs;
+    QString m_editingScene;
     QTemporaryDir m_preview;
     MotionPlayback *m_playback{nullptr};
     QVariantMap m_job;

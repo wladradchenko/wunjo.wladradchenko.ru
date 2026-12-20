@@ -47,6 +47,22 @@ uv run --script tests/motion/benchmark.py --fps 1 3600
 | [speedart](fixtures/speedart/Scene.jsx) | 40.2 s | 1080 × 1920 | Freeze, retiming, camera cuts and picture-in-picture |
 | [draw](fixtures/draw/Scene.jsx) | 16 s | 1920 × 1020 | Stroke drawing and masked fills with a [CC0 fox](https://openclipart.org/detail/352970/cartoon-fox) |
 
+## Editor tabs in a disposable project
+
+1. Create a scene with 100 files, including two files named Caption.jsx in
+   different folders and a long filename. Open them from the tree. At 740
+   and 1280 pixels wide, check the selected tab is visible, its cross fits,
+   and the wheel and tab arrows reach both ends.
+2. Edit both Caption files. Switch tabs and undo, then redo. Only the active
+   document should change. Close an edited tab and cancel, then discard it.
+   Save the other tab on close. Reopen both files and verify their contents.
+3. Close all tabs and reopen Scene.jsx from the tree. Verify the composition
+   remains intact. Closing the window with changes must offer save, discard
+   and cancel. Saving without rendering keeps the bin unchanged.
+4. Edit two files and use MCP to change the second file. Saving all must
+   preserve both local drafts and leave the first project file untouched.
+   Reload only the conflicting file and save again.
+
 ## Agent checks in a disposable project
 
 Use the Motion quick action in an empty chat. Verify that the intro request

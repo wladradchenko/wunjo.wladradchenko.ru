@@ -18,6 +18,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImageReader>
+#include <QTextCursor>
+#include <QTextDocumentFragment>
 #include <QTimer>
 
 using namespace Qt::StringLiterals;
@@ -62,6 +64,39 @@ ChatPanelData::ChatPanelData(ChatHistoryStore &history, QObject *parent)
 {
     connect(&PluginManager::instance(), &PluginManager::setsChanged, this, &ChatPanelData::voicesChanged);
     connect(&PluginManager::instance(), &PluginManager::pluginsChanged, this, &ChatPanelData::documentsChanged);
+}
+
+void ChatPanelData::formatReply(QQuickTextDocument *target, const QString &source) const
+{
+    if (!target || !target->textDocument()) {
+        return;
+    }
+    auto *document = target->textDocument();
+    document->setIndentWidth(22);
+    constexpr auto features = QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub) | QTextDocument::MarkdownNoHTML;
+    if (!source.contains(u"![")) {
+        document->setMarkdown(source, features);
+        return;
+    }
+
+    // Remove image objects before the view can load local or remote resources.
+    // Let the parser distinguish images from Markdown examples in code blocks.
+    QTextDocument draft;
+    draft.setLayoutEnabled(false);
+    draft.setMarkdown(source, features);
+    const QString object(QChar::ObjectReplacementCharacter);
+    auto image = draft.find(object);
+    while (!image.isNull()) {
+        const auto format = image.charFormat();
+        if (format.isImageFormat()) {
+            const auto alt = format.stringProperty(QTextFormat::ImageAltText);
+            image.insertText(alt.isEmpty() ? i18n("Image") : alt, QTextCharFormat());
+        }
+        image = draft.find(object, image);
+    }
+    QTextCursor cursor(document);
+    cursor.select(QTextCursor::Document);
+    cursor.insertFragment(QTextDocumentFragment(&draft));
 }
 
 QVariantList ChatPanelData::sessions() const

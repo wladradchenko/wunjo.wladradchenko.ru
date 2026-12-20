@@ -304,10 +304,10 @@ void MotionWorkspace::show(QWindow *owner, const QString &sceneId)
         }
         m_window = window.release();
         m_window->QObject::setParent(this);
-        if (auto *source = m_window->property("codeDocument").value<QQuickTextDocument *>()) {
-            auto *colors = new SourceColors(source->textDocument());
-            connect(WunjoTheme::instance(), &WunjoTheme::themeChanged, colors, &QSyntaxHighlighter::rehighlight);
-        }
+        connect(m_window, &QObject::destroyed, this, [this] {
+            m_tabs.clear();
+            m_editingScene.clear();
+        });
         connect(m_window, &QWindow::visibleChanged, m_window, [this, view = m_window](bool visible) {
             if (!visible) {
                 stopPlayback();
@@ -319,6 +319,101 @@ void MotionWorkspace::show(QWindow *owner, const QString &sceneId)
     m_window->raise();
     m_window->requestActivate();
     Q_EMIT openScene(sceneId);
+}
+
+// One visible TextArea shares the view across documents. Each open file keeps
+// its native undo stack, including the point at which it was last saved.
+bool MotionWorkspace::editSource(const QString &sceneId, const QString &path, bool discard)
+{
+    auto *view = m_window ? m_window->property("codeDocument").value<QQuickTextDocument *>() : nullptr;
+    if (!view) {
+        return false;
+    }
+    const auto files = m_scenes.value(sceneId).toObject().value(u"files"_s).toObject();
+    if (!path.isEmpty() && (!files.contains(path) || sceneId != m_editingScene)) {
+        return false;
+    }
+    if (path.isEmpty() && sceneId != m_editingScene) {
+        for (const auto &tab : std::as_const(m_tabs)) {
+            tab.document->deleteLater();
+        }
+        m_tabs.clear();
+        m_editingScene = sceneId;
+    }
+    const auto content = files.value(path).toString();
+    const auto version = revision(content);
+    auto &tab = m_tabs[path];
+    if (!tab.document) {
+        auto *document = new QTextDocument(m_window);
+        document->setDefaultFont(view->textDocument()->defaultFont());
+        document->setDefaultTextOption(view->textDocument()->defaultTextOption());
+        document->setDocumentMargin(0);
+        document->setPlainText(content);
+        document->setModified(false);
+        tab = {document, version};
+        if (!path.isEmpty()) {
+            auto *colors = new SourceColors(document);
+            connect(WunjoTheme::instance(), &WunjoTheme::themeChanged, colors, &QSyntaxHighlighter::rehighlight);
+            connect(document, &QTextDocument::modificationChanged, this, [this, path](bool modified) { Q_EMIT sourceModified(path, modified); });
+            // TextEdit does not reliably notify canUndo/canRedo bindings after a document swap.
+            const auto updateHistory = [this, view = QPointer<QQuickTextDocument>(view), document] {
+                if (view && view->textDocument() == document) {
+                    Q_EMIT sourceHistoryChanged(document->isUndoAvailable(), document->isRedoAvailable());
+                }
+            };
+            connect(document, &QTextDocument::undoAvailable, this, updateHistory);
+            connect(document, &QTextDocument::redoAvailable, this, updateHistory);
+        }
+    } else if (discard || (!tab.document->isModified() && tab.revision != version)) {
+        tab.document->setPlainText(content);
+        tab.document->setModified(false);
+        tab.revision = version;
+    }
+    if (view->textDocument() != tab.document) {
+        view->setTextDocument(tab.document);
+    }
+    Q_EMIT sourceHistoryChanged(tab.document->isUndoAvailable(), tab.document->isRedoAvailable());
+    return true;
+}
+
+void MotionWorkspace::closeSource(const QString &path)
+{
+    if (path.isEmpty() || !m_window) {
+        return;
+    }
+    auto *view = m_window->property("codeDocument").value<QQuickTextDocument *>();
+    if (view && view->textDocument() != m_tabs.value(path).document) {
+        if (auto *document = m_tabs.take(path).document) {
+            document->deleteLater();
+        }
+    }
+}
+
+QString MotionWorkspace::saveSources(const QString &sceneId, const QStringList &paths)
+{
+    auto scene = m_scenes.value(sceneId).toObject();
+    auto files = scene.value(u"files"_s).toObject();
+    // Validate the whole set first. A concurrent MCP write must not leave half
+    // of a multi-file edit in the project.
+    for (const auto &path : paths) {
+        const auto tab = m_tabs.value(path);
+        if (sceneId != m_editingScene || !tab.document || !files.contains(path) || revision(files.value(path).toString()) != tab.revision) {
+            return i18n("Another editor changed %1. Your draft is still open.", path);
+        }
+        files.insert(path, tab.document->toPlainText());
+    }
+    if (!validScene(files)) {
+        return i18n("Check Scene.jsx and file names. Use up to 100 files, 128 KiB per code file, 4 MiB per JSON file and 6 MiB total.");
+    }
+    scene.insert(u"files"_s, files);
+    m_scenes.insert(sceneId, scene);
+    for (const auto &path : paths) {
+        auto &tab = m_tabs[path];
+        tab.revision = revision(files.value(path).toString());
+        tab.document->setModified(false);
+    }
+    saveScenes(sceneId);
+    return {};
 }
 
 QStringList MotionWorkspace::binClips(const QString &sceneId) const

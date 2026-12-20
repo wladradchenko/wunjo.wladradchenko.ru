@@ -20,6 +20,8 @@
 #include "layouts/workspacepanels.h"
 #include "library/librarywidget.h"
 #include "monitor/scopes/audiographspectrum.h"
+#include "motion/motionfiles.h"
+#include "motion/motionworkspace.h"
 #include "onlineresources/resourceservice.hpp"
 #include "onlineresources/resourcewidget.hpp"
 #include "project/dialogs/guideslist.h"
@@ -47,11 +49,16 @@
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QItemSelectionModel>
+#include <QJsonDocument>
+#include <QQmlExpression>
+#include <QSignalBlocker>
 #include "widgets/menumodel.h"
 #include <QMimeData>
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <QQuickTextDocument>
 #include <QQuickWindow>
+#include <QTextCursor>
 #include <QQmlContext>
 #include <QScopeGuard>
 #include <QSignalSpy>
@@ -83,6 +90,57 @@ void checkPanel(QuickPanel *panel, QQuickWindow *window)
     REQUIRE(panel->rootObject());
     REQUIRE(panel->ownerWindow() == window);
     REQUIRE(panel->rootObject()->size() == panel->rootObject()->parentItem()->size());
+}
+
+void checkMotionTabs(WunjoDoc &document, QQuickWindow *owner)
+{
+    QJsonObject files{{u"Scene.jsx"_s, u"export default () => <g/>"_s}};
+    for (int i = 1; i < 100; ++i) {
+        files.insert(u"layer%1/Caption.jsx"_s.arg(i), u"// caption"_s);
+    }
+    QJsonObject scenes;
+    const auto id = MotionFiles::addScene(scenes, u"Titles"_s, files);
+    document.setDocumentProperty(u"motionSources"_s, QString::fromUtf8(QJsonDocument(scenes).toJson(QJsonDocument::Compact)));
+    auto *workspace = MotionWorkspace::current();
+    REQUIRE(workspace);
+    {
+        // Select the scene below without starting the external preview renderer.
+        const QSignalBlocker block(workspace);
+        workspace->show(owner);
+    }
+    auto *view = workspace->findChild<QQuickWindow *>(Qt::FindDirectChildrenOnly);
+    REQUIRE(view);
+    view->resize(740, 480);
+    const auto run = [view](const QString &script) {
+        QQmlExpression expression(qmlContext(view), view, script);
+        const auto result = expression.evaluate();
+        INFO(expression.error().toString().toStdString());
+        REQUIRE_FALSE(expression.hasError());
+        return result.toBool();
+    };
+    REQUIRE(run(u"refresh(); selectScene(scenes[0].scene_id); !dirty && editor.text.startsWith('export')"_s));
+    REQUIRE(run(u"for (const path of files) load(path); tabs.length === 100"_s));
+    auto *bar = view->findChild<QQuickItem *>(u"motionTabs"_s);
+    REQUIRE(bar);
+    REQUIRE(QTest::qWaitFor([&] { return bar->property("overflow").toBool(); }));
+    REQUIRE(run(u"load('Scene.jsx'); editor.insert(0, '// main\\n'); load('layer1/Caption.jsx'); "
+                u"editor.insert(0, '// layer\\n'); load('Scene.jsx'); modified.length === 2"_s));
+    const auto click = [view](const QString &name) {
+        auto *button = view->findChild<QQuickItem *>(name);
+        REQUIRE(button);
+        REQUIRE(button->isEnabled());
+        REQUIRE(QMetaObject::invokeMethod(button, "click"));
+    };
+    click(u"motionUndo"_s);
+    REQUIRE(run(u"modified.length === 1 && editor.text.startsWith('export')"_s));
+    click(u"motionRedo"_s);
+    REQUIRE(run(u"modified.length === 2 && save() && !dirty"_s));
+    REQUIRE(run(u"closeTab('Scene.jsx'); load('Scene.jsx'); !editor.canUndo && editor.text.startsWith('// main')"_s));
+    const auto saved = MotionFiles::decodeScenes(document.getDocumentProperty(u"motionSources"_s));
+    const auto sources = saved.value(id).toObject().value(u"files"_s).toObject();
+    CHECK(sources.value(u"layer1/Caption.jsx"_s).toString().startsWith(u"// layer"));
+    REQUIRE(view->close());
+    QCoreApplication::sendPostedEvents(view, QEvent::DeferredDelete);
 }
 
 void checkBinPreview(QQuickWindow *window, QQuickItem *bin)
@@ -731,6 +789,7 @@ TEST_CASE("Quick docks preserve project edits, column settings and panel state",
     REQUIRE(window);
     window->show();
     REQUIRE(QTest::qWaitForWindowExposed(window));
+    checkMotionTabs(document, window);
 
     // Side controls share the top row with the monitor only while both
     // edge panels leave enough room for a middle dock.
@@ -905,6 +964,28 @@ TEST_CASE("Quick docks preserve project edits, column settings and panel state",
     CHECK(quick->isVisible());
     CHECK_FALSE(draft->isVisible());
     CHECK_FALSE(chat->rootObject()->findChild<QObject *>(u"setupModel"_s));
+    // Reformat a streaming reply in place without changing the stored Markdown.
+    chat->externalStreamAssistant(u"**First"_s);
+    QQuickItem *message = nullptr;
+    REQUIRE(QTest::qWaitFor([&] {
+        auto *row = thread->property("currentItem").value<QQuickItem *>();
+        auto *body = row ? row->property("item").value<QQuickItem *>() : nullptr;
+        message = body ? body->findChild<QQuickItem *>(u"chatMessage"_s) : nullptr;
+        return message && message->implicitHeight() > 0;
+    }));
+    auto *quickDoc = message->property("textDocument").value<QQuickTextDocument *>();
+    REQUIRE(quickDoc);
+    auto *reply = quickDoc->textDocument();
+    REQUIRE(reply);
+    const auto markdown = u"**First Light**\n\n- **Duration:** 5 seconds\n- *Format:* 1080p"_s;
+    chat->externalStreamAssistant(markdown);
+    REQUIRE(QTest::qWaitFor([&] { return reply->toPlainText().contains(u"Duration: 5 seconds"); }));
+    CHECK(reply->find(u"First Light"_s).charFormat().fontWeight() == QFont::Bold);
+    CHECK(reply->find(u"Duration"_s).currentList() != nullptr);
+    CHECK(message->property("sourceText").toString() == markdown);
+    chat->externalStreamAssistant(u"![Caption](https://example.invalid/clip.png) <b>literal</b>"_s);
+    REQUIRE(QTest::qWaitFor([&] { return reply->toPlainText() == u"Caption <b>literal</b>"; }));
+    chat->startNewSession();
     REQUIRE(chat->rootObject()->setProperty("draft", u"Where does the interview start?"_s));
     auto *subtitles = new SubtitleEdit(surfaces.value(u"subtitles"_s));
     checkPanel(subtitles, window);

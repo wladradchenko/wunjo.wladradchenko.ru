@@ -4,6 +4,7 @@
 #include <QAction>
 #include <QJsonObject>
 #include <QObject>
+#include <QQuickTextDocument>
 #include <QUrl>
 #include <QVariantList>
 
@@ -18,6 +19,7 @@ class ChatPanelData : public QObject
 public:
     explicit ChatPanelData(ChatHistoryStore &history, QObject *parent = nullptr);
 
+    Q_INVOKABLE void formatReply(QQuickTextDocument *target, const QString &source) const;
     Q_INVOKABLE QVariantList sessions() const;
     Q_INVOKABLE QStringList importDocuments(bool loops, const QList<QUrl> &files);
     Q_INVOKABLE void deleteSession(const QString &id);

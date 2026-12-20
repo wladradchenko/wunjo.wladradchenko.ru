@@ -11,10 +11,24 @@ bin. Each composition renders as one clip. Drag it above your footage. Use
 **Edit Clip** in the bin or **Edit Motion Graphics…** on the timeline to edit
 it again. Re-rendering replaces the media for the existing clip.
 
-**Save source** updates the open document. Preview and render also save the
-active source first. Save the project to persist all scenes to disk.
-Unsaved typing in the text area remains a draft. The revision on each write
-protects it from overwriting changes by another editor or an MCP client.
+## Editing several files
+
+Open files from the scene tree. Use the wheel or the left and right arrows
+to scroll the tab strip. Hover a tab to see the full path. Each tab keeps
+its own draft, cursor and undo history while open. The curved arrows undo
+and redo edits to the active file. **Reload current file** in the composition
+menu retrieves the last version saved in the open project.
+
+Click the cross, middle-click a tab or press Ctrl+W to close it. The file
+stays in the scene tree. A star marks a draft. Closing a changed tab lets
+you save or discard that file, or cancel. Closing the window offers the
+same choice for all remaining drafts.
+
+**Save source** (Ctrl+S), preview, playback and rendering save all edited
+files to the open project. If another editor or an MCP client changed a
+file in that set, the save stops before any drafts are written. Save the
+project itself to persist the sources in the .wmproj file. Closing Motion
+without rendering keeps saved changes. Only rendering updates the MOV.
 
 The left column lists project compositions and virtual files. Press **Play**
 to stream a silent preview from the current frame. The monitor requests
