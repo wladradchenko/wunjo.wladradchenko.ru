@@ -7,6 +7,8 @@ import QtQuick.Controls
 MarkerTimecodeField {
     id: field
     property bool relativeEditing: false
+    property bool inlinePopup: false
+    readonly property bool adjusting: shift.visible
     implicitHeight: 32
     Keys.onShortcutOverride: event => {
         if (relativeEditing && (event.key === Qt.Key_Plus || event.key === Qt.Key_Minus))
@@ -23,17 +25,18 @@ MarkerTimecodeField {
     }
     EditorPopup {
         id: shift
-        popupType: Popup.Window
+        popupType: field.inlinePopup ? Popup.Item : Popup.Window
         focus: true
         padding: 4
-        y: field.height
+        width: field.width
+        y: field.inlinePopup ? -height - 4 : field.height
         onOpened: {
             relative.forceActiveFocus()
             relative.cursorPosition = relative.length
         }
         SettingsField {
             id: relative
-            width: field.width - 8
+            width: shift.availableWidth
             validator: RegularExpressionValidator { regularExpression: /[+-][0-9]{1,9}/ }
             onAccepted: {
                 field.adjust(field.frame + Number(text))

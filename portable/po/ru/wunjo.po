@@ -16542,6 +16542,14 @@ msgstr "Автоматические ключевые кадры включен�
 msgid "Generate Mask"
 msgstr "Создать маску"
 
+#: src/qml/MonitorControls.qml
+msgid "Selection mode"
+msgstr "Режим выделения"
+
+#: src/qml/MonitorControls.qml
+msgid "Finish"
+msgstr "Завершить"
+
 #: src/monitor/view/MaskToolBar.qml:86
 #, kde-format
 msgid "Change Opacity (0% - 25% - 50% - 100%)"

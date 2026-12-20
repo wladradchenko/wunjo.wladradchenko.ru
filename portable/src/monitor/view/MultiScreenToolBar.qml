@@ -68,6 +68,7 @@ MouseArea {
             }
             K.MonitorZoomButton {
                 id: zoomButton
+                onMenuVisibleChanged: if (!menuVisible && !barZone.containsMouse) scenetoolbar.opacity = 0
                 monitorController: barZone.monitorController
                 isClipMonitor: root.isClipMonitor
             }

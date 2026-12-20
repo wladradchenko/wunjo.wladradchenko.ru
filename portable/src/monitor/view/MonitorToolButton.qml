@@ -15,7 +15,7 @@ ToolButton {
     height: width
     focusPolicy: Qt.NoFocus
     ToolTip {
-        visible: toolButton.hovered
+        visible: toolButton.hovered && toolButton.toolTipText.length > 0
         delay: Application.styleHints.mousePressAndHoldInterval
         text: toolButton.toolTipText
         timeout: 3000

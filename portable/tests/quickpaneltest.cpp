@@ -36,6 +36,7 @@
 
 #include <QJSValue>
 #include <QQmlComponent>
+#include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
@@ -276,7 +277,7 @@ TEST_CASE("Monitor messages release their height when dismissed and reset their 
         loop.exec();
     };
     settle();
-    REQUIRE(controls->implicitHeight() == 38);
+    REQUIRE(controls->implicitHeight() == 0);
     auto show = [controls](int delay) {
         const QVariantMap message{{u"text"_s, u"Warning"_s}, {u"timeout"_s, delay}, {u"warning"_s, true}, {u"closable"_s, true}};
         REQUIRE(controls->setProperty("notice", message));
@@ -284,12 +285,12 @@ TEST_CASE("Monitor messages release their height when dismissed and reset their 
     show(40);
     show(-1);
     settle();
-    CHECK(controls->implicitHeight() > 38);
+    CHECK(controls->implicitHeight() > 0);
     CHECK(controls->property("notice").toMap().value(u"text"_s).toString() == u"Warning"_s);
     show(40);
     settle();
     CHECK(controls->property("notice").toMap().isEmpty());
-    CHECK(controls->implicitHeight() == 38);
+    CHECK(controls->implicitHeight() == 0);
 }
 
 TEST_CASE("Effect reveal finds the visible card by model row and highlights only new effects", "[quickpanel][effects]")
@@ -337,78 +338,195 @@ TEST_CASE("Effect reveal finds the visible card by model row and highlights only
     CHECK(stack->property("highlighted").toInt() == 4);
 }
 
-TEST_CASE("Monitor shortcuts keep long names in the overflow menu and preserve command indices", "[quickpanel][monitor]")
+TEST_CASE("Monitor playback floats on the video window and yields to direct editing", "[quickpanel][monitor]")
 {
     QQmlEngine engine;
     KLocalization::setupLocalizedContext(&engine);
-    QQuickWindow window;
-    window.resize(800, 140);
+    QQuickWindow video;
+    video.resize(800, 400);
+    engine.rootContext()->setContextProperty(u"previewWindow"_s, &video);
     QQmlComponent component(&engine);
     component.setData(R"(
         import QtQuick
         import online.wunjo.make
         MonitorControls {
-            id: controls
             width: 800
             height: implicitHeight
-            property int lastCommand: -2
-            property var excluded: []
-            property bool expanded: true
             workspace: QtObject {
-                property bool showShortcuts: controls.expanded
-                property var timeline: QtObject {
-                    property var command: ({ enabled: true, visible: true })
-                    property var monitorActions: [
-                        { label: "Cut Finder", command: command, submenu: true },
-                        { label: "An exceptionally long translated plugin command without a short title", command: command },
-                        { label: "Plugins", command: command }
-                    ]
-                    function triggerMonitorAction(index, anchor, shown) {
-                        controls.lastCommand = index
-                        controls.excluded = shown ?? []
-                    }
-                }
+                property var video: previewWindow
+                property bool stillPreview: false
             }
+            scene: QtObject {
+                property int viewType: SceneType.MonitorSceneDefault
+                property var controller: ({rulerHeight: 24})
+            }
+            function transformScene() { scene.viewType = SceneType.MonitorSceneGeometry }
+            function maskScene() { scene.viewType = SceneType.MonitorSceneAutoMask }
+            function normalScene() { scene.viewType = SceneType.MonitorSceneDefault }
         }
     )", QUrl());
     INFO(component.errorString().toStdString());
     std::unique_ptr<QQuickItem> controls(qobject_cast<QQuickItem *>(component.create()));
     REQUIRE(controls);
-    controls->setParentItem(window.contentItem());
     auto *slot = controls->findChild<QQuickItem *>(u"monitorToolbar"_s);
-    auto *row = controls->findChild<QQuickItem *>(u"monitorShortcuts"_s);
+    auto *finish = controls->findChild<QQuickItem *>(u"finishMonitorEdit"_s);
+    auto *status = controls->findChild<QQuickItem *>(u"monitorEditStatus"_s);
     REQUIRE(slot);
-    REQUIRE(row);
+    REQUIRE(finish);
+    REQUIRE(status);
     QQuickItem toolbar(slot);
-    toolbar.setImplicitHeight(40);
+    toolbar.setImplicitWidth(430);
+    toolbar.setImplicitHeight(48);
+    video.show();
+    REQUIRE(QTest::qWaitForWindowExposed(&video));
+    REQUIRE(QTest::qWaitFor([&] { return slot->isVisible() && slot->width() == 430; }));
+    CHECK(slot->window() == &video);
+    CHECK(slot->x() == 185);
+    CHECK(slot->y() + slot->height() < video.height() - 24);
+    CHECK(controls->implicitHeight() == 0);
+    CHECK_FALSE(finish->isVisible());
+    QTest::mouseMove(&video, QPoint(60, 50));
+    REQUIRE(QTest::qWaitFor([&] { return !slot->isVisible(); }, 4500));
+    QTest::mouseMove(&video, QPoint(100, 50));
+    REQUIRE(QTest::qWaitFor([&] { return slot->isVisible(); }));
+    REQUIRE(QMetaObject::invokeMethod(controls.get(), "transformScene"));
+    CHECK_FALSE(slot->isVisible());
+    CHECK(finish->isVisible());
+    video.resize(260, 220);
+    REQUIRE(QMetaObject::invokeMethod(controls.get(), "maskScene"));
+    CHECK_FALSE(slot->isVisible());
+    CHECK_FALSE(status->isVisible());
+    CHECK_FALSE(finish->isVisible());
+    REQUIRE(QMetaObject::invokeMethod(controls.get(), "normalScene"));
+    REQUIRE(QTest::qWaitFor([&] { return slot->isVisible() && slot->width() < 260; }));
+    CHECK_FALSE(finish->isVisible());
+}
+
+TEST_CASE("Mask tools switch between the bottom and top edges and keep clicks off the frame", "[quickpanel][monitor]")
+{
+    QQmlEngine engine;
+    KLocalization::setupLocalizedContext(&engine);
+    QQuickWindow window;
+    QQmlComponent component(&engine);
+    component.setData(R"(
+        import QtQuick
+        import online.wunjo.make
+        MaskToolBar {
+            monitorController: null
+            isClipMonitor: true
+            preview: false
+            canGenerate: false
+            property bool requested: false
+            property bool exited: false
+            onRequestGeneration: requested = true
+            onRequestExit: exited = true
+        }
+    )", QUrl());
+    INFO(component.errorString().toStdString());
+    std::unique_ptr<QQuickItem> tools(qobject_cast<QQuickItem *>(component.createWithInitialProperties({{u"parent"_s, QVariant::fromValue(window.contentItem())}})));
+    REQUIRE(tools);
+    window.resize(240, 118);
     window.show();
     REQUIRE(QTest::qWaitForWindowExposed(&window));
-    REQUIRE(row->isVisible());
-    CHECK(row->width() < 450);
-    CHECK(qAbs(row->x() + row->width() / 2 - 400) <= 1);
     auto click = [&](const QString &name) {
-        for (auto *button : row->childItems()) {
-            if (button->objectName() == name && button->isVisible()) {
-                QTest::mouseClick(&window, Qt::LeftButton, {}, button->mapToScene(button->boundingRect().center()).toPoint());
-                return true;
+        auto *button = tools->findChild<QQuickItem *>(name);
+        REQUIRE(button);
+        REQUIRE(button->isVisible());
+        REQUIRE(button->width() >= 24);
+        REQUIRE(window.contentItem()->boundingRect().contains(button->mapRectToScene(button->boundingRect())));
+        QTest::mouseClick(&window, Qt::LeftButton, {}, button->mapToScene(button->boundingRect().center()).toPoint());
+    };
+    CHECK(tools->height() == 48);
+    CHECK(tools->y() + tools->height() == window.height() - 6);
+    CHECK(tools->x() * 2 + tools->width() == window.width());
+    click(u"generateFrames"_s);
+    CHECK_FALSE(tools->property("requested").toBool());
+    REQUIRE(tools->setProperty("canGenerate", true));
+    click(u"generateFrames"_s);
+    CHECK(tools->property("requested").toBool());
+    click(u"moveBar"_s);
+    CHECK(tools->y() == 6);
+    click(u"abortMask"_s);
+    CHECK(tools->property("exited").toBool());
+    window.resize(820, 450);
+    tools->setProperty("isClipMonitor", false);
+    REQUIRE(QTest::qWaitFor([&] { return tools->y() == 14 && tools->height() == 48; }));
+    CHECK(tools->x() * 2 + tools->width() == window.width());
+    click(u"moveBar"_s);
+    CHECK(tools->y() + tools->height() == window.height() - 14);
+    window.resize(160, 180);
+    REQUIRE(QTest::qWaitFor([&] { return tools->height() == 76; }));
+    click(u"moveBar"_s);
+    CHECK(tools->y() == 6);
+}
+
+TEST_CASE("Object mask offers the first mask only after setup and routes its click", "[quickpanel][monitor]")
+{
+    QQmlEngine engine;
+    KLocalization::setupLocalizedContext(&engine);
+    QQuickWindow window;
+    window.resize(300, 420);
+    QQmlComponent component(&engine);
+    component.setData(R"(
+        import QtQuick
+        import online.wunjo.make
+        StackPanel {
+            id: inspector
+            anchors.fill: parent
+            host: masks
+            toolbar: null
+            stack: null
+            transition: null
+            mix: null
+            pluginSets: null
+            masks: QtObject {
+                id: controller
+                property bool shown: true
+                function command(action, value) { item.lastAction = action }
+                property var item: MaskPanel {
+                    objectName: "maskPanel"
+                    property string lastAction
+                    host: controller
+                    fillColor: "red"
+                    strokeColor: "red"
+                    strokeWidth: 0
+                    message: configured ? "" : "Please configure the SAM2 plugin"
+                    action: configured ? "" : "configure"
+                }
             }
         }
-        return false;
-    };
-    REQUIRE(click(u"monitorAction1"_s));
-    CHECK(controls->property("lastCommand").toInt() == 2);
-    REQUIRE(click(u"monitorMoreActions"_s));
-    CHECK(controls->property("lastCommand").toInt() == -1);
-    auto excluded = [&] { return controls->property("excluded").value<QJSValue>().toVariant().toList(); };
-    CHECK(excluded() == QVariantList{0, 2});
-    controls->setWidth(180);
-    REQUIRE(QTest::qWaitFor([&]() { return row->width() <= 180; }));
-    REQUIRE(click(u"monitorAction0"_s));
-    CHECK(controls->property("lastCommand").toInt() == 2);
-    REQUIRE(click(u"monitorMoreActions"_s));
-    CHECK(excluded() == QVariantList{2});
-    controls->setProperty("expanded", false);
-    CHECK_FALSE(row->isVisible());
+    )", QUrl());
+    INFO(component.errorString().toStdString());
+    std::unique_ptr<QQuickItem> inspector(qobject_cast<QQuickItem *>(component.create()));
+    REQUIRE(inspector);
+    inspector->setParentItem(window.contentItem());
+    auto *panel = inspector->findChild<QQuickItem *>(u"maskPanel"_s);
+    REQUIRE(panel);
+    auto *button = panel->findChild<QQuickItem *>(u"createFirstMask"_s);
+    REQUIRE(button);
+    window.show();
+    REQUIRE(QTest::qWaitForWindowExposed(&window));
+    CHECK_FALSE(button->isVisible());
+    auto *notice = panel->findChild<QQuickItem *>(u"maskNotice"_s);
+    REQUIRE(notice);
+    for (int width : {400, 230}) {
+        window.resize(width, 420);
+        REQUIRE(QTest::qWaitFor([&] { return notice->width() == width - 20 && notice->height() > 0; }));
+        const auto box = notice->mapRectToScene(notice->boundingRect());
+        CHECK(box.left() >= 8);
+        CHECK(box.right() <= width - 8);
+        CHECK(box.top() >= 8);
+    }
+    panel->setProperty("configured", true);
+    REQUIRE(QTest::qWaitFor([&] { return button->isVisible() && button->width() == panel->width() && button->height() > 0; }));
+    panel->setProperty("busy", true);
+    CHECK_FALSE(button->isEnabled());
+    panel->setProperty("busy", false);
+    REQUIRE(button->isEnabled());
+    QTest::mouseClick(&window, Qt::LeftButton, {}, button->mapToScene(button->boundingRect().center()).toPoint());
+    CHECK(panel->property("lastAction").toString() == u"add"_s);
+    panel->setProperty("creating", true);
+    CHECK_FALSE(button->isVisible());
 }
 
 TEST_CASE("Opening projects filters archives and keeps selection separate from import", "[quickpanel][files]")
@@ -1700,6 +1818,96 @@ TEST_CASE("Chat preview thumbnails activate the same draft as their captions", "
     }
 }
 
+TEST_CASE("Plugin set results stay inside the effects panel and back remains reachable", "[quickpanel][plugins][pointer]")
+{
+    QQmlEngine engine;
+    KLocalization::setupLocalizedContext(&engine);
+    QQmlComponent component(&engine);
+    component.setData(R"(
+        import QtQuick
+        import online.wunjo.make
+        Window {
+            id: win
+            visible: true
+            width: 390
+            height: 580
+            property bool analysed: false
+            property bool sound: false
+            property string lastCommand
+            QtObject {
+                id: controller
+                property bool shown: true
+                function command(action, value) {
+                    win.lastCommand = action
+                    if (action === "close") shown = false
+                }
+                property var item: PluginSets {
+                    host: controller
+                    plugin: "Test"
+                    description: "Select a recording or a photograph and analyse it."
+                    chooseLabel: "Choose file…"
+                    analyseLabel: "Analyse"
+                    filename: "Recorded_take_with_a_very_long_filename_1234567890.png"
+                    source: filename
+                    audio: win.sound
+                    detail: audio ? "Duration" : "Frames"
+                    message: win.analysed ? "Recorded " + filename : ""
+                    rows: win.analysed ? [{name: filename, count: 1, tip: "Recorded", thumb: "", preview: "", source: filename}] : []
+                }
+            }
+            StackPanel {
+                anchors.fill: parent
+                host: controller
+                toolbar: null
+                masks: null
+                transition: null
+                mix: null
+                stack: null
+                pluginSets: controller
+            }
+        }
+    )", QUrl());
+    INFO(component.errorString().toStdString());
+    std::unique_ptr<QQuickWindow> window(qobject_cast<QQuickWindow *>(component.create()));
+    REQUIRE(window);
+    REQUIRE(QTest::qWaitForWindowExposed(window.get()));
+    auto *back = window->findChild<QQuickItem *>(u"backToEffects"_s);
+    REQUIRE(back);
+    QTest::mouseMove(window.get(), QPoint(2, 2));
+    REQUIRE(window->setProperty("analysed", true));
+    QTest::qWait(550); // A result added away from the pointer must not open a tooltip.
+    for (auto *popup : QGuiApplication::topLevelWindows()) {
+        if (popup->type() == Qt::ToolTip || popup->type() == Qt::Popup) {
+            CHECK_FALSE(popup->isVisible());
+        }
+    }
+    for (const bool audio : {false, true}) {
+        REQUIRE(window->setProperty("sound", audio));
+        for (const auto &size : {QSize(390, 580), QSize(226, 285)}) {
+            window->resize(size);
+            QSignalSpy frame(window.get(), &QQuickWindow::afterAnimating);
+            window->update();
+            REQUIRE(frame.wait(1500));
+            const auto header = back->mapRectToScene(back->boundingRect());
+            CHECK(header.left() >= 6);
+            CHECK(header.right() <= size.width() - 6);
+            CHECK(header.bottom() < 70);
+            for (const auto &key : {u"setPlugin"_s, u"setDescription"_s, u"setStatus"_s}) {
+                auto *label = window->findChild<QQuickItem *>(key);
+                REQUIRE(label);
+                const auto rect = label->mapRectToScene(label->boundingRect());
+                CHECK(rect.left() >= 8);
+                CHECK(rect.right() <= size.width() - 8);
+                CHECK(rect.top() >= header.bottom());
+            }
+        }
+    }
+    QTest::mouseClick(window.get(), Qt::LeftButton, {}, back->mapToScene(back->boundingRect().center()).toPoint());
+    CHECK(window->property("lastCommand").toString() == u"close"_s);
+    CHECK_FALSE(back->isVisible());
+}
+
+
 TEST_CASE("Monitor timecodes fit beside the frame arrows in both toolbar layouts", "[quickpanel][monitor]")
 {
     QQmlEngine engine;
@@ -1717,6 +1925,8 @@ TEST_CASE("Monitor timecodes fit beside the frame arrows in both toolbar layouts
                 width: parent.width
                 monitor: true
                 activeMonitor: true
+                frame: 10
+                onSeek: value => frame = value
                 backend: null
                 entries: [{kind: "time", action: null, symbol: "time"}]
                 timecode: QtObject {
@@ -1741,6 +1951,22 @@ TEST_CASE("Monitor timecodes fit beside the frame arrows in both toolbar layouts
         auto *field = toolbar->property("timeField").value<QQuickItem *>();
         CHECK(field->property("text").toString() == u"00:00:07:123"_s);
         CHECK(field->property("contentWidth").toReal() <= field->width() - field->property("leftPadding").toReal() - field->property("rightPadding").toReal());
+        for (int direction : {1, -1}) {
+            QQuickItem *button = nullptr;
+            for (auto *child : field->findChildren<QQuickItem *>()) {
+                if (child->property("direction").toInt() == direction && child->property("symbol").isValid()) {
+                    button = child;
+                    break;
+                }
+            }
+            REQUIRE(button);
+            auto *icon = button->property("contentItem").value<QQuickItem *>();
+            REQUIRE(icon);
+            CHECK(icon->width() >= 12);
+            CHECK(icon->height() >= 12);
+            QTest::mouseClick(window.get(), Qt::LeftButton, {}, button->mapToScene(button->boundingRect().center()).toPoint());
+            CHECK(toolbar->property("frame").toInt() == (direction == 1 ? 11 : 10));
+        }
     }
 }
 

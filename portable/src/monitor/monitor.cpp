@@ -114,6 +114,7 @@ Monitor::Monitor(Wunjo::MonitorId id, MonitorManager *manager, QObject *parent)
     , m_lastMonitorSceneType(SceneType::MonitorSceneDefault)
 {
     m_glMonitor = createVideoView(id);
+    m_glMonitor->setObjectName(QStringLiteral("monitorVideoWindow"));
     m_glMonitor->refreshZoom = true;
     connect(m_glMonitor, &VideoWidget::passKeyEvent, this, &Monitor::doKeyPressEvent);
     connect(m_glMonitor, &VideoWidget::panView, this, &Monitor::panView);
@@ -128,7 +129,13 @@ Monitor::Monitor(Wunjo::MonitorId id, MonitorManager *manager, QObject *parent)
     connect(m_qmlManager, &QmlManager::activateTrack, this, [&](int ix) { Q_EMIT activateTrack(ix, false); });
 
     connect(m_glMonitor, &VideoWidget::frameDisplayed, this, &Monitor::onFrameDisplayed, Qt::DirectConnection);
-    connect(m_glMonitor, &VideoWidget::pressed, this, &Monitor::slotActivateMonitor);
+    connect(m_glMonitor, &VideoWidget::pressed, this, [this]() {
+        if (m_id == Wunjo::ProjectMonitor && m_controls->rootObject()->property("editingClipMask").toBool()) {
+            m_monitorManager->clipMonitor()->slotActivateMonitor();
+        } else {
+            slotActivateMonitor();
+        }
+    });
     connect(m_glMonitor, &VideoWidget::mouseSeek, this, &Monitor::slotMouseSeek);
     connect(m_glMonitor, &VideoWidget::switchFullScreen, this, &Monitor::slotSwitchFullScreen);
     connect(m_glMonitor, &VideoWidget::zoomChanged, this, &Monitor::setZoom);
@@ -169,8 +176,9 @@ Monitor::Monitor(Wunjo::MonitorId id, MonitorManager *manager, QObject *parent)
     m_controls->setInitialProperties({{QStringLiteral("workspace"), QVariant::fromValue(workspace)}});
     m_controls->loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("MonitorControls"));
     auto *controls = m_controls->rootObject();
-    auto *toolbarSlot = controls->findChild<QQuickItem *>(QStringLiteral("monitorToolbar"));
-    m_toolbar = new EditorToolBar(toolbarSlot, true);
+    auto *toolbarSlot = controls->findChild<QQuickItem *>(QStringLiteral("monitorAuxToolbar"));
+    auto *playbackSlot = id == Wunjo::ClipMonitor ? toolbarSlot : controls->findChild<QQuickItem *>(QStringLiteral("monitorToolbar"));
+    m_toolbar = new EditorToolBar(playbackSlot, true);
     m_toolbar->setOption("workspace", QVariant::fromValue(workspace));
     connect(manager, &MonitorManager::updatePreviewScaling, this, [this]() {
         if (m_glMonitor->updateScaling()) {
@@ -2749,6 +2757,18 @@ void Monitor::loadQmlScene(SceneType::MonitorSceneType type, const QVariant &sce
         m_glMonitor->setZoom(m_glMonitor->zoom(), true);
     }
     QQuickItem *root = m_glMonitor->rootObject();
+    m_controls->rootObject()->setProperty("scene", QVariant::fromValue(root));
+    if (m_id == Wunjo::ClipMonitor && type == SceneType::MonitorSceneAutoMask && root && pCore->currentDoc()) {
+        // The clip scene owns the mask session. The project monitor displays
+        // the same source frames without replacing the timeline producer.
+        bool ok = false;
+        const QDir frames = pCore->currentDoc()->getCacheDir(CacheMaskSource, &ok);
+        if (auto *project = m_monitorManager->projectMonitor(); ok && project) {
+            auto *controls = project->m_controls->rootObject();
+            controls->setProperty("maskFrames", QUrl::fromLocalFile(frames.absolutePath() + QLatin1Char('/')));
+            controls->setProperty("maskSource", QVariant::fromValue(root));
+        }
+    }
     if (type == SceneType::MonitorSceneDefault && m_id == Wunjo::ClipMonitor && root) {
         root->setProperty("workspace", QVariant::fromValue(m_workspace->rootObject()));
         root->setProperty("sourceSize", m_controller && m_controller->hasVideo() ? m_controller->frameSize() : QSize());

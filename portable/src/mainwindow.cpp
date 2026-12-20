@@ -196,8 +196,9 @@ MainWindow::MainWindow(EditorCommands &commands)
     KDDockWidgets::Config::self().setFlags(flags);
     KDDockWidgets::Core::FloatingWindow::s_windowFlagsOverride = Qt::Tool;
 
+    // Keep the default spacing equal to the separator thickness. A smaller
+    // gap lets splitters cover the edges and hit targets of both neighbours.
     EditorShell::configureDocks();
-    KDDockWidgets::Config::self().setLayoutSpacing(0); // SeparatorThickness(3);
     if (WunjoSettings::tabposition() == 1) {
         KDDockWidgets::Config::self().setTabsAtBottom(true);
     }
@@ -2142,6 +2143,7 @@ void MainWindow::setupActions()
     connect(aiObjectMask, &QAction::triggered, this, [this]() {
         if (m_effectStackDock) {
             m_effectStackDock->open();
+            m_effectStackDock->setAsCurrentTab();
         }
         Q_EMIT pCore->switchMaskPanel(true);
     });

@@ -483,9 +483,8 @@ void VideoWidget::mousePressEvent(QMouseEvent *event)
     }
     if ((event->button() & Qt::LeftButton) != 0u) {
         if ((event->modifiers() & Qt::ControlModifier) != 0u) {
-            // Pan view
+            // Ctrl+click can also exclude a point in a mask. Wait for the drag.
             m_panStart = event->pos();
-            setCursor(Qt::ClosedHandCursor);
         } else if (getControllerProxy()->dragType() != QLatin1String("-")) {
             m_dragStart = event->pos();
         }
@@ -533,7 +532,10 @@ void VideoWidget::mouseReleaseEvent(QMouseEvent *event)
 
     m_dragStart = QPoint();
     m_panStart = QPoint();
-    setCursor(Qt::ArrowCursor);
+    // Keep the cursor supplied by the active QML tool after a click.
+    if (cursor().shape() == Qt::ClosedHandCursor) {
+        setCursor(Qt::ArrowCursor);
+    }
     if (event->modifiers() & Qt::ControlModifier || m_qmlEvent) {
         event->accept();
         m_swallowDrop = false;
@@ -566,6 +568,7 @@ void VideoWidget::mouseMoveEvent(QMouseEvent *event)
         return;
     }
     if (!m_panStart.isNull()) {
+        setCursor(Qt::ClosedHandCursor);
         Q_EMIT panView(m_panStart - event->pos());
         m_panStart = event->pos();
         event->accept();

@@ -651,51 +651,6 @@ void TimelineWidget::triggerChatAction(QAction *action, QQuickItem *anchor)
     }
 }
 
-QVariantList TimelineWidget::monitorActions() const
-{
-    QVariantList rows;
-    if (m_monitorMenu) {
-        const auto actions = m_monitorMenu->actions();
-        for (auto *action : actions) {
-            const QString title = KLocalizedString::removeAcceleratorMarker(action->text());
-            const QString caption = actionCaption(action);
-            rows.append(QVariantMap{{QStringLiteral("command"), QVariant::fromValue(action)},
-                                    {QStringLiteral("label"), caption.isEmpty() ? title : caption},
-                                    {QStringLiteral("fullLabel"), title},
-                                    {QStringLiteral("symbol"), action->icon().name()},
-                                    {QStringLiteral("submenu"), MenuModel::submenu(action) != nullptr}});
-        }
-    }
-    return rows;
-}
-
-void TimelineWidget::triggerMonitorAction(int index, QQuickItem *anchor, const QList<int> &shown)
-{
-    if (!anchor || !monitorContextCurrent()) {
-        return;
-    }
-    const auto actions = m_monitorMenu->actions();
-    if (index < 0 && !shown.isEmpty()) {
-        // Reuse the original actions and submenus without changing the full
-        // menu used when the monitor has no room for a shortcut row.
-        auto *overflow = new MenuModel(m_monitorMenu);
-        for (int i = 0; i < actions.size(); ++i) {
-            if (!shown.contains(i)) {
-                overflow->addAction(actions.at(i));
-            }
-        }
-        QuickMenu::popupTemporary(overflow, anchor, anchor->mapToGlobal({0, anchor->height()}));
-        return;
-    }
-    auto *action = actions.value(index);
-    auto *menu = index < 0 ? m_monitorMenu : MenuModel::submenu(action);
-    if (menu) {
-        QuickMenu::popup(menu, anchor, anchor->mapToGlobal({0, anchor->height()}));
-    } else if (action && action->isEnabled() && action->isVisible()) {
-        action->trigger();
-    }
-}
-
 QJsonObject TimelineWidget::buildPluginClipInput(const QString &target, int cid)
 {
     // Operate on the whole selection when the clicked clip belongs to it,

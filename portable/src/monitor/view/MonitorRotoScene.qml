@@ -396,26 +396,6 @@ Item {
         }
     }
 
-    Rectangle {
-        anchors.centerIn: parent
-        width: label.contentWidth + 6
-        height: label.contentHeight + 6
-        visible: !root.isDefined && !global.containsMouse
-        opacity: 0.8
-        Text {
-            id: label
-            text: KI18n.i18n("Click to add points,\nright click or press enter to close shape.")
-            font: K.UiUtils.fixedFont
-            verticalAlignment: Text.AlignVCenter
-            horizontalAlignment: Text.AlignHCenter
-            anchors {
-                fill: parent
-            }
-            color: 'black'
-         }
-        color: "yellow"
-    }
-
     MouseArea {
         id: global
         objectName: "global"
@@ -427,7 +407,13 @@ Item {
         property double lastMouseY
         property int lastMousePos
         hoverEnabled: true
-        cursorShape: (!root.isDefined || pointContainsMouse || centerContainsMouse || root.addedPointIndex >= 0 || root.resizeContainsMouse > 0 ) ? Qt.PointingHandCursor : Qt.ArrowCursor
+        cursorShape: {
+            if (pointContainsMouse || centerContainsMouse || root.addedPointIndex >= 0 || root.resizeContainsMouse > 0)
+                return Qt.PointingHandCursor
+            if (!root.isDefined && frame.contains(Qt.point(mouseX - frame.x, mouseY - frame.y)))
+                return Qt.CrossCursor
+            return Qt.ArrowCursor
+        }
         onEntered: {
             if(!root.isDefined) {
                 root.controller.setWidgetKeyBinding(root.emptyCanvasKeyBindInfo);
@@ -507,7 +493,7 @@ Item {
                     root.closeShape()
                 } else if (root.requestedKeyFrame < 0) {
                     var newPoint = Qt.point((mouseX - frame.x) / root.scalex, (mouseY - frame.y) / root.scaley);
-                    root.centerPoints.push(newPoint)
+                    root.centerPoints = root.centerPoints.concat([newPoint])
                     canvas.requestPaint()
                 }
             }

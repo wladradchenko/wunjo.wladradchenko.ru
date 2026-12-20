@@ -19,6 +19,7 @@ Rectangle {
     required property K.MonitorProxy monitorController
     required property int duration
 
+    property bool showZoneTooltip: true
     property bool containsMouse: rulerMouseArea.containsMouse
     property int mouseRulerPos: 0
     property bool seeking: false
@@ -246,7 +247,7 @@ Rectangle {
     }
     // Zone duration indicator
     Rectangle {
-        visible: zone.zoneHovered || zoneToolTipTimer.running
+        visible: ruler.showZoneTooltip && (zone.zoneHovered || zoneToolTipTimer.running)
         width: inLabel.contentWidth + 4
         height: inLabel.contentHeight + 2
         property int centerPos: zone.x + zone.width / 2 - inLabel.contentWidth / 2

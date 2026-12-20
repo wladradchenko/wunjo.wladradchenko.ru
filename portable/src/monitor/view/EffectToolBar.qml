@@ -132,6 +132,7 @@ MouseArea {
             }
             K.MonitorZoomButton {
                 id: zoomButton
+                onMenuVisibleChanged: if (!menuVisible && !barZone.containsMouse) effecttoolbar.opacity = 0
                 monitorController: barZone.monitorController
                 isClipMonitor: barZone.isClipMonitor
             }

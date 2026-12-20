@@ -208,6 +208,7 @@ ecm_target_qml_sources(wunjoLib
     qml/TimeRemapPanel.qml
     qml/RemapGraph.qml
     qml/EditorToolBar.qml
+    qml/MonitorToolBarSurface.qml
     qml/CommandSettings.qml
     qml/ShortcutEditor.qml
     qml/ToolbarEditor.qml

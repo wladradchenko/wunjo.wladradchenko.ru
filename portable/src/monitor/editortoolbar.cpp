@@ -12,6 +12,7 @@
 #include "widgets/menumodel.h"
 #include "widgets/kdemenus.h"
 #include <QQuickItem>
+#include <QQuickWindow>
 
 using namespace Qt::StringLiterals;
 
@@ -115,7 +116,20 @@ void EditorToolBar::publish()
 void EditorToolBar::openMenu(int index, QPointF anchor)
 {
     if (auto menu = m_menus.value(index)) {
-        QuickMenu::popup(menu, rootObject(), rootObject()->mapToGlobal(anchor));
+        auto *host = rootObject();
+        const QPointF position = host->mapToGlobal(anchor);
+        // A docked video surface is a native child window. Qt popups need a
+        // top-level transient parent, including when the dock is detached.
+        if (m_timecode && host->window() && !host->window()->isTopLevel()) {
+            if (auto *workspace = host->property("workspace").value<QQuickItem *>()) {
+                host = workspace;
+            }
+        }
+        auto *popup = QuickMenu::popup(menu, host, position);
+        if (m_timecode && popup) {
+            setOption("menuOpen", true);
+            connect(popup, &QObject::destroyed, this, [this]() { setOption("menuOpen", false); });
+        }
     }
 }
 

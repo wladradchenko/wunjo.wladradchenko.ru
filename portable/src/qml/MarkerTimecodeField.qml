@@ -81,6 +81,9 @@ TextField {
         required property string symbol
         width: 20
         height: Math.floor(field.height / 2) - 2
+        // The regular button's 6 px padding leaves only 2 px for the chevron.
+        padding: 0
+        horizontalPadding: 2
         focusPolicy: Qt.NoFocus
         autoRepeat: true
         onClicked: field.adjust(field.frame + direction)
@@ -88,8 +91,6 @@ TextField {
             source: step.symbol
             color: step.palette.buttonText
             isMask: true
-            implicitWidth: 10
-            implicitHeight: 10
         }
     }
 

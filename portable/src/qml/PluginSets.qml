@@ -28,7 +28,7 @@ ColumnLayout {
     property bool warning
     property bool running
     readonly property var current: rows[selected]
-    spacing: 5
+    spacing: 8
 
     function rename() {
         if (!current)
@@ -54,47 +54,59 @@ ColumnLayout {
     }
 
     Label {
+        objectName: "setPlugin"
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
         font.bold: true
         text: panel.plugin
-        elide: Text.ElideRight
+        wrapMode: Text.Wrap
         textFormat: Text.PlainText
     }
     Label {
+        objectName: "setDescription"
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
         text: panel.description
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
     }
-    RowLayout {
+    GridLayout {
         Layout.fillWidth: true
+        columns: panel.width < choose.implicitWidth + (panel.audio ? 125 : 90) ? 1 : 2
         Wunjo.SettingsActionButton {
+            id: choose
+            Layout.maximumWidth: panel.width
             text: panel.chooseLabel
             enabled: !panel.running
             icon.name: "document-open"
-            ToolTip.visible: hovered
+            ToolTip.visible: choose.hovered
             ToolTip.text: KI18n.i18n("The media this preset is made from")
             onClicked: sourceFile.open()
         }
-        Label {
+        RowLayout {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-            elide: Text.ElideMiddle
-            text: panel.filename || KI18n.i18n("nothing chosen")
-            textFormat: Text.PlainText
-            ToolTip.visible: hovered.hovered && !!panel.source
-            ToolTip.text: panel.source
-            HoverHandler { id: hovered }
-        }
-        Listen {
-            path: panel.source
-            label: KI18n.i18n("Listen to the chosen track")
-            onClicked: panel.host.command("listen", true)
+            Label {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                elide: Text.ElideMiddle
+                text: panel.filename || KI18n.i18n("nothing chosen")
+                textFormat: Text.PlainText
+                ToolTip.visible: sourceHover.hovered && !!panel.source
+                ToolTip.text: panel.source
+                HoverHandler { id: sourceHover }
+            }
+            Listen {
+                path: panel.source
+                label: KI18n.i18n("Listen to the chosen track")
+                onClicked: panel.host.command("listen", true)
+            }
         }
     }
     RowLayout {
         Layout.fillWidth: true
         Wunjo.SettingsActionButton {
+            Layout.maximumWidth: panel.width
             text: panel.analyseLabel
             enabled: !panel.running && !!panel.source
             icon.name: "media-playback-start"
@@ -102,6 +114,7 @@ ColumnLayout {
         }
         ProgressBar {
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
             visible: panel.running
             to: 100
             value: panel.progress
@@ -109,7 +122,9 @@ ColumnLayout {
         }
     }
     Label {
+        objectName: "setStatus"
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
         visible: !!panel.message
         text: panel.message
         textFormat: Text.PlainText
@@ -122,11 +137,19 @@ ColumnLayout {
     }
     RowLayout {
         Layout.fillWidth: true
-        Label { Layout.fillWidth: true; leftPadding: 6; text: KI18n.i18n("Set") }
-        Label { rightPadding: 16; text: panel.detail }
+        Layout.rightMargin: 5 + list.scrollInset
+        Label { Layout.fillWidth: true; Layout.minimumWidth: 0; leftPadding: 5; text: KI18n.i18n("Set"); wrapMode: Text.Wrap }
+        Label {
+            id: detailHeading
+            Layout.maximumWidth: panel.width * 0.4
+            text: panel.detail
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignHCenter
+        }
     }
     ListView {
         id: list
+        readonly property int scrollInset: contentHeight > height ? scroll.width + 3 : 0
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.minimumHeight: 75
@@ -143,13 +166,13 @@ ColumnLayout {
             id: row
             required property int index
             required property var modelData
-            width: list.width - (scroll.visible ? scroll.width + 3 : 0)
-            height: panel.audio ? 32 : 48
+            width: Math.max(0, list.width - list.scrollInset)
+            height: Math.max(panel.audio ? 32 : 48, implicitContentHeight + 2 * padding)
             highlighted: index === panel.selected
             padding: 5
-            ToolTip.visible: hovered
+            ToolTip.visible: row.hovered && !!row.modelData.tip
             ToolTip.delay: 500
-            ToolTip.text: modelData.tip
+            ToolTip.text: row.modelData.tip ?? ""
             contentItem: RowLayout {
                 Image {
                     visible: !panel.audio
@@ -164,9 +187,15 @@ ColumnLayout {
                     Layout.minimumWidth: 0
                     text: row.modelData.name
                     textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
                     elide: Text.ElideRight
                 }
-                Label { text: row.modelData.count; rightPadding: 10 }
+                Label {
+                    Layout.preferredWidth: detailHeading.width
+                    text: row.modelData.count
+                    horizontalAlignment: Text.AlignHCenter
+                }
             }
             onClicked: {
                 panel.selected = index
@@ -247,10 +276,6 @@ ColumnLayout {
             onClicked: panel.host.command("open", true)
         }
         Item { Layout.fillWidth: true }
-        Button {
-            text: KI18n.i18n("Back to effects")
-            onClicked: panel.host.command("close", true)
-        }
     }
     EditorMenu {
         id: context

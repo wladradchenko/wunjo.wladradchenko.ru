@@ -18,6 +18,9 @@ Item {
     required property var pluginSets
     readonly property var current: masks?.shown ? masks : pluginSets?.shown ? pluginSets
                                    : transition?.shown ? transition : mix?.shown ? mix : stack
+    readonly property bool showingSets: !!pluginSets?.shown && current === pluginSets
+    // Standalone editors need their own inset. Effect rows use StackForm's padding.
+    readonly property bool standalone: showingSets || !!masks?.shown
     onCurrentChanged: if (viewport) viewport.contentY = 0
 
     Wunjo.StackSlot {
@@ -25,9 +28,29 @@ Item {
         width: parent.width
         controller: panel.toolbar
     }
+    Wunjo.SettingsActionButton {
+        id: backToEffects
+        objectName: "backToEffects"
+        visible: panel.showingSets
+        anchors { top: bar.bottom; left: parent.left; topMargin: 8; leftMargin: 10 }
+        width: Math.max(0, Math.min(implicitWidth, panel.width - 20))
+        icon.name: "arrow-left"
+        text: KI18n.i18n("Back to effects")
+        palette.buttonText: panel.palette.link
+        background: Rectangle {
+            radius: 6
+            color: Qt.alpha(backToEffects.palette.link, backToEffects.down ? 0.22 : backToEffects.hovered ? 0.16 : 0.09)
+            border.color: backToEffects.visualFocus ? backToEffects.palette.link : "transparent"
+        }
+        onClicked: panel.pluginSets.command("close", true)
+    }
     Flickable {
         id: viewport
-        anchors { top: bar.bottom; bottom: parent.bottom; left: parent.left; right: parent.right }
+        anchors {
+            top: panel.showingSets ? backToEffects.bottom : bar.bottom
+            bottom: parent.bottom; left: parent.left; right: parent.right
+            margins: panel.standalone ? 10 : 0
+        }
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         flickableDirection: Flickable.VerticalFlick
@@ -47,7 +70,7 @@ Item {
             controller: panel.current
             color: panel.transition?.shown || panel.mix?.shown ? palette.base : "transparent"
             width: Math.max(0, viewport.width - (scroll.policy === ScrollBar.AlwaysOn ? scroll.width + 4 : 0))
-            height: panel.masks?.shown || panel.pluginSets?.shown ? Math.max(viewport.height, implicitHeight) : implicitHeight
+            height: panel.standalone ? Math.max(viewport.height, implicitHeight) : implicitHeight
             focus: true
         }
         Connections {

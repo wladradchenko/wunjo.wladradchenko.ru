@@ -34,8 +34,26 @@ ColumnLayout {
         host.command("select", index)
     }
 
+    Wunjo.SettingsNotice {
+        objectName: "maskNotice"
+        visible: text.length > 0
+        showIcon: false
+        text: root.message
+        warning: root.warning
+        actionText: root.action === "log" ? KI18n.i18n("Show log") : root.action === "configure" ? KI18n.i18n("Configure") : ""
+        onActionTriggered: root.host.command(root.action, true)
+    }
+    Wunjo.SettingsActionButton {
+        objectName: "createFirstMask"
+        visible: !root.creating && root.configured && root.masks.length === 0
+        enabled: !root.busy
+        Layout.fillWidth: true
+        icon.name: "list-add"
+        text: KI18n.i18n("Create New Mask")
+        onClicked: root.host.command("add", true)
+    }
     RowLayout {
-        visible: !root.creating
+        visible: !root.creating && root.masks.length > 0
         Layout.fillWidth: true
         Layout.leftMargin: 6
         spacing: 2
@@ -143,18 +161,12 @@ ColumnLayout {
                 onTriggered: root.host.command("folder", true)
             }
         }
-        Label {
-            anchors.centerIn: parent
-            text: KI18n.i18n("No masks")
-            opacity: 0.7
-            visible: list.count === 0
-        }
     }
     Flow {
         Layout.fillWidth: true
         Layout.preferredHeight: childrenRect.height
         spacing: 4
-        visible: !root.creating
+        visible: !root.creating && root.masks.length > 0
         Button {
             text: KI18n.i18n("Apply Mask")
             enabled: root.valid
@@ -241,13 +253,5 @@ ColumnLayout {
             label: KI18n.i18n("Abort Mask")
             onClicked: root.host.command("abort", true)
         }
-    }
-    Wunjo.SettingsNotice {
-        visible: text.length > 0
-        showIcon: false
-        text: root.message
-        warning: root.warning
-        actionText: root.action === "log" ? KI18n.i18n("Show log") : root.action === "configure" ? KI18n.i18n("Configure") : ""
-        onActionTriggered: root.host.command(root.action, true)
     }
 }

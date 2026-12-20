@@ -1,138 +1,197 @@
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Layouts
 import QtQuick.Controls
-import QtQuick.Templates as T
+import QtQuick.Layouts
 import org.kde.ki18n
-import org.kde.kirigami as Kirigami
+import online.wunjo.make as K
 
-ColumnLayout {
+Item {
     id: root
     property var notice: ({})
     property var workspace
-    readonly property var timeline: workspace?.timeline ?? null
-    readonly property var actions: timeline?.monitorActions ?? []
-    spacing: 0
+    property var scene
+    property K.MonitorAutomask maskSource
+    property url maskFrames
+    readonly property bool editingClipMask: !!maskSource && (maskSource.maskMode === K.MaskModeType.MaskInput
+        || maskSource.maskMode === K.MaskModeType.MaskEdit)
+    readonly property var activeScene: editingClipMask ? maskSource : scene
+    readonly property int mode: activeScene?.viewType ?? K.SceneType.MonitorSceneNone
+    readonly property bool mask: mode === K.SceneType.MonitorSceneAutoMask
+    readonly property bool roto: mode === K.SceneType.MonitorSceneRoto
+    readonly property bool incompleteShape: roto && !scene.isDefined
+        && scene.centerPoints.length > 0 && scene.centerPoints.length < 3
+    readonly property bool transforming: mode === K.SceneType.MonitorSceneGeometry
+        || mode === K.SceneType.MonitorSceneRotatedGeometry || mode === K.SceneType.MonitorSceneCorners
+    readonly property bool editing: mask || roto || transforming
+    implicitHeight: footer.implicitHeight
+
+    function finishEditing() {
+        if (roto && !scene.isDefined && scene.centerPoints.length > 2)
+            scene.closeShape()
+        K.Core.triggerAction("monitor_editmode")
+    }
+
+    // The video is a native child window. Keep this layer in its content item
+    // so it follows fullscreen and survives replacement of the effect scene.
     Item {
-        id: slot
-        objectName: "monitorToolbar"
-        readonly property bool normalMode: children.length && children[0].visible
-        Layout.fillWidth: true
-        Layout.preferredHeight: {
-            for (const panel of children) {
-                if (panel.visible) return Math.max(38, panel.implicitHeight)
-            }
-            return 38
+        id: layer
+        parent: root.workspace?.clipMonitor ? null : (root.workspace?.video?.contentItem ?? null)
+        anchors.fill: parent
+        z: 20
+        visible: !!parent && !!root.scene
+        onVisibleChanged: if (visible) reveal(3000)
+        function reveal(delay: int) {
+            hideTimer.interval = delay
+            hideTimer.restart()
         }
-    }
-    Row {
-        id: shortcuts
-        objectName: "monitorShortcuts"
-        visible: root.actions.length > 0 && !!root.workspace && root.workspace.showShortcuts && slot.normalMode
-        Layout.alignment: Qt.AlignHCenter
-        Layout.bottomMargin: 9
-        Layout.topMargin: 2
-        spacing: 7
-        FontMetrics { id: metrics; font.pixelSize: 13; font.weight: Font.Medium }
-        // Measure translated captions at their natural size. Reserve the last
-        // place for Plugins, with the full command menu on compact monitors.
-        readonly property var shown: {
-            const actions = root.actions
-            const last = actions.length - 1
-            if (last < 0) return []
-            const cost = i => {
-                const width = Math.ceil(metrics.advanceWidth(actions[i].label))
-                return width > 192 ? Infinity : width + (actions[i].submenu ? 65 : 46)
+        Connections {
+            target: root.workspace?.video ?? null
+            function onVisibleChanged() {
+                if (root.workspace?.video?.visible) layer.reveal(3000)
             }
-            let space = root.width - 16
-            if (actions.length > 3 || actions.reduce((n, a, i) => n + cost(i) + spacing, 0) > space)
-                space -= 32 + spacing
-            const showPlugins = cost(last) <= space
-            if (showPlugins) space -= cost(last) + spacing
-            const result = []
-            for (let i = 0; i < last && result.length < 2; ++i) {
-                const width = cost(i)
-                if (width <= space) {
-                    result.push(i)
-                    space -= width + spacing
+        }
+        Connections {
+            target: root
+            function onSceneChanged() { layer.reveal(3000) }
+        }
+        HoverHandler {
+            enabled: !root.editing
+            blocking: false
+            property point lastPosition
+            onPointChanged: {
+                if (hovered && (lastPosition.x !== point.position.x || lastPosition.y !== point.position.y)) {
+                    lastPosition = point.position
+                    layer.reveal(1800)
                 }
             }
-            if (showPlugins) result.push(last)
-            return result
+            onHoveredChanged: layer.reveal(hovered ? 1800 : 300)
         }
-        component ActionBackground: Rectangle {
-            required property T.AbstractButton control
-            property bool primary: false
-            radius: 7
-            color: control.down ? Qt.alpha(control.palette.link, 0.26)
-                 : control.hovered ? Qt.alpha(control.palette.link, 0.17)
-                 : primary ? Qt.alpha(control.palette.link, 0.13) : Qt.alpha(control.palette.windowText, 0.055)
-            border.color: control.visualFocus ? control.palette.link
-                        : control.hovered || primary ? Qt.alpha(control.palette.link, 0.35)
-                        : Qt.alpha(control.palette.windowText, 0.1)
+        Timer { id: hideTimer }
+
+        Binding {
+            target: root.maskSource
+            property: "projectEditorVisible"
+            when: !!root.maskSource
+            value: maskView.status === Loader.Ready && maskView.visible && !!root.workspace?.video?.visible
         }
-        Repeater {
-            model: shortcuts.shown
-            delegate: ToolButton {
-                id: button
-                required property int index
-                required property int modelData
-                readonly property var entry: root.actions[modelData]
-                objectName: "monitorAction" + index
-                implicitHeight: 32
-                implicitWidth: implicitContentWidth + 22
-                horizontalPadding: 11
-                enabled: !!entry?.command?.enabled && !!entry?.command?.visible
-                text: entry?.label ?? ""
-                Accessible.name: entry?.fullLabel ?? text
-                ToolTip.visible: hovered && ToolTip.text !== text
-                ToolTip.text: entry?.fullLabel ?? text
-                ToolTip.delay: 400
-                onClicked: root.timeline?.triggerMonitorAction(modelData, button)
-                background: ActionBackground { control: button; primary: button.index === 0 }
-                contentItem: RowLayout {
-                    spacing: 7
-                    Kirigami.Icon {
-                        Layout.preferredWidth: 16
-                        Layout.preferredHeight: 16
-                        source: button.entry?.symbol || "tools-wizard"
-                        isMask: true
-                        color: caption.color
+        Loader {
+            id: maskView
+            anchors.fill: parent
+            active: root.editingClipMask && !!root.scene
+            onActiveChanged: if (!active) layer.reveal(1800)
+            sourceComponent: K.MonitorAutomask {
+                objectName: "projectMaskEditor"
+                controller: root.maskSource.controller
+                sourceFrames: root.maskFrames
+                isClipMonitor: false
+                center: root.scene.center
+                scalex: root.scene.scalex
+                scaley: root.scene.scaley
+                offsetx: root.scene.offsetx
+                offsety: root.scene.offsety
+                maskStart: root.maskSource.maskStart
+                maskEnd: root.maskSource.maskEnd
+                duration: root.maskSource.duration
+                keyframes: root.maskSource.keyframes
+                boxCoords: root.maskSource.boxCoords
+                centerPoints: root.maskSource.centerPoints
+                centerPointsTypes: root.maskSource.centerPointsTypes
+                onAddControlPoint: (x, y, extend, exclude) => root.maskSource.addControlPoint(x, y, extend, exclude)
+                onMoveControlPoint: (index, x, y) => root.maskSource.moveControlPoint(index, x, y)
+                onAddControlRect: (x, y, w, h, extend) => root.maskSource.addControlRect(x, y, w, h, extend)
+                onGenerateMask: root.maskSource.generateMask()
+                onExitMaskPreview: root.maskSource.exitMaskPreview()
+            }
+        }
+
+        Item {
+            id: player
+            objectName: "monitorToolbar"
+            readonly property var bar: children[0] ?? null
+            readonly property bool shown: hideTimer.running || overPlayer.hovered || !!bar?.menuOpen
+                || !!bar?.timeField?.activeFocus || !!bar?.timeField?.adjusting
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: (root.scene?.controller?.rulerHeight ?? 0) + (layer.height < 270 ? 6 : 14)
+            width: Math.max(0, Math.min(layer.width - 12, bar?.implicitWidth ?? 0))
+            height: bar?.implicitHeight ?? 0
+            visible: !root.editing && opacity > 0
+            opacity: shown ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: 160 } }
+            HoverHandler { id: overPlayer; blocking: false }
+        }
+
+        Rectangle {
+            id: status
+            objectName: "monitorEditStatus"
+            visible: root.transforming || root.roto
+            anchors.top: parent.top
+            anchors.right: parent.right
+            anchors.topMargin: 9
+            anchors.rightMargin: Math.min(48, Math.max(6, layer.width - content.implicitWidth - 24))
+            width: Math.max(0, Math.min(layer.width - anchors.rightMargin - 6, content.implicitWidth + 16))
+            height: content.implicitHeight + 8
+            radius: 9
+            color: "#dc191a1e"
+            MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
+            RowLayout {
+                id: content
+                anchors.centerIn: parent
+                width: parent.width - 16
+                spacing: 12
+                Label {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    color: "white"
+                    font.pixelSize: 13
+                    text: root.transforming ? KI18n.i18n("Transform") : KI18n.i18n("Selection mode")
+                    wrapMode: Text.Wrap
+                }
+                Button {
+                    id: finish
+                    objectName: "finishMonitorEdit"
+                    text: root.incompleteShape ? KI18n.i18n("Cancel") : KI18n.i18n("Finish")
+                    onClicked: root.finishEditing()
+                    horizontalPadding: 10
+                    verticalPadding: 5
+                    contentItem: Label {
+                        color: "white"
+                        font.pixelSize: 13
+                        font.weight: Font.DemiBold
+                        text: finish.text
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
                     }
-                    Label {
-                        id: caption
-                        text: button.text
-                        font: metrics.font
-                        color: button.index === 0 ? Qt.tint(button.palette.windowText, Qt.alpha(button.palette.link, 0.74))
-                                                  : button.palette.windowText
-                        opacity: button.enabled ? 1 : 0.45
-                        textFormat: Text.PlainText
-                    }
-                    Kirigami.Icon {
-                        visible: !!button.entry?.submenu
-                        Layout.preferredWidth: 12
-                        Layout.preferredHeight: 12
-                        source: "go-down"
-                        isMask: true
-                        color: caption.color
+                    background: Rectangle {
+                        radius: 6
+                        color: finish.down ? "#55ffffff" : finish.hovered ? "#40ffffff" : "#25ffffff"
+                        border.color: finish.visualFocus ? "white" : "transparent"
                     }
                 }
             }
         }
-        SettingsIconButton {
-            id: more
-            objectName: "monitorMoreActions"
-            visible: root.actions.length > shortcuts.shown.length
-            symbol: "view-more-symbolic"
-            label: KI18n.i18n("More Options…")
-            background: ActionBackground { control: more }
-            onClicked: root.timeline?.triggerMonitorAction(-1, more, shortcuts.shown)
-        }
     }
-    PanelNotice {
-        messageData: root.notice
-        onDismissed: root.notice = ({})
+
+    ColumnLayout {
+        id: footer
+        width: parent.width
+        spacing: 0
+        // Clip playback, recording and trimming share the fixed row below the image.
+        Item {
+            objectName: "monitorAuxToolbar"
+            Layout.fillWidth: true
+            implicitHeight: {
+                for (const panel of children) {
+                    if (panel.visible) return Math.max(38, panel.implicitHeight)
+                }
+                return 0
+            }
+        }
+        PanelNotice {
+            messageData: root.notice
+            onDismissed: root.notice = ({})
+        }
     }
     Timer {
         id: dismiss

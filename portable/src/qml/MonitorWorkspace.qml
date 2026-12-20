@@ -16,7 +16,6 @@ Item {
     property var tabs
     property bool clipMonitor: false
     property bool fixedSize: false
-    readonly property bool showShortcuts: height >= 274 && !fullscreen && !fixedSize
     readonly property bool spacious: width >= 480 && height >= 320 && !fullscreen && !fixedSize
     readonly property int inset: spacious && !scrollable ? 10 : 0
     readonly property string caption: tabs?.sequences.length > 1 ? tabs.sequences[tabs.selected]?.name ?? "" : ""
@@ -152,6 +151,6 @@ Item {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         visible: !workspace.stillPreview
-        height: !visible ? 0 : children.length ? children[0].implicitHeight : 38
+        height: !visible ? 0 : children.length ? children[0].implicitHeight : 0
     }
 }

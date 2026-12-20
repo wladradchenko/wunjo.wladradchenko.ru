@@ -4,9 +4,12 @@ import QtQuick.Controls.Basic as Basic
 
 Basic.ToolTip {
     id: control
-    // Native monitor surfaces can cover popups painted inside a Quick scene.
-    popupType: Basic.Popup.Window
-    implicitWidth: Math.min(360, Math.ceil(implicitContentWidth) + leftPadding + rightPadding + 1)
+    // A native child cannot own a popup window. In the monitor itself the
+    // Quick overlay already paints above the video, including in fullscreen.
+    readonly property bool onVideo: parent?.Window.window?.objectName === "monitorVideoWindow"
+    popupType: onVideo ? Basic.Popup.Item : Basic.Popup.Window
+    implicitWidth: Math.min(onVideo ? Math.max(1, parent.Window.window.width - 12) : 360,
+                            360, Math.ceil(implicitContentWidth) + leftPadding + rightPadding + 1)
     // Qt shares the attached ToolTip across windows, including modal dialogs.
     onOpened: {
         const host = parent?.Window.window

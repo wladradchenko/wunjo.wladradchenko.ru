@@ -4,7 +4,6 @@
 */
 
 import QtQuick 2.15
-import QtQuick.Controls 2.15
 import QtQuick.Layouts
 
 import org.kde.ki18n
@@ -14,9 +13,10 @@ import online.wunjo.make as K
 K.MonitorToolButton {
     id: zoomButton
     iconName: "zoom"
-    toolTipText: KI18n.i18n("Zoom")
+    toolTipText: menuVisible ? "" : KI18n.i18n("Zoom")
     required property K.MonitorProxy monitorController
     required property bool isClipMonitor
+    property int popupEdge: Qt.LeftEdge
     property bool menuVisible: zoomContextMenu.visible
     onClicked: {
         if (zoomContextMenu.visible) {
@@ -27,15 +27,11 @@ K.MonitorToolButton {
     }
     K.EditorPopup {
         id: zoomContextMenu
-        x: parent.x - width
+        x: zoomButton.popupEdge === Qt.LeftEdge ? -width : (zoomButton.width - width) / 2
+        y: zoomButton.popupEdge === Qt.TopEdge ? -height - 10
+            : zoomButton.popupEdge === Qt.BottomEdge ? zoomButton.height + 10 : 0
         padding: 0
         margins: 0
-        onAboutToHide: {
-            if (!barZone.containsMouse) {
-                scenetoolbar.opacity = 0
-            }
-        }
-
         ColumnLayout {
             spacing: 0
             anchors.fill: parent

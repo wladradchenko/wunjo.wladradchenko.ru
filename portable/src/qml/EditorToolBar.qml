@@ -8,6 +8,19 @@ import org.kde.ki18n
 
 Pane {
     id: root
+    // A native monitor window has its own palette. Bind individual roles
+    // so switching themes also updates the controls already on screen.
+    SystemPalette { id: colors }
+    palette.window: colors.window
+    palette.windowText: colors.windowText
+    palette.text: colors.text
+    palette.buttonText: colors.buttonText
+    palette.button: colors.button
+    palette.base: colors.base
+    palette.link: colors.accent
+    palette.highlight: colors.highlight
+    palette.highlightedText: colors.highlightedText
+    palette.mid: colors.mid
     // Each entry describes one action or a special control in the configured order.
     required property var entries
     required property var backend
@@ -34,13 +47,22 @@ Pane {
     property int channels: 2
     signal seek(int frame)
     signal menuRequested(int index, point anchor)
-    readonly property bool compact: width < (monitor ? 580 : 760)
-    readonly property bool stacked: monitor && width < (workspace?.clipMonitor ? 456 : 392) + (showMeter ? 62 : 0)
-    readonly property int buttonWidth: compact ? (stacked && width < 250 ? 20 : 23) : Math.max(iconSize + 10, 31)
+    property bool menuOpen: false
+    readonly property bool floating: monitor && !workspace?.clipMonitor
+    // Measure against the video surface, not the floating panel's own implicit width.
+    readonly property real available: floating ? (workspace?.video?.width ?? width) - 12 : width
+    readonly property bool compact: available < (monitor ? 580 : 760)
+    readonly property bool stacked: monitor && available < (workspace?.clipMonitor ? 456 : 392) + (showMeter ? 62 : 0)
+    readonly property int buttonWidth: compact ? (stacked && available < 250 ? 20 : 23) : Math.max(iconSize + 10, 31)
     horizontalPadding: 6
     verticalPadding: 3
-    implicitHeight: stacked ? 70 : monitor ? 40 : 38
-    background: Rectangle { color: root.palette.window }
+    implicitHeight: floating ? surface.implicitHeight : stacked ? 70 : monitor ? 40 : 38
+    implicitWidth: floating ? Math.max(row.implicitWidth, clocks.implicitWidth) + horizontalPadding * 2 : implicitContentWidth + horizontalPadding * 2
+    background: MonitorToolBarSurface {
+        id: surface
+        floating: root.floating
+        stacked: root.stacked
+    }
     Component {
         id: durationLabel
         Label {
@@ -60,6 +82,7 @@ Pane {
         ClipTimeField {
             id: monitorTime
             relativeEditing: true
+            inlinePopup: root.floating
             // Reserve the step buttons and the bold format even on the inactive monitor.
             implicitWidth: Math.ceil(Math.max(clockMetrics.advanceWidth, contentWidth)) + leftPadding + rightPadding + 4
             TextMetrics {
@@ -254,15 +277,6 @@ Pane {
                         }
                     }
                 }
-            }
-            SettingsIconButton {
-                id: quickActions
-                objectName: "compactMonitorActions"
-                visible: !!root.workspace?.timeline && !root.workspace.showShortcuts && !root.workspace.fullscreen
-                implicitWidth: root.buttonWidth
-                symbol: "tools-wizard"
-                label: KI18n.i18n("Artificial Intelligence")
-                onClicked: root.workspace.timeline.triggerMonitorAction(-1, quickActions)
             }
             Item { Layout.fillWidth: true; visible: !root.monitor }
         }

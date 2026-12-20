@@ -6,9 +6,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick.Controls 2.15
-import QtQuick.Layouts 1.15
 import QtQuick.Window 2.15
-import QtQuick.Effects
 import QtQuick 2.15
 
 import org.kde.ki18n
@@ -57,26 +55,15 @@ Item {
     property int maskEnd: -1
     property int overlayType: controller.overlayType
     property bool isClipMonitor: true
+    // Keep the source scene alive for SAM and scrubbing, with one editing surface.
+    property bool projectEditorVisible: false
+    readonly property bool showMaskTools: !isClipMonitor || Window.visibility === Window.FullScreen
+        || (!projectEditorVisible && (maskMode === K.MaskModeType.MaskInput || maskMode === K.MaskModeType.MaskEdit))
+    property url sourceFrames
     property int dragType: 0
     property string baseThumbPath
     property int maskMode: controller.maskMode
-    Component.onCompleted: {
-        controller.rulerHeight = 0
-    }
-
-    onDisplayFrameChanged: {
-        if (root.maskStart > -1 && (root.displayFrame < root.maskStart || root.displayFrame > root.maskEnd)) {
-            outsideLabel.visible = true
-        } else if (outsideLabel.visible) {
-            outsideLabel.visible = false
-        }
-    }
-
-    onMaskModeChanged: {
-        if (root.maskMode == K.MaskModeType.MaskPreview) {
-            generateLabel.visible = false
-        }
-    }
+    Component.onCompleted: if (isClipMonitor) controller.rulerHeight = 0
 
     function updatePoints(keyframes, types, points) {
         root.keyframes = keyframes
@@ -93,20 +80,13 @@ Item {
         }
     }
 
-    Timer {
-        id: thumbTimer
-        interval: 3000; running: false;
-    }
-
     signal moveControlPoint(int index, real x, real y)
     signal addControlPoint(real x, real y, bool extend, bool exclude)
     signal addControlRect(real x, real y, real width, real height, bool extend)
     signal generateMask()
     signal exitMaskPreview()
 
-    onHeightChanged: {
-        controller.rulerHeight = 0
-    }
+    onHeightChanged: if (isClipMonitor) controller.rulerHeight = 0
 
     function updatePalette() {
         clipMonitorRuler.forceRepaint()
@@ -121,8 +101,22 @@ Item {
         root.overlayType = controller.overlayType
     }
 
+    // In the project window cover the timeline image and route scrubbing to
+    // the same source position as the clip monitor, including trimmed clips.
+    Rectangle {
+        anchors.fill: parent
+        visible: !root.isClipMonitor
+        color: "#18181b"
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.AllButtons
+            onWheel: wheel => root.controller.seek(wheel.angleDelta.y, wheel.modifiers)
+        }
+    }
     Item {
         id: monitorframe
+        visible: root.showMaskTools
+        clip: true
         height: root.height - root.controller.rulerHeight
         width: root.width
         Item {
@@ -132,6 +126,18 @@ Item {
             height: root.profile.y * root.scaley
             x: root.center.x - width / 2 - root.offsetx;
             y: root.center.y - height / 2 - root.offsety;
+            enabled: !outsideLabel.visible && (root.isClipMonitor || original.status === Image.Ready)
+
+            Image {
+                id: original
+                objectName: "maskSourceFrame"
+                anchors.fill: parent
+                cache: false
+                asynchronous: true
+                readonly property int index: root.displayFrame - root.maskStart
+                source: !root.isClipMonitor && root.sourceFrames.toString() && index >= 0 && root.displayFrame <= root.maskEnd
+                    ? root.sourceFrames.toString() + String(index).padStart(5, "0") + ".jpg" : ""
+            }
 
             K.MonitorOverlay {
                 anchors.fill: frame
@@ -148,6 +154,8 @@ Item {
 
             MouseArea {
                 id: frameArea
+                cursorShape: !outsideLabel.visible && (root.maskMode === K.MaskModeType.MaskInput || root.maskMode === K.MaskModeType.MaskEdit)
+                    ? Qt.CrossCursor : Qt.ArrowCursor
                 hoverEnabled: true
                 anchors.fill: frame
                 property bool shiftClick: false
@@ -162,7 +170,6 @@ Item {
                 property real xPos: 0
                 property real yPos: 0
                 onPressed: mouse => {
-                    console.log('GOT FRAME HEIGHT: ', frame.height)
                     if (root.maskMode != K.MaskModeType.MaskPreview) {
                         shiftClick = mouse.modifiers & Qt.ShiftModifier
                         ctrlClick = mouse.modifiers & Qt.ControlModifier
@@ -178,7 +185,7 @@ Item {
                     handleEvent = mouse.button == Qt.LeftButton
                 }
                 onPositionChanged: mouse => {
-                    if (pressed && !isPanEvent && root.maskMode < 2 && ctrlClick && (Math.abs(mouseX - selectionRect.x) + Math.abs(mouseY - selectionRect.y) > Application.styleHints.startDragDistance)) {
+                    if (pressed && !isPanEvent && root.maskMode === K.MaskModeType.MaskInput && ctrlClick && (Math.abs(mouseX - selectionRect.x) + Math.abs(mouseY - selectionRect.y) > Application.styleHints.startDragDistance)) {
                         isPanEvent = true
                         mouse.accepted = true;
                     } else if (!isPanEvent) {
@@ -210,8 +217,7 @@ Item {
                     }
                 }
                 onReleased: mouse => {
-                    console.log("Monitor SCENE RELEASED...")
-                    if (root.maskMode == 2) {
+                    if (root.maskMode === K.MaskModeType.MaskPreview) {
                         mouse.accepted = false
                         handleEvent = false
                         return;
@@ -223,29 +229,15 @@ Item {
                             xPos = selectionRect.x / frame.width
                             yPos = selectionRect.y / frame.height
                             root.addControlRect(xPos, yPos, selectionRect.width / frame.width, selectionRect.height / frame.height, shiftClick)
-                            generateLabel.visible = true
                         } else if (!isPanEvent) {
                             // Single point selection
                             xPos = mouse.x / frame.width
                             yPos = mouse.y / frame.height
                             root.addControlPoint(xPos, yPos, shiftClick, ctrlClick)
-                            generateLabel.visible = true
                         }
                     }
                     handleEvent = false
                 }
-                /*onClicked: mouse => {
-                    if (root.maskMode == 1) {
-                        mouse.accepted = false;
-                        return;
-                    }
-                    if (mouse.button == Qt.LeftButton && !isDragEvent) {
-                        xPos = mouse.x / frame.width
-                        yPos = mouse.y / frame.height
-                        addControlPoint(xPos, yPos, shiftClick, ctrlClick)
-                        generateLabel.visible = true
-                    }
-                }*/
                 onEntered: {
                     if (root.maskMode === K.MaskModeType.MaskPreview) {
                         root.controller.setWidgetKeyBinding();
@@ -265,13 +257,13 @@ Item {
             }
             Image {
                 id: maskPreview
+                cache: false
                 anchors.fill: frame
                 source: root.maskMode != K.MaskModeType.MaskPreview ? root.controller.previewOverlay : ''
                 asynchronous: true
                 opacity: root.controller.maskOpacity / 100
-                visible: root.maskMode != K.MaskModeType.MaskPreview
+                visible: frame.enabled && root.maskMode != K.MaskModeType.MaskPreview
                 onSourceChanged: {
-                    generateLabel.visible = false
                     if (opacity === 0 && source.toString() !== '') {
                         // Update opacity to ensure we see something
                         root.controller.maskOpacity = 50
@@ -324,7 +316,6 @@ Item {
                                 mouse.accepted = true
                                 var positionInFrame = mapToItem(frame, mouse.x, mouse.y)
                                 root.moveControlPoint(kfrPoint.index, positionInFrame.x / frame.width, positionInFrame.y / frame.height)
-                                generateLabel.visible = true
                             }
 
                         }
@@ -345,36 +336,12 @@ Item {
         }
     }
     Label {
-        id: generateLabel
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.leftMargin: 10
-        anchors.topMargin: 10
-        padding: 5
-        text: root.keyframes.length == 0 ? KI18n.i18n("Select an object in the image first") : root.maskMode != K.MaskModeType.MaskPreview ? KI18n.i18n("Generating image mask") : KI18n.i18n("Generating video mask")
-        visible: false
-        background: Rectangle {
-            color: root.keyframes.length == 0 ? "darkred" : Qt.rgba(activePalette.window.r, activePalette.window.g, activePalette.window.b, 0.8)
-            radius: 5
-        }
-    }
-    Label {
-        id: infoLabel
-        anchors.centerIn: parent
-        padding: 5
-        text: root.maskMode != K.MaskModeType.MaskPreview ? KI18n.i18n("Click on an object or draw a box to start a mask.\nShift+click to include another zone.\nCtrl+click to exclude a zone.") : KI18n.i18n("Previewing video mask")
-        visible: root.centerPoints.length == 0 && !frameBox.visible && !frameArea.containsMouse && !generateLabel.visible && !outsideLabel.visible && root.keyframes.length == 0
-        background: Rectangle {
-            color: Qt.rgba(activePalette.window.r, activePalette.window.g, activePalette.window.b, 0.8)
-            radius: 5
-        }
-    }
-    Label {
         id: outsideLabel
         anchors.centerIn: parent
         padding: 5
         text: KI18n.i18n("You are outside of the time zone defined\nfor the mask and cannot add keyframes.\n\n\n")
-        visible: false
+        visible: root.showMaskTools && root.maskStart >= 0 && root.maskEnd >= root.maskStart
+            && (root.displayFrame < root.maskStart || root.displayFrame > root.maskEnd)
         color: 'white'
         background: Rectangle {
             color: 'darkred'
@@ -395,13 +362,12 @@ Item {
     }
     MaskToolBar {
         id: sceneToolBar
-        anchors {
-            right: parent.right
-            top: parent.top
-            topMargin: 4
-            rightMargin: 4
-            leftMargin: 4
-        }
+        preview: root.maskMode === K.MaskModeType.MaskPreview
+        onRequestExit: root.exitMaskPreview()
+        visible: root.showMaskTools
+        canGenerate: root.keyframes.length > 0 || (root.boxCoords[2] > 0 && root.boxCoords[3] > 0)
+        onRequestGeneration: root.generateMask()
+        parent: monitorframe
         monitorController: root.controller
         isClipMonitor: root.isClipMonitor
     }
@@ -411,22 +377,15 @@ Item {
     }
     Rectangle {
         id: monitoredge
+        visible: root.showMaskTools
         anchors.fill: monitorframe
         color: 'transparent'
         border.width: firstTimer.running ? 4 : 1
         border.color: 'darkred'
-        Label {
-            anchors.horizontalCenter: monitoredge.horizontalCenter
-            text: KI18n.i18n('Mask Mode')
-            padding: 5
-            background: Rectangle {
-                color: 'darkred'
-            }
-            visible: firstTimer.running
-        }
     }
     MonitorRuler {
         id: clipMonitorRuler
+        showZoneTooltip: false
         anchors {
             left: root.left
             right: root.right
@@ -437,7 +396,7 @@ Item {
         monitorController: root.controller
         duration: root.duration
         Repeater {
-            model:root.keyframes
+            model: root.showMaskTools ? root.keyframes : []
             anchors.fill: parent
             Rectangle {
                 id: marker
