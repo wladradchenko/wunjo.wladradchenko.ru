@@ -64,11 +64,14 @@ QuickParamWidget::QuickParamWidget(std::shared_ptr<Model> model, const QModelInd
         kind = QStringLiteral("font");
         break;
     case ParamType::Keywords: {
-        const auto names = index.data(Model::ListNamesRole).toStringList();
         const auto values = index.data(Model::ListValuesRole).toStringList();
         kind = QStringLiteral("text");
-        properties.insert(QStringLiteral("names"), names.size() == values.size() ? names : values);
-        properties.insert(QStringLiteral("tokens"), values);
+        // Splitting a missing paramlist yields a single empty string.
+        if (values.size() > 1 || !values.value(0).isEmpty()) {
+            const auto names = index.data(Model::ListNamesRole).toStringList();
+            properties.insert(QStringLiteral("names"), names.size() == values.size() && !names.value(0).isEmpty() ? names : values);
+            properties.insert(QStringLiteral("tokens"), values);
+        }
         properties.insert(QStringLiteral("compact"), index.data(Model::CompactRole).toBool());
         break;
     }

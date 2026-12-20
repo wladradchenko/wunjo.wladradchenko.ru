@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <KLocalizedQmlContext>
+#include <KLocalizedString>
 #include "catch.hpp"
 #include "project/dialogs/clipjobdialog.h"
 #include "project/dialogs/mediapicker.h"
@@ -818,6 +819,210 @@ TEST_CASE("A highlighted device uses the selection background and activates its 
     CHECK(window->property("selected").toString() == u"gpu"_s);
 }
 
+static void clickPanelItem(QQuickWindow *window, QQuickItem *item)
+{
+    REQUIRE(item);
+    REQUIRE(item->window() == window);
+    const QPoint pos = item->mapToScene(item->boundingRect().center()).toPoint();
+    REQUIRE(window->contentItem()->contains(pos));
+    QTest::mouseMove(window, pos);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, pos);
+}
+
+static QQuickItem *panelChoice(QQuickWindow *window, const QString &text)
+{
+    for (auto *item : window->findChildren<QQuickItem *>()) {
+        if (item->isVisible() && item->property("currentText").toString() == text) {
+            return item;
+        }
+    }
+    return nullptr;
+}
+
+static void selectPanelChoice(QQuickWindow *window, QQuickItem *combo, int index)
+{
+    clickPanelItem(window, combo);
+    auto *popup = combo->property("popup").value<QObject *>();
+    REQUIRE(popup);
+    REQUIRE(QTest::qWaitFor([&] { return popup->property("opened").toBool(); }));
+    // The popup can report opened before the overlay has processed its first frame.
+    QSignalSpy frame(window, &QQuickWindow::afterAnimating);
+    window->update();
+    REQUIRE(frame.wait(1500));
+    auto *list = popup->property("contentItem").value<QQuickItem *>();
+    REQUIRE(list);
+    QQuickItem *row = nullptr;
+    REQUIRE(QTest::qWaitFor([&] {
+        return QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, index)) && row && row->window()
+            && list->contains(row->mapToItem(list, row->boundingRect().center()));
+    }));
+    // Sending events directly to a separate popup bypasses the panel's mouse grab.
+    clickPanelItem(window, row);
+    REQUIRE(QTest::qWaitFor([&] { return !popup->property("visible").toBool(); }));
+}
+
+TEST_CASE("Effect choices commit a mouse selection through the panel window", "[quickpanel][effects]")
+{
+    QQmlEngine engine;
+    KLocalization::setupLocalizedContext(&engine);
+    QQmlComponent component(&engine);
+    component.setData(R"(
+        import QtQuick
+        import online.wunjo.make
+        Window {
+            id: panel
+            visible: true
+            width: 320
+            height: 260
+            property int commits: 0
+            property alias selected: parameter.selected
+            function command(action, row) {
+                if (action === "select") {
+                    parameter.selected = row
+                    ++commits
+                }
+            }
+            EffectParameter {
+                id: parameter
+                host: panel
+                kind: "choice"
+                label: "Interpolation"
+                comment: ""
+                width: parent.width
+                anchors.bottom: parent.bottom
+                choices: ["Nearest", "Trilinear", "Tetrahedral"].map(text => ({text, image: "", hint: ""}))
+                selected: 2
+            }
+        }
+    )", QUrl());
+    INFO(component.errorString().toStdString());
+    std::unique_ptr<QQuickWindow> window(qobject_cast<QQuickWindow *>(component.create()));
+    REQUIRE(window);
+    REQUIRE(QTest::qWaitForWindowExposed(window.get()));
+    auto *combo = panelChoice(window.get(), u"Tetrahedral"_s);
+    for (int index : {0, 1}) {
+        selectPanelChoice(window.get(), combo, index);
+        CHECK(window->property("commits").toInt() == index + 1);
+        CHECK(window->property("selected").toInt() == index);
+        CHECK(combo->property("currentIndex").toInt() == index);
+    }
+    window->setProperty("selected", 2);
+    CHECK(combo->property("currentText").toString() == u"Tetrahedral"_s);
+}
+
+TEST_CASE("Composition and recording choices send the clicked value", "[quickpanel][effects][monitor]")
+{
+    QQmlEngine engine;
+    KLocalization::setupLocalizedContext(&engine);
+    QQmlComponent component(&engine);
+    component.setData(R"(
+        import QtQuick
+        import online.wunjo.make
+        Window {
+            id: panel
+            width: 420
+            height: 460
+            visible: true
+            property var tool: ({visible: false, enabled: true, checked: false, text: "", toolTip: "", trigger: () => {}})
+            property string action
+            property var value
+            function command(name, data) { action = name; value = data }
+            function formatFrame(frame, offset) { return "00:00:00:00" }
+            Column {
+                width: parent.width
+                spacing: 24
+                StackToolbar {
+                    width: parent.width
+                    host: panel
+                    groups: panel.tool
+                    sameOnly: panel.tool
+                    split: panel.tool
+                    stack: panel.tool
+                    mask: panel.tool
+                    save: panel.tool
+                    help: panel.tool
+                    timeline: panel.tool
+                    transitions: [{label: "Dissolve", id: "dissolve"}, {label: "Wipe", id: "wipe"}]
+                    compositionId: "dissolve"
+                    switchVisible: true
+                }
+                CompositionControls {
+                    width: parent.width
+                    host: panel
+                    mix: false
+                    tracks: [{name: "V1", id: 7}, {name: "V2", id: 9}]
+                    track: 7
+                }
+                MonitorRecording {
+                    width: parent.width
+                    preview: panel.tool
+                    switchAction: panel.tool
+                    devices: ["Mic A", "Mic B"]
+                    audioIndex: 0
+                    device: 0
+                    volume: 50
+                    onAudioEdited: name => panel.command("audio", name)
+                    onVideoEdited: index => panel.command("video", index)
+                }
+            }
+        }
+    )", QUrl());
+    INFO(component.errorString().toStdString());
+    std::unique_ptr<QQuickWindow> window(qobject_cast<QQuickWindow *>(component.create()));
+    REQUIRE(window);
+    REQUIRE(QTest::qWaitForWindowExposed(window.get()));
+    const auto checkChoice = [&](const QString &initial, const QString &action, const QVariant &value) {
+        INFO(initial.toStdString());
+        selectPanelChoice(window.get(), panelChoice(window.get(), initial), 1);
+        CHECK(window->property("action").toString() == action);
+        CHECK(window->property("value") == value);
+    };
+    checkChoice(u"Dissolve"_s, u"transition"_s, u"wipe"_s);
+    checkChoice(u"V1"_s, u"track"_s, 9);
+    checkChoice(u"Mic A"_s, u"audio"_s, u"Mic B"_s);
+    checkChoice(i18n("Webcam"), u"video"_s, 1);
+}
+
+TEST_CASE("Effect presets have a clickable row and load the selected preset", "[quickpanel][effects][menu]")
+{
+    QQmlEngine engine;
+    KLocalization::setupLocalizedContext(&engine);
+    QQmlComponent component(&engine);
+    component.setData(R"(
+        import QtQuick
+        import online.wunjo.make
+        Window {
+            id: panel
+            width: 400
+            height: 420
+            visible: true
+            property var presets: ["Warm", "Cool"]
+            property string currentPreset: "Warm"
+            function refreshPresets() {}
+            function slotLoadPreset(name) { currentPreset = name }
+            EffectPresetButton { objectName: "presetButton"; backend: panel }
+        }
+    )", QUrl());
+    INFO(component.errorString().toStdString());
+    std::unique_ptr<QQuickWindow> window(qobject_cast<QQuickWindow *>(component.create()));
+    REQUIRE(window);
+    REQUIRE(QTest::qWaitForWindowExposed(window.get()));
+    clickPanelItem(window.get(), window->findChild<QQuickItem *>(u"presetButton"_s));
+    QQuickItem *row = nullptr;
+    REQUIRE(QTest::qWaitFor([&] {
+        for (auto *item : window->findChildren<QQuickItem *>()) {
+            if (item->property("checkable").toBool() && item->property("text").toString() == u"Cool"_s && item->window() && item->isVisible()) {
+                row = item;
+                return true;
+            }
+        }
+        return false;
+    }));
+    REQUIRE(row->width() >= row->implicitWidth());
+    clickPanelItem(row->window(), row);
+    CHECK(window->property("currentPreset").toString() == u"Cool"_s);
+}
+
 TEST_CASE("Menu actions can open a modal dialog and replace their menu host", "[quickpanel][menu]")
 {
     QQmlEngine engine;
@@ -1415,7 +1620,7 @@ TEST_CASE("Command search focuses the query on reopen and closes before dispatch
     auto open = [&] {
         REQUIRE(QMetaObject::invokeMethod(search.get(), "open"));
         REQUIRE(QTest::qWaitForWindowActive(search.get()));
-        REQUIRE(query->hasActiveFocus());
+        REQUIRE(QTest::qWaitFor([&] { return query->hasActiveFocus(); }));
         CHECK(query->property("text").toString().isEmpty());
     };
     open();
@@ -1428,6 +1633,16 @@ TEST_CASE("Command search focuses the query on reopen and closes before dispatch
     QTest::keyClick(search.get(), Qt::Key_Down);
     QTest::keyClick(search.get(), Qt::Key_Return);
     CHECK(search->property("chosen").toString() == u"Save"_s);
+    CHECK_FALSE(search->isVisible());
+    open();
+    auto *matches = search->findChild<QQuickItem *>(u"commandMatches"_s);
+    REQUIRE(matches);
+    QQuickItem *first = nullptr;
+    REQUIRE(QTest::qWaitFor([&] {
+        return QMetaObject::invokeMethod(matches, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, first), Q_ARG(int, 0)) && first && first->isVisible();
+    }));
+    clickPanelItem(search.get(), first);
+    CHECK(search->property("chosen").toString() == u"Open"_s);
     CHECK_FALSE(search->isVisible());
 }
 
@@ -1730,6 +1945,8 @@ TEST_CASE("Quick suggestions exclude generators requiring media without a select
 
 TEST_CASE("Tall nested command menus keep their last action reachable", "[quickpanel][menu]")
 {
+    const bool useMouse = GENERATE(false, true);
+    CAPTURE(useMouse);
     QQmlEngine engine;
     KLocalization::setupLocalizedContext(&engine);
     QQuickWindow window;
@@ -1777,6 +1994,14 @@ TEST_CASE("Tall nested command menus keep their last action reachable", "[quickp
         QTest::keyClick(popup, Qt::Key_Down);
     }
     REQUIRE(QTest::qWaitFor([&] { return item->hasActiveFocus() && area.contains(item->mapToGlobal(item->boundingRect().center()).toPoint()); }));
-    QTest::keyClick(popup, Qt::Key_Return);
+    if (useMouse) {
+        // Keyboard navigation animates the list. Wait for the entire row to scroll into view.
+        REQUIRE(QTest::qWaitFor([&] {
+            return item->window()->contentItem()->boundingRect().contains(item->mapRectToScene(item->boundingRect()));
+        }));
+        clickPanelItem(item->window(), item);
+    } else {
+        QTest::keyClick(popup, Qt::Key_Return);
+    }
     CHECK(QTest::qWaitFor([&] { return clicked.count() == 1; }));
 }

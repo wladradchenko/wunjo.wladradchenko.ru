@@ -62,7 +62,7 @@ ColumnLayout {
             ToolTip.text: text
             HoverHandler { id: hover }
         }
-        EditorComboBox {
+        Wunjo.EffectChoice {
             visible: root.switchVisible
             Layout.fillWidth: true
             Layout.minimumWidth: 50
@@ -71,8 +71,6 @@ ColumnLayout {
             textRole: "label"
             valueRole: "id"
             currentIndex: root.transitions.findIndex(item => item.id === root.compositionId)
-            popup.popupType: Popup.Window
-            popup.height: Math.min(340, popup.implicitHeight)
             ToolTip.visible: hovered
             ToolTip.text: KI18n.i18n("Change composition type")
             onActivated: index => root.host.command("transition", valueAt(index))

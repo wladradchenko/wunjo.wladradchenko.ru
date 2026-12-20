@@ -47,7 +47,7 @@ Pane {
                 CheckBox { text: KI18n.i18n("Video") }
                 CheckBox { text: KI18n.i18n("Audio") }
                 EditorComboBox {
-                    popup.popupType: Popup.Window
+                    popup.popupType: Popup.Item
                     model: root.devices
                     Layout.fillWidth: true
                     Layout.minimumWidth: 74
@@ -82,7 +82,7 @@ Pane {
                 Layout.fillWidth: true
                 spacing: root.compact ? 1 : 4
                 EditorComboBox {
-                    popup.popupType: Popup.Window
+                    popup.popupType: Popup.Item
                     Layout.fillWidth: root.compact
                     model: [KI18n.i18n("Webcam"), KI18n.i18n("Screen Grab")]
                     currentIndex: root.device

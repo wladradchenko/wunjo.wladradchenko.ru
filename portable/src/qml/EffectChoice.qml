@@ -15,7 +15,10 @@ EditorComboBox {
         width: Math.max(160, choice.width)
         implicitHeight: Math.min(options.contentHeight + verticalPadding * 2, 300)
         padding: 3
-        popupType: Popup.Window
+        // Keep the mouse grab and the delegates in the same window as the combo.
+        // A separate popup window can close on press before a row activates.
+        popupType: Popup.Item
+        margins: 4
         contentItem: ListView {
             id: options
             clip: true

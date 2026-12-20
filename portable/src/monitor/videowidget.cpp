@@ -732,6 +732,10 @@ int VideoWidget::setProducer(const std::shared_ptr<Mlt::Producer> &producer, boo
     }
     if (isActive) {
         startConsumer();
+        // A failed preview start releases the consumer after showing the error.
+        if (!m_consumer) {
+            return -1;
+        }
         if (position != -2) {
             m_proxy->resetPosition();
         }
