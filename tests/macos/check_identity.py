@@ -27,6 +27,7 @@ Usage:  check-bundle-identity.py path/to/wunjo.app
 """
 from __future__ import annotations
 
+import os
 import plistlib
 import subprocess
 import sys
@@ -70,6 +71,11 @@ def check_plist(bundle: Path) -> None:
         return
     with open(path, "rb") as handle:
         plist = plistlib.load(handle)
+
+    target = os.environ.get("WUNJO_MACOS_TARGET")
+    minimum = plist.get("LSMinimumSystemVersion")
+    if target and minimum not in (target, f"{target}.0"):
+        fail(f"LSMinimumSystemVersion is {minimum!r}, expected {target!r}")
 
     for key, want in EXPECTED.items():
         got = plist.get(key)

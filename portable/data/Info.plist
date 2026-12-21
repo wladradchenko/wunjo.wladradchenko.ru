@@ -31,7 +31,7 @@
         <key>CFBundleVersion</key>
         <string>${MACOSX_BUNDLE_BUNDLE_VERSION}</string>
         <key>LSMinimumSystemVersion</key>
-        <string>13.0.0</string>
+        <string>${CMAKE_OSX_DEPLOYMENT_TARGET}</string>
         <key>NSMicrophoneUsageDescription</key>
         <string>Wunjo can record audio when user requests it.</string>
         <key>LSApplicationCategoryType</key>

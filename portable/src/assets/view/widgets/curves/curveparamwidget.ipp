@@ -96,7 +96,7 @@ template <typename Editor> void CurveParamWidget<Editor>::rebuildGhosts()
 template <typename Editor> void CurveParamWidget<Editor>::slotRefresh()
 {
     const QSignalBlocker block(m_edit);
-    const auto type = m_index.data(AssetParameterModel::TypeRole).value<ParamType>();
+    const auto type = m_index.data(AssetParameterModel::TypeRole).template value<ParamType>();
     if (type == ParamType::Curve) {
         QList<QPointF> points;
         const int count = qRound(m_index.data(AssetParameterModel::Enum3Role).toDouble() * 10);

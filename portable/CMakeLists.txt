@@ -13,6 +13,12 @@ set (RELEASE_SERVICE_VERSION_MICRO "1")
 
 set(WUNJO_VERSION "${RELEASE_SERVICE_VERSION_MAJOR}.${RELEASE_SERVICE_VERSION_MINOR}.${RELEASE_SERVICE_VERSION_MICRO}")
 
+# Use the same minimum for local macOS builds and the packaged app unless
+# the toolchain or the caller specifies a deployment target.
+if(CMAKE_HOST_APPLE AND NOT DEFINED ENV{MACOSX_DEPLOYMENT_TARGET})
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "14.4" CACHE STRING "Minimum macOS version")
+endif()
+
 project(Wunjo VERSION ${WUNJO_VERSION})
 
 include(FeatureSummary)

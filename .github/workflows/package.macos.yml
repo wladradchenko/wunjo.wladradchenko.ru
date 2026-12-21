@@ -27,7 +27,7 @@ env:
   CRAFT_ROOT: /Users/runner/CraftRoot
   APPLE_CERT_P12: ${{ secrets.APPLE_CERT_P12 }}
   CRAFT_ABI: macos-clang-arm64
-  WUNJO_MACOS_TARGET: '13.3'
+  WUNJO_MACOS_TARGET: '14.4'
 
 jobs:
   build:
@@ -113,18 +113,7 @@ jobs:
             exit 1
           fi
 
-      # KDE's macOS binary cache lags its blueprints — at the time of writing it
-      # carries KF 6.28.0 while the recipes ask for 6.29.0 — so the frameworks
-      # are compiled here rather than downloaded, and that is where this bites.
-      #
-      # Craft defaults MacDeploymentTarget to 13, but libc++ in the macOS 14 SDK
-      # marks the floating-point std::to_chars as "introduced in macOS 13.3".
-      # kcodecs 6.29 uses std::format on floats, so with a target below 13.3
-      # every translation unit that reaches <format> fails to compile. Raising
-      # it costs nothing against the cache: a deployment target is a minimum-OS
-      # check, not an ABI, so a 13.3 build links against the prebuilt 13.0 Qt
-      # exactly as before. It does mean the .dmg wants macOS 13.3 rather than
-      # 13.0.
+      # Craft's prebuilt Qt 6.12 frameworks require macOS 14.4.
       - name: Raise the macOS deployment target
         run: |
           python3 - <<'PY'
@@ -182,44 +171,6 @@ jobs:
             echo "Craft Qt version: $("$CRAFT_ROOT/bin/qmake" -query QT_VERSION)"
           fi
 
-      # ── kconfigwidgets without std::pmr ────────────────────────────────
-      # KRecentFilesAction uses a std::pmr arena to de-duplicate the recent
-      # files list. std::pmr lives in the libc++ dylib and Apple shipped it in
-      # macOS 14, so the framework references a symbol that does not exist on
-      # the 13.3 this build targets: the application dies in dyld before main()
-      # on any older Mac, which is the whole thing a deployment target is set to
-      # prevent. It shipped exactly that way once — "Symbol not found:
-      # __ZNSt3__13pmr15memory_resourceD2Ev" on a user's macOS 13.4.
-      #
-      # The compiler did not object, so libc++'s availability annotations are
-      # switched off somewhere in this toolchain and it will not object to the
-      # next one either. That is what the disk image check is for.
-      #
-      # AFTER --install-deps, not before, and the reason is worth keeping: these
-      # are explicit phases, and naming a phase bypasses the dependency
-      # resolution that would otherwise build what this needs first. Run before
-      # the tree exists, configure stops at "Could NOT find ECM" — nothing is in
-      # the prefix yet. Run here, everything it links against is already there
-      # and this simply replaces the cached copy.
-      #
-      # Rebuilding it afterwards is safe: the change is inside one .cpp, no
-      # header and no ABI moves, so anything already linked against the cached
-      # copy stays correct.
-      #
-      # --no-cache so it is our source that gets compiled rather than the same
-      # ready-made binary being pulled again, and buildTests off to match the
-      # step above.
-      - name: Build kconfigwidgets from patched source
-        run: |
-          source "$CRAFT_ROOT/craft/craftenv.sh"
-          craft --ci-mode --no-cache --fetch --unpack kconfigwidgets
-          python3 "$GITHUB_WORKSPACE/portable/packaging/craft/apply-source-patch.py" \
-                  src/krecentfilesaction.cpp \
-                  "$GITHUB_WORKSPACE/portable/packaging/craft/patches/kconfigwidgets-no-pmr.patch" \
-                  --gone pmr
-          craft --ci-mode --no-cache --options "/.buildTests=False" \
-                --compile --install --qmerge kconfigwidgets
-
       # Craft's own binary cache covers all but one package, so the tree is
       # mostly downloaded rather than compiled — but pulseaudio does build from
       # source, and a runner that fills its disk fails without saying so.
@@ -236,8 +187,7 @@ jobs:
       # the whole dependency cache and waiting an hour for it to rebuild.
       #
       # Asking for compile, install and qmerge by name does the work regardless
-      # of what is installed, which is what the patched kconfigwidgets step above
-      # relies on too.
+      # of what is installed.
       - name: Build Wunjo Make
         run: |
           source "$CRAFT_ROOT/craft/craftenv.sh"
