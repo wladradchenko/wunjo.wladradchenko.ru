@@ -1,14 +1,4 @@
-# Windows build via KDE Craft.
-#
-# Craft compiles Qt6, KF6, MLT and FFmpeg from source the first time, which does
-# not fit in a job. So the run is split in two: "deps" builds the dependency
-# tree and caches it, "app" restores that cache and builds only Wunjo Make.
-# A cold deps job takes hours; a warm app job takes minutes.
-#
-# UNVERIFIED. Nobody has run this yet — it is written from the project's own
-# dependency list and Craft's documented interface, not from a green run. Expect
-# the first attempts to fail on package names; fix them in
-# portable/packaging/craft/blueprints/apps/wunjo/wunjo.py.
+# Windows build via KDE Craft. Reuse the dependency tree across runs of the same ABI.
 name: CI/CD Pipeline Package Windows
 
 on:
@@ -29,27 +19,12 @@ on:
 
 env:
   CRAFT_ROOT: C:\CraftRoot
-  # msvc2022 is what Kdenlive ships with; mingw is the other supported target.
-  # Spelling matches the ABI CraftBootstrap.py writes into CraftSettings.ini.
-  CRAFT_ABI: windows-cl-msvc2022-x86_64
+  # KDE's Qt6/26.12 Windows binaries are published for MSVC 2026.
+  CRAFT_ABI: windows-cl-msvc2026-x86_64
 
 jobs:
   build:
-    # Pinned, not windows-latest. That label now resolves to an image carrying
-    # only Visual Studio 2026 (18.x), and the ABI above asks for msvc2022, whose
-    # toolset lives in Visual Studio 2022 (17.x) — Craft's vswhere query is
-    # -version [17,18), so on the newer image it matches nothing and the
-    # bootstrap aborts with "Unable to locate Visual Studio".
-    #
-    # The pin is also what keeps the build fast: KDE publishes its binary cache
-    # per ABI, and windows/cl/msvc2022 is the one this workflow reads.
-    #
-    # When this image is retired, moving to msvc2026 is the way out rather than
-    # a newer VS 2022: KDE publishes a windows/cl/msvc2026 cache too. It needs
-    # more than a label change — CraftBootstrap does not offer that ABI to
-    # --use-defaults yet (commented out upstream as "neither ready nor tested"),
-    # so the ABI has to be written into CraftSettings.ini after bootstrapping.
-    runs-on: windows-2022
+    runs-on: windows-2025-vs2026
     timeout-minutes: 350   # the hosted limit is 6 h
 
     permissions:
@@ -129,27 +104,25 @@ jobs:
           key: craft-${{ env.CRAFT_ABI }}-${{ hashFiles('portable/packaging/craft/blueprints/apps/wunjo/wunjo.py') }}
           restore-keys: craft-${{ env.CRAFT_ABI }}-
 
-      # CraftBootstrap.py takes no --target: it asks for platform, architecture
-      # and compiler interactively. --use-defaults answers those prompts, and on
-      # Windows the default compiler is Visual Studio 2022 — the ABI in
-      # CRAFT_ABI above.
-      # Craft is fetched from its GitHub mirror and handed to the bootstrap with
-      # --localDev, instead of letting the bootstrap download it itself. Its own
-      # path is invent.kde.org's /-/archive/master/craft-master.zip, which
-      # GitLab generates on demand and which returns 502 under load even when
-      # the rest of the site is healthy. The mirror is the same code from the
-      # same host we already take CraftBootstrap.py from.
-      # Craft is fetched from its GitHub mirror and handed to the bootstrap with
-      # --localDev rather than letting the bootstrap fetch it: its own path is
-      # invent.kde.org's /-/archive/master/craft-master.zip, which GitLab builds
-      # on demand and which returns 502 under load. Having the checkout here
-      # also puts Craft's own vswhere.exe within reach of the probe below.
+      # Use the bootstrap from the same checkout as the recipes. --localDev
+      # also avoids downloading a generated archive from invent.kde.org.
       - name: Fetch Craft
         if: steps.craft-cache.outputs.cache-matched-key == ''
         shell: pwsh
         run: |
-          Invoke-WebRequest -Uri https://raw.githubusercontent.com/KDE/craft/master/setup/CraftBootstrap.py -OutFile CraftBootstrap.py
           git clone --depth 1 --branch master https://github.com/KDE/craft.git craft-src
+
+          # --use-defaults selects MSVC 2022 and there is no --compiler flag.
+          # Set the default in a local copy before bootstrap builds any packages.
+          $bootstrap = Get-Content 'craft-src\setup\CraftBootstrap.py'
+          $default = '^\s*\("msvc\d+", "cl"\),\s*$'
+          if (@($bootstrap -match $default).Count -ne 1) {
+            throw 'Cannot identify the Craft bootstrap default compiler'
+          }
+          $compiler = $env:CRAFT_ABI.Split('-')[2]
+          $bootstrap | ForEach-Object {
+            if ($_ -match $default) { $_ -replace 'msvc\d+', $compiler } else { $_ }
+          } | Set-Content CraftBootstrap.py
 
           # The bootstrap runs "craft craft" itself and gives us no way to pass
           # --ci-mode to it, so its output arrives as interleaved fragments wrapped
@@ -180,10 +153,6 @@ jobs:
           #     self.subinfo.options.configure.ldflags += " -lintl -liconv"
           # and AutoToolsBuildSystem folds configure.ldflags into LDFLAGS, so
           # this reaches the link exactly the same way.
-          #
-          # This is a workaround, not the answer: the Windows binary cache lists
-          # libs/gettext 0.22.3-3 for this very ABI, so the package should never
-          # be compiled here at all. Drop the patch once the cache is used.
           $recipe = "craft-src\blueprints\libs\gettext\gettext.py"
           if (-not (Get-Content $recipe | Select-String -SimpleMatch '-liconv')) {
             $out = @()
@@ -200,37 +169,14 @@ jobs:
           }
           Select-String -Path $recipe -Pattern 'ldflags' | ForEach-Object { "  $($_.LineNumber): $($_.Line)" }
 
-      # Craft aborts with "Unable to locate Visual Studio" and says nothing more:
-      # it builds the compiler environment while CraftSetupHelper is being
-      # imported, which happens before craft.py parses -vvv, so no amount of
-      # verbosity ever reaches that code. Ask its own vswhere the same questions
-      # instead. Costs seconds, and turns a dead end into an answer.
-      - name: Probe for Visual Studio
+      - name: Check for Visual Studio 2026
         if: steps.craft-cache.outputs.cache-matched-key == ''
         shell: pwsh
         run: |
           $vswhere = "craft-src\bin\3rdparty\vswhere\vswhere.exe"
-          Write-Host "=== every install vswhere can see"
-          & $vswhere -all -products '*' -format json |
-            ConvertFrom-Json |
-            ForEach-Object { "  {0} | {1} | {2}" -f $_.displayName, $_.installationVersion, $_.installationPath }
-
-          Write-Host "=== the query Craft makes for the msvc2022 ABI"
-          $hit = & $vswhere -property installationPath -nologo -latest -products '*' `
-                            -version '[17,18)' `
-                            -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64
-          if ($hit) { Write-Host "  found: $hit" } else { Write-Host "  NOTHING - this is what aborts Craft" }
-
-          Write-Host "=== same query without the -requires filter"
-          $any = & $vswhere -property installationPath -nologo -latest -products '*' -version '[17,18)'
-          if ($any) { Write-Host "  found: $any" } else { Write-Host "  nothing" }
-
-          Write-Host "=== VC toolset components present"
-          & $vswhere -all -products '*' -format json |
-            ConvertFrom-Json |
-            ForEach-Object { $_.packages } |
-            Where-Object { $_.id -like 'Microsoft.VisualStudio.Component.VC.*' } |
-            ForEach-Object { "  " + $_.id } | Sort-Object -Unique
+          $hit = & $vswhere -property installationPath -nologo -latest -products '*' -version '[18,19)'
+          if (-not $hit) { throw 'Visual Studio 2026 is required' }
+          Write-Host "Visual Studio 2026: $hit"
 
       - name: Bootstrap Craft
         if: steps.craft-cache.outputs.cache-matched-key == ''
@@ -252,8 +198,7 @@ jobs:
       # binary cache it downloads from and which toolchain it configures. A
       # restored cache carries whatever ABI it was built with, so check it here
       # rather than an hour into fetching packages for the wrong compiler.
-      # Two settings have to be corrected after the bootstrap, and both arrive
-      # from the cache as well, so this runs unconditionally.
+      # Apply these settings to both fresh and restored Craft installations.
       #
       # Compile/BuildType: see the Android note above. KDE publishes its Windows
       # cache under RelWithDebInfo, and Craft appends the build type to the
@@ -272,22 +217,33 @@ jobs:
         shell: pwsh
         run: |
           $ini = "$env:CRAFT_ROOT\etc\CraftSettings.ini"
-          if (-not (Test-Path $ini)) { Write-Host "  no settings yet, nothing to do"; exit 0 }
-          $want = @{ 'ContinuousIntegration' = @{ 'Enabled' = 'False' }
-                     'Compile'               = @{ 'BuildType' = 'RelWithDebInfo' } }
-          $lines = Get-Content $ini
+          # The Qt recipe uses subst for short paths when building from source.
+          # Pick an unused drive on this runner, even when restoring a cached ini.
+          $used = [Environment]::GetLogicalDrives()
+          $drive = 'Z'..'E' | Where-Object { "${_}:\" -notin $used } | Select-Object -First 1
+          if (-not $drive) { throw 'No free drive letter for Craft short paths' }
+          $want = @{ 'ContinuousIntegration' = 'Enabled = False'
+                     'Compile'               = 'BuildType = RelWithDebInfo'
+                     'ShortPath'             = "DriveLetter = ${drive}:/" }
+          $lines = Get-Content $ini -ErrorAction Stop
           $section = ""
-          for ($i = 0; $i -lt $lines.Count; $i++) {
-            if ($lines[$i] -match '^\[(.+)\]\s*$') { $section = $matches[1]; continue }
-            if (-not $want.ContainsKey($section)) { continue }
-            foreach ($key in $want[$section].Keys) {
-              if ($lines[$i] -match "^[#;]?\s*$key\s*=") {
-                $lines[$i] = "$key = $($want[$section][$key])"
-              }
+          # Write each setting once, including when the template omits the key.
+          $updated = foreach ($line in $lines) {
+            if ($line -match '^\[(.+)\]\s*$') {
+              $section = $matches[1]
+              $line
+              if ($want.ContainsKey($section)) { $want[$section] }
+            } elseif ($line -match '^\s*[#;]?\s*(\w+)\s*=' -and $want[$section] -like "$($matches[1]) = *") {
+              continue
+            } else {
+              $line
             }
           }
-          Set-Content $ini $lines
-          Select-String -Path $ini -Pattern '^(Enabled|BuildType|ABI)\s*=' |
+          foreach ($name in $want.Keys) {
+            if ($updated -notcontains $want[$name]) { throw "Missing [$name] in CraftSettings.ini" }
+          }
+          Set-Content $ini $updated
+          Select-String -Path $ini -Pattern '^(Enabled|BuildType|DriveLetter|ABI)\s*=' |
             ForEach-Object { "  $($_.LineNumber): $($_.Line)" }
 
       - name: Check the Craft ABI
@@ -307,6 +263,7 @@ jobs:
       # Prebuilt where KDE publishes one, compiled where it does not. This is
       # the step that decides whether the job takes twenty minutes or five hours.
       - name: Build dependencies
+        id: dependencies
         shell: pwsh
         run: |
           # craftenv.ps1 opens with "cls". Clear-Host is a function in PowerShell 7
@@ -467,7 +424,7 @@ jobs:
           retention-days: 14
 
       - name: Save Craft cache
-        if: always() && steps.craft-cache.outputs.cache-hit != 'true'
+        if: always() && steps.dependencies.outcome == 'success' && steps.craft-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
