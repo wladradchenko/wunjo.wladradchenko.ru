@@ -33,6 +33,7 @@ set(WunjoTest_SOURCES
     markertest.cpp
     missingclipstest.cpp
     motionfilestest.cpp
+    projectcovertest.cpp
     proxywarningtest.cpp
     mixtest.cpp
     modeltest.cpp
@@ -76,6 +77,8 @@ qt_add_resources(quickpaneltest "chat_previews" PREFIX "/previews" BASE "${CMAKE
         "${CMAKE_SOURCE_DIR}/data/previews/motion.jpg" "${CMAKE_SOURCE_DIR}/data/previews/motion.webm")
 qt_add_resources(quickpaneltest "quickpanel_marks" PREFIX "/pics" BASE "${CMAKE_SOURCE_DIR}/data/pics"
     FILES "${CMAKE_SOURCE_DIR}/data/pics/welcome.webp"
+        "${CMAKE_SOURCE_DIR}/data/pics/welcome-intro.webp"
+        "${CMAKE_SOURCE_DIR}/data/pics/welcome-intro.webm"
         "${CMAKE_SOURCE_DIR}/data/pics/welcome-falls.webp"
         "${CMAKE_SOURCE_DIR}/data/pics/welcome-portrait.webp"
         "${CMAKE_SOURCE_DIR}/data/pics/welcome-motion.webp"

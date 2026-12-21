@@ -529,6 +529,8 @@ bool ProjectManager::saveFileAs(const QString &outputFileName, bool saveOverExis
     }
     // If current sequence was modified and is used in another sequence, ensure to sync it
     const QUuid activeUuid = m_activeTimelineModel->uuid();
+    auto *monitor = pCore->monitorManager()->projectMonitor();
+    const QImage cover = monitor && monitor->position() < m_activeTimelineModel->duration() ? monitor->projectFrame(activeUuid) : QImage();
     if (m_project->sequenceThumbRequiresRefresh(activeUuid)) {
         pCore->bin()->updateSequenceClip(activeUuid, m_activeTimelineModel->durations(), -1);
     }
@@ -545,7 +547,7 @@ bool ProjectManager::saveFileAs(const QString &outputFileName, bool saveOverExis
         }
     }
     m_project->updateWorkFilesAfterSave();
-    if (!m_project->saveSceneList(outputFileName, scene, saveOverExistingFile, m_prompting)) {
+    if (!m_project->saveSceneList(outputFileName, scene, cover, saveOverExistingFile, m_prompting)) {
         if (restartAutoSaveOnFailure) {
             m_autoSaveTimer.start();
         }

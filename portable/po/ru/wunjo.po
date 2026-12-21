@@ -15973,6 +15973,11 @@ msgstr "Воспроизвести"
 msgid "Pause"
 msgstr "Пауза"
 
+#: src/qml/WelcomeIntro.qml
+#, kde-format
+msgid "Replay"
+msgstr "Повторить"
+
 #: src/monitor/monitor.cpp:430 src/monitor/monitormanager.cpp:582
 #, kde-format
 msgid "Forward"

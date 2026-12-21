@@ -5,6 +5,7 @@
 
 #include "splash.hpp"
 #include "core.h"
+#include "doc/projectcover.h"
 #include "plugins/pluginmanager.h"
 #include "plugins/plugincatalog.h"
 #include "wizard.h"
@@ -13,6 +14,7 @@
 #include "project/projectmanager.h"
 #include <QDebug>
 #include <QFileInfo>
+#include <QQuickImageProvider>
 
 #include <KColorSchemeManager>
 #include <KLocalizedQmlContext>
@@ -22,6 +24,38 @@
 #include <QUrl>
 
 namespace {
+class ProjectCoverProvider final : public QQuickImageProvider
+{
+public:
+    explicit ProjectCoverProvider(const QStringList &paths)
+        : QQuickImageProvider(QQuickImageProvider::Image)
+        , m_paths(paths)
+    {
+    }
+
+    QImage requestImage(const QString &id, QSize *size, const QSize &) override
+    {
+        bool ok = false;
+        const int index = id.toInt(&ok);
+        QImage image;
+        if (ok && index >= 0 && index < m_paths.size()) {
+            image = ProjectCover::read(m_paths.at(index));
+        }
+        if (image.isNull()) {
+            // Leave the standard welcome artwork underneath visible for older projects.
+            image = QImage(1, 1, QImage::Format_ARGB32);
+            image.fill(Qt::transparent);
+        }
+        if (size) {
+            *size = image.size();
+        }
+        return image;
+    }
+
+private:
+    const QStringList m_paths;
+};
+
 // The welcome screen runs before MLT is initialized. Read the saved profile
 // fields without constructing the profile repository or changing its defaults.
 QVariantMap profileDetails(const QString &id)
@@ -72,6 +106,11 @@ Splash::Splash(const QString version, const QStringList urls, const QStringList 
     }
 
     if (showWelcome) {
+        m_engine->addImageProvider(QStringLiteral("projectcover"), new ProjectCoverProvider(urls));
+        QVariantMap covers;
+        for (int i = 0; i < urls.size(); ++i) {
+            covers.insert(urls.at(i), QStringLiteral("image://projectcover/%1").arg(i));
+        }
         QVariantMap recentDetails;
         for (const auto &id : profileIds) {
             recentDetails.insert(id, profileDetails(id));
@@ -87,6 +126,7 @@ Splash::Splash(const QString version, const QStringList urls, const QStringList 
                                         {"audioTracks", WunjoSettings::audiotracks()},
                                         {"fileNames", fileNames},
                                         {"fileDates", fileDates},
+                                        {"projectCovers", covers},
                                         {"urls", urls},
                                         {"profileIds", profileIds},
                                         {"profileNames", profileNames},

@@ -2269,14 +2269,28 @@ TEST_CASE("Welcome uses bin commands and keeps setup on the home page", "[quickp
         CHECK(title->property("font").value<QFont>().family() == u"Inter"_s);
         CHECK(title->property("text").toString() == u"Wunjo Make"_s);
     }
+    SECTION("The welcome video is suspended outside the overview")
+    {
+        auto *intro = item(u"welcomeIntro"_s);
+        REQUIRE(intro);
+        REQUIRE(intro->property("inView").toBool());
+        click(u"welcomePage2"_s);
+        CHECK_FALSE(intro->property("inView").toBool());
+        CHECK_FALSE(intro->property("playing").toBool());
+        click(u"welcomePage0"_s);
+        CHECK(item(u"welcomeIntro"_s) == intro);
+        CHECK(intro->property("inView").toBool());
+    }
     SECTION("Recent project cover opens the indicated project")
     {
+        REQUIRE(item(u"welcomeIntro"_s));
         QSignalSpy opened(window.get(), SIGNAL(openFile(QString)));
         auto *title = item(u"welcomeTitle"_s);
         REQUIRE(title);
         const QFont brand = title->property("font").value<QFont>();
         window->setProperty("fileNames", QStringList{u"Journey.wmproj"_s});
         window->setProperty("urls", QStringList{u"/media/Journey.wmproj"_s});
+        CHECK_FALSE(item(u"welcomeIntro"_s));
         CHECK(title->property("text").toString() == u"Journey"_s);
         const QFont recent = title->property("font").value<QFont>();
         CHECK(recent.family() == brand.family());

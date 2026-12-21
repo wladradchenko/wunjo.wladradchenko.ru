@@ -74,6 +74,7 @@ public:
                    QAction *loopClip = nullptr);
     const QString activeClipId(bool withSequence = false);
     int position();
+    QImage projectFrame(const QUuid &sequence);
     void updateTimecodeFormat();
     void updateMarkers();
     /** @brief Controller for the clip currently displayed (only valid for clip monitor). */

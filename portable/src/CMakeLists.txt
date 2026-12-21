@@ -158,6 +158,7 @@ ecm_target_qml_sources(wunjoLib
     qml/PanelHint.qml
     qml/MenuPalette.qml
     qml/WelcomeCover.qml
+    qml/WelcomeIntro.qml
     qml/WelcomeSetup.qml
     qml/HardwareOptions.qml
     qml/AccentSwatches.qml

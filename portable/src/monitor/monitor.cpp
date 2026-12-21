@@ -1041,6 +1041,15 @@ int Monitor::position()
     return m_glMonitor->getControllerProxy()->getPosition();
 }
 
+QImage Monitor::projectFrame(const QUuid &sequence)
+{
+    if (m_id != Wunjo::ProjectMonitor || sequence.isNull() || m_displayedUuid != sequence || maskMode() != MaskModeType::MaskNone) {
+        return {};
+    }
+    // Use the frame already on screen, without the QML controls or a producer seek.
+    return m_glMonitor->image();
+}
+
 GenTime Monitor::getSnapForPos(bool previous)
 {
     int frame = previous ? m_snaps->getPreviousPoint(m_glMonitor->getCurrentPos()) : m_snaps->getNextPoint(m_glMonitor->getCurrentPos());

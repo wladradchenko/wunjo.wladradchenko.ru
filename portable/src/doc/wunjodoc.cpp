@@ -21,6 +21,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "documentchecker.h"
 #include "documentvalidator.h"
 #include "docundostack.hpp"
+#include "projectcover.h"
 #include "effects/effectsrepository.hpp"
 #include "wunjosettings.h"
 #include "mainwindow.h"
@@ -730,7 +731,7 @@ QDomDocument WunjoDoc::xmlSceneList(const QString &scene)
     return sceneList;
 }
 
-bool WunjoDoc::saveSceneList(const QString &path, const QString &scene, bool saveOverExistingFile, bool allowDialogs)
+bool WunjoDoc::saveSceneList(const QString &path, const QString &scene, const QImage &cover, bool saveOverExistingFile, bool allowDialogs)
 {
     QDomDocument sceneList = xmlSceneList(scene);
     if (sceneList.isNull()) {
@@ -786,6 +787,7 @@ bool WunjoDoc::saveSceneList(const QString &path, const QString &scene, bool sav
         return false;
     }
 
+    ProjectCover::embed(sceneList, cover, pCore->getCurrentFrameDisplaySize());
     const QByteArray sceneData = sceneList.toString().toUtf8();
 
     if (file.write(sceneData) != sceneData.size() || !file.commit()) {

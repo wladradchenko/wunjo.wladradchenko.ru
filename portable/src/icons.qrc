@@ -12,6 +12,8 @@
         <file alias="logo-mark-black.svg">../data/pics/logo-mark-black.svg</file>
         <file alias="logo-mark-white.svg">../data/pics/logo-mark-white.svg</file>
         <file alias="welcome.webp">../data/pics/welcome.webp</file>
+        <file alias="welcome-intro.webm">../data/pics/welcome-intro.webm</file>
+        <file alias="welcome-intro.webp">../data/pics/welcome-intro.webp</file>
         <file alias="welcome-falls.webp">../data/pics/welcome-falls.webp</file>
         <file alias="welcome-portrait.webp">../data/pics/welcome-portrait.webp</file>
         <file alias="welcome-motion.webp">../data/pics/welcome-motion.webp</file>

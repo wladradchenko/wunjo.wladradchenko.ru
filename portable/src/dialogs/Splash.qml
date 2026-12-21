@@ -24,6 +24,7 @@ Window {
     property var urls: []
     property var fileNames: []
     property var fileDates: []
+    property var projectCovers: ({})
     property var profileIds: []
     property var profileNames: []
     property var profileDetails: ({})
@@ -586,6 +587,15 @@ Window {
                         columnSpacing: 16
                         WelcomeCover {
                             id: hero
+                            projectSource: splash.urls.length ? splash.projectCovers[splash.urls[0]] || "" : ""
+                            intro: splash.urls.length === 0 ? welcomeIntro : null
+                            Component {
+                                id: welcomeIntro
+                                WelcomeIntro {
+                                    inView: splash.visible && splash.visibility !== Window.Minimized && hero.visible && hero.enabled
+                                            && scroll.contentY < mainBlock.y + hero.height * 0.8
+                                }
+                            }
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             Layout.preferredWidth: 585

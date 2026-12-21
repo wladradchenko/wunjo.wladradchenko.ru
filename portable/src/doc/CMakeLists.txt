@@ -10,6 +10,7 @@ set(wunjo_SRCS
   doc/proxywarning.cpp
   doc/documentvalidator.cpp
   doc/wunjodoc.cpp
+  doc/projectcover.cpp
   doc/kthumb.cpp
   doc/docundostack.cpp
   PARENT_SCOPE)
