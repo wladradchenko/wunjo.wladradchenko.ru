@@ -27,10 +27,11 @@ env:
   CRAFT_ROOT: /Users/runner/CraftRoot
   APPLE_CERT_P12: ${{ secrets.APPLE_CERT_P12 }}
   CRAFT_ABI: macos-clang-arm64
+  WUNJO_MACOS_TARGET: '13.3'
 
 jobs:
   build:
-    runs-on: macos-14      # Apple Silicon
+    runs-on: macos-26      # Apple Silicon
     timeout-minutes: 350
 
     permissions:
@@ -45,6 +46,14 @@ jobs:
         with:
           python-version: '3.13'
 
+      # Craft caches native tools and packages built on the runner.
+      - name: Scope the Craft cache to the macOS version
+        run: |
+          version=$(sw_vers -productVersion)
+          echo "macOS $version ($(uname -m))"
+          xcodebuild -version
+          echo "CRAFT_CACHE_PREFIX=craft-$CRAFT_ABI-macos${version%%.*}-target$WUNJO_MACOS_TARGET-" >> "$GITHUB_ENV"
+
       # GitHub cache entries are immutable: saving under a key that already
       # exists is refused with a warning, not an overwrite. So skipping the
       # restore is only half a rebuild — without dropping the old entries the
@@ -57,7 +66,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ids=$(gh cache list --repo "$GITHUB_REPOSITORY" \
-                              --key "craft-$CRAFT_ABI-" \
+                              --key "$CRAFT_CACHE_PREFIX" \
                               --limit 100 --json id --jq '.[].id')
           for id in $ids; do
             echo "deleting cache entry $id"
@@ -73,8 +82,8 @@ jobs:
             ${{ env.CRAFT_ROOT }}
             !${{ env.CRAFT_ROOT }}/build
             !${{ env.CRAFT_ROOT }}/download
-          key: craft-${{ env.CRAFT_ABI }}-${{ hashFiles('portable/packaging/craft/blueprints/apps/wunjo/wunjo.py') }}
-          restore-keys: craft-${{ env.CRAFT_ABI }}-
+          key: ${{ env.CRAFT_CACHE_PREFIX }}${{ hashFiles('portable/packaging/craft/blueprints/apps/wunjo/wunjo.py') }}
+          restore-keys: ${{ env.CRAFT_CACHE_PREFIX }}
 
       # CraftBootstrap.py takes no --target: it asks for platform, architecture
       # and compiler interactively. --use-defaults answers those prompts, and on
@@ -124,6 +133,7 @@ jobs:
           from pathlib import Path
 
           ini = Path(os.environ["CRAFT_ROOT"]) / "etc" / "CraftSettings.ini"
+          target = "MacDeploymentTarget = " + os.environ["WUNJO_MACOS_TARGET"]
           lines = ini.read_text(encoding="utf-8").splitlines()
           section = None
           header = None
@@ -134,12 +144,12 @@ jobs:
                   if section == "General":
                       header = i
               elif section == "General" and re.match(r"^[#;]?\s*MacDeploymentTarget\s*=", line, re.I):
-                  lines[i] = "MacDeploymentTarget = 13.3"
+                  lines[i] = target
                   break
           else:
               if header is None:
                   raise SystemExit("no [General] section in CraftSettings.ini")
-              lines.insert(header + 1, "MacDeploymentTarget = 13.3")
+              lines.insert(header + 1, target)
 
           ini.write_text("\n".join(lines) + "\n", encoding="utf-8")
           PY
@@ -168,6 +178,9 @@ jobs:
           craft --ci-mode --install-deps \
                 --options "/.buildTests=False" \
                 --options "wunjo.srcDir=$GITHUB_WORKSPACE/portable" wunjo
+          if [ -x "$CRAFT_ROOT/bin/qmake" ]; then
+            echo "Craft Qt version: $("$CRAFT_ROOT/bin/qmake" -query QT_VERSION)"
+          fi
 
       # ── kconfigwidgets without std::pmr ────────────────────────────────
       # KRecentFilesAction uses a std::pmr arena to de-duplicate the recent
@@ -401,4 +414,4 @@ jobs:
             ${{ env.CRAFT_ROOT }}
             !${{ env.CRAFT_ROOT }}/build
             !${{ env.CRAFT_ROOT }}/download
-          key: craft-${{ env.CRAFT_ABI }}-${{ hashFiles('portable/packaging/craft/blueprints/apps/wunjo/wunjo.py') }}
+          key: ${{ env.CRAFT_CACHE_PREFIX }}${{ hashFiles('portable/packaging/craft/blueprints/apps/wunjo/wunjo.py') }}

@@ -87,6 +87,9 @@ def _read(path: str):
 
 def main(root: str) -> int:
     problems, unknown, examined = [], set(), 0
+    target = os.environ.get("WUNJO_MACOS_TARGET")
+    requested = tuple(map(int, target.split("."))) if target else None
+    newer = {}
     for base, _dirs, files in os.walk(root):
         for name in files:
             path = os.path.join(base, name)
@@ -100,6 +103,8 @@ def main(root: str) -> int:
                 continue
             minimum, undefined = got
             examined += 1
+            if requested and minimum and minimum > requested:
+                newer.setdefault(minimum, []).append(os.path.relpath(path, root))
             for symbol in undefined:
                 for fragment, (major, minor, label) in INTRODUCED.items():
                     if fragment in symbol:
@@ -112,6 +117,12 @@ def main(root: str) -> int:
                         unknown.add(symbol)
 
     print(f"examined {examined} Mach-O binaries under {root}")
+    # Optional plugins may require a newer OS without affecting editor startup.
+    for (major, minor), paths in sorted(newer.items()):
+        print(f"::warning::Found {len(paths)} bundled file(s) with a minimum of macOS "
+              f"{major}.{minor}. Wunjo targets macOS {target}.")
+        for path in sorted(paths):
+            print(f"  {path}")
     if problems:
         print(f"\n{len(problems)} reference(s) to symbols newer than the binary's own minimum:\n")
         for where, minimum, need, label, symbol in problems:
