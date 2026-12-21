@@ -539,7 +539,7 @@ Window {
                     Layout.preferredHeight: search.Layout.preferredHeight + 2
                     highlighted: true
                     text: KI18n.i18n("Open editor")
-                    icon.name: "go-next"
+                    horizontalPadding: 20
                     onClicked: splash.launch({type: 4})
                 }
             }
@@ -798,13 +798,7 @@ Window {
                                     id: pluginsButton
                                     objectName: "homePlugins"
                                     text: splash.pluginLabel
-                                    icon.name: "arrow-right"
-                                    icon.width: 16
-                                    icon.height: 16
-                                    icon.color: splash.palette.window
-                                    LayoutMirroring.enabled: true
-                                    horizontalPadding: 15
-                                    spacing: 9
+                                    horizontalPadding: 28
                                     implicitHeight: Math.max(38, implicitContentHeight + 16)
                                     font.weight: Font.Medium
                                     palette.buttonText: splash.palette.window
