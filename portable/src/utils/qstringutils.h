@@ -28,4 +28,6 @@ public:
     static QString appendToFilename(const QString &filename, const QString &appendix);
     /** Strips non alphanumeric characters from a string to have a usable filename */
     static QString getCleanFileName(QString filename);
+    /** Strip the optional build-v or v prefix from a GitHub release tag. */
+    static QString versionFromReleaseTag(QString tag);
 };

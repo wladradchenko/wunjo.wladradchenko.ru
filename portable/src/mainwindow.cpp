@@ -87,6 +87,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "transitions/transitionsrepository.hpp"
 #include "layouts/workspacepanels.h"
 #include "statusmessages.h"
+#include "utils/qstringutils.h"
 #include "widgets/rendertask.h"
 #include <config-wunjo.h>
 
@@ -5307,15 +5308,10 @@ void MainWindow::checkForNewVersion()
         if (!published.isValid() || !built.isValid() || published <= built) {
             return;
         }
-        // Tags are written "v3.1.0" as often as "3.1.0".
-        QString latest = release.value(QStringLiteral("tag_name")).toString();
-        if (latest.startsWith(QLatin1Char('v'), Qt::CaseInsensitive)) {
-            latest.remove(0, 1);
-        }
+        const QString latest = QStringUtils::versionFromReleaseTag(release.value(QStringLiteral("tag_name")).toString());
         const QString current = QStringLiteral(WUNJO_VERSION);
         if (latest.isEmpty() || latest == current) {
-            // Same release, published after this build was made: somebody
-            // re-uploaded it. Nothing for the user to go and get.
+            // The current release may have been published days after it was built.
             return;
         }
         const QString page = release.value(QStringLiteral("html_url")).toString();

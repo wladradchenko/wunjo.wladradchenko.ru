@@ -12,6 +12,16 @@
 
 TEST_CASE("Testing for different utils", "[Utils]")
 {
+    SECTION("GitHub release tags match the installed version regardless of prefix")
+    {
+        const QString current = QStringLiteral("3.3.1");
+        REQUIRE(QStringUtils::versionFromReleaseTag(QStringLiteral("build-v3.3.1")) == current);
+        REQUIRE(QStringUtils::versionFromReleaseTag(QStringLiteral("BUILD-V3.3.1")) == current);
+        REQUIRE(QStringUtils::versionFromReleaseTag(QStringLiteral("v3.3.1")) == current);
+        REQUIRE(QStringUtils::versionFromReleaseTag(current) == current);
+        REQUIRE(QStringUtils::versionFromReleaseTag(QStringLiteral("build-v3.3.2")) == QStringLiteral("3.3.2"));
+        REQUIRE(QStringUtils::versionFromReleaseTag(QStringLiteral("build-v")).isEmpty());
+    }
 
     SECTION("Append to filename")
     {

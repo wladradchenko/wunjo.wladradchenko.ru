@@ -48,3 +48,14 @@ QString QStringUtils::getCleanFileName(QString filename)
     static const QRegularExpression nameRegexp("[^a-zA-Z0-9\\p{L}\\p{M} \\p{N}]");
     return filename.replace(nameRegexp, QStringLiteral("-"));
 }
+
+QString QStringUtils::versionFromReleaseTag(QString tag)
+{
+    constexpr QStringView buildPrefix = u"build-v";
+    if (tag.startsWith(buildPrefix, Qt::CaseInsensitive)) {
+        tag.remove(0, buildPrefix.size());
+    } else if (tag.startsWith(QLatin1Char('v'), Qt::CaseInsensitive)) {
+        tag.remove(0, 1);
+    }
+    return tag;
+}
