@@ -12,7 +12,7 @@ on:
         description: 'Sign with SignPath (spends the grant certificate quota)'
         type: boolean
         default: false
-        # Tag pushes always sign, input or not — see the conditions below.
+        # Only manual runs with this option enabled submit signing requests.
   push:
     tags:
       - 'v*'
@@ -57,7 +57,7 @@ jobs:
       # mode, PowerShell then hands ConvertFrom-Json a string[], and it fails
       # with "Cannot convert System.Object[] to System.String".
       #
-      # Only Git\bin goes: git.exe lives in Git\cmd, which stays on PATH.
+      # Keep Git\cmd for git.exe. Both Git\bin and Git\usr\bin provide sh.exe.
       #
       # This runs unconditionally. Folding it into the bootstrap step would skip
       # it on a warm cache, which is exactly when everything else still runs.
@@ -65,7 +65,7 @@ jobs:
         shell: pwsh
         run: |
           $env:PATH = ($env:PATH -split ';' | Where-Object {
-            $_ -notmatch 'mingw' -and $_ -notmatch 'Strawberry' -and $_ -notmatch 'Git\\bin'
+            $_ -notmatch 'mingw' -and $_ -notmatch 'Strawberry' -and $_ -notmatch 'Git\\(usr\\)?bin$'
           }) -join ';'
           "PATH=$env:PATH" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           foreach ($t in 'sh','gcc','g++','cpp') {
@@ -89,20 +89,18 @@ jobs:
             gh cache delete "$id" --repo "$GITHUB_REPOSITORY"
           done
 
-      # The whole Craft tree, dependencies included. Keyed on the blueprint so a
-      # dependency change invalidates it; restore-keys let an unrelated change
-      # start from the last good tree instead of from nothing.
+      # The NSIS packager reads each dependency's build/.../image-* tree.
+      # Keep those images with the installation database, omit the work dirs.
       - name: Restore Craft cache
         if: ${{ !inputs.rebuild-deps }}
         uses: actions/cache/restore@v4
         id: craft-cache
         with:
-          path: |
+          path: &craft-paths |
             ${{ env.CRAFT_ROOT }}
-            !${{ env.CRAFT_ROOT }}/build
+            !${{ env.CRAFT_ROOT }}/build/**/work
             !${{ env.CRAFT_ROOT }}/download
-          key: craft-${{ env.CRAFT_ABI }}-${{ hashFiles('portable/packaging/craft/blueprints/apps/wunjo/wunjo.py') }}
-          restore-keys: craft-${{ env.CRAFT_ABI }}-
+          key: &craft-key craft-${{ env.CRAFT_ABI }}-deps-${{ hashFiles('portable/packaging/craft/blueprints/**/*.py', 'portable/packaging/craft/blueprints/**/*.list') }}
 
       # Use the bootstrap from the same checkout as the recipes. --localDev
       # also avoids downloading a generated archive from invent.kde.org.
@@ -260,10 +258,27 @@ jobs:
         shell: pwsh
         run: python portable\packaging\craft\register-blueprint.py
 
+      # --install-deps nsis skips NSIS itself. Run the packager's own
+      # makensis version check before spending time on Qt or the editor.
+      - name: Install and verify the Windows packaging tools
+        shell: pwsh
+        run: |
+          function Clear-Host {}
+          & "$env:CRAFT_ROOT\craft\craftenv.ps1"
+          craft --ci-mode nsis
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $ready = craft -q --get "isNsisInstalled()" wunjo
+          if ($LASTEXITCODE -or $ready -notcontains 'True') {
+            throw "Craft could not verify makensis 3.03 or newer: $ready"
+          }
+          $sevenZip = craft -q --get "imageDir()" 7zip-base
+          if ($LASTEXITCODE -or !(Test-Path "$sevenZip\dev-utils\7z\7za.exe" -PathType Leaf)) {
+            throw "Missing 7za.exe in the Craft 7zip-base image: $sevenZip"
+          }
+
       # Prebuilt where KDE publishes one, compiled where it does not. This is
       # the step that decides whether the job takes twenty minutes or five hours.
       - name: Build dependencies
-        id: dependencies
         shell: pwsh
         run: |
           # craftenv.ps1 opens with "cls". Clear-Host is a function in PowerShell 7
@@ -280,6 +295,34 @@ jobs:
         shell: pwsh
         run: Get-PSDrive -PSProvider FileSystem | Format-Table -AutoSize
 
+      # Keep the dependency cache independent of Wunjo. Tie an editor
+      # image to this exact dependency installation and portable/ source tree.
+      - name: Identify the editor build
+        id: editor
+        shell: pwsh
+        run: |
+          $stamp = "$env:CRAFT_ROOT\etc\wunjo-deps-id"
+          if (!(Test-Path $stamp)) { Set-Content $stamp "$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" }
+          $tree = git rev-parse HEAD:portable
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "key=craft-$env:CRAFT_ABI-editor-$(Get-Content $stamp)-$tree" >> $env:GITHUB_OUTPUT
+
+      - name: Save Craft cache
+        if: steps.craft-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: *craft-paths
+          key: *craft-key
+
+      # Reuse only an exact match for unsigned manual packaging retries.
+      - name: Restore the unsigned editor image
+        if: github.event_name == 'workflow_dispatch' && !inputs.sign && steps.craft-cache.outputs.cache-hit == 'true'
+        id: editor-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: &editor-images ${{ env.CRAFT_ROOT }}/build/apps/wunjo/image-*
+          key: ${{ steps.editor.outputs.key }}
+
       - name: Build Wunjo Make
         shell: pwsh
         run: |
@@ -290,7 +333,26 @@ jobs:
           # there is no screen here to clear.
           function Clear-Host {}
           & "$env:CRAFT_ROOT\craft\craftenv.ps1"
-          craft --ci-mode --no-cache --options "wunjo.srcDir=$env:GITHUB_WORKSPACE\portable" wunjo
+          $src = "wunjo.srcDir=$env:GITHUB_WORKSPACE\portable"
+          if ('${{ steps.editor-cache.outputs.cache-hit }}' -eq 'true') {
+            craft --ci-mode --qmerge --options $src wunjo
+          } else {
+            craft --ci-mode --no-cache --ignoreInstalled --options $src wunjo
+          }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $image = craft -q --get "imageDir()" wunjo
+          if ($LASTEXITCODE -or !$image) { throw 'Unable to locate the Wunjo package image' }
+          foreach ($exe in 'wunjo.exe', 'wunjo_render.exe') {
+            if (!(Test-Path "$image\bin\$exe" -PathType Leaf)) { throw "Missing $exe in $image" }
+          }
+          "WUNJO_IMAGE=$image" >> $env:GITHUB_ENV
+
+      - name: Save the unsigned editor image before packaging
+        if: github.event_name == 'workflow_dispatch' && !inputs.sign && steps.editor-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: *editor-images
+          key: ${{ steps.editor.outputs.key }}
 
       # ── signing ────────────────────────────────────────────────────────
       # Two executables and, later, the installer. Nothing else: the build ships
@@ -305,28 +367,12 @@ jobs:
         if: ${{ inputs.sign }}
         shell: pwsh
         run: |
-          # No craftenv here: nothing below calls craft, and craftenv.ps1 moves
-          # the shell into CraftRoot — which is where "unsigned/" and the path
-          # list then landed, while upload-artifact looked for them in the
-          # workspace and uploaded nothing. Everything is written under the
-          # workspace by its full path.
-          $found = Get-ChildItem -Path $env:CRAFT_ROOT -Recurse -Include wunjo.exe, wunjo_render.exe -ErrorAction SilentlyContinue |
-                   Where-Object { $_.FullName -notmatch '\\build\\' }
-          if ($found.Count -lt 2) {
-            Write-Host "::error::expected wunjo.exe and wunjo_render.exe, found $($found.Count)"
-            $found | ForEach-Object { Write-Host "  $($_.FullName)" }
-            exit 1
-          }
+          # Craft packages the image, so sign the binaries in that image.
           $unsigned = Join-Path $env:GITHUB_WORKSPACE unsigned
-          $list = Join-Path $env:GITHUB_WORKSPACE exe-paths.txt
           New-Item -ItemType Directory -Force -Path $unsigned | Out-Null
-          Remove-Item $list -ErrorAction SilentlyContinue
-          $found | ForEach-Object {
-            Copy-Item $_.FullName -Destination $unsigned
-            Write-Host "to sign: $($_.FullName)"
-            "$($_.Name)=$($_.FullName)" | Out-File -Append -Encoding utf8 $list
+          foreach ($exe in 'wunjo.exe', 'wunjo_render.exe') {
+            Copy-Item -LiteralPath "$env:WUNJO_IMAGE\bin\$exe" -Destination $unsigned
           }
-          Get-ChildItem $unsigned
 
       - name: Upload unsigned executables
         id: upload-unsigned-exes
@@ -353,10 +399,11 @@ jobs:
         if: ${{ inputs.sign }}
         shell: pwsh
         run: |
-          Get-Content (Join-Path $env:GITHUB_WORKSPACE exe-paths.txt) | ForEach-Object {
-            $name, $path = $_ -split '=', 2
-            Copy-Item (Join-Path $env:GITHUB_WORKSPACE "signed-exes/$name") -Destination $path -Force
-            Write-Host "replaced $path"
+          foreach ($exe in 'wunjo.exe', 'wunjo_render.exe') {
+            $target = "$env:WUNJO_IMAGE\bin\$exe"
+            Copy-Item -LiteralPath "$env:GITHUB_WORKSPACE\signed-exes\$exe" -Destination $target -Force
+            $signature = Get-AuthenticodeSignature -LiteralPath $target
+            if ($signature.Status -ne 'Valid') { throw "Invalid signature on $exe ($($signature.Status))" }
           }
 
       - name: Package
@@ -369,7 +416,6 @@ jobs:
           # there is no screen here to clear.
           function Clear-Host {}
           & "$env:CRAFT_ROOT\craft\craftenv.ps1"
-          craft --ci-mode --install-deps nsis
           craft --ci-mode --package --options "wunjo.srcDir=$env:GITHUB_WORKSPACE\portable" wunjo
 
       - name: Collect installers
@@ -382,12 +428,30 @@ jobs:
           # there is no screen here to clear.
           function Clear-Host {}
           & "$env:CRAFT_ROOT\craft\craftenv.ps1"
-          $dir = craft -q --get "packageDestinationDir()" virtual/base
+          $dir = craft -q --get "packageDestinationDir()" wunjo
+          if ($LASTEXITCODE -or !$dir) { throw 'Unable to locate the Craft package directory' }
           # craftenv.ps1 cds out of the workspace, so spell the workspace out.
           $packages = Join-Path $env:GITHUB_WORKSPACE packages
           New-Item -ItemType Directory -Force -Path $packages | Out-Null
-          Get-ChildItem -Path $dir -Recurse -Include *.exe, *.7z, *.sha256 | Copy-Item -Destination $packages
+          $files = Get-ChildItem -LiteralPath $dir -File -Filter 'wunjo-*'
+          $installers = @($files | Where-Object Extension -eq '.exe')
+          if ($installers.Count -ne 1) { throw "Expected one Wunjo installer in $dir, found $($installers.Count)" }
+          $files | Where-Object { $_.Extension -in '.exe', '.7z', '.sha256' } | Copy-Item -Destination $packages
           Get-ChildItem $packages
+
+          # NSIS embeds this 7z as its payload. Check the actual archived bytes
+          # before requesting the second signature.
+          if ('${{ inputs.sign }}' -eq 'true') {
+            $payload = [IO.Path]::ChangeExtension($installers[0].FullName, '.7z')
+            $verify = Join-Path $env:RUNNER_TEMP 'verify-wunjo'
+            7za x -y "-o$verify" $payload 'bin\wunjo.exe' 'bin\wunjo_render.exe'
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            foreach ($exe in 'wunjo.exe', 'wunjo_render.exe') {
+              $expected = Get-FileHash -LiteralPath "$env:GITHUB_WORKSPACE\signed-exes\$exe"
+              $actual = Get-FileHash -LiteralPath "$verify\bin\$exe"
+              if ($expected.Hash -ne $actual.Hash) { throw "Packaged $exe differs from SignPath output" }
+            }
+          }
 
       - name: Upload the unsigned installer
         id: upload-unsigned-installer
@@ -415,20 +479,17 @@ jobs:
       - name: Swap in the signed installer
         if: ${{ inputs.sign }}
         shell: pwsh
-        run: Copy-Item ./signed-installer/* -Destination packages/ -Force
+        run: |
+          $installer = Get-Item ./packages/*.exe
+          Copy-Item -LiteralPath "./signed-installer/$($installer.Name)" -Destination $installer.FullName -Force
+          $signature = Get-AuthenticodeSignature -LiteralPath $installer.FullName
+          if ($signature.Status -ne 'Valid') { throw "Invalid installer signature ($($signature.Status))" }
+          # Signing changes the file after Craft writes the original digest.
+          $digest = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash
+          Set-Content -LiteralPath "$($installer.FullName).sha256" -Value $digest.ToLowerInvariant() -Encoding ascii
 
       - uses: actions/upload-artifact@v4
         with:
           name: wunjo-windows
           path: packages/
           retention-days: 14
-
-      - name: Save Craft cache
-        if: always() && steps.dependencies.outcome == 'success' && steps.craft-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ${{ env.CRAFT_ROOT }}
-            !${{ env.CRAFT_ROOT }}/build
-            !${{ env.CRAFT_ROOT }}/download
-          key: craft-${{ env.CRAFT_ABI }}-${{ hashFiles('portable/packaging/craft/blueprints/apps/wunjo/wunjo.py') }}
