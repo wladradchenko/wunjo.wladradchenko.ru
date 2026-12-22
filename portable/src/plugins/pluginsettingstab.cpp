@@ -51,7 +51,7 @@ PluginSettingsTab::PluginSettingsTab(const PluginManifest &manifest, QObject *pa
     refreshModels();
     connect(&PluginCatalog::instance(), &PluginCatalog::changed, this, &PluginSettingsTab::infoChanged);
     connect(&m_environment, &PluginEnvironmentSettings::ready, this, &PluginSettingsTab::probeDevices);
-    connect(m_environment.interface(), &AbstractPythonInterface::scriptFeedback, this,
+    connect(m_environment.pythonInterface(), &AbstractPythonInterface::scriptFeedback, this,
             [this](const QString &script, const QStringList &, const QStringList &output) {
                 if (script == QLatin1String("checkgpu.py")) {
                     readDevices(output);
@@ -255,7 +255,7 @@ void PluginSettingsTab::useRequirements(const QString &file)
 void PluginSettingsTab::probeDevices()
 {
     if (!m_manifest.requirementsVariants().isEmpty()) {
-        m_environment.interface()->runConcurrentScript(QStringLiteral("checkgpu.py"), {});
+        m_environment.pythonInterface()->runConcurrentScript(QStringLiteral("checkgpu.py"), {});
     }
 }
 

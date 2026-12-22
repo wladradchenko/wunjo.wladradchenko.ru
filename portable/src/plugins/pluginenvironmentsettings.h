@@ -16,13 +16,13 @@ class PluginEnvironmentSettings : public QObject
     Q_PROPERTY(QString log READ log NOTIFY logChanged)
 
 public:
-    PluginEnvironmentSettings(std::unique_ptr<AbstractPythonInterface> interface, bool hasDependencies, QObject *parent = nullptr);
+    PluginEnvironmentSettings(std::unique_ptr<AbstractPythonInterface> pythonInterface, bool hasDependencies, QObject *parent = nullptr);
     ~PluginEnvironmentSettings() override;
     QVariantMap state() const;
     QString log() const;
     void activate();
     bool busy() const;
-    AbstractPythonInterface *interface() const { return m_interface.get(); }
+    AbstractPythonInterface *pythonInterface() const { return m_interface.get(); }
     void installRequirements(const QString &absolutePath);
 
     Q_INVOKABLE void check();

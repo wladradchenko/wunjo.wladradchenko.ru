@@ -6,9 +6,9 @@
 #include <KLocalizedString>
 #include <QFileInfo>
 
-PluginEnvironmentSettings::PluginEnvironmentSettings(std::unique_ptr<AbstractPythonInterface> interface, bool hasDependencies, QObject *parent)
+PluginEnvironmentSettings::PluginEnvironmentSettings(std::unique_ptr<AbstractPythonInterface> pythonInterface, bool hasDependencies, QObject *parent)
     : QObject(parent)
-    , m_interface(std::move(interface))
+    , m_interface(std::move(pythonInterface))
     , m_hasDependencies(hasDependencies)
     , m_path(PluginManager::venvDir(m_interface->getVenvPath()))
 {
