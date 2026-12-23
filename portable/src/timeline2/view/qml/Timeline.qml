@@ -33,6 +33,7 @@ Rectangle {
     required property K.MonitorProxy proxy
     required property K.SubtitleModel subtitleModel
 
+    property var motion
     property bool validMenu: false
     property bool subtitleMoving: false
     property var subtitleItem
@@ -43,7 +44,7 @@ Rectangle {
     property var groupTrimData
     property bool trimInProgress: false
     property bool isPanning: tracksArea.isCursorHidden
-    property bool dragInProgress: dragProxyArea.pressed || dragProxyArea.drag.active || groupTrimData !== undefined || spacerGroup > -1 || trimInProgress || clipDropArea.containsDrag || compoArea.containsDrag
+    property bool dragInProgress: dragProxyArea.pressed || dragProxyArea.drag.active || groupTrimData !== undefined || spacerGroup > -1 || trimInProgress || clipDropArea.containsDrag || compoArea.containsDrag || motionDrop.containsDrag
     property int trimmingOffset: 0
     property int trimmingClickFrame: -1
 
@@ -814,6 +815,39 @@ Rectangle {
             root.clearDropData()
             root.regainFocus(clipDropArea.mapToItem(root, drag.x, drag.y))
         }
+    }
+    // A source composition has no producer to insert during hover.
+    DropArea {
+        id: motionDrop
+        anchors.fill: clipDropArea
+        keys: ["text/wunjo-motion"]
+        enabled: !!root.motion
+        readonly property real trackY: drag.y + scrollView.contentY - (root.showSubtitles ? subtitleTrack.height : 0)
+        readonly property int trackIndex: containsDrag ? Logic.getTrackIndexFromPos(trackY) : -1
+        readonly property var targetTrack: trackIndex < 0 ? null : tracksRepeater.itemAt(trackIndex)
+        readonly property bool valid: !!targetTrack && !targetTrack.isLocked && trackY < targetTrack.y + targetTrack.height
+            && !root.controller.isAudioTrack(targetTrack.trackInternalId)
+        readonly property int frame: Math.max(0, Math.floor((drag.x + scrollView.contentX) / root.timeScale))
+        Rectangle {
+            visible: motionDrop.containsDrag && motionDrop.valid
+            x: motionDrop.frame * root.timeScale - scrollView.contentX
+            y: (motionDrop.targetTrack?.y ?? 0) - scrollView.contentY + (root.showSubtitles ? subtitleTrack.height : 0)
+            height: motionDrop.targetTrack?.height ?? 0
+            width: 3
+            color: activePalette.highlight
+        }
+        onDropped: drop => {
+            if (!valid) { drop.accepted = false; return }
+            const id = drop.getDataAsString("text/wunjo-motion")
+            const track = targetTrack.trackInternalId
+            const position = frame
+            drop.accept(Qt.CopyAction)
+            Qt.callLater(motionRender.start, id, track, position)
+        }
+    }
+    K.MotionImportDialog {
+        id: motionRender
+        motion: root.motion
     }
     DropArea {
         //Drop area for bin/clips

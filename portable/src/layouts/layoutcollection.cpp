@@ -192,7 +192,8 @@ void LayoutCollection::loadLayouts()
                     continue;
                 }
             } else {
-                const auto label = isDefault ? i18n(displayName.toUtf8().constData()) : displayName;
+                const auto label = isDefault && layoutId == QStringLiteral("motion") ? i18nc("Short layout name for motion graphics interface", "Motion")
+                                                                                  : isDefault ? i18n(displayName.toUtf8().constData()) : displayName;
                 layout = LayoutInfo(layoutId, layoutNames().readEntry(layoutId, label));
             }
             layout.isDefault = isDefault;
@@ -210,6 +211,17 @@ void LayoutCollection::loadLayouts()
     if (previousOrder.isEmpty()) {
         // Default layout order
         previousOrder = WunjoSettings::defaultLayoutsOrderValue();
+    }
+
+    // Existing profiles keep a custom order. Add Motion once, respecting later removals.
+    const auto motion = QStringLiteral("motion");
+    KConfigGroup migrations(KSharedConfig::openConfig(), QStringLiteral("Layout Migrations"));
+    if (foundlayouts.contains(motion) && !migrations.readEntry(motion, false)) {
+        if (!previousOrder.contains(motion)) {
+            const auto editing = previousOrder.indexOf(QStringLiteral("editing"));
+            previousOrder.insert(editing < 0 ? previousOrder.size() : editing + 1, motion);
+        }
+        migrations.writeEntry(motion, true);
     }
 
     // Now load the layouts from the entries

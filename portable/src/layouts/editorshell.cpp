@@ -35,6 +35,29 @@
 using namespace Qt::StringLiterals;
 
 namespace {
+// Let Qt and the window manager relocate floating panels first. Some X11
+// setups leave them at the coordinates of the disconnected display.
+void recoverFloatingPanel(QQuickView *view)
+{
+    if (!view->isVisible()) {
+        return;
+    }
+    const QRect title(view->position(), QSize(view->width(), 30));
+    for (auto *screen : QGuiApplication::screens()) {
+        if (screen->availableGeometry().intersects(title)) {
+            return;
+        }
+    }
+    auto *target = view->transientParent() ? view->transientParent()->screen() : QGuiApplication::primaryScreen();
+    if (!target || target->availableGeometry().isEmpty()) {
+        return;
+    }
+    const QRect area = target->availableGeometry();
+    QRect panel(QPoint(), view->size().boundedTo(area.size()));
+    panel.moveCenter(area.center());
+    view->setGeometry(panel);
+}
+
 // While a floating surface renders its first frame, keep the last complete
 // workspace frame on screen. Otherwise the expanding native monitor can
 // briefly occupy the space where the dock was.
@@ -111,8 +134,10 @@ QVariantList commands(const QList<QAction *> &actions)
 
 void EditorShell::configureDocks()
 {
-    KDDockWidgets::QtQuick::FloatingWindow::setQuickWindowCreationCallback(
-        [](QQuickView *view, KDDockWidgets::QtQuick::MainWindow *) { new DockPresentation(view); });
+    KDDockWidgets::QtQuick::FloatingWindow::setQuickWindowCreationCallback([](QQuickView *view, KDDockWidgets::QtQuick::MainWindow *) {
+        new DockPresentation(view);
+        connect(qGuiApp, &QGuiApplication::screenRemoved, view, [view] { recoverFloatingPanel(view); }, Qt::QueuedConnection);
+    });
     auto *style = new DockStyle;
     // The resource prefix depends on how KDDockWidgets was packaged.
     const auto base = style->KDDockWidgets::QtQuick::ViewFactory::titleBarFilename();

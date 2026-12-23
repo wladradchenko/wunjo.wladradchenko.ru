@@ -1,6 +1,12 @@
 {
-    "version": "3.3.1",
+    "version": "3.4.0",
     "history": {
+        "3.4.0": [
+            "Edit motion graphics in the new Motion workspace alongside Editing and Logging",
+            "Compositions created in chat open automatically in Motion and appear in the Project Bin with thumbnails",
+            "Play compositions and step through individual frames in the Project Bin before rendering",
+            "Drag a composition to the timeline to render it. After editing it in Motion, return to Editing to update all linked clips automatically"
+        ],
         "3.3.1": [
             "Create animated titles, charts and illustrations with React and SVG in the new Wunjo Motion editor",
             "Open Motion Graphics from the start screen, preview a section of the animation and select an element to adjust its settings",

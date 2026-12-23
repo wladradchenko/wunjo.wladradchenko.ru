@@ -7,6 +7,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import org.kde.kirigami as Kirigami
 import org.kde.ki18n
 import online.wunjo.make as Wunjo
 
@@ -234,6 +235,11 @@ FocusScope {
                 Keys.onPressed: function(event) {
                     if (event.accepted)
                         return
+                    if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && root.entries.currentMotion.scene_id) {
+                        event.accepted = true
+                        root.entries.motionActivated(root.entries.currentMotion.scene_id)
+                        return
+                    }
                     if ([Qt.Key_Up, Qt.Key_Down, Qt.Key_Left, Qt.Key_Right, Qt.Key_Home, Qt.Key_End,
                          Qt.Key_PageUp, Qt.Key_PageDown].includes(event.key)) {
                         root.moveSelection(event.key, event.modifiers)
@@ -252,7 +258,7 @@ FocusScope {
         width: content.width
         y: (root.activeView?.contentHeight ?? 0) + 12
         height: Math.max(0, content.height - y - 12)
-        visible: !root.hasMedia && height > 0 && height >= importHint.implicitHeight && importHint.lineCount <= 4
+        visible: !root.hasMedia && !root.entries.hasMotion && height > 0 && height >= importHint.implicitHeight && importHint.lineCount <= 4
         PanelHint {
             id: importHint
             symbol: "wunjo-add-clip"
@@ -326,6 +332,7 @@ FocusScope {
     component MediaEntry: Item {
         id: entry
         required property int index
+        required property string motionId
         required property string label
         required property url thumbnail
         required property string duration
@@ -410,6 +417,17 @@ FocusScope {
                   : entry.selected ? colors.highlight : entry.index % 2 === 0 ? colors.window : colors.alternateBase
         }
 
+        DragHandler {
+            enabled: !!entry.motionId
+            target: null
+            onActiveChanged: entry.Drag.active = active
+        }
+        Drag.dragType: Drag.Automatic
+        Drag.supportedActions: Qt.CopyAction
+        Drag.mimeData: ({"text/wunjo-motion": motionId})
+        Drag.imageSource: motionId ? thumbnail : ""
+        Drag.imageSourceSize: Qt.size(96, 54)
+
         TapHandler {
             id: selectionTap
             enabled: !entry.editing
@@ -454,7 +472,7 @@ FocusScope {
                 anchors.fill: parent
                 visible: entry.gridLayout
                 radius: 5
-                color: colors.base
+                color: entry.motionId && entry.thumbnail.toString() ? "#55585e" : colors.base
             }
             Image {
                 anchors.fill: parent
@@ -462,6 +480,15 @@ FocusScope {
                 fillMode: Image.PreserveAspectFit
                 sourceSize: Qt.size(thumb.width, thumb.height)
                 smooth: true
+            }
+            Kirigami.Icon {
+                visible: !!entry.motionId && !entry.thumbnail.toString()
+                anchors.centerIn: parent
+                width: Math.min(32, parent.height)
+                height: width
+                source: visible ? "video-x-generic" : ""
+                color: colors.windowText
+                isMask: true
             }
 
             Rectangle {
@@ -651,7 +678,7 @@ FocusScope {
                     }
 
                     Row {
-                        visible: cell.columnId === Wunjo.ProjectBinViewModel.Rating && !entry.folder
+                        visible: cell.columnId === Wunjo.ProjectBinViewModel.Rating && !entry.folder && !entry.motionId
                         anchors.centerIn: parent
                         spacing: 0
                         Repeater {
@@ -694,7 +721,7 @@ FocusScope {
         }
 
         HoverHandler { id: hover }
-        ToolTip.visible: hover.hovered && !dragHover.hovered && (entry.label.length > 0 || entry.info.length > 0)
+        ToolTip.visible: hover.hovered && !entry.Drag.active && !dragHover.hovered && (entry.label.length > 0 || entry.info.length > 0)
         ToolTip.delay: 550
         ToolTip.text: entry.info.includes(entry.label) ? entry.info : entry.label + (entry.info ? "\n" + entry.info : "")
     }

@@ -390,6 +390,16 @@
     </ul>
   </description>
   <releases>
+    <release version="3.4.0" date="2026-12-23">
+      <description>
+        <p>Edit motion graphics directly in the new Motion workspace.</p>
+        <ul>
+          <li>Compositions created in chat open automatically in Motion</li>
+          <li>Preview compositions frame by frame in the Project Bin before rendering</li>
+          <li>Drag a composition to the timeline to render it and return to Editing after changes to update all linked clips</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.3.1" date="2026-12-20">
       <description>
         <p>Create animated titles, charts and illustrations with React and SVG in Wunjo Motion.</p>

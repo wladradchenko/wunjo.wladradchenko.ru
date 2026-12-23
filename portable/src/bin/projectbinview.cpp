@@ -68,6 +68,11 @@ void ProjectBinViewModel::setProxy(ProjectSortProxyModel *proxy)
         Q_EMIT layoutOptionsChanged();
     });
     auto *selection = proxy->selectionModel();
+    connect(proxy, &ProjectSortProxyModel::filtersChanged, this, [this] {
+        if (!m_sources.isEmpty()) {
+            rebuild();
+        }
+    });
     connect(proxy, &QAbstractItemModel::rowsInserted, this, &ProjectBinViewModel::rebuild);
     connect(proxy, &QAbstractItemModel::rowsRemoved, this, &ProjectBinViewModel::rebuild);
     connect(proxy, &QAbstractItemModel::rowsMoved, this, &ProjectBinViewModel::rebuild);
@@ -206,6 +211,27 @@ QVariant ProjectBinViewModel::data(const QModelIndex &index, int role) const
     }
     using Type = AbstractProjectItem;
     const auto &entry = m_rows.at(index.row());
+    if (role == MotionId) {
+        return entry.sceneId;
+    }
+    if (!entry.sceneId.isEmpty()) {
+        const auto source = m_sources.value(entry.sceneId);
+        switch (role) {
+        case Label: return source.value(QStringLiteral("name"));
+        case Thumbnail: return source.value(QStringLiteral("thumbnail")).toUrl();
+        case Duration: return source.value(QStringLiteral("duration")).toString();
+        case Selected: return entry.sceneId == m_currentMotion;
+        case Info: return i18n("Double-click to edit or drag to a video track to render.");
+        case Details: return QVariantMap{{QStringLiteral("date"), QString()}, {QStringLiteral("description"), QString()}};
+        case Usage:
+        case Overlay: return QString();
+        case TagColors: return QStringList();
+        case Progress: return -1;
+        case Depth:
+        case RatingValue: return 0;
+        default: return false;
+        }
+    }
     const QModelIndex item = entry.index;
     switch (role) {
     case Label:
@@ -251,7 +277,7 @@ QHash<int, QByteArray> ProjectBinViewModel::roleNames() const
             {Expanded, "opened"}, {HasChildren, "hasChildren"}, {Selected, "selected"}, {Details, "details"},
             {TagColors, "tagColors"}, {Usage, "usage"}, {Info, "info"}, {RatingValue, "ratingValue"}, {AudioVideo, "audioVideo"},
             {AudioUsed, "audioUsed"}, {VideoUsed, "videoUsed"}, {Overlay, "overlay"}, {Progress, "jobProgress"},
-            {ProxyClip, "proxyClip"}, {Missing, "missing"}, {Waiting, "waiting"}, {Ready, "ready"}};
+            {ProxyClip, "proxyClip"}, {Missing, "missing"}, {Waiting, "waiting"}, {Ready, "ready"}, {MotionId, "motionId"}};
 }
 
 QVariantList ProjectBinViewModel::columns() const
@@ -271,14 +297,77 @@ QVariantList ProjectBinViewModel::columns() const
     return result;
 }
 
+void ProjectBinViewModel::setMotionSources(const QVariantList &sources)
+{
+    QMap<QString, QVariantMap> next;
+    for (const auto &value : sources) {
+        const auto source = value.toMap();
+        next.insert(source.value(QStringLiteral("scene_id")).toString(), source);
+    }
+    if (next == m_sources) {
+        return;
+    }
+    // A new preview frame should not interrupt selection, scrolling or a drag.
+    const bool sameRows = next.size() == m_sources.size() && std::all_of(next.keyBegin(), next.keyEnd(), [&](const QString &id) {
+        return m_sources.value(id).value(QStringLiteral("name")) == next.value(id).value(QStringLiteral("name"));
+    });
+    m_sources.swap(next);
+    if (!sameRows) {
+        rebuild();
+        return;
+    }
+    for (auto it = m_motionRows.cbegin(); it != m_motionRows.cend(); ++it) {
+        if (next.value(it.key()) != m_sources.value(it.key())) {
+            const auto changed = index(it.value(), 0);
+            Q_EMIT dataChanged(changed, changed, {Thumbnail, Duration});
+        }
+    }
+    Q_EMIT currentRowChanged();
+}
+
+QString ProjectBinViewModel::motionId(int row) const
+{
+    return row >= 0 && row < m_rows.size() ? m_rows.at(row).sceneId : QString();
+}
+
+QVariantMap ProjectBinViewModel::currentMotion() const
+{
+    return m_sources.value(m_currentMotion);
+}
+
 int ProjectBinViewModel::currentRow() const
 {
+    if (!m_currentMotion.isEmpty()) {
+        return m_motionRows.value(m_currentMotion, -1);
+    }
     return m_proxy ? rowForIndex(m_proxy->selectionModel()->currentIndex()) : -1;
 }
 
 int ProjectBinViewModel::parentRow(int row) const
 {
     return rowForIndex(modelIndex(row).parent());
+}
+
+void ProjectBinViewModel::selectScene(const QString &sceneId, const QString &binId)
+{
+    if (!m_proxy || sceneId == m_currentMotion) {
+        return;
+    }
+    if (m_motionRows.contains(sceneId)) {
+        m_proxy->selectionModel()->clear();
+        m_selectionAnchor = QModelIndex();
+        m_currentMotion = sceneId;
+        updateSelection();
+    } else if (!binId.isEmpty()) {
+        for (int row = 0; row < m_rows.size(); ++row) {
+            if (m_rows.at(row).index.data(AbstractProjectItem::DataId).toString() == binId) {
+                if (row != currentRow()) {
+                    select(row, Qt::NoModifier);
+                }
+                break;
+            }
+        }
+    }
 }
 
 void ProjectBinViewModel::select(int row, int modifiers)
@@ -289,7 +378,16 @@ void ProjectBinViewModel::select(int row, int modifiers)
     auto *selection = m_proxy->selectionModel();
     const auto item = modelIndex(row);
     if (!item.isValid()) {
-        selection->clear();
+        const auto sceneId = motionId(row);
+        if (sceneId.isEmpty()) {
+            selection->clear();
+            m_selectionAnchor = QModelIndex();
+            m_currentMotion.clear();
+            updateSelection();
+        } else {
+            selectScene(sceneId, {});
+            Q_EMIT motionPreviewRequested(sceneId);
+        }
         return;
     }
     const int anchor = rowForIndex(m_selectionAnchor);
@@ -297,7 +395,9 @@ void ProjectBinViewModel::select(int row, int modifiers)
         QItemSelection range;
         for (int i = qMin(anchor, row); i <= qMax(anchor, row); ++i) {
             const auto entry = modelIndex(i);
-            range.select(entry, entry);
+            if (entry.isValid()) {
+                range.select(entry, entry);
+            }
         }
         const auto command = modifiers & Qt::ControlModifier ? QItemSelectionModel::Select : QItemSelectionModel::ClearAndSelect;
         selection->setCurrentIndex(item, QItemSelectionModel::NoUpdate);
@@ -358,8 +458,12 @@ void ProjectBinViewModel::rebuild()
     beginResetModel();
     m_rows.clear();
     m_rowNumber.clear();
+    m_motionRows.clear();
     if (m_proxy) {
         appendRows(m_root, 0);
+    }
+    if (!m_motionRows.contains(m_currentMotion)) {
+        m_currentMotion.clear();
     }
     endResetModel();
     Q_EMIT currentRowChanged();
@@ -367,19 +471,48 @@ void ProjectBinViewModel::rebuild()
 
 void ProjectBinViewModel::appendRows(const QModelIndex &parent, int depth)
 {
+    // Merge unrendered compositions into the root without inventing MLT clip IDs.
+    QStringList pending;
+    const auto name = [this](const QString &id) { return m_sources.value(id).value(QStringLiteral("name")).toString(); };
+    if (!parent.isValid()) {
+        for (auto it = m_sources.keyBegin(); it != m_sources.keyEnd(); ++it) {
+            const auto &id = *it;
+            if (m_proxy->acceptsMotionSource(name(id))) {
+                pending.append(id);
+            }
+        }
+        std::stable_sort(pending.begin(), pending.end(), [&](const auto &a, const auto &b) { return m_proxy->nameBefore(name(a), name(b)); });
+    }
+    const auto appendMotion = [&] {
+        const auto id = pending.takeFirst();
+        m_motionRows.insert(id, m_rows.size());
+        m_rows.append({{}, 0, id});
+    };
     const int count = m_proxy->rowCount(parent);
     for (int row = 0; row < count; ++row) {
         const auto child = m_proxy->index(row, Name, parent);
+        if (!pending.isEmpty() && m_proxy->sortColumn() == Name && child.data(AbstractProjectItem::ItemTypeRole).toInt() != AbstractProjectItem::FolderItem) {
+            const auto label = child.data().toString();
+            while (!pending.isEmpty() && m_proxy->nameBefore(name(pending.first()), label)) {
+                appendMotion();
+            }
+        }
         m_rowNumber.insert(child, m_rows.size());
-        m_rows.append({child, depth});
+        m_rows.append({child, depth, {}});
         if (!m_grid && isExpanded(child)) {
             appendRows(child, depth + 1);
         }
+    }
+    while (!pending.isEmpty()) {
+        appendMotion();
     }
 }
 
 void ProjectBinViewModel::updateSelection()
 {
+    if (m_proxy->selectionModel()->hasSelection()) {
+        m_currentMotion.clear();
+    }
     if (!m_rows.isEmpty()) {
         Q_EMIT dataChanged(index(0, 0), index(m_rows.size() - 1, 0), {Selected});
     }
@@ -413,6 +546,7 @@ void ProjectBinView::setProjectModel(ProjectSortProxyModel *model)
     connect(m_panel->controls(), &ProjectBinControls::mediaTypeChanged, this, &ProjectBinView::applyMediaTypeFilter);
     setInitialProperties({{QStringLiteral("entries"), QVariant::fromValue(m_viewModel)}});
     loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("ProjectBinViewport"));
+    m_panel->rootObject()->setProperty("entries", QVariant::fromValue(m_viewModel));
     applySearch();
     applyMediaTypeFilter();
 }
@@ -480,6 +614,12 @@ QModelIndex ProjectBinView::indexAt(const QPoint &pos) const
 {
     const auto hit = invoke("hit", pos).toList();
     return hit.size() == 2 ? m_viewModel->modelIndex(hit.at(0).toInt(), hit.at(1).toInt()) : QModelIndex();
+}
+
+QString ProjectBinView::motionAt(const QPoint &pos) const
+{
+    const auto hit = invoke("hit", pos).toList();
+    return hit.isEmpty() ? QString() : m_viewModel->motionId(hit.first().toInt());
 }
 
 QRect ProjectBinView::visualRect(const QModelIndex &index) const
@@ -569,7 +709,9 @@ void ProjectBinView::mousePressEvent(QMouseEvent *event)
     if (selection && event->button() == Qt::LeftButton && !source.isValid() && event->modifiers() == Qt::NoModifier && inViewport(position)) {
         // A click in unused space clears the source and its properties. Scroll
         // bars and column headers are outside the view's content area.
-        selection->clear();
+        if (motionAt(position).isEmpty()) {
+            m_viewModel->select(-1, Qt::NoModifier);
+        }
         return;
     }
     if (selection && event->button() == Qt::LeftButton && source.isValid()) {
@@ -632,7 +774,8 @@ void ProjectBinView::updateHover(QMouseEvent *event)
     const auto index = indexAt(position).siblingAtColumn(0);
     if (!index.isValid()) {
         endHover();
-        pCore->setWidgetKeyBinding(i18n("<b>Double click</b> to add a file to the project"));
+        pCore->setWidgetKeyBinding(motionAt(position).isEmpty() ? i18n("<b>Double click</b> to add a file to the project")
+                                                               : i18n("Double-click to edit or drag to a video track to render."));
         return;
     }
     if (!WunjoSettings::hoverPreview()) {

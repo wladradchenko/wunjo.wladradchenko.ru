@@ -170,7 +170,7 @@ void TimelineWidget::refreshClipMenu(MenuModel *source)
     editMotion->setObjectName(QStringLiteral("editMotion"));
     connect(editMotion, &QAction::triggered, this, [this, editMotion]() {
         if (auto *workspace = MotionWorkspace::current()) {
-            workspace->show(ownerWindow(), editMotion->data().toString());
+            workspace->show(editMotion->data().toString());
         }
     });
     m_timelineClipMenu->addActions(source->actions());
@@ -247,6 +247,7 @@ void TimelineWidget::setModel(const std::shared_ptr<TimelineItemModel> &model, M
     m_sortModel->sort(0, Qt::DescendingOrder);
     timelineController.setModel(model);
     setInitialProperties({{"controller", QVariant::fromValue(model.get())},
+                          {"motion", QVariant::fromValue(MotionWorkspace::current())},
                           {"timeline", QVariant::fromValue(&timelineController)},
                           {"multitrack", QVariant::fromValue(m_sortModel.get())},
                           {"guidesModel", QVariant::fromValue(model->getFilteredGuideModel().get())},

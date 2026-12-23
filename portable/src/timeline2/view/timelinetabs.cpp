@@ -576,6 +576,10 @@ void TimelineTabs::onTabBarDoubleClicked(int index)
 
 void TimelineTabs::saveTimelinePreview(const QString &path)
 {
+    // Workspaces such as Motion may have no mounted timeline surface.
+    if (!isVisible() || !ownerWindow()) {
+        return;
+    }
     const auto preview = rootObject()->grabToImage();
     if (preview) {
         connect(preview.data(), &QQuickItemGrabResult::ready, this, [preview, path]() {

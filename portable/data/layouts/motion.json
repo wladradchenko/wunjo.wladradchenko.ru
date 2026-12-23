@@ -1,0 +1,935 @@
+{
+    "wunjoInfo": [
+        {
+            "layoutVersion": 1,
+            "displayName": "Motion",
+            "default": true,
+            "vertical": false
+        }
+    ],
+    "allDockWidgets": [
+        {
+            "lastCloseReason": 0,
+            "lastPosition": {
+                "lastFloatingGeometry": {
+                    "height": 0,
+                    "width": 0,
+                    "x": 0,
+                    "y": 0
+                },
+                "lastOverlayedGeometries": [],
+                "placeholders": [],
+                "tabIndex": -1,
+                "wasFloating": false
+            },
+            "uniqueName": "clip_properties"
+        },
+        {
+            "lastCloseReason": 0,
+            "lastPosition": {
+                "lastFloatingGeometry": {
+                    "height": 0,
+                    "width": 0,
+                    "x": 0,
+                    "y": 0
+                },
+                "lastOverlayedGeometries": [],
+                "placeholders": [],
+                "tabIndex": -1,
+                "wasFloating": false
+            },
+            "uniqueName": "timeline"
+        },
+        {
+            "lastCloseReason": 0,
+            "lastPosition": {
+                "lastFloatingGeometry": {
+                    "height": 0,
+                    "width": 0,
+                    "x": 0,
+                    "y": 0
+                },
+                "lastOverlayedGeometries": [],
+                "placeholders": [
+                    {
+                        "isFloatingWindow": false,
+                        "itemIndex": 1,
+                        "mainWindowUniqueName": "WunjoKDDock"
+                    }
+                ],
+                "tabIndex": 0,
+                "wasFloating": false
+            },
+            "uniqueName": "project_bin"
+        },
+        {
+            "lastCloseReason": 2,
+            "lastPosition": {
+                "lastFloatingGeometry": {
+                    "height": 0,
+                    "width": 0,
+                    "x": 0,
+                    "y": 0
+                },
+                "lastOverlayedGeometries": [],
+                "placeholders": [],
+                "tabIndex": -1,
+                "wasFloating": false
+            },
+            "uniqueName": "library"
+        },
+        {
+            "lastCloseReason": 2,
+            "lastPosition": {
+                "lastFloatingGeometry": {
+                    "height": 0,
+                    "width": 0,
+                    "x": 0,
+                    "y": 0
+                },
+                "lastOverlayedGeometries": [],
+                "placeholders": [],
+                "tabIndex": -1,
+                "wasFloating": false
+            },
+            "uniqueName": "subtitles"
+        },
+        {
+            "lastCloseReason": 2,
+            "lastPosition": {
+                "lastFloatingGeometry": {
+                    "height": 0,
+                    "width": 0,
+                    "x": 0,
+                    "y": 0
+                },
+                "lastOverlayedGeometries": [],
+                "placeholders": [],
+                "tabIndex": -1,
+                "wasFloating": false
+            },
+            "uniqueName": "textedit"
+        },
+        {
+            "lastCloseReason": 2,
+            "lastPosition": {
+                "lastFloatingGeometry": {
+                    "height": 0,
+                    "width": 0,
+                    "x": 0,
+                    "y": 0
+                },
+                "lastOverlayedGeometries": [],
+                "placeholders": [],
+                "tabIndex": -1,
+                "wasFloating": false
+            },
+            "uniqueName": "timeremap"
+        },
+        {
+            "lastCloseReason": 2,
+            "lastPosition": {
+                "lastFloatingGeometry": {
+                    "height": 0,
+                    "width": 0,
+                    "x": 0,
+                    "y": 0
+                },
+                "lastOverlayedGeometries": [],
+                "placeholders": [],
+                "tabIndex": -1,
+                "wasFloating": false
+            },
+            "uniqueName": "markers"
+        },
+        {
+            "lastCloseReason": 1,
+            "lastPosition": {
+                "lastFloatingGeometry": {
+                    "height": 0,
+                    "width": 0,
+                    "x": 0,
+                    "y": 0
+                },
+                "lastOverlayedGeometries": [],
+                "placeholders": [],
+                "tabIndex": -1,
+                "wasFloating": false
+            },
+            "uniqueName": "screengrab"
+        },
+        {
+            "lastCloseReason": 2,
+            "lastPosition": {
+                "lastFloatingGeometry": {
+                    "height": 0,
+                    "width": 0,
+                    "x": 0,
+                    "y": 0
+                },
+                "lastOverlayedGeometries": [],
+                "placeholders": [],
+                "tabIndex": -1,
+                "wasFloating": false
+            },
+            "uniqueName": "audiospectrum"
+        },
+        {
+            "lastCloseReason": 0,
+            "lastPosition": {
+                "lastFloatingGeometry": {
+                    "height": 0,
+                    "width": 0,
+                    "x": 0,
+                    "y": 0
+                },
+                "lastOverlayedGeometries": [],
+                "placeholders": [],
+                "tabIndex": -1,
+                "wasFloating": false
+            },
+            "uniqueName": "clipmonitor"
+        },
+        {
+            "lastCloseReason": 2,
+            "lastPosition": {
+                "lastFloatingGeometry": {
+                    "height": 0,
+                    "width": 0,
+                    "x": 0,
+                    "y": 0
+                },
+                "lastOverlayedGeometries": [],
+                "placeholders": [],
+                "tabIndex": -1,
+                "wasFloating": false
+            },
+            "uniqueName": "projectmonitor"
+        },
+        {
+            "lastCloseReason": 2,
+            "lastPosition": {
+                "lastFloatingGeometry": {
+                    "height": 0,
+                    "width": 0,
+                    "x": 0,
+                    "y": 0
+                },
+                "lastOverlayedGeometries": [],
+                "placeholders": [],
+                "tabIndex": -1,
+                "wasFloating": false
+            },
+            "uniqueName": "notes_widget"
+        },
+        {
+            "lastCloseReason": 2,
+            "lastPosition": {
+                "lastFloatingGeometry": {
+                    "height": 0,
+                    "width": 0,
+                    "x": 0,
+                    "y": 0
+                },
+                "lastOverlayedGeometries": [],
+                "placeholders": [],
+                "tabIndex": -1,
+                "wasFloating": false
+            },
+            "uniqueName": "media_browser"
+        },
+        {
+            "lastCloseReason": 0,
+            "lastPosition": {
+                "lastFloatingGeometry": {
+                    "height": 0,
+                    "width": 0,
+                    "x": 0,
+                    "y": 0
+                },
+                "lastOverlayedGeometries": [],
+                "placeholders": [],
+                "tabIndex": -1,
+                "wasFloating": false
+            },
+            "uniqueName": "onlineresources"
+        },
+        {
+            "lastCloseReason": 0,
+            "lastPosition": {
+                "lastFloatingGeometry": {
+                    "height": 0,
+                    "width": 0,
+                    "x": 0,
+                    "y": 0
+                },
+                "lastOverlayedGeometries": [],
+                "placeholders": [],
+                "tabIndex": -1,
+                "wasFloating": false
+            },
+            "uniqueName": "effect_stack"
+        },
+        {
+            "lastCloseReason": 0,
+            "lastPosition": {
+                "lastFloatingGeometry": {
+                    "height": 0,
+                    "width": 0,
+                    "x": 0,
+                    "y": 0
+                },
+                "lastOverlayedGeometries": [],
+                "placeholders": [],
+                "tabIndex": -1,
+                "wasFloating": false
+            },
+            "uniqueName": "effect_list"
+        },
+        {
+            "lastCloseReason": 0,
+            "lastPosition": {
+                "lastFloatingGeometry": {
+                    "height": 0,
+                    "width": 0,
+                    "x": 0,
+                    "y": 0
+                },
+                "lastOverlayedGeometries": [],
+                "placeholders": [],
+                "tabIndex": -1,
+                "wasFloating": false
+            },
+            "uniqueName": "transition_list"
+        },
+        {
+            "lastCloseReason": 2,
+            "lastPosition": {
+                "lastFloatingGeometry": {
+                    "height": 660,
+                    "width": 678,
+                    "x": 12,
+                    "y": 70
+                },
+                "lastOverlayedGeometries": [],
+                "placeholders": [],
+                "tabIndex": -1,
+                "wasFloating": false
+            },
+            "uniqueName": "undo_history"
+        },
+        {
+            "lastCloseReason": 2,
+            "lastPosition": {
+                "lastFloatingGeometry": {
+                    "height": 0,
+                    "width": 0,
+                    "x": 0,
+                    "y": 0
+                },
+                "lastOverlayedGeometries": [],
+                "placeholders": [],
+                "tabIndex": -1,
+                "wasFloating": false
+            },
+            "uniqueName": "mixer"
+        },
+        {
+            "lastCloseReason": 2,
+            "lastPosition": {
+                "lastFloatingGeometry": {
+                    "height": 0,
+                    "width": 0,
+                    "x": 0,
+                    "y": 0
+                },
+                "lastOverlayedGeometries": [],
+                "placeholders": [],
+                "tabIndex": -1,
+                "wasFloating": false
+            },
+            "uniqueName": "vectorscope"
+        },
+        {
+            "lastCloseReason": 2,
+            "lastPosition": {
+                "lastFloatingGeometry": {
+                    "height": 0,
+                    "width": 0,
+                    "x": 0,
+                    "y": 0
+                },
+                "lastOverlayedGeometries": [],
+                "placeholders": [],
+                "tabIndex": -1,
+                "wasFloating": false
+            },
+            "uniqueName": "waveform"
+        },
+        {
+            "lastCloseReason": 2,
+            "lastPosition": {
+                "lastFloatingGeometry": {
+                    "height": 0,
+                    "width": 0,
+                    "x": 0,
+                    "y": 0
+                },
+                "lastOverlayedGeometries": [],
+                "placeholders": [],
+                "tabIndex": -1,
+                "wasFloating": false
+            },
+            "uniqueName": "rgb_parade"
+        },
+        {
+            "lastCloseReason": 2,
+            "lastPosition": {
+                "lastFloatingGeometry": {
+                    "height": 0,
+                    "width": 0,
+                    "x": 0,
+                    "y": 0
+                },
+                "lastOverlayedGeometries": [],
+                "placeholders": [],
+                "tabIndex": -1,
+                "wasFloating": false
+            },
+            "uniqueName": "histogram"
+        },
+        {
+            "lastCloseReason": 0,
+            "lastPosition": {
+                "lastFloatingGeometry": {
+                    "height": 0,
+                    "width": 0,
+                    "x": 0,
+                    "y": 0
+                },
+                "lastOverlayedGeometries": [],
+                "placeholders": [
+                    {
+                        "isFloatingWindow": false,
+                        "itemIndex": 5,
+                        "mainWindowUniqueName": "WunjoKDDock"
+                    }
+                ],
+                "tabIndex": 0,
+                "wasFloating": false
+            },
+            "uniqueName": "chat"
+        },
+        {
+            "lastCloseReason": 0,
+            "lastPosition": {
+                "lastFloatingGeometry": {
+                    "height": 0,
+                    "width": 0,
+                    "x": 0,
+                    "y": 0
+                },
+                "lastOverlayedGeometries": [],
+                "placeholders": [
+                    {
+                        "isFloatingWindow": false,
+                        "itemIndex": 0,
+                        "mainWindowUniqueName": "WunjoKDDock"
+                    }
+                ],
+                "tabIndex": 0,
+                "wasFloating": false
+            },
+            "uniqueName": "motion_scenes"
+        },
+        {
+            "lastCloseReason": 0,
+            "lastPosition": {
+                "lastFloatingGeometry": {
+                    "height": 0,
+                    "width": 0,
+                    "x": 0,
+                    "y": 0
+                },
+                "lastOverlayedGeometries": [],
+                "placeholders": [
+                    {
+                        "isFloatingWindow": false,
+                        "itemIndex": 0,
+                        "mainWindowUniqueName": "WunjoKDDock"
+                    }
+                ],
+                "tabIndex": 1,
+                "wasFloating": false
+            },
+            "uniqueName": "motion_files"
+        },
+        {
+            "lastCloseReason": 0,
+            "lastPosition": {
+                "lastFloatingGeometry": {
+                    "height": 0,
+                    "width": 0,
+                    "x": 0,
+                    "y": 0
+                },
+                "lastOverlayedGeometries": [],
+                "placeholders": [
+                    {
+                        "isFloatingWindow": false,
+                        "itemIndex": 2,
+                        "mainWindowUniqueName": "WunjoKDDock"
+                    }
+                ],
+                "tabIndex": 0,
+                "wasFloating": false
+            },
+            "uniqueName": "motion_preview"
+        },
+        {
+            "lastCloseReason": 0,
+            "lastPosition": {
+                "lastFloatingGeometry": {
+                    "height": 0,
+                    "width": 0,
+                    "x": 0,
+                    "y": 0
+                },
+                "lastOverlayedGeometries": [],
+                "placeholders": [
+                    {
+                        "isFloatingWindow": false,
+                        "itemIndex": 3,
+                        "mainWindowUniqueName": "WunjoKDDock"
+                    }
+                ],
+                "tabIndex": 0,
+                "wasFloating": false
+            },
+            "uniqueName": "motion_code"
+        },
+        {
+            "lastCloseReason": 0,
+            "lastPosition": {
+                "lastFloatingGeometry": {
+                    "height": 0,
+                    "width": 0,
+                    "x": 0,
+                    "y": 0
+                },
+                "lastOverlayedGeometries": [],
+                "placeholders": [
+                    {
+                        "isFloatingWindow": false,
+                        "itemIndex": 4,
+                        "mainWindowUniqueName": "WunjoKDDock"
+                    }
+                ],
+                "tabIndex": 0,
+                "wasFloating": false
+            },
+            "uniqueName": "motion_parameters"
+        }
+    ],
+    "closedDockWidgets": [
+        "audiospectrum",
+        "clip_properties",
+        "clipmonitor",
+        "effect_list",
+        "effect_stack",
+        "histogram",
+        "library",
+        "markers",
+        "media_browser",
+        "mixer",
+        "notes_widget",
+        "onlineresources",
+        "projectmonitor",
+        "rgb_parade",
+        "screengrab",
+        "subtitles",
+        "textedit",
+        "timeline",
+        "timeremap",
+        "transition_list",
+        "undo_history",
+        "vectorscope",
+        "waveform"
+    ],
+    "floatingWindows": [],
+    "mainWindows": [
+        {
+            "affinities": null,
+            "geometry": {
+                "height": 1119,
+                "width": 1916,
+                "x": 1,
+                "y": 31
+            },
+            "isVisible": true,
+            "multiSplitterLayout": {
+                "frames": {
+                    "15000": {
+                        "currentTabIndex": 0,
+                        "dockWidgets": [
+                            "motion_scenes",
+                            "motion_files"
+                        ],
+                        "geometry": {
+                            "x": 0,
+                            "y": 0,
+                            "width": 384,
+                            "height": 475
+                        },
+                        "id": "15000",
+                        "isNull": false,
+                        "mainWindowUniqueName": "WunjoKDDock",
+                        "objectName": "motion_scenes",
+                        "options": 0
+                    },
+                    "15001": {
+                        "currentTabIndex": 0,
+                        "dockWidgets": [
+                            "project_bin"
+                        ],
+                        "geometry": {
+                            "x": 0,
+                            "y": 475,
+                            "width": 384,
+                            "height": 574
+                        },
+                        "id": "15001",
+                        "isNull": false,
+                        "mainWindowUniqueName": "WunjoKDDock",
+                        "objectName": "project_bin",
+                        "options": 0
+                    },
+                    "15002": {
+                        "currentTabIndex": 0,
+                        "dockWidgets": [
+                            "motion_preview"
+                        ],
+                        "geometry": {
+                            "x": 0,
+                            "y": 0,
+                            "width": 1102,
+                            "height": 690
+                        },
+                        "id": "15002",
+                        "isNull": false,
+                        "mainWindowUniqueName": "WunjoKDDock",
+                        "objectName": "motion_preview",
+                        "options": 0
+                    },
+                    "15003": {
+                        "currentTabIndex": 0,
+                        "dockWidgets": [
+                            "motion_code"
+                        ],
+                        "geometry": {
+                            "x": 0,
+                            "y": 690,
+                            "width": 1102,
+                            "height": 359
+                        },
+                        "id": "15003",
+                        "isNull": false,
+                        "mainWindowUniqueName": "WunjoKDDock",
+                        "objectName": "motion_code",
+                        "options": 0
+                    },
+                    "15004": {
+                        "currentTabIndex": 0,
+                        "dockWidgets": [
+                            "motion_parameters"
+                        ],
+                        "geometry": {
+                            "x": 0,
+                            "y": 0,
+                            "width": 430,
+                            "height": 484
+                        },
+                        "id": "15004",
+                        "isNull": false,
+                        "mainWindowUniqueName": "WunjoKDDock",
+                        "objectName": "motion_parameters",
+                        "options": 0
+                    },
+                    "15005": {
+                        "currentTabIndex": 0,
+                        "dockWidgets": [
+                            "chat"
+                        ],
+                        "geometry": {
+                            "x": 0,
+                            "y": 484,
+                            "width": 430,
+                            "height": 565
+                        },
+                        "id": "15005",
+                        "isNull": false,
+                        "mainWindowUniqueName": "WunjoKDDock",
+                        "objectName": "chat",
+                        "options": 0
+                    }
+                },
+                "layout": {
+                    "isContainer": true,
+                    "isVisible": true,
+                    "orientation": 1,
+                    "sizingInfo": {
+                        "geometry": {
+                            "x": 0,
+                            "y": 0,
+                            "width": 1916,
+                            "height": 1049
+                        },
+                        "maxSizeHint": {
+                            "height": 524287,
+                            "width": 524287
+                        },
+                        "minSize": {
+                            "height": 90,
+                            "width": 80
+                        },
+                        "percentageWithinParent": 1.0
+                    },
+                    "children": [
+                        {
+                            "isContainer": true,
+                            "isVisible": true,
+                            "orientation": 2,
+                            "sizingInfo": {
+                                "geometry": {
+                                    "x": 0,
+                                    "y": 0,
+                                    "width": 384,
+                                    "height": 1049
+                                },
+                                "maxSizeHint": {
+                                    "height": 524287,
+                                    "width": 524287
+                                },
+                                "minSize": {
+                                    "height": 90,
+                                    "width": 80
+                                },
+                                "percentageWithinParent": 0.20041753653444677
+                            },
+                            "children": [
+                                {
+                                    "guestId": "15000",
+                                    "isContainer": false,
+                                    "isVisible": true,
+                                    "sizingInfo": {
+                                        "geometry": {
+                                            "x": 0,
+                                            "y": 0,
+                                            "width": 384,
+                                            "height": 475
+                                        },
+                                        "maxSizeHint": {
+                                            "height": 524287,
+                                            "width": 524287
+                                        },
+                                        "minSize": {
+                                            "width": 185,
+                                            "height": 135
+                                        },
+                                        "percentageWithinParent": 0.45281220209723544
+                                    }
+                                },
+                                {
+                                    "guestId": "15001",
+                                    "isContainer": false,
+                                    "isVisible": true,
+                                    "sizingInfo": {
+                                        "geometry": {
+                                            "x": 0,
+                                            "y": 475,
+                                            "width": 384,
+                                            "height": 574
+                                        },
+                                        "maxSizeHint": {
+                                            "height": 524287,
+                                            "width": 524287
+                                        },
+                                        "minSize": {
+                                            "width": 185,
+                                            "height": 135
+                                        },
+                                        "percentageWithinParent": 0.5471877979027645
+                                    }
+                                }
+                            ]
+                        },
+                        {
+                            "isContainer": true,
+                            "isVisible": true,
+                            "orientation": 2,
+                            "sizingInfo": {
+                                "geometry": {
+                                    "x": 384,
+                                    "y": 0,
+                                    "width": 1102,
+                                    "height": 1049
+                                },
+                                "maxSizeHint": {
+                                    "height": 524287,
+                                    "width": 524287
+                                },
+                                "minSize": {
+                                    "height": 90,
+                                    "width": 80
+                                },
+                                "percentageWithinParent": 0.5751565762004175
+                            },
+                            "children": [
+                                {
+                                    "guestId": "15002",
+                                    "isContainer": false,
+                                    "isVisible": true,
+                                    "sizingInfo": {
+                                        "geometry": {
+                                            "x": 0,
+                                            "y": 0,
+                                            "width": 1102,
+                                            "height": 690
+                                        },
+                                        "maxSizeHint": {
+                                            "height": 524287,
+                                            "width": 524287
+                                        },
+                                        "minSize": {
+                                            "width": 260,
+                                            "height": 135
+                                        },
+                                        "percentageWithinParent": 0.657769304099142
+                                    }
+                                },
+                                {
+                                    "guestId": "15003",
+                                    "isContainer": false,
+                                    "isVisible": true,
+                                    "sizingInfo": {
+                                        "geometry": {
+                                            "x": 0,
+                                            "y": 690,
+                                            "width": 1102,
+                                            "height": 359
+                                        },
+                                        "maxSizeHint": {
+                                            "height": 524287,
+                                            "width": 524287
+                                        },
+                                        "minSize": {
+                                            "width": 260,
+                                            "height": 135
+                                        },
+                                        "percentageWithinParent": 0.342230695900858
+                                    }
+                                }
+                            ]
+                        },
+                        {
+                            "isContainer": true,
+                            "isVisible": true,
+                            "orientation": 2,
+                            "sizingInfo": {
+                                "geometry": {
+                                    "x": 1486,
+                                    "y": 0,
+                                    "width": 430,
+                                    "height": 1049
+                                },
+                                "maxSizeHint": {
+                                    "height": 524287,
+                                    "width": 524287
+                                },
+                                "minSize": {
+                                    "height": 90,
+                                    "width": 80
+                                },
+                                "percentageWithinParent": 0.2244258872651357
+                            },
+                            "children": [
+                                {
+                                    "guestId": "15004",
+                                    "isContainer": false,
+                                    "isVisible": true,
+                                    "sizingInfo": {
+                                        "geometry": {
+                                            "x": 0,
+                                            "y": 0,
+                                            "width": 430,
+                                            "height": 484
+                                        },
+                                        "maxSizeHint": {
+                                            "height": 524287,
+                                            "width": 524287
+                                        },
+                                        "minSize": {
+                                            "width": 185,
+                                            "height": 135
+                                        },
+                                        "percentageWithinParent": 0.4613918017159199
+                                    }
+                                },
+                                {
+                                    "guestId": "15005",
+                                    "isContainer": false,
+                                    "isVisible": true,
+                                    "sizingInfo": {
+                                        "geometry": {
+                                            "x": 0,
+                                            "y": 484,
+                                            "width": 430,
+                                            "height": 565
+                                        },
+                                        "maxSizeHint": {
+                                            "height": 524287,
+                                            "width": 524287
+                                        },
+                                        "minSize": {
+                                            "width": 185,
+                                            "height": 135
+                                        },
+                                        "percentageWithinParent": 0.5386081982840801
+                                    }
+                                }
+                            ]
+                        }
+                    ]
+                }
+            },
+            "normalGeometry": {
+                "height": 0,
+                "width": 0,
+                "x": 0,
+                "y": 0
+            },
+            "options": 0,
+            "screenIndex": 0,
+            "screenSize": {
+                "height": 1200,
+                "width": 1920
+            },
+            "uniqueName": "WunjoKDDock",
+            "windowState": 0
+        }
+    ],
+    "screenInfo": [
+        {
+            "devicePixelRatio": 1.0,
+            "geometry": {
+                "height": 1200,
+                "width": 1920,
+                "x": 0,
+                "y": 0
+            },
+            "index": 0,
+            "name": ""
+        }
+    ],
+    "serializationVersion": 3
+}

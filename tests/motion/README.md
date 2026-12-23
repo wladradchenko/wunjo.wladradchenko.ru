@@ -50,18 +50,66 @@ uv run --script tests/motion/benchmark.py --fps 1 3600
 ## Editor tabs in a disposable project
 
 1. Create a scene with 100 files, including two files named Caption.jsx in
-   different folders and a long filename. Open them from the tree. At 740
-   and 1280 pixels wide, check the selected tab is visible, its cross fits,
+   different folders and a long filename. Open them from the tree. At 800
+   and 1380 pixels wide, check the selected tab is visible, its cross fits,
    and the wheel and tab arrows reach both ends.
 2. Edit both Caption files. Switch tabs and undo, then redo. Only the active
    document should change. Close an edited tab and cancel, then discard it.
    Save the other tab on close. Reopen both files and verify their contents.
 3. Close all tabs and reopen Scene.jsx from the tree. Verify the composition
-   remains intact. Closing the window with changes must offer save, discard
-   and cancel. Saving without rendering keeps the bin unchanged.
+   remains intact. Switch to Editing and back with unsaved changes.
+   Check that tabs, cursor and undo history survive. Closing the project
+   must offer save, discard and cancel.
 4. Edit two files and use MCP to change the second file. Saving all must
    preserve both local drafts and leave the first project file untouched.
    Reload only the conflicting file and save again.
+
+## Motion workspace and timeline
+
+1. Switch from Editing to Motion. Move Files and Code independently, float
+   Preview and restore Editing. No Motion windows should remain open.
+2. Create a composition with a transparent first frame and a visible preview
+   frame. Its tile should appear once beside regular media in the Project Bin.
+   Check the name, duration and thumbnail in grid and list views. In Editing,
+   select it to see the same still in the combined bin preview. Play, pause,
+   seek, resume and switch clips. Verify the stream stops without creating a
+   video file. At 335 px, check that the current time and duration appear
+   above previous frame, play/pause and next frame. Enter a timecode, step
+   to both ends and verify that the unavailable direction is disabled.
+   Select a video and check that the preview keeps its height. Widen the
+   bin to 510 px and verify both players use one row. Open the composition
+   using the Motion button in the header and by double-clicking its tile.
+   Reopen the project in Editing and check the thumbnail without entering Motion.
+   Drag over the timeline and cancel. No clip should be created.
+3. Drop the source on V2. Wait for the progress dialog to close and check
+   the track and start frame. The tile becomes one video clip with its poster.
+   Drag that clip to another position. Both instances use the same render.
+4. Change a source file and return to Editing with the draft open. Check the
+   pre-render dialog with the Project Bin hidden at 800 × 520. Expect a scene
+   name, progress and automatic closing. Hide the progress during another
+   run and verify that rendering continues without reopening the dialog.
+   Both timeline instances should update in place with
+   their original IDs, positions and trims. Switch layouts again without edits
+   and verify no new render starts. Try invalid JSX, check the error and
+   confirm the last working video stays on the timeline. Fix it and retry.
+   Save and reopen the project. Check both positions and the display name
+   in the bin and on the timeline, including a manually renamed clip.
+5. Check a locked track, an occupied destination and a JSX error. No clip
+   should appear on another track or at an unintended position.
+6. Resize Motion to 800 × 520 in both themes. Scroll Parameters from Duration
+   to Frame. Check that the composition selector, Render clip and its menu
+   stay visible. Open the menu, dismiss it and render the selected composition.
+7. Float Preview on a second display and save a custom layout. Edit Code
+   without saving, float it too, then switch to Editing and back to the saved
+   layout. Verify the draft remains in Code and only Preview floats.
+8. Disconnect the second display with Preview open. Its title bar should be
+   accessible on the remaining display without reloading the layout. Reconnect
+   the display and reload the saved layout to restore the original position.
+9. Start with an empty project in Motion. Have the assistant create a scene,
+   write several files and inspect frames. The finished scene should open in
+   Preview, Code and Parameters. Select a different composition in the bin
+   with a single click, then select it in Compositions. Check selection in
+   both panels. Repeat with an unsaved draft and verify the draft stays open.
 
 ## Project Bin media
 

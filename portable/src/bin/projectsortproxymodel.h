@@ -26,6 +26,8 @@ public:
 
     explicit ProjectSortProxyModel(QObject *parent = nullptr);
     QItemSelectionModel *selectionModel();
+    bool acceptsMotionSource(const QString &name) const;
+    bool nameBefore(const QString &a, const QString &b) const;
 
 public Q_SLOTS:
     /** @brief Set search string that will filter the view */
@@ -64,6 +66,7 @@ private:
     QCollator m_collator;
 
 Q_SIGNALS:
+    void filtersChanged();
     /** @brief Emitted when the row changes, used to prepare action for selected item  */
     void selectModel(const QModelIndex &);
     /** @brief Set item rating */

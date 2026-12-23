@@ -2,6 +2,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
+import online.wunjo.make as Wunjo
 import com.kdab.dockwidgets 2.0 as Dock
 
 // Each panel supplies a stable layout id and its localized caption. Create the
@@ -11,6 +12,7 @@ ApplicationWindow {
     id: window
     signal escapePressed()
     required property var panels
+    property var motion
     readonly property var surfaces: new Map()
     function surfaceFor(panelId: string): Item {
         return surfaces.get(panelId) || null
@@ -125,6 +127,10 @@ ApplicationWindow {
             height: children.length ? children[0].implicitHeight : 0
             visible: false
         }
+    }
+    Wunjo.MotionImportDialog {
+        motion: window.motion
+        automatic: true
     }
     footer: Item {
         objectName: "workspaceFooter"

@@ -137,7 +137,10 @@ ecm_target_qml_sources(wunjoLib
     qml/SetupWizardWindow.qml
     qml/InvalidClipsWindow.qml
     qml/AnimationClipWindow.qml
-    qml/MotionWindow.qml
+    qml/MotionEditor.qml
+    qml/MotionImportDialog.qml
+    qml/MotionBinPreview.qml
+    qml/MotionRuler.qml
     qml/GeneratorWindow.qml
     qml/FormWindow.qml
     qml/TaskProgressWindow.qml

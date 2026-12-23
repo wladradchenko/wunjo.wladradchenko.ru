@@ -610,7 +610,7 @@ void ChatWidget::prepareSessionChange(const QString &nextId)
     if (m_player) {
         m_player->stop();
     }
-    rootObject()->setProperty("motionMode", false);
+    rootObject()->setProperty("motionMode", rootObject()->property("motionLayout").toBool());
     m_cardAnswers.clear();
     m_pendingAnswers.clear();
     m_pendingVoices.clear();
@@ -750,11 +750,13 @@ void ChatWidget::submit(const QString &text)
     if (rootObject()->property("motionMode").toBool()) {
         // Only the outgoing turn carries this context. Never pin engine instructions to a project.
         const auto guides = rootObject()->property("motionGuideNames").toString();
+        const auto delivery = rootObject()->property("motionLayout").toBool()
+            ? u"Preview first. Leave the source in the Project Bin for drag-to-render unless the user requests rendering or timeline placement. "_s
+            : u"Preview first. For a finished animation use motion_render to place it on the timeline, then check motion_status. "_s;
         sent.prepend(u"[Wunjo Motion for this turn only] Use the editor's motion_* MCP tools for React/SVG. "
                      "Read motion_skills(name=\"motion-graphics\") first. Use motion_skills() for relevant guides. "
-                     "For project media, masks or tracking read motion_skills(name=\"motion-media\"). "
-                     "Preview first. For a finished animation use motion_render to place it on the timeline, then check motion_status. "
-                     "Respect preview-only and bin-only requests. Keep audio on the timeline. "_s
+                     "For project media, masks or tracking read motion_skills(name=\"motion-media\"). "_s
+                     + delivery + u"Respect preview-only and bin-only requests. Keep audio on the timeline. "_s
                      + (guides.isEmpty() ? QString() : u"Also read these Motion guides: "_s + guides) + u"\n\n"_s);
     }
     m_lastSentText = text;

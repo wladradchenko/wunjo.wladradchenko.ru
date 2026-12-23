@@ -22,6 +22,7 @@
 #include "monitor/scopes/audiographspectrum.h"
 #include "motion/motionfiles.h"
 #include "motion/motionworkspace.h"
+#include "project/dialogs/clipduration.h"
 #include "onlineresources/resourceservice.hpp"
 #include "onlineresources/resourcewidget.hpp"
 #include "project/dialogs/guideslist.h"
@@ -108,14 +109,34 @@ void checkMotionTabs(WunjoDoc &document, QQuickWindow *owner)
     document.setDocumentProperty(u"motionSources"_s, QString::fromUtf8(QJsonDocument(scenes).toJson(QJsonDocument::Compact)));
     auto *workspace = MotionWorkspace::current();
     REQUIRE(workspace);
+    QQuickItem host(owner->contentItem());
+    host.setSize(owner->size());
+    QVariantMap surfaces;
+    for (const auto &name : {u"motion_scenes"_s, u"motion_files"_s, u"motion_preview"_s, u"motion_code"_s, u"motion_parameters"_s}) {
+        auto *surface = new QQuickItem(&host);
+        surface->setSize(QSizeF(340, 420));
+        surfaces.insert(name, QVariant::fromValue(surface));
+    }
+    workspace->mount(&host, surfaces);
+    const auto pending = workspace->pendingScenes();
+    REQUIRE(pending.size() == 1);
+    CHECK(pending.first().toMap().value(u"scene_id"_s).toString() == id);
+    CHECK_FALSE(pending.first().toMap().value(u"duration"_s).toString().isEmpty());
+    CHECK(workspace->dropScene(id, -1, 0).contains(u"error"_s));
+    CHECK(workspace->request({{u"action"_s, u"status"_s}}).isEmpty());
     {
         // Select the scene below without starting the external preview renderer.
         const QSignalBlocker block(workspace);
-        workspace->show(owner);
+        workspace->show();
     }
-    auto *view = workspace->findChild<QQuickWindow *>(Qt::FindDirectChildrenOnly);
+    REQUIRE_FALSE(workspace->findChild<QQuickWindow *>());
+    auto *view = workspace->findChild<QQuickItem *>(Qt::FindDirectChildrenOnly);
     REQUIRE(view);
-    view->resize(740, 480);
+    REQUIRE(view->window() == owner);
+    for (const auto &name : surfaces.keys()) {
+        auto *surface = surfaces.value(name).value<QQuickItem *>();
+        CHECK_FALSE(surface->childItems().isEmpty());
+    }
     const auto run = [view](const QString &script) {
         QQmlExpression expression(qmlContext(view), view, script);
         const auto result = expression.evaluate();
@@ -123,8 +144,23 @@ void checkMotionTabs(WunjoDoc &document, QQuickWindow *owner)
         REQUIRE_FALSE(expression.hasError());
         return result.toBool();
     };
+    QSignalSpy sceneSelected(workspace, &MotionWorkspace::sceneSelected);
     REQUIRE(run(u"refresh(); selectScene(scenes[0].scene_id); !dirty && editor.text.startsWith('export')"_s));
+    REQUIRE(sceneSelected.size() == 1);
+    CHECK(sceneSelected.first().first().toString() == id);
     REQUIRE(run(u"assets.length === 1 && assets[0].missing && assets[0].src === 'asset://poster'"_s));
+    // The default 800x520 workspace leaves about 130 pixels below the Parameters title.
+    auto *parameters = surfaces.value(u"motion_parameters"_s).value<QQuickItem *>();
+    parameters->setSize(QSizeF(174, 130));
+    for (const auto &name : {u"motionElement"_s, u"motionRender"_s, u"motionMenuButton"_s}) {
+        auto *control = view->findChild<QQuickItem *>(name);
+        REQUIRE(control);
+        CHECK(QTest::qWaitFor([&] {
+            const QRectF rect = control->mapRectToItem(parameters, control->boundingRect());
+            return control->isVisible() && !rect.isEmpty() && parameters->boundingRect().contains(rect);
+        }));
+    }
+    parameters->setSize(QSizeF(340, 420));
     REQUIRE(run(u"for (const path of files) load(path); tabs.length === 100"_s));
     auto *bar = view->findChild<QQuickItem *>(u"motionTabs"_s);
     REQUIRE(bar);
@@ -137,6 +173,19 @@ void checkMotionTabs(WunjoDoc &document, QQuickWindow *owner)
         REQUIRE(button->isEnabled());
         REQUIRE(QMetaObject::invokeMethod(button, "click"));
     };
+    REQUIRE(workspace->hasDraft());
+    QQuickWindow detachedWindow;
+    auto *code = surfaces.value(u"motion_code"_s).value<QQuickItem *>();
+    code->setParentItem(detachedWindow.contentItem());
+    QCoreApplication::processEvents();
+    CHECK(bar->window() == &detachedWindow);
+    CHECK(run(u"modified.length === 2 && editor.text.startsWith('// main')"_s));
+    code->setParentItem(&host);
+    CHECK(bar->window() == owner);
+    host.setVisible(false);
+    QCoreApplication::processEvents();
+    host.setVisible(true);
+    REQUIRE(run(u"modified.length === 2 && tabs.length === 100"_s));
     click(u"motionUndo"_s);
     REQUIRE(run(u"modified.length === 1 && editor.text.startsWith('export')"_s));
     click(u"motionRedo"_s);
@@ -148,12 +197,167 @@ void checkMotionTabs(WunjoDoc &document, QQuickWindow *owner)
     CHECK(saved.value(id).toObject().value(u"assets"_s).toObject() == links);
     const auto copy = workspace->request({{u"action"_s, u"duplicate"_s}, {u"scene_id"_s, id}}).value(u"scene_id"_s).toString();
     REQUIRE(MotionFiles::validId(copy));
+    // An external scene creation schedules a preview after the turn finishes.
+    CHECK(view->property("requestedScene").toString() == copy);
     const auto detached = workspace->request({{u"action"_s, u"detach_asset"_s}, {u"scene_id"_s, copy},
                                               {u"alias"_s, u"poster"_s}, {u"expected_uuid"_s, missing}});
     CHECK(detached.value(u"removed"_s).toString() == u"poster"_s);
     CHECK(run(u"refreshAssets(); assets.length === 1"_s));
-    REQUIRE(view->close());
-    QCoreApplication::sendPostedEvents(view, QEvent::DeferredDelete);
+    REQUIRE(workspace->pendingScenes().size() == 2);
+    REQUIRE(run(u"load('Scene.jsx'); editor.insert(0, '// project save\\n'); dirty"_s));
+    REQUIRE(workspace->previewFromBin(copy));
+    CHECK(view->property("sceneId").toString() == id);
+    CHECK(workspace->hasDraft());
+    host.setVisible(false);
+    CHECK_FALSE(workspace->previewFromBin(copy));
+    // No timeline instance exists. Switching layouts should leave a draft alone.
+    QSignalSpy updates(workspace, &MotionWorkspace::timelineUpdateChanged);
+    workspace->setEditing(true);
+    QTest::qWait(300);
+    CHECK(updates.isEmpty());
+    CHECK(workspace->hasDraft());
+    REQUIRE(workspace->saveDraft());
+    CHECK_FALSE(workspace->hasDraft());
+    delete workspace;
+}
+
+void checkMotionUpdateDialog(QQuickWindow *window)
+{
+    auto *dialog = window->findChild<QObject *>(u"motionUpdate"_s);
+    REQUIRE(dialog);
+    REQUIRE_FALSE(dialog->property("visible").toBool());
+    CHECK_FALSE(dialog->property("modal").toBool());
+    auto *percent = dialog->findChild<QQuickItem *>(u"motionRenderPercent"_s);
+    auto *progress = dialog->findChild<QQuickItem *>(u"motionRenderProgress"_s);
+    auto *hide = dialog->findChild<QQuickItem *>(u"hideMotionProgress"_s);
+    REQUIRE(percent);
+    REQUIRE(progress);
+    REQUIRE(hide);
+    const auto show = [&](const QString &phase, int value = 0) {
+        const QVariantMap job{{u"phase"_s, phase}, {u"name"_s, u"Caption"_s}, {u"progress"_s, value},
+                              {u"error"_s, phase == u"failed" ? u"Invalid JSX"_s : QString()}};
+        window->setProperty("motion", QVariantMap{{u"timelineUpdate"_s, job}});
+    };
+    const auto visible = [&] { return dialog->property("visible").toBool(); };
+    show(u"waiting"_s);
+    REQUIRE(QTest::qWaitFor(visible));
+    CHECK(progress->property("indeterminate").toBool());
+    CHECK_FALSE(percent->isVisible());
+    show(u"rendering"_s, 42);
+    REQUIRE(QTest::qWaitFor([&] { return percent->isVisible(); }));
+    CHECK(percent->property("text").toString() == u"42%"_s);
+    CHECK_FALSE(progress->property("indeterminate").toBool());
+    CHECK(progress->property("value").toInt() == 42);
+    REQUIRE(QMetaObject::invokeMethod(hide, "click"));
+    REQUIRE(QTest::qWaitFor([&] { return !visible(); }));
+    show(u"rendering"_s, 78);
+    show(u"applying"_s, 99);
+    CHECK_FALSE(visible());
+    show(u"failed"_s);
+    REQUIRE(QTest::qWaitFor(visible));
+    CHECK(dialog->property("error").toString() == u"Invalid JSX"_s);
+    CHECK_FALSE(progress->isVisible());
+    window->setProperty("motion", QVariant());
+    REQUIRE(QTest::qWaitFor([&] { return !visible(); }));
+    show(u"rendering"_s);
+    REQUIRE(QTest::qWaitFor(visible));
+    show(u"applying"_s, 99);
+    CHECK(progress->property("indeterminate").toBool());
+    CHECK_FALSE(percent->isVisible());
+    show({});
+    REQUIRE(QTest::qWaitFor([&] { return !visible(); }));
+    window->setProperty("motion", QVariant());
+}
+
+// Repeater delegates belong to the visual tree, outside QObject::findChild.
+QQuickItem *visualItem(QQuickItem *parent, const QString &name)
+{
+    for (auto *child : parent->childItems()) {
+        if (child->objectName() == name) {
+            return child;
+        }
+        if (auto *item = visualItem(child, name)) {
+            return item;
+        }
+    }
+    return nullptr;
+}
+
+void checkMotionPlayer(QQuickWindow *window)
+{
+    ClipDuration format(pCore->timecode());
+    QQmlComponent component(Core::sharedQmlEngine());
+    component.setData(R"(
+        import QtQuick
+        import online.wunjo.make
+        MotionBinPreview {
+            width: 335
+            height: 302
+            scene: ({scene_id: "first", fps: 25, frame_count: 100})
+            motion: QtObject {
+                property int start: -1
+                property int stops: 0
+                property bool singleFrame: false
+                signal playbackFrame(int index, url image)
+                signal playbackEnded(string error)
+                signal playbackInterrupted()
+                signal filesChanged(string id)
+                function startPlayback(id, frame, still) { start = frame; singleFrame = still; return "" }
+                function stopPlayback() { ++stops }
+            }
+        }
+    )", QUrl());
+    INFO(component.errorString().toStdString());
+    const QVariantMap toolbar{{u"timecode"_s, QVariant::fromValue(&format)}};
+    const QVariantMap monitor{{u"clipMonitor"_s, true}, {u"clipToolbar"_s, toolbar}};
+    std::unique_ptr<QQuickItem> player(qobject_cast<QQuickItem *>(component.createWithInitialProperties({{u"monitor"_s, monitor}})));
+    REQUIRE(player);
+    player->setParentItem(window->contentItem());
+    auto *motion = player->property("motion").value<QObject *>();
+    auto *play = visualItem(player.get(), u"motionBinPlay"_s);
+    auto *previous = visualItem(player.get(), u"motionBinPrevious"_s);
+    auto *next = visualItem(player.get(), u"motionBinNext"_s);
+    auto *controls = player->findChild<QQuickItem *>(u"motionBinControls"_s);
+    REQUIRE(motion);
+    REQUIRE(play);
+    REQUIRE(previous);
+    REQUIRE(next);
+    REQUIRE(controls);
+    REQUIRE(QTest::qWaitFor([&] { return controls->width() == 335 && controls->property("stacked").toBool(); }));
+    auto *field = controls->property("timeField").value<QQuickItem *>();
+    REQUIRE(field);
+    CHECK(field->property("text").toString() == format.formatFrame(0, 0));
+    CHECK(controls->property("duration").toInt() == 100);
+    CHECK_FALSE(previous->isEnabled());
+    REQUIRE(QMetaObject::invokeMethod(play, "click"));
+    CHECK(player->property("playing").toBool());
+    CHECK(motion->property("start").toInt() == 0);
+    player->setProperty("frame", 32);
+    REQUIRE(QMetaObject::invokeMethod(play, "click"));
+    CHECK_FALSE(player->property("playing").toBool());
+    REQUIRE(QMetaObject::invokeMethod(play, "click"));
+    CHECK(motion->property("start").toInt() == 32);
+    player->setVisible(false);
+    CHECK(motion->property("stops").toInt() == 2);
+    CHECK_FALSE(player->property("playing").toBool());
+    player->setVisible(true);
+    REQUIRE(QMetaObject::invokeMethod(next, "click"));
+    REQUIRE(QMetaObject::invokeMethod(next, "click"));
+    REQUIRE(QTest::qWaitFor([&] { return motion->property("start").toInt() == 2; }));
+    CHECK(motion->property("singleFrame").toBool());
+    CHECK(field->property("text").toString() == format.formatFrame(2, 0));
+    REQUIRE(QMetaObject::invokeMethod(previous, "click"));
+    REQUIRE(QTest::qWaitFor([&] { return motion->property("start").toInt() == 1; }));
+    REQUIRE(QMetaObject::invokeMethod(field, "frameEdited", Q_ARG(int, 99)));
+    REQUIRE(QTest::qWaitFor([&] { return motion->property("start").toInt() == 99; }));
+    CHECK_FALSE(next->isEnabled());
+    REQUIRE(QMetaObject::invokeMethod(play, "click"));
+    CHECK(motion->property("start").toInt() == 0);
+    CHECK_FALSE(motion->property("singleFrame").toBool());
+    player->setWidth(510);
+    REQUIRE(QTest::qWaitFor([&] { return !controls->property("stacked").toBool(); }));
+    CHECK(player->property("playing").toBool());
+    player->setVisible(false);
 }
 
 void checkBinPreview(QQuickWindow *window, QQuickItem *bin)
@@ -167,6 +371,7 @@ void checkBinPreview(QQuickWindow *window, QQuickItem *bin)
             Item {
                 objectName: "sourceMonitor"
                 property bool embedded: false
+                property bool clipMonitor: true
                 property bool stillImage: false
                 property bool allowZoom: true
                 property QtObject sourceProxy: QtObject {
@@ -196,6 +401,39 @@ void checkBinPreview(QQuickWindow *window, QQuickItem *bin)
     CHECK_FALSE(preview->isVisible());
     CHECK(monitor->parentItem() == group.get());
     group->setProperty("binActive", true);
+    CHECK(preview->isAncestorOf(monitor));
+    auto *entries = bin->property("entries").value<ProjectBinViewModel *>();
+    REQUIRE(entries);
+    const int rows = entries->rowCount();
+    const auto thumbnail = QUrl(u"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='9'/%3E"_s);
+    QVariantMap scene{{u"scene_id"_s, u"test-scene"_s}, {u"name"_s, u"Opening"_s}, {u"thumbnail"_s, thumbnail}};
+    entries->setMotionSources({scene});
+    REQUIRE(entries->rowCount() == rows + 1);
+    REQUIRE(entries->motionId(rows) == u"test-scene"_s);
+    QSignalSpy requested(entries, &ProjectBinViewModel::motionPreviewRequested);
+    entries->selectScene(u"test-scene"_s, {});
+    CHECK(requested.isEmpty());
+    entries->select(rows, Qt::NoModifier);
+    REQUIRE(requested.size() == 1);
+    CHECK(requested.first().first().toString() == u"test-scene"_s);
+    CHECK(entries->currentRow() == rows);
+    CHECK(bin->property("motionSelected").toBool());
+    CHECK_FALSE(preview->isAncestorOf(monitor));
+    auto *still = bin->findChild<QQuickItem *>(u"motionBinPreview"_s);
+    REQUIRE(still);
+    CHECK(still->property("source").toUrl() == thumbnail);
+    REQUIRE(visualItem(bin, u"motionBinPlay"_s));
+    auto *seek = bin->findChild<QQuickItem *>(u"motionBinSeek"_s);
+    REQUIRE(seek);
+    QSignalSpy reset(entries, &QAbstractItemModel::modelReset);
+    scene.insert(u"duration"_s, u"00:00:03:00"_s);
+    scene.insert(u"frame_count"_s, 75);
+    entries->setMotionSources({scene});
+    CHECK(seek->property("to").toInt() == 74);
+    CHECK(reset.isEmpty());
+    CHECK(entries->currentRow() == rows);
+    entries->setMotionSources({});
+    CHECK_FALSE(bin->property("motionSelected").toBool());
     CHECK(preview->isAncestorOf(monitor));
     proxy->setProperty("clipId", -1);
     CHECK_FALSE(preview->isVisible());
@@ -339,6 +577,29 @@ void checkBin(ProjectBinPanel *bin, ProjectSortProxyModel &proxy)
     REQUIRE(QTest::qWaitFor([&] { return hint->isVisible(); }));
     grid->setHasMedia(true);
     CHECK_FALSE(hint->isVisible());
+    entries = grid->findChild<ProjectBinViewModel *>();
+    REQUIRE(entries);
+    const int nativeRows = entries->rowCount();
+    entries->setMotionSources({QVariantMap{{u"scene_id"_s, u"motion-grid"_s}, {u"name"_s, u"Titles"_s}}});
+    REQUIRE(entries->rowCount() == nativeRows + 1);
+    CHECK(entries->motionId(nativeRows) == u"motion-grid"_s);
+    CHECK_FALSE(entries->modelIndex(nativeRows).isValid());
+    bin->controls()->setSearchText(u"titles"_s);
+    REQUIRE(entries->rowCount() == 1);
+    CHECK(entries->motionId(0) == u"motion-grid"_s);
+    bin->controls()->setMediaType(ProjectBinControls::Audio);
+    CHECK_FALSE(entries->hasMotion());
+    const int folders = entries->rowCount();
+    bin->controls()->setMediaType(ProjectBinControls::Video);
+    CHECK(entries->rowCount() == folders + 1);
+    CHECK(entries->hasMotion());
+    bin->controls()->setMediaType(ProjectBinControls::All);
+    bin->controls()->setSearchText({});
+    grid->setRootIndex(entries->modelIndex(0));
+    CHECK_FALSE(entries->hasMotion());
+    grid->setRootIndex({});
+    CHECK(entries->hasMotion());
+    entries->setMotionSources({});
     tree = bin->replaceView(false);
     tree->setIconSize({96, 54});
     tree->setProjectModel(&proxy);
@@ -803,6 +1064,8 @@ TEST_CASE("Quick docks preserve project edits, column settings and panel state",
     window->show();
     REQUIRE(QTest::qWaitForWindowExposed(window));
     checkMotionTabs(document, window);
+    checkMotionPlayer(window);
+    checkMotionUpdateDialog(window);
 
     // Side controls share the top row with the monitor only while both
     // edge panels leave enough room for a middle dock.

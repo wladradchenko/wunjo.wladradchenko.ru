@@ -116,7 +116,8 @@ DockTabsBase {
                         visible: !bar.vertical
                         anchors.centerIn: parent
                         width: Math.max(0, tab.length - 20)
-                        text: tab.title
+                        text: bar.names[tab.index] === "motion_scenes" ? KI18n.i18n("Compositions")
+                            : bar.names[tab.index] === "motion_files" ? KI18n.i18n("Files") : tab.title
                         textFormat: Text.PlainText
                         horizontalAlignment: Text.AlignHCenter
                         elide: Text.ElideRight

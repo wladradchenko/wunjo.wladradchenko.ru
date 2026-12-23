@@ -30,6 +30,7 @@ public:
 Q_SIGNALS:
     void shortcutsChanged();
     void currentLayoutChanged();
+    void aboutToRestore();
     void savingChanged();
 
 public Q_SLOTS:

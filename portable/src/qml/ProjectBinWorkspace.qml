@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
 import org.kde.ki18n
+import online.wunjo.make as Wunjo
 
 ColumnLayout {
     id: root
@@ -12,16 +13,33 @@ ColumnLayout {
     required property var tagPanel
     property bool tagsVisible: false
     property var notice: ({})
+    property var motion
+    property Wunjo.ProjectBinViewModel entries
+    readonly property var pending: motion?.pendingScenes ?? []
+    readonly property var composition: entries?.currentMotion
+    readonly property bool motionSelected: !!composition?.scene_id
+    onEntriesChanged: entries?.setMotionSources(pending)
+    onPendingChanged: entries?.setMotionSources(pending)
     property var monitor
     property var expandCommand
     readonly property var frame: Window.window
     readonly property bool combined: !!monitor && !!frame?.binGroup?.binActive && visible
-    readonly property bool hasSource: (monitor?.sourceProxy?.clipId ?? -1) >= 0
+    readonly property bool hasSource: !motionSelected && (monitor?.sourceProxy?.clipId ?? -1) >= 0
     property bool hasMedia: false
     property bool collapsed: false
     property real previewHeight: 0
     spacing: 0
     function focusSearch() { toolbar.focusSearch() }
+
+    Connections {
+        target: root.entries
+        function onMotionActivated(sceneId) { root.motion?.show(sceneId) }
+        function onMotionPreviewRequested(sceneId) { root.motion?.previewFromBin(sceneId) }
+    }
+    Connections {
+        target: root.motion ?? null
+        function onSceneSelected(sceneId, binId) { root.entries?.selectScene(sceneId, binId) }
+    }
 
     ProjectBinToolbar {
         id: toolbar
@@ -63,12 +81,13 @@ ColumnLayout {
     ColumnLayout {
         id: source
         objectName: "binPreview"
-        visible: root.combined && root.hasSource
+        visible: root.combined && (root.hasSource || root.motionSelected)
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         spacing: 0
         readonly property real limit: Math.max(0, root.height - toolbar.height - (root.tagsVisible ? tags.height : 0) - 142)
-        readonly property int minimum: root.monitor?.stillImage ? 110 : 172
+        readonly property bool still: !root.motionSelected && !!root.monitor?.stillImage
+        readonly property int minimum: still ? 110 : 172
         readonly property bool canPreview: limit >= minimum && width >= 176
         readonly property bool open: !root.collapsed && canPreview
         MouseArea {
@@ -110,7 +129,7 @@ ColumnLayout {
             Label {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                text: root.monitor?.sourceProxy?.clipName || KI18n.i18n("Clip Monitor")
+                text: root.composition?.name || root.monitor?.sourceProxy?.clipName || KI18n.i18n("Clip Monitor")
                 textFormat: Text.PlainText
                 font.weight: Font.DemiBold
                 elide: Text.ElideMiddle
@@ -121,17 +140,25 @@ ColumnLayout {
             SettingsIconButton {
                 objectName: "expandBinPreview"
                 implicitHeight: 28
-                symbol: "zoom-fit-best"
-                label: KI18n.i18n("Clip Monitor")
-                onClicked: root.expandCommand?.trigger()
+                symbol: root.motionSelected ? "motion_path_animations" : "zoom-fit-best"
+                label: root.motionSelected ? KI18n.i18n("Motion Graphics…") : KI18n.i18n("Clip Monitor")
+                onClicked: root.motionSelected ? root.motion.show(root.composition.scene_id) : root.expandCommand?.trigger()
             }
         }
         Item {
             id: preview
             visible: source.open
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(source.limit, root.previewHeight || Math.max(source.minimum,
-                (root.monitor?.allowZoom ? width * 9 / 16 : 95) + (root.monitor?.stillImage ? 22 : width < 456 ? 114 : 78)))
+            readonly property real naturalHeight: (root.motionSelected || root.monitor?.allowZoom ? width * 9 / 16 : 95)
+                + (source.still ? 22 : width < 456 ? 114 : 78)
+            Layout.preferredHeight: Math.min(source.limit, root.previewHeight || Math.max(source.minimum, naturalHeight))
+            MotionBinPreview {
+                anchors.fill: parent
+                visible: root.motionSelected
+                motion: root.motion
+                scene: root.composition
+                monitor: root.monitor
+            }
         }
     }
     PanelNotice {

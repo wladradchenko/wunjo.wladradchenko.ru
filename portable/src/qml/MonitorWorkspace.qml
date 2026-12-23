@@ -8,6 +8,7 @@ Item {
     id: workspace
     anchors.fill: parent
     property var sourceProxy
+    property Item clipToolbar
     property bool stillImage: false
     property bool embedded: false
     readonly property bool stillPreview: embedded && stillImage && !fullscreen

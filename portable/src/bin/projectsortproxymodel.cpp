@@ -7,6 +7,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "projectsortproxymodel.h"
 #include "abstractprojectitem.h"
+#include "definitions.h"
 
 #include <QItemSelectionModel>
 
@@ -167,11 +168,27 @@ QItemSelectionModel *ProjectSortProxyModel::selectionModel()
     return m_selection;
 }
 
+// A composition without a producer is an unused video with no tags or rating.
+bool ProjectSortProxyModel::acceptsMotionSource(const QString &name) const
+{
+    return m_usageFilter != UsageFilter::Used && (m_searchRating.isEmpty() || m_searchRating.contains(0))
+        && (m_searchTag.isEmpty() || m_searchTag.contains(QStringLiteral("#")))
+        && (m_searchType.isEmpty() || m_searchType.contains(ClipType::Video) || m_searchType.contains(ClipType::Animation))
+        && name.contains(m_searchString, Qt::CaseInsensitive);
+}
+
+bool ProjectSortProxyModel::nameBefore(const QString &a, const QString &b) const
+{
+    const int order = m_collator.compare(a, b);
+    return sortOrder() == Qt::AscendingOrder ? order < 0 : order > 0;
+}
+
 void ProjectSortProxyModel::slotSetSearchString(const QString &str)
 {
     beginFilterChange();
     m_searchString = str;
     endFilterChange(QSortFilterProxyModel::Direction::Rows);
+    Q_EMIT filtersChanged();
 }
 
 void ProjectSortProxyModel::slotSetFilters(const QStringList &tagFilters, const QList<int> rateFilters, const QList<int> typeFilters, UsageFilter unusedFilter)
@@ -182,6 +199,7 @@ void ProjectSortProxyModel::slotSetFilters(const QStringList &tagFilters, const 
     m_searchTag = tagFilters;
     m_usageFilter = unusedFilter;
     endFilterChange(QSortFilterProxyModel::Direction::Rows);
+    Q_EMIT filtersChanged();
 }
 
 void ProjectSortProxyModel::slotSetTypeFilters(const QList<int> &typeFilters)
@@ -189,6 +207,7 @@ void ProjectSortProxyModel::slotSetTypeFilters(const QList<int> &typeFilters)
     beginFilterChange();
     m_searchType = typeFilters;
     endFilterChange(QSortFilterProxyModel::Direction::Rows);
+    Q_EMIT filtersChanged();
 }
 
 void ProjectSortProxyModel::slotClearSearchFilters()
@@ -200,6 +219,7 @@ void ProjectSortProxyModel::slotClearSearchFilters()
     m_usageFilter = UsageFilter::All;
     invalidateFilter();
     endFilterChange(QSortFilterProxyModel::Direction::Rows);
+    Q_EMIT filtersChanged();
 }
 
 void ProjectSortProxyModel::onCurrentRowChanged(const QItemSelection &current, const QItemSelection &previous)

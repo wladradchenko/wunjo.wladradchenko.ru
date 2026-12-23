@@ -180,6 +180,9 @@ Monitor::Monitor(Wunjo::MonitorId id, MonitorManager *manager, QObject *parent)
     auto *playbackSlot = id == Wunjo::ClipMonitor ? toolbarSlot : controls->findChild<QQuickItem *>(QStringLiteral("monitorToolbar"));
     m_toolbar = new EditorToolBar(playbackSlot, true);
     m_toolbar->setOption("workspace", QVariant::fromValue(workspace));
+    if (id == Wunjo::ClipMonitor) {
+        workspace->setProperty("clipToolbar", QVariant::fromValue(m_toolbar->rootObject()));
+    }
     connect(manager, &MonitorManager::updatePreviewScaling, this, [this]() {
         if (m_glMonitor->updateScaling()) {
             m_glMonitor->requestRefresh();

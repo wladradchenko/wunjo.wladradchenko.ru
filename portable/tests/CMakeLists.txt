@@ -89,6 +89,8 @@ qt_add_resources(quickpaneltest "asset_help" PREFIX "/data" BASE "${CMAKE_SOURCE
 target_link_libraries(statusmessagestest wunjoLibplugin)
 if (TARGET quickworkspacetest)
     target_link_libraries(quickworkspacetest wunjoLibplugin Qt${QT_MAJOR_VERSION}::Test)
+    qt_add_resources(quickworkspacetest "workspace_previews" PREFIX "/previews" BASE "${CMAKE_SOURCE_DIR}/data/previews"
+        FILES "${CMAKE_SOURCE_DIR}/data/previews/cut.jpg" "${CMAKE_SOURCE_DIR}/data/previews/motion.jpg")
     target_compile_definitions(quickworkspacetest PRIVATE WUNJO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
     set_tests_properties(quickworkspacetest PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
     set_tests_properties(quickpaneltest quickworkspacetest PROPERTIES ENVIRONMENT "QT_QUICK_CONTROLS_STYLE=WunjoStyle")

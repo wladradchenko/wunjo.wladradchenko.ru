@@ -512,8 +512,12 @@ bool Bin::processViewEvent(QEvent *event)
         if (m_itemView) {
             QModelIndex idx = m_itemView->indexAt(m_viewport->mapFromScene(mouseEvent->position()).toPoint());
             if (!idx.isValid()) {
-                // User double clicked on empty area
-                slotAddClip();
+                const auto scene = m_itemView->motionAt(m_viewport->mapFromScene(mouseEvent->position()).toPoint());
+                if (!scene.isEmpty()) {
+                    MotionWorkspace::current()->show(scene);
+                } else {
+                    slotAddClip();
+                }
             } else {
                 slotItemDoubleClicked(idx, m_viewport->mapFromScene(mouseEvent->position()).toPoint(), mouseEvent->modifiers());
             }
@@ -775,7 +779,9 @@ bool Bin::replaceSingleClip(const QString clipId, const QString &newUrl)
         sourceProps.insert(QStringLiteral("_fullreload"), QStringLiteral("1"));
         newProps.insert(QStringLiteral("resource"), newUrl);
         newProps.insert(QStringLiteral("wunjo:originalurl"), newUrl);
-        newProps.insert(QStringLiteral("wunjo:clipname"), QFileInfo(newUrl).fileName());
+        const QString scene = MotionWorkspace::sceneIdFromMedia(newUrl);
+        const bool sameScene = !scene.isEmpty() && scene == MotionWorkspace::sceneIdFromMedia(currentItem->url());
+        newProps.insert(QStringLiteral("wunjo:clipname"), sameScene ? currentItem->clipName() : QFileInfo(newUrl).fileName());
         newProps.insert(QStringLiteral("wunjo:proxy"), QStringLiteral("-"));
         newProps.insert(QStringLiteral("_fullreload"), QStringLiteral("1"));
         // Check if replacement clip is long enough
@@ -1786,11 +1792,26 @@ void Bin::slotInitView(QAction *action)
         }
     });
     connect(m_proxyModel.get(), &ProjectSortProxyModel::selectModel, this, &Bin::selectProxyModel);
+    auto *entries = m_itemView->entries();
+    connect(entries, &ProjectBinViewModel::currentRowChanged, this, [this, entries, count = 0, selected = false]() mutable {
+        const bool motionSelected = !entries->currentMotion().isEmpty();
+        if (count != entries->motionCount() || selected != motionSelected) {
+            count = entries->motionCount();
+            selected = motionSelected;
+            updateClipsCount();
+        }
+    });
     m_itemView->setProjectModel(m_proxyModel.get());
     m_itemView->setHasMedia(hasUserClip());
     connect(m_itemView, &ProjectBinView::itemClicked, this, [this](const QModelIndex &ix) {
         // Only a completed click on media should replace the bin with its preview.
         std::shared_ptr<AbstractProjectItem> item = m_itemModel->getBinItemByIndex(m_proxyModel->mapToSource(ix));
+        if (item && item->itemType() == AbstractProjectItem::ClipItem) {
+            const auto scene = MotionWorkspace::sceneIdFromMedia(std::static_pointer_cast<ProjectClip>(item)->url());
+            if (!scene.isEmpty() && MotionWorkspace::current()->previewFromBin(scene)) {
+                return;
+            }
+        }
         if (item && item->itemType() != AbstractProjectItem::FolderItem) {
             Monitor *monitor = pCore->getMonitor(Wunjo::ClipMonitor);
             if (!monitor->isActive()) {
@@ -2467,7 +2488,7 @@ void Bin::setupMenu()
     addClipMenu->addAction(motion);
     connect(motion, &QAction::triggered, this, [this]() {
         if (auto *workspace = MotionWorkspace::current()) {
-            workspace->show(ownerWindow());
+            workspace->show();
         }
     });
     setupAddClipAction(addClipMenu, ClipType::Animation, QStringLiteral("add_animation_clip"), i18n("Create Animation…"),
@@ -3517,7 +3538,7 @@ void Bin::slotOpenClipExtern()
     }
     const auto scene = MotionWorkspace::sceneIdFromMedia(clip->url());
     if (!scene.isEmpty()) {
-        MotionWorkspace::current()->show(ownerWindow(), scene);
+        MotionWorkspace::current()->show(scene);
         return;
     }
     QString errorString;
@@ -4631,13 +4652,15 @@ bool Bin::addProjectClipInFolder(const QString &path, const QString &sourceClipI
 void Bin::updateClipsCount()
 {
     int count = m_itemModel->clipsCount();
+    int selected = 0;
     if (m_itemView) {
+        count += m_itemView->entries()->motionCount();
+        selected = m_itemView->entries()->currentMotion().isEmpty() ? 0 : 1;
         m_itemView->setHasMedia(hasUserClip());
     }
     if (count < 2) {
         m_clipsCountMessage = QString();
     } else if (m_proxyModel) {
-        int selected = 0;
         const QModelIndexList indexes = m_proxyModel->selectionModel()->selection().indexes();
         for (const QModelIndex &ix : indexes) {
             if (ix.isValid() && ix.column() == 0) {
@@ -5291,6 +5314,16 @@ bool Bin::performDrag(const QModelIndexList indexes)
         return false;
     }
     auto *drag = new QDrag(dragSource());
+    const auto producers = QString::fromLatin1(mData->data(QStringLiteral("text/producerslist")));
+    if (indexes.size() == 1 && !producers.contains(QLatin1Char('/')) && !producers.startsWith(QLatin1Char('#'))) {
+        if (auto *motion = MotionWorkspace::current()) {
+            const auto scene = motion->staleScene(producers);
+            if (!scene.isEmpty()) {
+                mData->removeFormat(QStringLiteral("text/producerslist"));
+                mData->setData(QStringLiteral("text/wunjo-motion"), scene.toLatin1());
+            }
+        }
+    }
     mData->setData(QStringLiteral("text/binId"), dockName().toLatin1());
     drag->setMimeData(mData);
     QModelIndex ix = mapped.constFirst();

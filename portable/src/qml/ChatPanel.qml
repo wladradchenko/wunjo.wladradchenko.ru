@@ -20,6 +20,7 @@ Control {
     enum Page { Conversation, History, Skills, Loops, Models }
     property bool hintDismissed: false
     property bool thinking: false
+    property bool motionLayout: false
     property bool motionMode: false
     property var motionGuides: []
     readonly property string motionGuideNames: motionGuides.join(", ")

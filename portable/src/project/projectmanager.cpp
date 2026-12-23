@@ -18,6 +18,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "wunjosettings.h"
 #include "mainwindow.h"
 #include "monitor/monitormanager.h"
+#include "motion/motionworkspace.h"
 #include "monitor/monitorproxy.h"
 #include "profiles/profilemodel.hpp"
 #include "project/dialogs/archivecontroller.h"
@@ -427,7 +428,8 @@ bool ProjectManager::closeCurrentDocument(bool saveChanges, bool quit)
     if (quit && ((guiConstructed && !m_project) || (m_project && m_project->loading))) {
         return false;
     }
-    if ((m_project != nullptr) && m_project->isModified() && saveChanges && !m_project->loading) {
+    auto *motion = m_project ? m_project->findChild<MotionWorkspace *>() : nullptr;
+    if (m_project && (m_project->isModified() || (motion && motion->hasDraft())) && saveChanges && !m_project->loading) {
         QString message;
         if (m_project->url().isEmpty()) {
             message = i18n("Save changes to document?");
@@ -514,6 +516,9 @@ bool ProjectManager::closeCurrentDocument(bool saveChanges, bool quit)
 
 bool ProjectManager::saveFileAs(const QString &outputFileName, bool saveOverExistingFile, bool saveACopy)
 {
+    if (auto *motion = m_project->findChild<MotionWorkspace *>(); motion && !motion->saveDraft()) {
+        return false;
+    }
     // Disable autosave while saving
     const bool restartAutoSaveOnFailure = m_autoSaveTimer.isActive();
     m_autoSaveTimer.stop();

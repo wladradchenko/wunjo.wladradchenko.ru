@@ -7,5 +7,6 @@ INSTALL (FILES
     editing.json
     effects.json
     logging.json
+    motion.json
 DESTINATION ${KDE_INSTALL_DATADIR}${DATA_INSTALL_PREFIX}/layouts)
 

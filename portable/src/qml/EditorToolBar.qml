@@ -153,7 +153,7 @@ Pane {
                     function openMenu() { root.menuRequested(index, mapToItem(root, 0, height)) }
                     visible: (command?.visible ?? true) && (kind !== "meter" || root.showMeter)
                              && (!root.stacked || (kind !== "time" && kind !== "duration" && kind !== "separator"))
-                    property string symbol: modelData.symbol || root.backend.iconName(command)
+                    property string symbol: modelData.symbol || root.backend?.iconName(command) || ""
                     Connections {
                         target: item.command
                         function onChanged() {
@@ -167,6 +167,7 @@ Pane {
                     Layout.minimumWidth: Layout.preferredWidth
                     sourceComponent: {
                         switch (kind) {
+                        case "custom": return item.modelData.component
                         case "render": return renderButton
                         case "separator": return divider
                         case "spacer": return spacer

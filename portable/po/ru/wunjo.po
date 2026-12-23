@@ -53048,27 +53048,27 @@ msgstr "Прослушать пример"
 #~ msgid "Hue Shift Red"
 #~ msgstr "Смещение оттенка"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Motion Graphics"
 msgstr "Моушн-графика"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Save your changes and wait for any active render before switching scenes."
 msgstr "Сохраните изменения и дождитесь завершения рендеринга, прежде чем сменить сцену."
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
-msgid "Source saved. Render to update the clip."
-msgstr "Исходник сохранён. Обновите клип с помощью рендеринга."
+msgid "Source saved. Timeline clips update when you return to Editing."
+msgstr "Исходник сохранён. Клипы на монтажном столе обновятся при возврате в режим монтажа."
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Preparing the renderer…"
 msgstr "Подготовка к рендерингу…"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 msgid "Preparing preview…"
 msgstr "Подготовка предпросмотра…"
 
@@ -53080,102 +53080,102 @@ msgstr "Сохраните или отмените изменения в отк�
 msgid "Choose up to nine frames."
 msgstr "Выберите до девяти кадров."
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Another editor updated the scene. Your draft is still open."
 msgstr "Сцена изменена извне. Ваш черновик остался открытым."
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Choose a parent folder for the exported scene"
 msgstr "Выберите папку для экспорта сцены"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Exported %1."
 msgstr "Экспортировано в %1."
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Cannot export. Choose a writable folder without a subfolder of this name."
 msgstr "Не удалось экспортировать сцену. Выберите доступную для записи папку без подпапки с таким именем."
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Discard unsaved changes?"
 msgstr "Отменить несохранённые изменения?"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Discard changes and reload the file?"
 msgstr "Отменить изменения и заново открыть файл?"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Another render has started."
 msgstr "Запущен другой рендеринг."
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Rendering %1%"
 msgstr "Рендеринг %1%"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Clip updated in the project bin."
 msgstr "Клип обновлён в корзине проекта."
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Choose a scene"
 msgstr "Выберите сцену"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "New scene name"
 msgstr "Имя новой сцены"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "New scene"
 msgstr "Новая сцена"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Export source…"
 msgstr "Экспорт кода…"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Reload"
 msgstr "Обновить"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Create a new scene or open an existing one."
 msgstr "Создайте новую сцену или откройте существующую."
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Scene files"
 msgstr "Файлы сцены"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Add file"
 msgstr "Добавить файл"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Preview a frame"
 msgstr "Предпросмотр кадра"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Frame"
 msgstr "Кадр"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Save source"
 msgstr "Сохранить код"
@@ -53280,107 +53280,107 @@ msgstr "Откройте «Моушн-графика» и отрендерите
 msgid "Animate titles, charts and shapes"
 msgstr "Анимация титров, графиков и фигур"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Check controls.json and data.json."
 msgstr "Проверьте controls.json и data.json."
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Enter a number."
 msgstr "Введите число."
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Select an element"
 msgstr "Выбрать элемент"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Click an object in the preview or choose it from the list."
 msgstr "Нажмите на объект в кадре или выберите его из списка."
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 msgid "Duration must be greater than 0 and at most %1 seconds."
 msgstr "Укажите длительность больше 0 и до %1 секунд включительно."
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 msgid "Check motion.json."
 msgstr "Проверьте motion.json."
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 msgid "Delete composition?"
 msgstr "Удалить композицию?"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 msgid "Show transparency grid"
 msgstr "Показать сетку прозрачности"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 msgid "Hide transparency grid"
 msgstr "Скрыть сетку прозрачности"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 msgid "The checkerboard shows transparent areas in the preview only."
 msgstr "Шахматная сетка показывает прозрачные области только в окне предпросмотра."
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 msgid "The dark preview background stays transparent in the rendered clip."
 msgstr "Тёмный фон предпросмотра останется прозрачным в готовом клипе."
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 msgid "Previous frame"
 msgstr "Предыдущий кадр"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 msgid "Next frame"
 msgstr "Следующий кадр"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 msgid "Switch layout"
 msgstr "Сменить расположение панелей"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 msgid "Toggle code editor"
 msgstr "Свернуть или развернуть редактор кода"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 msgid "Composition"
 msgstr "Композиция"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 msgid "Click the background for composition settings."
 msgstr "Нажмите на фон, чтобы открыть параметры композиции."
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 msgid "Duration (s)"
 msgstr "Длительность (с)"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 msgid "Edit this object in the source."
 msgstr "Этот объект можно изменить в коде."
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 msgid "Rendering updates this clip in the bin and on the timeline."
 msgstr "Рендер обновит клип в корзине проекта и на таймлайне."
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 msgid "Render clip"
 msgstr "Рендер клипа"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 msgid "Composition actions"
 msgstr "Действия с композицией"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 msgid "Render all compositions"
 msgstr "Рендер всех композиций"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 msgid "Duplicate composition"
 msgstr "Копировать композицию"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 msgid "Delete composition"
 msgstr "Удалить композицию"
 
@@ -53457,37 +53457,37 @@ msgstr "Анимация текста, выделение слов и титры
 msgid "Another editor changed %1. Your draft is still open."
 msgstr "Другой редактор изменил файл %1. Ваш черновик остался открытым."
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Save source changes?"
 msgstr "Сохранить изменения в исходниках?"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Scroll tabs left"
 msgstr "Прокрутить вкладки влево"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Scroll tabs right"
 msgstr "Прокрутить вкладки вправо"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Undo last edit"
 msgstr "Отменить последнее изменение"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Redo last edit"
 msgstr "Повторить последнее изменение"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Select a scene file to edit it."
 msgstr "Выберите файл сцены для редактирования."
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Reload current file"
 msgstr "Загрузить текущий файл заново"
@@ -53639,82 +53639,156 @@ msgstr "Изображение можно заменить изображени�
 msgid "Choose a unique media alias starting with a letter. Use up to 64 Latin letters, digits, underscores or dashes."
 msgstr "Задайте уникальное имя для кода. Начните с буквы. Допустимы до 64 латинских букв, цифр, подчёркиваний и дефисов."
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Linked %1. Use the insert button in Media to add it to JSX."
 msgstr "Подключено %1. Для вставки в JSX используйте кнопку рядом с файлом в разделе «Мультимедиа»."
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Media unlinked. Update any remaining references in the code."
 msgstr "Связь удалена. Обновите оставшиеся ссылки в коде."
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Media replaced. Preview when your edits are ready."
 msgstr "Медиа заменено. Когда закончите правки, обновите предпросмотр."
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Drag one full image or video clip from the Project Bin."
 msgstr "Перетащите из корзины проекта одно изображение или видео целиком."
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Link media from the Project Bin"
 msgstr "Подключить медиа из корзины проекта"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "This clip is unavailable or unsupported."
 msgstr "Клип недоступен или его формат не поддерживается."
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Replace %1"
 msgstr "Заменить %1"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Search Project Bin"
 msgstr "Поиск в корзине проекта"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "No matching media. Import PNG, JPEG, MP4, MOV or M4V into the Project Bin."
 msgstr "Подходящих файлов нет. Добавьте PNG, JPEG, MP4, MOV или M4V в корзину проекта."
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Optional alias, e.g. dancer"
 msgstr "Имя для кода, например dancer (необязательно)"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Unlink media"
 msgstr "Отключить медиа"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Link"
 msgstr "Подключить"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Unlink %1? Code using this reference will need updating. The original stays in the Project Bin."
 msgstr "Отключить %1? Ссылки в коде потребуется обновить. Оригинал останется в корзине проекта."
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Media offline"
 msgstr "Файл недоступен"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Insert at cursor"
 msgstr "Вставить в позицию курсора"
 
-#: src/qml/MotionWindow.qml
+#: src/qml/MotionEditor.qml
 #, kde-format
 msgid "Replace media"
 msgstr "Заменить медиа"
+
+#: src/layouts/layoutcollection.cpp
+msgctxt "Short layout name for motion graphics interface"
+msgid "Motion"
+msgstr "Анимация"
+
+#: src/mainwindow.cpp
+msgid "Motion Compositions"
+msgstr "Композиции Motion"
+
+#: src/mainwindow.cpp
+msgid "Motion Files"
+msgstr "Файлы Motion"
+
+#: src/mainwindow.cpp
+msgid "Motion Preview"
+msgstr "Просмотр Motion"
+
+#: src/mainwindow.cpp
+msgid "Motion Code"
+msgstr "Код Motion"
+
+#: src/mainwindow.cpp
+msgid "Motion Parameters"
+msgstr "Параметры Motion"
+
+#: src/qml/ProjectBinWorkspace.qml
+msgid "Double-click to edit or drag to a video track to render."
+msgstr "Дважды щёлкните для редактирования или перетащите на видеодорожку для рендеринга."
+
+#: src/qml/MotionImportDialog.qml
+msgid "Render motion clip"
+msgstr "Рендеринг клипа Motion"
+
+#: src/motion/motionworkspace.cpp
+msgid "Drop the composition on an unlocked video track."
+msgstr "Перетащите композицию на незаблокированную видеодорожку."
+
+#: src/motion/motionworkspace.cpp
+msgid "Wait for the current render to finish."
+msgstr "Дождитесь завершения рендеринга."
+
+#: src/motion/motionworkspace.cpp
+msgid "Resolve the unsaved changes in Motion before rendering."
+msgstr "Сохраните или отмените изменения в Motion перед рендерингом."
+
+#: src/motion/motionworkspace.cpp
+msgid "Invalid composition."
+msgstr "Некорректная композиция."
+
+#: src/qml/MotionImportDialog.qml
+msgid "Waiting to pre-render changes"
+msgstr "Ожидание пререндера изменений"
+
+#: src/qml/MotionImportDialog.qml
+msgid "Pre-rendering changes for the timeline"
+msgstr "Пререндер изменений для таймлайна"
+
+#: src/qml/MotionImportDialog.qml
+msgid "Updating clips on the timeline"
+msgstr "Обновление клипов на таймлайне"
+
+#: src/qml/MotionImportDialog.qml
+msgid "Hide progress"
+msgstr "Скрыть прогресс"
+
+#: src/qml/MotionImportDialog.qml
+msgid "Could not update timeline clips"
+msgstr "Не удалось обновить клипы на таймлайне"
+
+#: src/motion/motionworkspace.cpp
+#, kde-format
+msgid "Could not update %1 on the timeline. %2"
+msgstr "Не удалось обновить «%1» на монтажном столе. %2"

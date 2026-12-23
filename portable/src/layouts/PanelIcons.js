@@ -11,6 +11,8 @@ const icons = {
     subtitles: "text-plain", mixer: "view-media-equalizer", timeremap: "speedometer",
     textedit: "text-speak", screengrab: "media-record", audiospectrum: "wunjo-show-audiothumb",
     vectorscope: "color-picker", waveform: "wunjo-analysis", histogram: "view-list-tree",
+    motion_scenes: "motion_path_animations", motion_files: "folder-open", motion_code: "text-plain",
+    motion_preview: "video-television", motion_parameters: "adjustlevels",
     rgb_parade: "colormanagement"
 }
 

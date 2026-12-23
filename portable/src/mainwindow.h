@@ -271,6 +271,7 @@ private:
     ScopeManager *m_scopesManager{nullptr};
     EditorDockArea *mainDockWindow{nullptr};
     EditorShell *m_shell{nullptr};
+    QVariantMap m_motionSurfaces;
     CommandLayout *m_layout{nullptr};
     void plugActionList(const QString &name, const QList<QAction *> &actions);
     void unplugActionList(const QString &name);
