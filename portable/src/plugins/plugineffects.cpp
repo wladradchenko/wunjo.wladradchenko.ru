@@ -145,7 +145,7 @@ int declaredActions(const PluginManifest &plugin)
     } else if (plugin.hasTarget(QStringLiteral("video")) || plugin.hasTarget(QStringLiteral("audio")) || plugin.hasTarget(QStringLiteral("face"))) {
         clipActions = 1;
     }
-    return clipActions + int(plugin.generators().size());
+    return clipActions + int(plugin.generators().size()) + int(plugin.prompts().size());
 }
 
 QAction *addToMenu(MenuModel *menu, const PluginManifest &plugin, const QList<MenuEntry> &entries)

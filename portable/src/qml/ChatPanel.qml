@@ -77,6 +77,12 @@ Control {
         controller.startNewSession()
     }
 
+    function preparePluginPrompt(text: string, hint: string) {
+        motionMode = false
+        showConversation()
+        composer.preparePluginPrompt(text, hint)
+    }
+
     function prepareEdit(text: string) {
         if (!composer.draft.length) composer.insertTranscript(text)
     }

@@ -102,14 +102,10 @@ private:
     QActionGroup *m_targetsGroup{nullptr};
     MenuModel *m_thumbsMenu;
     MenuModel *m_addClipMenu;
-    /** @brief "Artificial Intelligence" on an empty spot: the generators, each
-     *  opening its card in the chat. Rebuilt on every show, hidden when no
-     *  generator is installed. */
-    MenuModel *m_generateMenu{nullptr};
-    /** @brief Fill @p menu with an entry per installed generator: its card,
-     *  or a submenu of its cards. */
+    /** @brief Plugins available without a clip. Rebuilt for each popup. */
+    MenuModel *m_chatMenu{nullptr};
     void refreshMarkerMenu();
-    void addGeneratorEntries(MenuModel *menu);
+    void addChatEntries(MenuModel *menu);
     void addClipPlugins(MenuModel *menu, int cid, bool video, bool audio, bool multiple);
     void refreshMonitorActions();
     bool monitorContextCurrent();

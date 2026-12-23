@@ -746,6 +746,8 @@ public Q_SLOTS:
     Q_SCRIPTABLE QString scriptOnlineSearchAnswer(int request);
     Q_SCRIPTABLE int scriptOnlineImport(const QString &service, const QString &itemId, const QString &version);
     Q_SCRIPTABLE QString scriptOnlineImportAnswer(int request);
+    /** @brief Insert an editable plugin draft without sending it. */
+    void openPluginPrompt(const QString &text, const QString &hint);
     /** @brief Put the form of the generator @p pluginId in the chat and bring
      *  the chat forward, for the user to fill in. */
     QString openGeneratorCard(const QString &pluginId, const QString &generatorId, const QJsonObject &values = {}, bool byAssistant = false);

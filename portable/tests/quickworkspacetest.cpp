@@ -1237,6 +1237,28 @@ TEST_CASE("Quick docks preserve project edits, column settings and panel state",
     REQUIRE(thread->isVisible());
     CHECK(thread->property("count").toInt() == 0);
     REQUIRE(chat->rootObject()->setProperty("draft", QString()));
+    const auto preparePrompt = [&](const QString &text) {
+        REQUIRE(QMetaObject::invokeMethod(chat->rootObject(), "preparePluginPrompt", Q_ARG(QString, text), Q_ARG(QString, u"Describe the action."_s)));
+        CHECK_FALSE(chat->rootObject()->property("motionMode").toBool());
+        CHECK(thread->property("count").toInt() == 0);
+        return chat->rootObject()->property("draft").toString();
+    };
+    REQUIRE(QMetaObject::invokeMethod(chat->rootObject(), "prepareMotion"));
+    auto *promptHint = chat->rootObject()->findChild<QQuickItem *>(u"pluginPromptHint"_s);
+    REQUIRE(promptHint);
+    CHECK(preparePrompt(u"Create."_s) == u"Create. ");
+    CHECK(promptHint->isVisible());
+    REQUIRE(chat->rootObject()->setProperty("draft", u"Create. A chase"_s));
+    CHECK_FALSE(promptHint->isVisible());
+    CHECK(preparePrompt(u"Create."_s) == u"Create. A chase");
+    CHECK(preparePrompt(u"Create."_s) == u"Create. A chase");
+    CHECK(preparePrompt(u"Edit."_s) == u"Edit. A chase");
+    auto *chatInput = chat->rootObject()->findChild<QQuickItem *>(u"chatInput"_s);
+    REQUIRE(chatInput);
+    CHECK(chatInput->property("cursorPosition").toInt() == chatInput->property("length").toInt());
+    REQUIRE(chat->rootObject()->setProperty("draft", u"Edited. A chase"_s));
+    CHECK(preparePrompt(u"Render."_s) == u"Render. Edited. A chase");
+    REQUIRE(chat->rootObject()->setProperty("draft", QString()));
     const QVariantMap selection{{u"selected"_s, true}, {u"name"_s, u"Scene.mp4"_s}};
     const QVariantMap chatTimeline{{u"chatContext"_s, selection}};
     REQUIRE(chat->rootObject()->setProperty("projectMonitor", QVariantMap{{u"timeline"_s, chatTimeline}}));

@@ -1,6 +1,6 @@
 """AI plugins (.wunjoplugin): discover option schemas and run headless.
 
-Plugins are user-installed processors (video/audio/face/generator). Each
+Plugins are user-installed processors (video/audio/face/generator/prompt). Each
 declares its options in its manifest; list_plugins exposes those schemas so
 the assistant can fill parameters and launch jobs without any dialog.
 """
@@ -197,6 +197,9 @@ def register(mcp, helpers):
             something from nothing (a voiceover from a text): each entry is a
             card in the chat, with its own id and fields. generator_card_create
             puts one there filled in, generator_card_run presses its Generate.
+          - a "prompt" command puts editable text in the chat. Follow the
+            named plugin's skills and call run_plugin with their params.
+            Omit clip and action for a new scene.
           - only a plugin without effects is launched with run_plugin.
           - a plugin with "guidance" brings skills and loops on how its cards
             and effects are best used; read them (get_skill, get_loop) before

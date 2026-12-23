@@ -26,10 +26,13 @@ QList<QPair<QString, QString>> PluginAbout::usageSteps(const PluginManifest &man
             ? i18n("a video or audio clip")
             : (targets.contains(QLatin1String("video")) ? i18n("a video clip") : i18n("an audio clip"));
         steps.append({i18n("Select a clip on the timeline"),
-                      i18n("Right-click %1 and choose this plugin from the Artificial Intelligence submenu.", kind)});
+                      i18n("Right-click %1 and choose this plugin from the Plugins submenu.", kind)});
     }
     if (targets.contains(QLatin1String("generator"))) {
-        steps.append({i18n("Run it from the Artificial Intelligence menu"), i18n("What it makes lands in the project bin.")});
+        steps.append({i18n("Run it from the Plugins menu"), i18n("What it makes lands in the project bin.")});
+    }
+    if (!manifest.prompts().isEmpty()) {
+        steps.append({i18n("Start a chat prompt"), i18n("Right-click the timeline, choose this plugin under Plugins, then complete the draft and send it.")});
     }
     if (!effects.isEmpty()) {
         QStringList names;

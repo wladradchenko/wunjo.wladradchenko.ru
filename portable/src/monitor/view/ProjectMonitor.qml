@@ -134,7 +134,7 @@ Item {
                 color: K.WunjoSettings.overlayColor
                 overlayType: root.overlayType
             }
-            // Face detection results (Artificial Intelligence > Detect Faces);
+            // Face detection results (Plugins > Detect Faces);
             // clicking a box opens the face actions menu
             Repeater {
                 model: root.controller.detectedFaces

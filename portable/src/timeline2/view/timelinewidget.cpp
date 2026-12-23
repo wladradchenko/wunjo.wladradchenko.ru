@@ -84,6 +84,15 @@ ClipTargets clipTargets(const std::shared_ptr<TimelineItemModel> &model, int cid
     return {true, source && (source->hasAudioAndVideo() || source->clipType() == ClipType::Audio)};
 }
 
+QList<PluginEffects::MenuEntry> promptEntries(const PluginManifest &plugin)
+{
+    QList<PluginEffects::MenuEntry> entries;
+    for (const auto &prompt : plugin.prompts()) {
+        entries.append(PluginEffects::MenuEntry{prompt.title, [prompt]() { pCore->window()->openPluginPrompt(prompt.text, prompt.hint); }, prompt.id});
+    }
+    return entries;
+}
+
 /** @brief A menu entry per card of @p plugin, each opening it in the chat. */
 QList<PluginEffects::MenuEntry> cardEntries(const PluginManifest &plugin, bool quickActions = false)
 {
@@ -217,18 +226,15 @@ void TimelineWidget::setTimelineMenu(MenuModel *clipMenu, MenuModel *composition
 
     m_timelineMenu->addMenu(m_favCompositions);
     m_timelineMenu->addMenu(m_addClipMenu);
-    m_generateMenu = new MenuModel(i18n("Artificial Intelligence"), m_favEffects);
-    m_generateMenu->menuAction()->setIcon(QIcon::fromTheme(QStringLiteral("tools-wizard")));
-    m_timelineMenu->addMenu(m_generateMenu);
+    m_chatMenu = new MenuModel(i18n("Plugins"), m_favEffects);
+    m_chatMenu->menuAction()->setIcon(QIcon::fromTheme(QStringLiteral("plugins")));
+    m_timelineMenu->addMenu(m_chatMenu);
 }
 
-void TimelineWidget::addGeneratorEntries(MenuModel *menu)
+void TimelineWidget::addChatEntries(MenuModel *menu)
 {
-    // A generator makes something from nothing, so it is offered wherever the
-    // user right-clicks. Its result goes where the playhead is when Generate
-    // is pressed; the card it opens is only where it is set up.
-    for (const PluginManifest &plugin : PluginManager::instance().pluginsForTarget(QStringLiteral("generator"))) {
-        PluginEffects::addToMenu(menu, plugin, cardEntries(plugin, menu == m_monitorMenu));
+    for (const auto &plugin : PluginManager::instance().installedPlugins()) {
+        PluginEffects::addToMenu(menu, plugin, promptEntries(plugin) + cardEntries(plugin, menu == m_monitorMenu));
     }
 }
 
@@ -320,7 +326,7 @@ void TimelineWidget::showClipMenu(int cid, bool aiOnly)
             ac->setVisible(true);
         }
     }
-    // AI submenu: video tools only on clips with video, audio tools only on
+    // Plugins submenu: video tools only on clips with video, audio tools only on
     // clips that carry sound
     const QString binId = model()->getClipBinId(cid);
     const QList<QAction *> menuActions = m_timelineClipMenu->actions();
@@ -366,7 +372,7 @@ void TimelineWidget::addClipPlugins(MenuModel *aiMenu, int cid, bool video, bool
     //
     // The submenu is one object shared by every timeline tab — each
     // TimelineWidget copies the actions of the clip menu, not the menu
-    // behind "Artificial Intelligence". So what a closed tab (or another
+    // behind "Plugins". So what a closed tab (or another
     // open project) appended is still in it, and a list kept per widget
     // cannot remove it: every timeline that ever showed this menu left a
     // block of its own behind. Clear by the mark instead of by owner.
@@ -468,6 +474,8 @@ void TimelineWidget::addClipPlugins(MenuModel *aiMenu, int cid, bool video, bool
                 }
             };
         }
+        // A draft needs no Python environment and must never launch a clip job.
+        entries += promptEntries(plugin);
         const auto clipActionCount = entries.size();
         if (aiMenu != m_monitorMenu) {
             entries += cardEntries(plugin);
@@ -542,7 +550,7 @@ void TimelineWidget::refreshMonitorActions()
             m_monitorMenu->addAction(pCore->commands().action(QStringLiteral("audio_recognition")));
         }
     } else if (ids.isEmpty()) {
-        addGeneratorEntries(m_monitorMenu);
+        addChatEntries(m_monitorMenu);
         m_monitorMenu->addAction(pCore->commands().action(QStringLiteral("add_clip")));
     }
     m_monitorMenu->addAction(QIcon::fromTheme(QStringLiteral("plugins")), i18n("Plugins"), this, [filter]() {
@@ -585,7 +593,7 @@ void TimelineWidget::updateChatContext(const QString &name)
     };
 
     // Keep one command per plugin before offering a second. Use only the
-    // leading clip entries on a selection, never generators or update links.
+    // clip actions and prompts on a selection, excluding generator cards and update links.
     auto actions = m_monitorMenu->actions();
     actions.removeLast(); // Settings already have a dedicated button in the chat header.
     QList<QList<QAction *>> rounds;
@@ -829,10 +837,10 @@ void TimelineWidget::showTimelineMenu()
         });
         QObject::disconnect(m_addMenuConnection);
     });
-    if (m_generateMenu) {
-        PluginEffects::clearMenuEntries(m_generateMenu);
-        addGeneratorEntries(m_generateMenu);
-        m_generateMenu->menuAction()->setVisible(!m_generateMenu->isEmpty());
+    if (m_chatMenu) {
+        PluginEffects::clearMenuEntries(m_chatMenu);
+        addChatEntries(m_chatMenu);
+        m_chatMenu->menuAction()->setVisible(!m_chatMenu->isEmpty());
     }
     QuickMenu::popup(m_timelineMenu, rootObject(), m_clickPos);
 }

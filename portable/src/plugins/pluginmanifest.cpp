@@ -40,7 +40,7 @@ const QStringList kKinds = {QStringLiteral("api"), QStringLiteral("local")};
 // the coupling. Every plugin owns its own now.
 const QStringList kVenvs = {QStringLiteral("private")};
 const QStringList kTargets = {QStringLiteral("video"), QStringLiteral("audio"), QStringLiteral("face"), QStringLiteral("generator"),
-                              QStringLiteral("agent")};
+                              QStringLiteral("prompt"), QStringLiteral("agent")};
 const QStringList kKnownOs = {QStringLiteral("linux"), QStringLiteral("windows"), QStringLiteral("macos")};
 } // namespace
 
@@ -293,7 +293,7 @@ PluginManifest PluginManifest::fromDir(const QString &dir, bool checkFolderName)
         m.m_errors << i18n("'generate' must be a list of cards");
     }
     QSet<QString> generatorIds;
-    static const QRegularExpression generatorIdRx(QStringLiteral("^[a-z0-9][a-z0-9-]*$"));
+    static const QRegularExpression commandIdRx(QStringLiteral("^[a-z0-9][a-z0-9-]*$"));
     for (const QJsonValue &cardValue : generateValue.toArray()) {
         const QJsonObject card = cardValue.toObject();
         PluginGenerator generator;
@@ -361,7 +361,7 @@ PluginManifest PluginManifest::fromDir(const QString &dir, bool checkFolderName)
                 generator.actions.append(action);
             }
         }
-        if (!generatorIdRx.match(generator.id).hasMatch()) {
+        if (!commandIdRx.match(generator.id).hasMatch()) {
             m.m_errors << i18n("every 'generate' card needs an 'id' of lowercase letters, digits and dashes");
             continue;
         }
@@ -378,6 +378,47 @@ PluginManifest PluginManifest::fromDir(const QString &dir, bool checkFolderName)
         }
         generatorIds.insert(generator.id);
         m.m_generators.append(generator);
+    }
+
+    const auto prompts = root.value(QStringLiteral("prompts"));
+    if (!prompts.isUndefined() && !prompts.isArray()) {
+        m.m_errors << i18n("'prompts' must be a list");
+    }
+    if (!prompts.toArray().isEmpty() && !m.hasTarget(QStringLiteral("prompt"))) {
+        m.m_errors << i18n("'prompts' requires the 'prompt' target");
+    }
+    QSet<QString> promptIds;
+    for (const auto &value : prompts.toArray()) {
+        const auto command = value.toObject();
+        const auto id = command.value(QStringLiteral("id")).toString();
+        if (!commandIdRx.match(id).hasMatch() || promptIds.contains(id)) {
+            m.m_errors << i18n("Every prompt needs a unique id of lowercase letters, digits and dashes.");
+            continue;
+        }
+        promptIds.insert(id);
+        const auto translated = [&command](const QString &key) {
+            const auto fallback = command.value(key).toString().trimmed();
+            if (!fallback.isEmpty()) {
+                const auto languages = KLocalizedString::languages();
+                for (const auto &language : languages) {
+                    const auto code = language.section(QLatin1Char('_'), 0, 0).section(QLatin1Char('-'), 0, 0);
+                    const auto text = command.value(key + QLatin1Char('[') + code + QLatin1Char(']')).toString().trimmed();
+                    if (!text.isEmpty()) {
+                        return text;
+                    }
+                }
+            }
+            return fallback;
+        };
+        PluginPrompt prompt{id, translated(QStringLiteral("title")), translated(QStringLiteral("text")), translated(QStringLiteral("hint"))};
+        if (prompt.title.isEmpty() || prompt.text.isEmpty()) {
+            m.m_errors << i18n("Prompt '%1' needs a title and text.", id);
+            continue;
+        }
+        m.m_prompts.append(prompt);
+    }
+    if (m.hasTarget(QStringLiteral("prompt")) && m.m_prompts.isEmpty()) {
+        m.m_errors << i18n("A prompt plugin needs at least one command in 'prompts'.");
     }
 
     // Effects the plugin brings along. They are read here rather than at install
@@ -586,7 +627,7 @@ PluginManifest PluginManifest::fromDir(const QString &dir, bool checkFolderName)
     } else {
         for (const QString &target : std::as_const(m.m_targets)) {
             if (!kTargets.contains(target)) {
-                m.m_errors << i18n("target must be one of video, audio, face, generator, agent");
+                m.m_errors << i18n("target must be one of video, audio, face, generator, prompt, agent");
                 break;
             }
         }
@@ -918,6 +959,8 @@ QVariantList PluginManifest::summaryFields() const
             targetLabels << i18n("Detected faces");
         } else if (target == QLatin1String("generator")) {
             targetLabels << i18n("Media generation");
+        } else if (target == QLatin1String("prompt")) {
+            targetLabels << i18n("Chat prompts");
         } else if (target == QLatin1String("agent")) {
             targetLabels << i18n("The chat assistant");
         }

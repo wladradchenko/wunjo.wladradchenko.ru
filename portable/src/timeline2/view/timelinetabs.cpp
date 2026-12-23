@@ -439,11 +439,10 @@ void TimelineTabs::buildClipMenu()
         m_timelineClipMenu = new MenuModel(this);
     }
     KActionCollection *coll = pCore->commands().actionCollection();
-    // [Wunjo] AI tools sit at the top of the clip menu, spelled out in full
-    // so they catch the eye; every AI plugin gathers here. Video tools are
-    // hidden on audio clips and vice versa (see TimelineWidget::showClipMenu).
-    MenuModel *aiMenu = new MenuModel(i18n("Artificial Intelligence"), m_timelineClipMenu);
-    aiMenu->menuAction()->setIcon(QIcon::fromTheme(QStringLiteral("tools-wizard")));
+    // Keep the internal menu identifier for existing layouts. TimelineWidget
+    // filters clip actions and adds the installed plugins on each popup.
+    MenuModel *aiMenu = new MenuModel(i18n("Plugins"), m_timelineClipMenu);
+    aiMenu->menuAction()->setIcon(QIcon::fromTheme(QStringLiteral("plugins")));
     aiMenu->menuAction()->setObjectName(QStringLiteral("ai_menu"));
     if (QAction *maskAction = coll->action(QStringLiteral("ai_object_mask"))) {
         aiMenu->addAction(maskAction);

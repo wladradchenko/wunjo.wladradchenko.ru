@@ -5,7 +5,6 @@
 
 pragma ComponentBehavior: Bound
 
-import QtQuick.Controls 2.15
 import QtQuick 2.15
 
 import org.kde.ki18n
@@ -19,7 +18,6 @@ Rectangle {
     required property K.MonitorProxy monitorController
     required property int duration
 
-    property bool showZoneTooltip: true
     property bool containsMouse: rulerMouseArea.containsMouse
     property int mouseRulerPos: 0
     property bool seeking: false
@@ -149,10 +147,6 @@ Rectangle {
         playhead.opacity = seekingFinished ? 1 : 0.5
     }
 
-    Timer {
-        id: zoneToolTipTimer
-        interval: 3000; running: false;
-    }
     function forceRepaint()
     {
         ruler.color = activePalette.base
@@ -173,16 +167,6 @@ Rectangle {
         anchors.bottom: parent.bottom
         height: ruler.height / 2
         opacity: 0.8
-        onXChanged: {
-            if (zone.visible) {
-                zoneToolTipTimer.start()
-            }
-        }
-        onWidthChanged: {
-            if (zone.visible) {
-                zoneToolTipTimer.start()
-            }
-        }
     }
 
     // frame ticks
@@ -243,25 +227,6 @@ Rectangle {
         }
         onExited: {
             ruler.monitorController.setWidgetKeyBinding();
-        }
-    }
-    // Zone duration indicator
-    Rectangle {
-        visible: ruler.showZoneTooltip && (zone.zoneHovered || zoneToolTipTimer.running)
-        width: inLabel.contentWidth + 4
-        height: inLabel.contentHeight + 2
-        property int centerPos: zone.x + zone.width / 2 - inLabel.contentWidth / 2
-        x: centerPos < 0 ? 0 : centerPos > ruler.width - inLabel.contentWidth ? ruler.width - inLabel.contentWidth - 2 : centerPos
-        color: activePalette.alternateBase
-        anchors.bottom: ruler.top
-        Label {
-            id: inLabel
-            anchors.fill: parent
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignBottom
-            text: trimInMouseArea.containsMouse || trimInMouseArea.pressed ? ruler.monitorController.toTimecode(ruler.monitorController.zoneIn) + '>' + ruler.monitorController.toTimecode(ruler.monitorController.zoneOut - ruler.monitorController.zoneIn) : trimOutMouseArea.containsMouse || trimOutMouseArea.pressed ? ruler.monitorController.toTimecode(ruler.monitorController.zoneOut - ruler.monitorController.zoneIn) + '<' + ruler.monitorController.toTimecode(ruler.monitorController.zoneOut - 1) : ruler.monitorController.toTimecode(ruler.monitorController.zoneOut - ruler.monitorController.zoneIn)
-            font: K.UiUtils.fixedFont
-            color: activePalette.text
         }
     }
     K.TimelinePlayhead {

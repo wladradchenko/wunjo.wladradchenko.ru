@@ -106,7 +106,7 @@ Item {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     bottomPadding: others.visible ? 0 : 5
-                    text: root.panel.motionMode ? KI18n.i18n("What would you like to animate?") : start.context.name || (start.context.selected ? KI18n.i18n("Artificial Intelligence")
+                    text: root.panel.motionMode ? KI18n.i18n("What would you like to animate?") : start.context.name || (start.context.selected ? KI18n.i18n("Plugins")
                           : start.editing ? KI18n.i18n("What would you like to edit?") : KI18n.i18n("What would you like to create?"))
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap

@@ -1204,8 +1204,8 @@ Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                     width: 30
                     height: Math.min(30, parent.height)
-                    symbol: "tools-wizard"
-                    label: KI18n.i18n("Artificial Intelligence")
+                    symbol: "plugins"
+                    label: KI18n.i18n("Plugins")
                     background: Rectangle {
                         radius: 6
                         color: Qt.alpha(activePalette.accent, intelligence.hovered ? 0.27 : 0.14)

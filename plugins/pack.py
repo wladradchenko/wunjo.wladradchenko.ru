@@ -38,7 +38,7 @@ KINDS = {"api", "local"}
 # the rest. uv builds a private environment from cache fast enough that there
 # is no reason to share one.
 VENVS = {"private"}
-TARGETS = {"video", "audio", "face", "generator", "agent"}
+TARGETS = {"video", "audio", "face", "generator", "prompt", "agent"}
 # What a downloaded weight may be wrapped in. Runtimes ship as release archives
 # — tarballs on Linux, zips on Windows — so a weight is not always one file.
 UNPACK_KINDS = {"zip", "tar.gz"}
@@ -276,9 +276,31 @@ def validate(plugin_dir):
             errors.append("variant '%s': min_vram_gb must be a number" % variant["id"])
         if "cpu_ok" in variant and not isinstance(variant["cpu_ok"], bool):
             errors.append("variant '%s': cpu_ok must be true or false" % variant["id"])
+    targets = manifest.get("target") if isinstance(manifest.get("target"), list) else [manifest.get("target")]
+    prompts = manifest.get("prompts", [])
+    if not isinstance(prompts, list):
+        errors.append("'prompts' must be a list")
+        prompts = []
+    if "prompt" in targets and not prompts:
+        errors.append("a prompt plugin needs at least one command in 'prompts'")
+    if prompts and "prompt" not in targets:
+        errors.append("'prompts' requires the 'prompt' target")
+    prompt_ids = set()
+    for command in prompts:
+        if not isinstance(command, dict) or not isinstance(command.get("id"), str) or not re.fullmatch(
+                r"[a-z0-9][a-z0-9-]*", command["id"]):
+            errors.append("every prompt needs an id of lowercase letters, digits and dashes")
+            continue
+        key = command["id"]
+        if key in prompt_ids:
+            errors.append("prompt '%s' is declared twice" % key)
+        prompt_ids.add(key)
+        for field in ("title", "text"):
+            if not isinstance(command.get(field), str) or not command[field].strip():
+                errors.append("prompt '%s' needs a non-empty '%s'" % (key, field))
+
     # A generator is run from a card in the chat, and the card is its form. A
     # plugin that makes several things brings a card for each, like effects.
-    targets = manifest.get("target") if isinstance(manifest.get("target"), list) else [manifest.get("target")]
     generate = manifest.get("generate")
     if generate is not None and not isinstance(generate, list):
         errors.append("'generate' must be a list of cards: [{\"id\", \"title\", \"fields\"}]")

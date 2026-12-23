@@ -88,6 +88,7 @@ Control {
                         {key: "audio", text: KI18n.i18n("Audio")},
                         {key: "generator", text: KI18n.i18n("Generators")},
                         {key: "face", text: KI18n.i18n("Face")},
+                        {key: "prompt", text: KI18n.i18n("Prompts")},
                         {key: "agent", text: KI18n.i18n("Agent")}
                     ]
                     delegate: ToolButton {

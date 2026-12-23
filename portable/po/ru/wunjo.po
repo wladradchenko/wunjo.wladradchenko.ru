@@ -14532,19 +14532,35 @@ msgstr "аудиоклип"
 msgid "Select a clip on the timeline"
 msgstr "Выберите клип на монтажном столе"
 
-#: src/plugins/pluginaboutdialog.cpp:64
+#: src/plugins/pluginabout.cpp
 #, kde-format
-msgid ""
-"Right-click %1 and choose this plugin from the Artificial Intelligence "
-"submenu."
-msgstr ""
-"Щёлкните правой кнопкой мыши %1 и выберите этот плагин в подменю "
-"«Искусственный интеллект»."
+msgid "Right-click %1 and choose this plugin from the Plugins submenu."
+msgstr "Щёлкните правой кнопкой мыши %1 и выберите этот плагин в подменю «Плагины»."
 
-#: src/plugins/pluginaboutdialog.cpp:67
+#: src/plugins/pluginabout.cpp
 #, kde-format
-msgid "Run it from the Artificial Intelligence menu"
-msgstr "Запустите его из меню «Искусственный интеллект»"
+msgid "Run it from the Plugins menu"
+msgstr "Запустите его из меню «Плагины»"
+
+#: src/plugins/pluginabout.cpp
+#, kde-format
+msgid "Start a chat prompt"
+msgstr "Подготовьте запрос в чате"
+
+#: src/plugins/pluginabout.cpp
+#, kde-format
+msgid "Right-click the timeline, choose this plugin under Plugins, then complete the draft and send it."
+msgstr "Щёлкните правой кнопкой мыши по монтажному столу, выберите этот плагин в меню «Плагины», дополните запрос в чате и отправьте его."
+
+#: src/qml/PluginsSettings.qml
+#, kde-format
+msgid "Prompts"
+msgstr "Запросы"
+
+#: src/plugins/pluginmanifest.cpp
+#, kde-format
+msgid "Chat prompts"
+msgstr "Запросы для чата"
 
 #: src/plugins/pluginaboutdialog.cpp:67
 #, kde-format
@@ -15055,10 +15071,35 @@ msgstr "venv должен быть 'private'"
 msgid "missing required field 'target'"
 msgstr "отсутствует обязательное поле 'target'"
 
-#: src/plugins/pluginmanifest.cpp:433
+#: src/plugins/pluginmanifest.cpp
 #, kde-format
-msgid "target must be one of video, audio, face, generator, agent"
-msgstr "target должен быть одним из: video, audio, face, generator, agent"
+msgid "target must be one of video, audio, face, generator, prompt, agent"
+msgstr "Допустимые значения target — video, audio, face, generator, prompt, agent"
+
+#: src/plugins/pluginmanifest.cpp
+#, kde-format
+msgid "'prompts' must be a list"
+msgstr "Значением «prompts» должен быть список"
+
+#: src/plugins/pluginmanifest.cpp
+#, kde-format
+msgid "'prompts' requires the 'prompt' target"
+msgstr "Для «prompts» укажите «prompt» в поле target"
+
+#: src/plugins/pluginmanifest.cpp
+#, kde-format
+msgid "Every prompt needs a unique id of lowercase letters, digits and dashes."
+msgstr "Каждому запросу нужен уникальный идентификатор из строчных латинских букв, цифр и дефисов."
+
+#: src/plugins/pluginmanifest.cpp
+#, kde-format
+msgid "Prompt '%1' needs a title and text."
+msgstr "Для запроса «%1» нужны название и текст."
+
+#: src/plugins/pluginmanifest.cpp
+#, kde-format
+msgid "A prompt plugin needs at least one command in 'prompts'."
+msgstr "Добавьте хотя бы одну команду в список «prompts»."
 
 #: src/plugins/pluginmanifest.cpp:441
 #, kde-format

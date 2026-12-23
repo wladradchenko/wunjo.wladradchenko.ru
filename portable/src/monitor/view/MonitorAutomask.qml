@@ -385,7 +385,6 @@ Item {
     }
     MonitorRuler {
         id: clipMonitorRuler
-        showZoneTooltip: false
         anchors {
             left: root.left
             right: root.right

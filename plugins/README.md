@@ -41,7 +41,7 @@ install from the `models` URLs (keeps archives small and licensing clean).
 | `homepage` | string | no | URL shown in the importer. |
 | `kind` | enum | yes | `api` (calls a paid HTTP provider) or `local` (runs models on this machine). Drives key handling; the environment is chosen by `venv` below. |
 | `venv` | enum | no | `private` (**default**) ⇒ the plugin gets its own environment `venv-<id>`, isolated from everything else. `shared` ⇒ it reuses the global `venv`. Keep the default; pick `shared` only for light, conflict-free deps you have vetted — populating the global venv is a rare, manual act, not something a downloaded plugin should assume. |
-| `target` | enum | yes | `video`, `audio`, `face`, `generator`, or `agent` — decides where the plugin appears (see below). |
+| `target` | enum | yes | `video`, `audio`, `face`, `generator`, `prompt`, or `agent` — decides where the plugin appears (see below). |
 | `entry` | string | yes | Entry script relative to the plugin root. |
 | `library` | string | no | A JSON file describing the user's own files in the plugin's cloud, listed on the *Online Resources* tab (see *Files in the cloud*, since 3.1). |
 | `python` | string | no | Minimum interpreter, e.g. `python3.10`. Informational for now. |
@@ -93,10 +93,11 @@ environment variable `WUNJO_MODEL_VARIANT`.
 
 | `target` | Appears in | `input.clip` | Notes |
 |---|---|---|---|
-| `video` | Right-click a timeline clip → **Artificial Intelligence** submenu | `video` | Set `input.multiple: true` to run over every selected video clip at once. |
+| `video` | Right-click a timeline clip → **Plugins** submenu | `video` | Set `input.multiple: true` to run over every selected video clip at once. |
 | `audio` | Same submenu, but only on clips that carry sound | `audio` | |
 | `face` | The little menu that pops from a **detected-face box** in the monitor | `video` | Receives the face rectangle + frame position in the job (see below). |
-| `generator` | Right-click on the timeline (an empty spot or a clip) → **Artificial Intelligence**, which opens the plugin's card in the **Chat** | `none` | Creates media from nothing (text→audio/image/video). Needs a `generate` block (see *Generators*). |
+| `generator` | Right-click on the timeline (an empty spot or a clip) → **Plugins**, which opens the plugin's card in the **Chat** | `none` | Creates media from nothing (text→audio/image/video). Needs a `generate` block (see *Generators*). |
+| `prompt` | Right-click the timeline or a clip → **Plugins** | `none` | Opens an editable draft in the current chat. Requires `prompts`. |
 | `agent` | The **Chat** panel, as a way of talking | `none` | Drives the whole editor instead of processing a clip. Cannot be combined with another target. |
 
 ### Assistant plugins (`target: agent`)
@@ -192,11 +193,42 @@ non-secret opaque `quote_id`. Make passes the reference back alongside
 `confirmed.price`. Recheck the account, parameters and price before spending.
 Older hosts can omit the environment flag and the quote reference.
 
+### Chat prompts (`target: prompt`)
+
+Use a Wunjo build that supports the prompt target. Add these fields to a
+regular plugin manifest, keeping the Python entry point for agent calls.
+
+```json
+{
+  "target": "prompt",
+  "prompts": [
+    {
+      "id": "create",
+      "title": "Create a scene",
+      "title[ru]": "Создать сцену",
+      "hint": "Describe the action and duration.",
+      "hint[ru]": "Опишите действие и длительность.",
+      "text": "Use My Plugin to create a scene.",
+      "text[ru]": "Создай сцену с помощью My Plugin."
+    }
+  ]
+}
+```
+
+Each command requires a unique lowercase `id` (letters, digits and dashes),
+a `title` and plain `text`. An optional `hint` appears above the input until
+the user adds text. It is never sent to the assistant. Localized fields are optional. A single command
+appears under the plugin name. Multiple commands form a submenu.
+Selecting a command focuses the chat and prepends its visible text to the
+draft. Another selection replaces an intact starter and preserves user edits.
+Only sending the message asks the active assistant to act. Include the plugin
+name in the starter and document its `run_plugin` parameters in the plugin skills.
+
 ### Generators (`target: generator`, since 3.1)
 
 A generator makes something from nothing: a voiceover from a text, music from a
 description. It has no clip to sit on, so it works through a **card in the
-chat**: right-click the timeline → *Artificial Intelligence* → the card,
+chat**: right-click the timeline → *Plugins* → the card,
 and it appears in the conversation, ready to fill in. In that menu every plugin
 is one entry under its own name: a single row when it offers one thing, a
 submenu of its effects and cards when it offers several, ending with
@@ -413,7 +445,7 @@ Plugin effects are listed under **Plugins** in the effect list, and cannot be
 edited or deleted from there — they belong to the plugin.
 
 **A plugin that brings an effect works through it.** Its menu entry (the clip
-▸ *Artificial Intelligence* submenu, or the detected-face box for `target: face`)
+▸ *Plugins* submenu, or the detected-face box for `target: face`)
 adds the effect instead of launching the entry script: the user sets it up and
 keyframes it on the clip, and the plugin renders from those values later. Only a
 plugin without effects runs its script straight from the menu.

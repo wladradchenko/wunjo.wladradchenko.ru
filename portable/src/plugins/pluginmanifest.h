@@ -199,6 +199,14 @@ struct PluginAction {
     bool gate = false;
 };
 
+/** @brief A menu command that prepares an editable chat draft. */
+struct PluginPrompt {
+    QString id;
+    QString title;
+    QString text;
+    QString hint;
+};
+
 /** @brief One card a generator plugin puts in the chat.
 
     A plugin can make several things from nothing — a voiceover and music, say —
@@ -317,6 +325,7 @@ public:
     QList<PluginParam> params() const { return m_params; }
     /** @brief The cards a generator brings to the chat, in manifest order. */
     QList<PluginGenerator> generators() const { return m_generators; }
+    const QList<PluginPrompt> &prompts() const { return m_prompts; }
     /** @brief The card called @p id. An empty id means the first one: a card
      *  saved in a chat before plugins had several does not name it. Invalid
      *  when there is no such card. */
@@ -422,6 +431,7 @@ private:
     QList<PluginParam> m_params;
     QList<PluginEffect> m_effects;
     QList<PluginGenerator> m_generators;
+    QList<PluginPrompt> m_prompts;
     QHash<QString, PluginSetsUi> m_setsUi;
     bool m_effectsTogether{false};
     QStringList m_guidanceSkills;

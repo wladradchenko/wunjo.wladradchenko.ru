@@ -739,6 +739,58 @@ TEST_CASE("Plugin updates install missing packages in the existing environment",
 }
 #endif
 
+TEST_CASE("Plugin prompts use a single command or a named submenu", "[quickpanel][menu]")
+{
+    QTemporaryDir folder;
+    REQUIRE(folder.isValid());
+    QFile entry(folder.filePath(u"entry.py"_s));
+    REQUIRE(entry.open(QIODevice::WriteOnly));
+    entry.close();
+    const auto readPlugin = [&](const QByteArray &commands) {
+        QFile manifest(folder.filePath(u"plugin.json"_s));
+        REQUIRE(manifest.open(QIODevice::WriteOnly));
+        manifest.write(R"({"manifest_version":1,"id":"draft","name":"Draft","version":"1.0","kind":"local","target":"prompt","entry":"entry.py","prompts":[)");
+        manifest.write(commands);
+        manifest.write("]}");
+        manifest.close();
+        return PluginManifest::fromDir(folder.path(), false);
+    };
+    const QByteArray first = R"({"id":"one","title":"Create","text":"Create a scene.","hint":"Describe the action."})";
+    const QByteArray second = R"({"id":"two","title":"Edit","text":"Edit the scene."})";
+    CHECK_FALSE(readPlugin({}).isValid());
+    CHECK_FALSE(readPlugin(first + ',' + first).isValid());
+    CHECK_FALSE(readPlugin(R"({"id":"one","title":"Create","text":" "})").isValid());
+    for (const int count : {1, 2}) {
+        const auto plugin = readPlugin(count == 1 ? first : first + ',' + second);
+        REQUIRE(plugin.isValid());
+        REQUIRE(plugin.prompts().size() == count);
+        CHECK(plugin.prompts().first().hint == u"Describe the action.");
+        CHECK(PluginEffects::declaredActions(plugin) == count);
+        CHECK_FALSE(plugin.isGenerator());
+        MenuModel menu;
+        QString draft;
+        QList<PluginEffects::MenuEntry> commands;
+        for (const auto &prompt : plugin.prompts()) {
+            commands.append(PluginEffects::MenuEntry{prompt.title, [&, text = prompt.text] { draft = text; }, prompt.id});
+        }
+        auto *item = PluginEffects::addToMenu(&menu, plugin, commands);
+        REQUIRE(item);
+        CHECK(item->text() == plugin.name());
+        auto *branch = MenuModel::submenu(item);
+        if (count == 1) {
+            CHECK_FALSE(branch);
+            item->trigger();
+            CHECK(draft == u"Create a scene.");
+        } else {
+            REQUIRE(branch);
+            REQUIRE(branch->actions().size() == count);
+            CHECK(branch->actions().last()->text() == u"Edit");
+            branch->actions().last()->trigger();
+            CHECK(draft == u"Edit the scene.");
+        }
+    }
+}
+
 TEST_CASE("Plugin menus replace dynamic groups without removing built-in commands", "[quickpanel][menu]")
 {
     QTemporaryDir folder;
@@ -2448,7 +2500,7 @@ TEST_CASE("Tall nested command menus keep their last action reachable", "[quickp
     window.show();
     REQUIRE(QTest::qWaitForWindowExposed(&window));
     MenuModel menu;
-    auto *branch = menu.addMenu(u"Artificial Intelligence"_s);
+    auto *branch = menu.addMenu(u"Plugins"_s);
     auto *tools = branch->addMenu(u"Tools"_s);
     const auto area = window.screen()->availableGeometry();
     const int count = area.height() / 24 + 10;

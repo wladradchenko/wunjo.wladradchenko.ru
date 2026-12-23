@@ -32,6 +32,28 @@ ColumnLayout {
             panel.controller.submit(draft.trim())
     }
 
+    // Only replace the last plugin prefix while it is still intact.
+    property string promptPrefix: ""
+    property string promptHint: ""
+    onDraftChanged: {
+        if (promptPrefix && !draft.startsWith(promptPrefix))
+            promptPrefix = ""
+    }
+
+    function preparePluginPrompt(text: string, hint: string) {
+        const field = input.editor
+        const prefix = text.trim() + " "
+        if (promptPrefix !== prefix) {
+            if (promptPrefix)
+                field.remove(0, promptPrefix.length)
+            field.insert(0, prefix)
+            promptPrefix = prefix
+        }
+        promptHint = hint
+        field.cursorPosition = field.length
+        focusInput()
+    }
+
     function insertTranscript(text: string) {
         const field = input.editor
         const pos = field.selectionStart
@@ -96,6 +118,20 @@ ColumnLayout {
         id: action
         ToolTip.visible: false
         ComposerHint { button: action }
+    }
+
+    Label {
+        id: hintLabel
+        objectName: "pluginPromptHint"
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        Layout.leftMargin: 8
+        Layout.rightMargin: 8
+        visible: root.promptHint.length > 0 && root.promptPrefix.length > 0 && !root.draft.slice(root.promptPrefix.length).trim()
+        text: root.promptHint
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+        color: root.panel.palette.windowText
     }
 
     Frame {
@@ -185,6 +221,7 @@ ColumnLayout {
                 grow: true
                 framed: false
                 editor.objectName: "chatInput"
+                editor.Accessible.description: hintLabel.visible ? hintLabel.text : ""
                 placeholderText: root.panel.motionMode ? KI18n.i18n("Describe the animation…") : KI18n.i18n("Ask Wunjo…")
                 onSubmitted: root.submit()
             }

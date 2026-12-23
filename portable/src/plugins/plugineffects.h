@@ -35,7 +35,7 @@ namespace PluginEffects {
 QList<PluginEffect> menuEffects(const PluginManifest &plugin);
 
 /** @brief One thing a plugin offers in a menu: an effect, its set of effects,
- *  a card, or a plain run. */
+ *  a card, an editable prompt, or a plain run. */
 struct MenuEntry {
     QString text;
     std::function<void()> trigger;
@@ -43,7 +43,7 @@ struct MenuEntry {
 };
 
 /** @brief How many things @p plugin offers across all menus: its effects (one
- *  when they apply together), its cards, or one run when it has neither. */
+ *  when they apply together), its cards and prompts, or a plain clip action. */
 int declaredActions(const PluginManifest &plugin);
 
 /** @brief Hang @p plugin in @p menu with the @p entries that fit where the menu

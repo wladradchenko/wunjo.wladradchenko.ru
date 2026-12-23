@@ -17,6 +17,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPointer>
+#include <QQuickItem>
 #include <QScopeGuard>
 #include <QScopedValueRollback>
 #include <QTemporaryFile>
@@ -3459,6 +3460,23 @@ bool MainWindow::scriptChatToolEnd(const QString &id, bool isError, const QStrin
     if (!m_chatWidget) return false;
     m_chatWidget->externalToolEnd(id, isError, result);
     return true;
+}
+
+void MainWindow::openPluginPrompt(const QString &text, const QString &hint)
+{
+    if (!m_chatWidget || text.isEmpty()) {
+        return;
+    }
+    if (m_chatDock) {
+        m_chatDock->open();
+        m_chatDock->setAsCurrentTab();
+        m_chatDock->setFocus(Qt::OtherFocusReason);
+    }
+    if (auto *window = m_chatWidget->ownerWindow(); window && !window->isActive()) {
+        window->requestActivate();
+    }
+    // The popup returns focus to its owner when it closes.
+    QMetaObject::invokeMethod(m_chatWidget->rootObject(), "preparePluginPrompt", Qt::QueuedConnection, Q_ARG(QString, text), Q_ARG(QString, hint));
 }
 
 QString MainWindow::openGeneratorCard(const QString &pluginId, const QString &generatorId, const QJsonObject &values, bool byAssistant)
