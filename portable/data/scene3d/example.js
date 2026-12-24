@@ -42,14 +42,14 @@ function scene({aspect,actor,arena,landmarks,contact,cameraPath,params,t,sphere}
     const wind=beat(36,40,41,45)
     const aim=touch(r.head,add(r.head,[1,-.075,0]),head+glove-.003)
     if(f>47) aim[0]=Math.max(aim[0],-.385)
-    const rear=add(B.chest,[.333,.033,-.191])
-    const high=add(r.head,[.105,head+glove+.078,-.101])
+    const rear=add(B.chest,[-.333,.033,-.191])
+    const high=[r.head[0]+.105,r.head[1]+head+glove-.04,B.chest[2]-.17]
     const u=actor('blue',blue,{...b,name:'Blue boxer',color:'#1355db',gloves:true,trim:'#ffefd3',hair:'#892f1b',tape:1,
         targets:{
             leftFoot:foot(.61,.174,[15,21,.302,.189],[39,45,.163,.246],[53,61,-.018,.244]),
             rightFoot:foot(1.161,-.173,[9,13,1.182,-.188],[21,28,.957,-.206],[45,53,.814,-.195],[61,68,.677,-.18]),
             rightHand:mix(rear,high,miss),
-            leftHand:mix(mix(add(B.chest,[-.347+.204*wind,-.052-.071*wind+.164*hook,.187+.122*wind]),guard,block),aim,cross)
+            leftHand:mix(mix(add(B.chest,[-.347+.06*wind,-.052+.048*wind+.164*hook,.187+.062*wind]),guard,block),aim,cross)
         }})
     if(jab===1 && block===1) contact('block',r.rightHand,u.leftHand,2*glove)
     if(hook===1) contact('body',r.rightHand,body,glove+(detail?.149:.183))

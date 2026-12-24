@@ -12,5 +12,7 @@ function scene({actor,camera,t}) {
 }
 ```
 
+Leave free hands unspecified for a relaxed arm swing. For running, swing each hand opposite the foot on its side. Use an arc around the shoulder and keep the forearm pointing forward during the backswing. A wrist target far behind the torso can force an awkward elbow even when reachable. For guards check the facing direction: local +Z points toward world -X at yaw -90.
+
 For nonhuman rigs use groups and links with custom endpoints and steps, e.g. table legs with separate world foot paths.
 Optional style:'sport' or 'boxer' adds skin, hair, haircut ('crop','curls','bald'), shirt, gloves and trim. Shoulders at 1.245-duck, reach .732, glove radius .159, head .243, ankle .107. arena(key,{stadium:false,radius:2.8}) adds a training ring, stadium:true adds spectators and lights. The examples shot supports params.detailed=true.

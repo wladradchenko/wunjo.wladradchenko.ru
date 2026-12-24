@@ -9,6 +9,29 @@ function stageJoint(a,target,pole,length) {
     return [add(mix(a,end,.5),mul(unit(bend),Math.sqrt(length*length-d*d/4))),end]
 }
 
+// Swing a reference elbow plane with the shoulder-to-wrist direction.
+// A fixed pole becomes parallel to the arm during a backswing, making
+// its projection change sign and flipping the elbow across the wrist.
+function stageArm(shoulder,target,side,h,stride,length) {
+    const swing=.12-.5*h*stride
+    const rest=add(shoulder,[h*.07,-1.92*length*Math.cos(swing),1.92*length*Math.sin(swing)])
+    const hand=target(side+'Hand',rest)
+    const axis=unit(sub(hand,shoulder))
+    const s=Math.SQRT1_2
+    const reference=[0,-s,s], bend=[.29*h,-s,-s]
+    // As the hand rises above the guard or moves behind the shoulder,
+    // open the elbow to the side. This also avoids the undefined shortest
+    // rotation when the arm points opposite the reference direction.
+    const raised=smooth(0,.6,axis[1]-.65*axis[2])
+    let pole=[h,0,0]
+    if(raised<1) {
+        const swingAxis=add(reference,axis)
+        const transported=sub(bend,mul(swingAxis,dot(bend,axis)/(1+dot(reference,axis))))
+        pole=mix(transported,pole,raised)
+    }
+    return stageJoint(shoulder,hand,pole,length)
+}
+
 function stageFigure(api,id,at,o) {
     const {sphere,group,lathe,capsule,roundedBox,link,tube}=api
     const {name=id,yaw=0,lean=0,duck=0,twist=0,sway=0,stride=0}=o
@@ -72,8 +95,7 @@ function stageFigure(api,id,at,o) {
     for(const h of [-1,1]) {
         const k=h<0?'right':'left'
         const shoulder=add(chest,[h*.22*Math.cos(twist*rad),0,-h*.22*Math.sin(twist*rad)])
-        const hand=goal(k+'Hand',[h*.305,.70-duck,.08-h*.32*stride])
-        const [elbow,wrist]=stageJoint(shoulder,hand,[.455*h,-1,-.4],.366)
+        const [elbow,wrist]=stageArm(shoulder,goal,k,h,stride,.366)
         pose[k+'Hand']=world(wrist)
         ball(k+'Shoulder',shoulder,[.24,.24,.24],shirt?color:skin)
         cut(k+'Arm',shoulder,elbow,.087,skin)

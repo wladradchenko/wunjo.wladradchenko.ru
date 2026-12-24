@@ -16,12 +16,15 @@ function scene({t,box,sphere,group,actor,camera,ease,spring,inertia,follow,chain
         const u=limb(side), [y,z]=foot(u)
         return [side ? .14 : -.14,y,u<=.6 ? .24-.8*u : z]
     }
+    const duck=.045*Math.cos((phase-.3)*2*Math.PI)
     const hand=side=>{
         const swing=follow(v=>Math.cos(Math.PI*v),limb(side),.04)
-        return [side ? .32 : -.32,1.08-.12*swing,.13-.39*swing]
+        const arm=-.23-.59*swing, forearm=arm+1.45
+        return [side ? .29 : -.29,1.42-duck-.35*(Math.cos(arm)+Math.cos(forearm)),
+                .14+.35*(Math.sin(arm)+Math.sin(forearm))]
     }
     actor('runner',[root,2.35,0],{name:'Runner',color:'#23b8ec',skin:'#88e0f5',yaw:90,
-        lean:.14,duck:.045*Math.cos((phase-.3)*2*Math.PI),twist:12*Math.cos(step*Math.PI),
+        lean:.14,duck,twist:12*Math.cos(step*Math.PI),
         leftFoot:ankle(1),rightFoot:ankle(0),leftHand:hand(1),rightHand:hand(0)})
 
     // A rigid chair hops without a skeleton. Pivot about the lowest leg on landing.

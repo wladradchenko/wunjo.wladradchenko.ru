@@ -93,15 +93,16 @@ function sample(frame,fps,frames,params,aspect=16/9) {
         for(const h of [-1,1]){
             const side=h<0?'right':'left', key=id+'/'+side
             const shoulder=add(spine,[h*.222*Math.cos(twist*rad),0,-h*.222*Math.sin(twist*rad)])
-            function limb(label,a,end,bend,r,length,tint) {
-                const [mid,b]=stageJoint(a,end,bend,length)
+            function limb(label,a,[mid,b],r,tint) {
                 link(key+label+'A',a,mid,r,tint,part)
                 sphere(key+label+'Joint',mid,[2*r,2*r,2*r],tint,part)
                 link(key+label+'B',mid,b,.88*r,tint,part)
                 return b
             }
-            const hand=limb('Arm',shoulder,target(side+'Hand',[h*.28,.91-duck,.1-h*.31*stride]),[h*.35,-1,-.5],.066,.35,skin)
-            const foot=limb('Leg',add(hip,[h*.12,0,0]),target(side+'Foot',[h*.18,.1,h*.36*stride]),[h*.1,0,1],.085,.48,'#27314c')
+            const hand=limb('Arm',shoulder,stageArm(shoulder,target,side,h,stride,.35),.066,skin)
+            const socket=add(hip,[h*.12,0,0])
+            const leg=stageJoint(socket,target(side+'Foot',[h*.18,.1,h*.36*stride]),[h*.1,0,1],.48)
+            const foot=limb('Leg',socket,leg,.085,'#27314c')
             pose[side+'Hand']=world(hand)
             pose[side+'Foot']=world(foot)
             sphere(key+'Hand',hand,gloves?[.25,.25,.27]:[.14,.15,.14],gloves?color:skin,part)

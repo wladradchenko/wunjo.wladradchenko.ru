@@ -301,6 +301,70 @@ class SceneTest(unittest.TestCase):
         self.assertLess(point("red/head", 52)[0], point("red/head", 47)[0] - .45)
         self.assertGreater(tracks["$camera"][0][2] - tracks["$camera"][47][2], 1.4)
 
+    def test_arm_swing_crosses_old_pole_without_flipping(self):
+        # Move both hands through the exact direction which used to make
+        # the projected pole vanish. Measure the joints in actor space.
+        script = """function scene({actor,t,params}) {
+            const {style,x,y,out,back}=params
+            const hand=h=>[h*(x+.4*out),y-.4,-.4*back+.14*(2*t-1)]
+            actor('a',[0,0,0],{style,leftHand:hand(1),rightHand:hand(-1)})
+        }"""
+        for style in ("plain","sport","boxer"):
+            with self.subTest(style=style):
+                plain = style == "plain"
+                x, y, out, back, length = ((.222,1.42,.35,.5,.35) if plain
+                                           else (.22,1.245,.455,.4,.366))
+                params = dict(style=style,x=x,y=y,out=out,back=back)
+                meta, doc = self.bake(source=script, frames=29, params=params)
+                self.assertEqual(meta["reach_warnings"], [])
+                tracks = self.translations(doc,29)
+                for side, h in (("right",-1),("left",1)):
+                    key = "a/"+side
+                    shoulder = (h*x,y,0)
+                    previous = None
+                    for i, hand in enumerate(tracks[key+("Glove" if style=="boxer" else "Hand")]):
+                        if plain:
+                            elbow = tracks[key+"ArmJoint"][i]
+                        else:
+                            elbow = tuple(2*m-s for m,s in zip(tracks[key+"Arm"][i],shoulder))
+                        expected = (h*(x+.4*out),y-.4,-.4*back+.01*(i-14))
+                        self.assertLess(math.dist(hand,expected),1e-6)
+                        self.assertAlmostEqual(math.dist(shoulder,elbow),length,places=5)
+                        self.assertAlmostEqual(math.dist(hand,elbow),length,places=5)
+                        self.assertLess(elbow[2],0)
+                        if previous is not None:
+                            self.assertLess(math.dist(previous,elbow),.02)
+                        previous = elbow
+
+    def test_relaxed_arms_and_boxing_guard(self):
+        for style in ("plain","sport","boxer"):
+            with self.subTest(style=style):
+                script = """function scene({actor,params,t}) {
+                    actor('a',[t,0,0],{style:params.style,lean:.1,twist:20,duck:.15})
+                }"""
+                _, doc = self.bake(source=script,frames=2,params=dict(style=style))
+                tracks = self.translations(doc,2)
+                for side in ("left","right"):
+                    key = "a/"+side
+                    if style == "plain":
+                        elbow = tracks[key+"ArmJoint"][0]
+                        shoulder = tuple(2*m-e for m,e in zip(tracks[key+"ArmA"][0],elbow))
+                    else:
+                        shoulder = tracks[key+"Shoulder"][0]
+                        elbow = tuple(2*m-s for m,s in zip(tracks[key+"Arm"][0],shoulder))
+                    self.assertGreater(shoulder[1]-elbow[1],.31)
+                    self.assertLess(abs(elbow[2]-shoulder[2]),.09)
+
+        _, doc = self.bake(params={"detailed":True})
+        tracks = self.translations(doc,75)
+        for actor in ("blue","red"):
+            for side in ("left","right"):
+                key = actor+"/"+side
+                arm = [tuple(2*(m-s) for m,s in zip(mid,shoulder))
+                       for mid,shoulder in zip(tracks[key+"Arm"], tracks[key+"Shoulder"])]
+                self.assertLess(max(map(math.dist,arm,arm[1:])),.17)
+                self.assertGreater(tracks[key+"Glove"][0][2],tracks[key+"Shoulder"][0][2])
+
     def test_bad_contacts_reject_the_edit(self):
         script = """function scene({actor,contact,camera,frame}) {
             const a=actor('a',[0,0,0],{targets:{rightHand:[-2,1.3,0]}})
