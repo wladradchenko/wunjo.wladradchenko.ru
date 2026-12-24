@@ -40,35 +40,17 @@ Item {
         anchors.fill: parent
         z: 20
         visible: !!parent && !!root.scene
-        onVisibleChanged: if (visible) reveal(3000)
-        function reveal(delay: int) {
-            hideTimer.interval = delay
-            hideTimer.restart()
-        }
+        onVisibleChanged: if (visible) player.reveal(3000)
         Connections {
             target: root.workspace?.video ?? null
             function onVisibleChanged() {
-                if (root.workspace?.video?.visible) layer.reveal(3000)
+                if (root.workspace?.video?.visible) player.reveal(3000)
             }
         }
         Connections {
             target: root
-            function onSceneChanged() { layer.reveal(3000) }
+            function onSceneChanged() { player.reveal(3000) }
         }
-        HoverHandler {
-            enabled: !root.editing
-            blocking: false
-            property point lastPosition
-            onPointChanged: {
-                if (hovered && (lastPosition.x !== point.position.x || lastPosition.y !== point.position.y)) {
-                    lastPosition = point.position
-                    layer.reveal(1800)
-                }
-            }
-            onHoveredChanged: layer.reveal(hovered ? 1800 : 300)
-        }
-        Timer { id: hideTimer }
-
         Binding {
             target: root.maskSource
             property: "projectEditorVisible"
@@ -79,7 +61,7 @@ Item {
             id: maskView
             anchors.fill: parent
             active: root.editingClipMask && !!root.scene
-            onActiveChanged: if (!active) layer.reveal(1800)
+            onActiveChanged: if (!active) player.reveal(1800)
             sourceComponent: K.MonitorAutomask {
                 objectName: "projectMaskEditor"
                 controller: root.maskSource.controller
@@ -105,21 +87,12 @@ Item {
             }
         }
 
-        Item {
+        FloatingMonitorBar {
             id: player
             objectName: "monitorToolbar"
-            readonly property var bar: children[0] ?? null
-            readonly property bool shown: hideTimer.running || overPlayer.hovered || !!bar?.menuOpen
-                || !!bar?.timeField?.activeFocus || !!bar?.timeField?.adjusting
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: (root.scene?.controller?.rulerHeight ?? 0) + (layer.height < 270 ? 6 : 14)
-            width: Math.max(0, Math.min(layer.width - 12, bar?.implicitWidth ?? 0))
-            height: bar?.implicitHeight ?? 0
-            visible: !root.editing && opacity > 0
-            opacity: shown ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: 160 } }
-            HoverHandler { id: overPlayer; blocking: false }
+            rulerHeight: root.scene?.controller?.rulerHeight ?? 0
+            suppressed: root.editing
+            pinned: !!bar?.menuOpen || !!bar?.timeField?.activeFocus || !!bar?.timeField?.adjusting
         }
 
         Rectangle {

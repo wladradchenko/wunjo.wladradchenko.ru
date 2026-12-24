@@ -231,8 +231,16 @@ void TimelineWidget::setTimelineMenu(MenuModel *clipMenu, MenuModel *composition
     m_timelineMenu->addMenu(m_chatMenu);
 }
 
+static QAction *addScenePrompt(MenuModel *menu)
+{
+    return menu->addAction(QIcon::fromTheme(QStringLiteral("scene-3d")), i18n("3D Scene"), menu, [] {
+        pCore->window()->openSceneChat();
+    });
+}
+
 void TimelineWidget::addChatEntries(MenuModel *menu)
 {
+    addScenePrompt(menu);
     for (const auto &plugin : PluginManager::instance().installedPlugins()) {
         PluginEffects::addToMenu(menu, plugin, promptEntries(plugin) + cardEntries(plugin, menu == m_monitorMenu));
     }
@@ -381,6 +389,9 @@ void TimelineWidget::addClipPlugins(MenuModel *aiMenu, int cid, bool video, bool
         action->setObjectName(QStringLiteral("ai_plugin_dynamic"));
         return action;
     };
+    if (video) {
+        mark(addScenePrompt(aiMenu));
+    }
     // An audio effect belongs on the sound, and the sound of an A/V
     // clip is a clip of its own on an audio track: the video half
     // refuses audio effects outright, so picking one from the video

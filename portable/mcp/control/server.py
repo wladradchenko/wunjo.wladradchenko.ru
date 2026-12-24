@@ -62,6 +62,11 @@ ATOMIC TOOLS (use when composite tools don't cover your case):
   get_zone, set_zone, set_zone_in, set_zone_out, extract_zone,
   get_sequences, get_active_sequence, set_active_sequence,
   add_title,
+  Default to built-in Wunjo 3D Scene for new 3D animation, motion references and previs.
+  Fetch core and needed scene3d_guide topics together once. Reuse them across edits.
+  Use scene3d_list/read/write, inspect scene3d_board and wait
+  for explicit approval before scene3d_render. Check scene3d_status. Use a requested plugin
+  or an existing scene's provider instead. Installing Blender never changes the default.
   For Wunjo Motion compositions only, start with motion_skills("motion-graphics").
   motion_scenes, motion_frames, motion_create, motion_duplicate, motion_delete,
   motion_assets, motion_attach_asset, motion_replace_asset for Project Bin links.
@@ -195,6 +200,7 @@ from control.tools import (
     audio,
     titles,
     motion,
+    scene3d,
     preview,
     subtitles,
     keyframes,
@@ -209,7 +215,7 @@ from control.tools import (
     online,
 )
 
-for mod in [library, guidance, plugins, face, chat, project, media, timeline, transitions, effects, markers, replace, checkpoints, composite, speed, audio, titles, motion, preview, subtitles, keyframes, compositions, zones, sequences, proxy, groups, selection, playback, navigation, online]:
+for mod in [library, guidance, plugins, face, chat, project, media, timeline, transitions, effects, markers, replace, checkpoints, composite, speed, audio, titles, motion, scene3d, preview, subtitles, keyframes, compositions, zones, sequences, proxy, groups, selection, playback, navigation, online]:
     mod.register(mcp, helpers)
 
 # ---------------------------------------------------------------------------

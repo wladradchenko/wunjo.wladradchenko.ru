@@ -222,7 +222,8 @@ ColumnLayout {
                 framed: false
                 editor.objectName: "chatInput"
                 editor.Accessible.description: hintLabel.visible ? hintLabel.text : ""
-                placeholderText: root.panel.motionMode ? KI18n.i18n("Describe the animation…") : KI18n.i18n("Ask Wunjo…")
+                placeholderText: root.panel.sceneMode ? KI18n.i18n("Describe the scene…")
+                    : root.panel.motionMode ? KI18n.i18n("Describe the animation…") : KI18n.i18n("Ask Wunjo…")
                 onSubmitted: root.submit()
             }
             RowLayout {

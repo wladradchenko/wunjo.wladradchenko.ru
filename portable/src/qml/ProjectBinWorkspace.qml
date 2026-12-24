@@ -14,6 +14,16 @@ ColumnLayout {
     property bool tagsVisible: false
     property var notice: ({})
     property var motion
+    property var scenes
+    property bool sceneMode: false
+    property bool viewingScenes: false
+    onSceneModeChanged: viewingScenes = sceneMode
+    onScenesChanged: viewingScenes = sceneMode
+    Connections {
+        target: root.scenes ?? null
+        function onShowRequested() { root.viewingScenes = true }
+        function onFileReady(path) { root.viewingScenes = false }
+    }
     property Wunjo.ProjectBinViewModel entries
     readonly property var pending: motion?.pendingScenes ?? []
     readonly property var composition: entries?.currentMotion
@@ -23,13 +33,13 @@ ColumnLayout {
     property var monitor
     property var expandCommand
     readonly property var frame: Window.window
-    readonly property bool combined: !!monitor && !!frame?.binGroup?.binActive && visible
+    readonly property bool combined: !viewingScenes && !!monitor && !!frame?.binGroup?.binActive && visible
     readonly property bool hasSource: !motionSelected && (monitor?.sourceProxy?.clipId ?? -1) >= 0
     property bool hasMedia: false
     property bool collapsed: false
     property real previewHeight: 0
     spacing: 0
-    function focusSearch() { toolbar.focusSearch() }
+    function focusSearch() { viewingScenes = false; toolbar.focusSearch() }
 
     Connections {
         target: root.entries
@@ -41,7 +51,52 @@ ColumnLayout {
         function onSceneSelected(sceneId, binId) { root.entries?.selectScene(sceneId, binId) }
     }
 
+    RowLayout {
+        id: tabs
+        readonly property bool compact: width < 210
+        visible: !!root.scenes
+        Layout.fillWidth: true
+        spacing: 0
+        UnderlineTabButton {
+            objectName: "binMediaTab"
+            leftPadding: tabs.compact ? 4 : 14
+            rightPadding: leftPadding
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            text: KI18n.i18n("Media")
+            checkable: false
+            autoExclusive: false
+            checked: !root.viewingScenes
+            onClicked: root.viewingScenes = false
+        }
+        UnderlineTabButton {
+            objectName: "bin3dTab"
+            leftPadding: tabs.compact ? 4 : 14
+            rightPadding: leftPadding
+            Layout.fillWidth: !tabs.compact
+            Layout.preferredWidth: tabs.compact ? 56 : implicitWidth
+            Layout.minimumWidth: 54
+            icon.name: "scene-3d"
+            text: !tabs.compact && root.scenes?.sources.length ? "3D (" + root.scenes.sources.length + ")" : "3D"
+            checkable: false
+            autoExclusive: false
+            checked: root.viewingScenes
+            onClicked: root.viewingScenes = true
+        }
+    }
+    SceneBin {
+        visible: root.viewingScenes
+        workspace: root.scenes
+        grid: root.entries?.grid ?? false
+        thumbnailHeight: root.entries?.thumbnailSize.height ?? 96
+        onToggleView: Wunjo.Core.triggerAction(grid ? "bin_view_mode_tree" : "bin_view_mode_icon")
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        Layout.minimumWidth: 0
+        Layout.minimumHeight: 0
+    }
     ProjectBinToolbar {
+        visible: !root.viewingScenes
         id: toolbar
         Layout.fillWidth: true
         Layout.minimumWidth: 0
@@ -51,11 +106,12 @@ ColumnLayout {
         id: tags
         Layout.fillWidth: true
         Layout.minimumWidth: 0
-        visible: root.tagsVisible
+        visible: !root.viewingScenes && root.tagsVisible
         tagPanel: root.tagPanel
     }
     Item {
         id: viewport
+        visible: !root.viewingScenes
         objectName: "binViewport"
         Layout.fillWidth: true
         Layout.fillHeight: true
@@ -85,7 +141,7 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         spacing: 0
-        readonly property real limit: Math.max(0, root.height - toolbar.height - (root.tagsVisible ? tags.height : 0) - 142)
+        readonly property real limit: Math.max(0, root.height - (tabs.visible ? tabs.height : 0) - toolbar.height - (root.tagsVisible ? tags.height : 0) - 142)
         readonly property bool still: !root.motionSelected && !!root.monitor?.stillImage
         readonly property int minimum: still ? 110 : 172
         readonly property bool canPreview: limit >= minimum && width >= 176

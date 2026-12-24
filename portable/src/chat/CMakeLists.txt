@@ -15,6 +15,7 @@ set(wunjo_SRCS
     chat/chatgeneratorrules.cpp
     chat/chatpaneldata.cpp
     chat/chatwidget.cpp
+    chat/scenementions.cpp
     chat/chatmedia.cpp
     chat/mcppythonenv.cpp
   PARENT_SCOPE)

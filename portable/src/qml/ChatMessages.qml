@@ -51,6 +51,7 @@ Item {
         readonly property var context: timeline?.chatContext ?? ({})
         readonly property var choices: context.choices ?? []
         readonly property var addClip: choices.find(item => item.command?.objectName === "add_clip")
+        readonly property bool creating: root.panel.motionMode || !!root.panel.sceneMode
         readonly property bool editing: !context.selected && !!root.panel.binPanel?.hasMedia
         readonly property bool offerImport: !editing && !context.selected && !!addClip
         // Keep only positions across context changes. The timeline recreates
@@ -77,7 +78,7 @@ Item {
             return { items, group, more: true, next: (offset + count) % total }
         }
         // Advance only contexts actually shown during this chat.
-        readonly property var displayedPage: visible && !root.panel.motionMode ? page : null
+        readonly property var displayedPage: visible && !start.creating ? page : null
         onDisplayedPageChanged: {
             if (displayedPage?.more) nextOffsets[displayedPage.group] = displayedPage.next
         }
@@ -106,7 +107,8 @@ Item {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     bottomPadding: others.visible ? 0 : 5
-                    text: root.panel.motionMode ? KI18n.i18n("What would you like to animate?") : start.context.name || (start.context.selected ? KI18n.i18n("Plugins")
+                    text: root.panel.sceneMode ? KI18n.i18n("What 3D scene would you like to create?")
+                          : root.panel.motionMode ? KI18n.i18n("What would you like to animate?") : start.context.name || (start.context.selected ? KI18n.i18n("Plugins")
                           : start.editing ? KI18n.i18n("What would you like to edit?") : KI18n.i18n("What would you like to create?"))
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
@@ -121,7 +123,7 @@ Item {
                 SettingsActionButton {
                     id: others
                     objectName: "chatOtherActions"
-                    visible: !root.panel.motionMode && start.page.more
+                    visible: !start.creating && start.page.more
                     flat: true
                     horizontalPadding: 5
                     icon.name: "view-refresh"
@@ -147,7 +149,7 @@ Item {
             Choice {
                 objectName: "chatMotion"
                 preview: "motion"
-                visible: !root.panel.motionMode && !start.context.selected
+                visible: !start.creating && !start.context.selected
                 icon.name: "motion_path_animations"
                 text: KI18n.i18n("Create motion graphics")
                 onClicked: root.panel.prepareEdit(KI18n.i18n("Create a 5-second animated intro for this project in Wunjo Motion. Render it and place it at the start of the timeline."))
@@ -155,7 +157,7 @@ Item {
             Choice {
                 objectName: "chatEditDraft"
                 preview: "cut"
-                visible: !start.context.selected && !root.panel.motionMode
+                visible: !start.context.selected && !start.creating
                 text: KI18n.i18n("Make a 15-second video")
                 icon.name: "edit-cut"
                 palette.buttonText: root.palette.link
@@ -164,19 +166,20 @@ Item {
             }
             Choice {
                 objectName: "chatAddClip"
-                visible: start.offerImport && !root.panel.motionMode
+                visible: start.offerImport && !start.creating
                 text: start.addClip?.label ?? ""
                 icon.name: "list-add"
                 onClicked: start.timeline?.triggerChatAction(start.addClip.command, this)
             }
             Label {
                 width: cards.width
-                visible: root.panel.motionMode
+                visible: start.creating
                 wrapMode: Text.Wrap
-                text: KI18n.i18n("Describe a title, chart or animation. Include the text, duration and style.")
+                text: root.panel.sceneMode ? KI18n.i18n("Describe the movement, camera and duration.")
+                    : KI18n.i18n("Describe a title, chart or animation. Include the text, duration and style.")
             }
             Repeater {
-                model: root.panel.motionMode ? [] : start.page.items
+                model: start.creating ? [] : start.page.items
                 delegate: PluginActionCard {
                     required property var modelData
                     required property int index

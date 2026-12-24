@@ -213,16 +213,19 @@ void LayoutCollection::loadLayouts()
         previousOrder = WunjoSettings::defaultLayoutsOrderValue();
     }
 
-    // Existing profiles keep a custom order. Add Motion once, respecting later removals.
-    const auto motion = QStringLiteral("motion");
+    // Insert new workspaces once, preserving custom ordering and later removals.
     KConfigGroup migrations(KSharedConfig::openConfig(), QStringLiteral("Layout Migrations"));
-    if (foundlayouts.contains(motion) && !migrations.readEntry(motion, false)) {
-        if (!previousOrder.contains(motion)) {
-            const auto editing = previousOrder.indexOf(QStringLiteral("editing"));
-            previousOrder.insert(editing < 0 ? previousOrder.size() : editing + 1, motion);
+    const auto migrate = [&](const QString &id, const QString &after) {
+        if (foundlayouts.contains(id) && !migrations.readEntry(id, false)) {
+            if (!previousOrder.contains(id)) {
+                const auto pos = previousOrder.indexOf(after);
+                previousOrder.insert(pos < 0 ? previousOrder.size() : pos + 1, id);
+            }
+            migrations.writeEntry(id, true);
         }
-        migrations.writeEntry(motion, true);
-    }
+    };
+    migrate(QStringLiteral("motion"), QStringLiteral("editing"));
+    migrate(QStringLiteral("scene3d"), QStringLiteral("motion"));
 
     // Now load the layouts from the entries
     for (const QString &id : std::as_const(previousOrder)) {

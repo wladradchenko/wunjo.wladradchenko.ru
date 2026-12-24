@@ -13,6 +13,7 @@ const icons = {
     vectorscope: "color-picker", waveform: "wunjo-analysis", histogram: "view-list-tree",
     motion_scenes: "motion_path_animations", motion_files: "folder-open", motion_code: "text-plain",
     motion_preview: "video-television", motion_parameters: "adjustlevels",
+    scene3d_preview: "scene-3d",
     rgb_parade: "colormanagement"
 }
 

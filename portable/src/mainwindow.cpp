@@ -87,6 +87,8 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "transitions/transitionsrepository.hpp"
 #include "layouts/workspacepanels.h"
 #include "motion/motionworkspace.h"
+#include "scene3d/sceneworkspace.h"
+#include "widgets/quickpanel.h"
 #include "statusmessages.h"
 #include "utils/qstringutils.h"
 #include "widgets/rendertask.h"
@@ -584,22 +586,28 @@ void MainWindow::init()
     m_chatWidget->setSpendGuard(m_spendGuard);
     m_chatDock = addDock(i18n("Chat"), QStringLiteral("chat"), EditorWorkspace::surface(m_chatWidget), KDDockWidgets::Location_None, m_projectBinDock);
 
-    const auto addMotionPanel = [this, layoutManager](const QString &id, const QString &title) {
+    const auto addWorkspacePanel = [this, layoutManager](const QString &id, const QString &title) {
         auto *surface = static_cast<QQuickItem *>(EditorWorkspace::panelParent(this));
         surface->setClip(true);
-        m_motionSurfaces.insert(id, QVariant::fromValue(surface));
+        if (id == QLatin1String("scene3d_preview")) {
+            m_scenePanel = new QuickPanel(Core::sharedQmlEngine(), surface);
+            m_scenePanel->loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("ScenePanel"));
+        } else {
+            m_motionSurfaces.insert(id, QVariant::fromValue(surface));
+        }
         auto *dock = addDock(title, id, surface, KDDockWidgets::Location_None, m_projectBinDock);
         dock->close();
-        // Older layouts do not list Motion docks. KDDockWidgets would float
+        // Older layouts do not list these docks. KDDockWidgets would float
         // those missing panels on restore. Explicitly listed docks reopen.
         connect(layoutManager, &LayoutManagement::aboutToRestore, dock, [dock] { dock->close(); });
     };
-    addMotionPanel(QStringLiteral("motion_scenes"), i18n("Motion Compositions"));
-    addMotionPanel(QStringLiteral("motion_files"), i18n("Motion Files"));
-    addMotionPanel(QStringLiteral("motion_preview"), i18n("Motion Preview"));
-    addMotionPanel(QStringLiteral("motion_code"), i18n("Motion Code"));
-    addMotionPanel(QStringLiteral("motion_parameters"), i18n("Motion Parameters"));
-    connect(layoutManager, &LayoutManagement::currentLayoutChanged, m_chatWidget, [this, layoutManager, automatic = false]() mutable {
+    addWorkspacePanel(QStringLiteral("scene3d_preview"), i18n("3D Scene"));
+    addWorkspacePanel(QStringLiteral("motion_scenes"), i18n("Motion Compositions"));
+    addWorkspacePanel(QStringLiteral("motion_files"), i18n("Motion Files"));
+    addWorkspacePanel(QStringLiteral("motion_preview"), i18n("Motion Preview"));
+    addWorkspacePanel(QStringLiteral("motion_code"), i18n("Motion Code"));
+    addWorkspacePanel(QStringLiteral("motion_parameters"), i18n("Motion Parameters"));
+    const auto updateChatLayout = [this, layoutManager] {
         auto *chat = m_chatWidget->rootObject();
         const auto layout = layoutManager->property("currentLayout").toString();
         if (auto *doc = pCore->currentDoc()) {
@@ -607,16 +615,12 @@ void MainWindow::init()
                 workspace->setEditing(layout == QStringLiteral("editing"));
             }
         }
-        const bool motionLayout = layout == QStringLiteral("motion");
-        chat->setProperty("motionLayout", motionLayout);
-        if (motionLayout) {
-            automatic = !chat->property("motionMode").toBool();
-            chat->setProperty("motionMode", true);
-        } else if (automatic) {
-            chat->setProperty("motionMode", false);
-            automatic = false;
-        }
-    });
+        pCore->bin()->rootObject()->setProperty("sceneMode", layout == QStringLiteral("scene3d"));
+        const bool creationLayout = layout == QStringLiteral("motion") || layout == QStringLiteral("scene3d");
+        chat->setProperty("workspaceMode", creationLayout ? layout : QString());
+    };
+    connect(layoutManager, &LayoutManagement::currentLayoutChanged, m_chatWidget, updateChatLayout);
+    updateChatLayout();
 
     connect(m_commandStack, &QUndoGroup::cleanChanged, [this, cleanHistory](bool isClean) {
         m_saveAction->setDisabled(isClean);
@@ -2730,6 +2734,28 @@ void MainWindow::slotUpdateDocumentState(bool modified)
 void MainWindow::connectDocument()
 {
     WunjoDoc *project = pCore->currentDoc();
+    auto *scenes = SceneWorkspace::current();
+    if (scenes && m_scenePanel->rootObject()) {
+        m_scenePanel->rootObject()->setProperty("workspace", QVariant::fromValue(scenes));
+        connect(scenes, &SceneWorkspace::objectMentioned, this, [this, scenes](const QVariantMap &object) {
+            if (m_chatWidget && scenes == SceneWorkspace::current()) {
+                activateChatInput();
+                m_chatWidget->insertSceneObject(object);
+            }
+        });
+        pCore->bin()->rootObject()->setProperty("scenes", QVariant::fromValue(scenes));
+        connect(scenes, &SceneWorkspace::showRequested, this, [this] {
+            if (!m_scenePanel->isVisible()) {
+                Q_EMIT pCore->loadLayoutById(QStringLiteral("scene3d"));
+                if (!m_scenePanel->isVisible()) {
+                    if (auto *raise = m_commands.action(QStringLiteral("raise_scene3d_preview"))) {
+                        raise->trigger();
+                    }
+                }
+            }
+            m_scenePanel->focusPanel();
+        });
+    }
     auto *motion = MotionWorkspace::current();
     motion->mount(qobject_cast<QQuickWindow *>(editorWindow())->contentItem(), m_motionSurfaces, m_chatWidget ? m_chatWidget->rootObject() : nullptr);
     editorWindow()->setProperty("motion", QVariant::fromValue(motion));

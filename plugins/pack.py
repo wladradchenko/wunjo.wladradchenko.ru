@@ -234,6 +234,7 @@ def validate(plugin_dir):
     # "target" is one kind of clip, or a list of them for a plugin that works on
     # more than one — finding shot changes and speaker turns is one job with two
     # halves, and it belongs on video and on audio alike.
+    wanted = []
     if require("target"):
         wanted = manifest["target"]
         wanted = wanted if isinstance(wanted, list) else [wanted]
@@ -248,6 +249,16 @@ def validate(plugin_dir):
         # it does makes sense.
         if "agent" in wanted and len(wanted) > 1:
             errors.append("target 'agent' cannot be combined with another target")
+
+    if "scene3d" in manifest:
+        scene = manifest["scene3d"]
+        extensions = scene.get("extensions") if isinstance(scene, dict) else None
+        if (manifest.get("kind") != "local" or "agent" in wanted
+                or not isinstance(extensions, list) or not extensions
+                or any(not isinstance(ext, str) or not re.fullmatch("[a-z0-9]{1,24}", ext)
+                       or ext == "glb" for ext in extensions)
+                or any(key in scene and not isinstance(scene[key], bool) for key in ("import", "open", "receive_glb"))):
+            errors.append("invalid local scene3d provider or file extensions")
 
     # Weights may come in variants — one per platform, per GPU backend, per
     # amount of video memory — and the editor picks the one this machine can run.

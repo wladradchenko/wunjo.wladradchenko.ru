@@ -6,6 +6,8 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 */
 
 #include "core.h"
+#include "scene3d/framewriter.h"
+#include "quickgraphics.h"
 #ifdef CRASH_AUTO_TEST
 #include "logger.hpp"
 #endif
@@ -193,6 +195,9 @@ protected:
 
 int main(int argc, char *argv[])
 {
+    if (argc == 2 && QByteArrayView(argv[1]) == "--wunjo-scene-frames") {
+        return writeSceneFrames(argc, argv);
+    }
     int result = EXIT_SUCCESS;
 #ifdef USE_DRMINGW
     ExcHndlInit();
@@ -223,14 +228,10 @@ int main(int argc, char *argv[])
     Logger::init();
 #endif
 
-#if defined(Q_OS_WIN)
-    QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D11);
-#elif defined(Q_OS_MACOS)
-    QQuickWindow::setGraphicsApi(QSGRendererInterface::Metal);
-#else
-    QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
-    QCoreApplication::setAttribute(Qt::AA_UseDesktopOpenGL, true);
-#endif
+    QQuickWindow::setGraphicsApi(Wunjo::graphicsApi);
+    if constexpr (Wunjo::graphicsApi == QSGRendererInterface::OpenGL) {
+        QCoreApplication::setAttribute(Qt::AA_UseDesktopOpenGL, true);
+    }
 
     // Block MLT Qt5 module to prevent crashes
     qputenv("MLT_REPOSITORY_DENY", "libmltqt:libmltglaxnimate");

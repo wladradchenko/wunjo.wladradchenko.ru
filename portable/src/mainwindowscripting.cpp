@@ -10,6 +10,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "mainwindow.h"
 #include "motion/motionworkspace.h"
+#include "scene3d/sceneworkspace.h"
 #include <QDir>
 #include <QDomDocument>
 #include <QFile>
@@ -424,6 +425,16 @@ QString MainWindow::scriptGetProjectName()
 {
     if (!pCore->currentDoc()) return QString();
     return pCore->currentDoc()->url().fileName();
+}
+
+QString MainWindow::scriptScene3D(const QString &request)
+{
+    auto *workspace = SceneWorkspace::current();
+    if (!workspace) {
+        return QStringLiteral(R"({"error":"No open project"})");
+    }
+    const auto result = workspace->request(QJsonDocument::fromJson(request.toUtf8()).object());
+    return QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Compact));
 }
 
 QString MainWindow::scriptMotion(const QString &request)
@@ -3462,9 +3473,9 @@ bool MainWindow::scriptChatToolEnd(const QString &id, bool isError, const QStrin
     return true;
 }
 
-void MainWindow::openPluginPrompt(const QString &text, const QString &hint)
+void MainWindow::activateChatInput()
 {
-    if (!m_chatWidget || text.isEmpty()) {
+    if (!m_chatWidget) {
         return;
     }
     if (m_chatDock) {
@@ -3475,6 +3486,22 @@ void MainWindow::openPluginPrompt(const QString &text, const QString &hint)
     if (auto *window = m_chatWidget->ownerWindow(); window && !window->isActive()) {
         window->requestActivate();
     }
+}
+
+void MainWindow::openSceneChat()
+{
+    if (m_chatWidget) {
+        activateChatInput();
+        QMetaObject::invokeMethod(m_chatWidget->rootObject(), "prepareScene3D", Qt::QueuedConnection);
+    }
+}
+
+void MainWindow::openPluginPrompt(const QString &text, const QString &hint)
+{
+    if (!m_chatWidget || text.isEmpty()) {
+        return;
+    }
+    activateChatInput();
     // The popup returns focus to its owner when it closes.
     QMetaObject::invokeMethod(m_chatWidget->rootObject(), "preparePluginPrompt", Qt::QueuedConnection, Q_ARG(QString, text), Q_ARG(QString, hint));
 }

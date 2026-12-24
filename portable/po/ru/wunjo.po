@@ -53833,3 +53833,321 @@ msgstr "Не удалось обновить клипы на таймлайне"
 #, kde-format
 msgid "Could not update %1 on the timeline. %2"
 msgstr "Не удалось обновить «%1» на монтажном столе. %2"
+
+#: src/qml/ScenePanel.qml:52 src/qml/ScenePanel.qml:65 src/qml/SceneBin.qml:17
+#, kde-format
+msgid "Import 3D scenes"
+msgstr "Импорт 3D-сцен"
+
+#: src/qml/ScenePanel.qml:156 src/qml/SceneBin.qml:28
+#, kde-format
+msgid "Import 3D scenes…"
+msgstr "Добавить 3D-сцены…"
+
+#: src/qml/SceneBin.qml:88
+#, kde-format
+msgid "%1, %2 frames"
+msgstr "%1, кадров — %2"
+
+#: src/qml/SceneBin.qml:97
+#, kde-format
+msgid "Remove from project, keep files on disk"
+msgstr "Убрать из проекта и оставить файлы на диске"
+
+#: src/qml/SceneBin.qml:106
+#, kde-format
+msgid "Drop a GLB or a scene supported by an installed plugin here."
+msgstr "Перетащите сюда GLB или сцену в формате, который поддерживает установленный плагин."
+
+#: src/qml/ScenePanel.qml:72
+#, kde-format
+msgid "3D Scene"
+msgstr "3D-сцена"
+
+#: src/qml/ScenePanel.qml:83
+#, kde-format
+msgid "Scene camera"
+msgstr "Камера сцены"
+
+#: src/qml/ScenePanel.qml:90
+#, kde-format
+msgid "Fit scene in view"
+msgstr "Показать всю сцену"
+
+#: src/qml/ScenePanel.qml:96
+#, kde-format
+msgid "Reload preview from source"
+msgstr "Обновить предпросмотр из исходного файла"
+
+#: src/qml/ScenePanel.qml:143
+#, kde-format
+msgid "Qt Quick 3D could not be loaded."
+msgstr "Не удалось загрузить Qt Quick 3D."
+
+#: src/qml/ScenePanel.qml:145
+#, kde-format
+msgid "Loading preview…"
+msgstr "Загрузка предпросмотра…"
+
+#: src/qml/ScenePanel.qml:146
+#, kde-format
+msgid "Open a scene from the 3D tab in the Project Bin or drop a file here."
+msgstr "Откройте сцену на вкладке «3D» в разделе «Файлы проекта» или перетащите сюда файл."
+
+#: src/qml/ScenePanel.qml:147
+#, kde-format
+msgid "Source file missing."
+msgstr "Исходный файл не найден."
+
+#: src/qml/ScenePanel.qml:148
+#, kde-format
+msgid "Install %1 to prepare a preview."
+msgstr "Для предпросмотра установите %1."
+
+#: src/qml/ScenePanel.qml:149 src/scene3d/sceneworkspace.cpp:287
+#, kde-format
+msgid "Preparing 3D preview…"
+msgstr "Подготовка 3D-сцены…"
+
+#: src/qml/ScenePanel.qml:149
+#, kde-format
+msgid "Prepare a preview to explore this scene."
+msgstr "Подготовьте сцену для просмотра."
+
+#: src/qml/ScenePanel.qml:156
+#, kde-format
+msgid "Prepare preview"
+msgstr "Подготовить предпросмотр"
+
+#: src/qml/ScenePanel.qml:221
+#, kde-format
+msgid "Animation %1"
+msgstr "Анимация %1"
+
+#: src/qml/ScenePanel.qml:235
+#, kde-format
+msgid "Open source"
+msgstr "Открыть исходник"
+
+#: src/qml/ScenePanel.qml:245
+#, kde-format
+msgid "Snapshot"
+msgstr "Снимок"
+
+#: src/qml/ScenePanel.qml:250
+#, kde-format
+msgid "Save this view as a PNG in the Project Bin"
+msgstr "Сохранить этот ракурс в разделе «Файлы проекта» как PNG"
+
+#: src/qml/ScenePanel.qml:256
+#, kde-format
+msgid "Render"
+msgstr "Рендер"
+
+#: src/qml/ScenePanel.qml:260
+#, kde-format
+msgid "Create a new video using the source scene camera"
+msgstr "Создать новое видео с камеры исходной сцены"
+
+#: src/qml/ScenePanel.qml:281
+#, kde-format
+msgid "The source is missing. Showing the saved preview."
+msgstr "Исходный файл не найден. Открыт сохранённый предпросмотр."
+
+#: src/qml/ScenePanel.qml:282
+#, kde-format
+msgid "The source has changed. Reload the preview to see the latest version."
+msgstr "Исходный файл изменился. Обновите предпросмотр."
+
+#: src/qml/ScenePanel.qml:283
+#, kde-format
+msgid "GLB preview only. Import the source project to render a video."
+msgstr "GLB доступен для просмотра. Для рендера видео добавьте исходный проект."
+
+#: src/qml/ScenePanel.qml:284
+#, kde-format
+msgid "Install %1 to render this scene."
+msgstr "Для рендера этой сцены установите %1."
+
+#: src/qml/ScenePanel.qml:285
+#, kde-format
+msgid "Drag to orbit, right-drag to pan, scroll to zoom. Render uses the scene camera."
+msgstr "Вращение левой кнопкой мыши, сдвиг правой, масштаб колёсиком. Для рендера используется камера сцены."
+
+#: src/scene3d/sceneworkspace.cpp:125
+#, kde-format
+msgid "3D scenes (%1)"
+msgstr "3D-сцены (%1)"
+
+#: src/scene3d/sceneworkspace.cpp:220
+#, kde-format
+msgid "Choose a GLB file or install a plugin for this scene format."
+msgstr "Выберите GLB или установите плагин для этого формата сцен."
+
+#: src/scene3d/sceneworkspace.cpp:288
+#, kde-format
+msgid "Rendering video…"
+msgstr "Рендер видео…"
+
+#: src/scene3d/sceneworkspace.cpp:288
+#, kde-format
+msgid "Opening scene…"
+msgstr "Открытие сцены…"
+
+#: src/scene3d/sceneworkspace.cpp:344
+#, kde-format
+msgid "The plugin did not return a GLB preview for this scene."
+msgstr "Плагин не вернул предпросмотр этой сцены в формате GLB."
+
+#: src/scene3d/sceneworkspace.cpp:355
+#, kde-format
+msgid "The plugin did not return a video."
+msgstr "Плагин не вернул видео."
+
+#: src/scene3d/sceneworkspace.cpp:361
+#, kde-format
+msgid "Could not save the rendered video."
+msgstr "Не удалось сохранить готовое видео."
+
+#: src/scene3d/sceneworkspace.cpp:364
+#, kde-format
+msgid "Video added to the Project Bin."
+msgstr "Видео добавлено в раздел «Файлы проекта»."
+
+#: src/scene3d/sceneworkspace.cpp:378
+#, kde-format
+msgid "Could not capture the current frame."
+msgstr "Не удалось получить текущий кадр."
+
+#: src/scene3d/sceneworkspace.cpp:382
+#, kde-format
+msgid "Saving snapshot…"
+msgstr "Сохранение снимка…"
+
+#: src/scene3d/sceneworkspace.cpp:389
+#, kde-format
+msgid "Snapshot added to the Project Bin."
+msgstr "Снимок добавлен в раздел «Файлы проекта»."
+
+#: src/scene3d/sceneworkspace.cpp:392
+#, kde-format
+msgid "Could not save the snapshot."
+msgstr "Не удалось сохранить снимок."
+
+#: src/scene3d/sceneintegration.cpp:55
+#, kde-format
+msgid "The 3D scene plugin is unavailable."
+msgstr "Плагин для этой 3D-сцены недоступен."
+
+#: src/plugins/pluginmanifest.cpp:393
+#, kde-format
+msgid "Invalid local 3D scene provider or file extensions."
+msgstr "Неверно указан локальный плагин для 3D-сцен или расширения файлов."
+
+#: src/plugins/pluginmanager.cpp:2406
+#, kde-format
+msgid "The 3D scene was not added to the Project Bin. Check the project, plugin and source file (%1)."
+msgstr "Не удалось добавить 3D-сцену в раздел «Файлы проекта». Проверьте, что открыт нужный проект и доступны плагин и исходный файл (%1)."
+
+#: src/qml/SceneBin.qml
+msgid "List View"
+msgstr "В виде списка"
+
+#: src/qml/SceneBin.qml
+msgid "%1, %2 fr."
+msgstr "%1, %2 к."
+
+msgid "3D scene not found."
+msgstr "3D-сцена не найдена."
+
+msgid "Wait for the current 3D job to finish."
+msgstr "Дождитесь завершения текущей задачи 3D."
+
+msgid "Use the source plugin to edit this scene."
+msgstr "Для правки сцены используйте плагин, в котором она создана."
+
+msgid "Open the scene first to rebuild the preview."
+msgstr "Сначала откройте сцену, чтобы заново создать превью."
+
+msgid "Unknown 3D action."
+msgstr "Неизвестное действие с 3D-сценой."
+
+msgid "The scene has changed. Read the latest version before editing."
+msgstr "Сцена изменилась. Перед правкой загрузите последнюю версию."
+
+msgid "Invalid 3D scene duration."
+msgstr "Недопустимая длительность 3D-сцены."
+
+msgid "Check the scene name, JavaScript and parameters."
+msgstr "Проверьте название сцены, код JavaScript и параметры."
+
+msgid "The 3D runtime or its cache is unavailable."
+msgstr "Модуль 3D или его кэш недоступен."
+
+msgid "3D processing failed."
+msgstr "Не удалось обработать 3D-сцену."
+
+msgid "Could not save the 3D preview."
+msgstr "Не удалось сохранить превью 3D-сцены."
+
+#, kde-format
+msgid "Exported to %1"
+msgstr "Сохранено в %1"
+
+#, kde-format
+msgid "Could not export to %1."
+msgstr "Не удалось сохранить в %1."
+
+msgid "The plugin did not return a 3D scene."
+msgstr "Плагин не вернул 3D-сцену."
+
+msgid "What 3D scene would you like to create?"
+msgstr "Какую 3D-сцену хотите создать?"
+
+msgid "Describe the scene…"
+msgstr "Опишите сцену…"
+
+msgid "Describe the movement, camera and duration."
+msgstr "Опишите движение, работу камеры и длительность."
+
+msgid "Export 3D source"
+msgstr "Экспорт исходника 3D-сцены"
+
+msgid "Remove from project"
+msgstr "Удалить из проекта"
+
+msgid "Delete this scene and its source from the project? Rendered videos will be kept."
+msgstr "Удалить сцену вместе с исходником из проекта? Готовые видео сохранятся."
+
+msgid "Exit 3D Scene"
+msgstr "Выйти из режима 3D-сцены"
+
+msgid "Export GLB"
+msgstr "Экспорт GLB"
+
+msgid "Undo"
+msgstr "Отменить действие"
+
+msgid "Redo"
+msgstr "Повторить действие"
+
+msgid "Describe a scene in chat, open it from the 3D tab or drop a file here."
+msgstr "Опишите сцену в чате, откройте её на вкладке 3D или перетащите файл сюда."
+
+msgid "Open in another application"
+msgstr "Открыть в другой программе"
+
+#, kde-format
+msgid "Open in %1"
+msgstr "Открыть в %1"
+
+msgid "Expected a list of 3D guide topics."
+msgstr "Укажите список разделов справки по 3D."
+
+#, kde-format
+msgid "Unknown 3D guide topic. Choose from %1."
+msgstr "Неизвестный раздел справки по 3D. Доступные разделы — %1."
+
+#, kde-format
+msgid "Could not read the 3D guide section %1."
+msgstr "Не удалось прочитать раздел %1 справки по 3D."

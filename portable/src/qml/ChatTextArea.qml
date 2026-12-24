@@ -4,7 +4,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import org.kde.ki18n
 
 Control {
     id: root
@@ -35,6 +34,7 @@ Control {
         boundsBehavior: Flickable.StopAtBounds
         TextArea.flickable: TextArea {
             id: area
+            readonly property color mentionColor: palette.link
             padding: 8
             background: null
             wrapMode: TextEdit.Wrap

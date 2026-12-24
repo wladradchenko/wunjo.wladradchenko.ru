@@ -5,6 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs as Dialogs
 import org.kde.ki18n
+import online.wunjo.make as Wunjo
 
 Item {
     id: root
@@ -130,10 +131,6 @@ Item {
     }
 
 
-    function clock(n) {
-        const t = Math.floor(n / fps)
-        return [Math.floor(t/60), t%60, Math.max(0,n-Math.round(t*fps))].map(x=>String(x).padStart(2,"0")).join(":")
-    }
     function updateDuration() {
         if (!files.includes("motion.json")) { seconds = 4; return }
         const result = call({action:"read",scene_id:sceneId,file:"motion.json"})
@@ -987,8 +984,9 @@ Item {
                 Layout.fillHeight: true
                 Layout.minimumHeight: 0
                 Layout.minimumWidth: 0
-                spacing: 4
+                spacing: 0
                 RowLayout {
+                    Layout.bottomMargin: 4
                     Layout.leftMargin: 12
                     Layout.rightMargin: 8
                     Heading { text: root.scenes[root.sceneIndex]?.name ?? ""; textFormat: Text.PlainText }
@@ -1011,12 +1009,12 @@ Item {
                         onClicked: root.render(true)
                     }
                 }
-                Item {
+                Rectangle {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     Layout.minimumHeight: 0
-                    Layout.leftMargin: 12
-                    Layout.rightMargin: 12
+                    color: Wunjo.WunjoSettings.window_background
+                    clip: true
                     Rectangle {
                         id: screen
                         anchors.centerIn: parent
@@ -1076,6 +1074,19 @@ Item {
                             visible: running
                         }
                     }
+                    PreviewTransport {
+                        id: transport
+                        buttonPrefix: "motion"
+                        scrubbing: ruler.pressed
+                        suppressed: !root.sceneId
+                        enabled: !root.busy
+                        currentFrame: ruler.pressed ? Math.round(ruler.value) : frame.value
+                        frameCount: root.frameCount
+                        fps: root.fps
+                        playing: root.playing
+                        onSeek: index => root.seek(index)
+                        onTogglePlay: root.togglePlay()
+                    }
                 }
                 MotionRuler {
                     id: ruler
@@ -1087,31 +1098,15 @@ Item {
                     to: frame.to
                     value: frame.value
                     enabled: !root.busy && to > 0
-                    ToolTip.visible: pressed
-                    ToolTip.text: root.clock(Math.round(value))
                     onMoved: if (!pressed) scrub.restart()
                     Timer { id: scrub; interval: 160; onTriggered: if (!ruler.pressed) root.seek(ruler.value) }
                     onPressedChanged: {
                         if (pressed) {
+                            transport.reveal(1800)
                             scrub.stop()
                             root.stopPlayback()
                         } else if (value !== frame.value || root.showingPlayback) root.seek(value)
                     }
-                }
-                RowLayout {
-                    Layout.alignment: Qt.AlignHCenter
-                    spacing: 2
-                    Label { text: root.clock(frame.value); font.family: "monospace"; font.pixelSize: 12 }
-                    Tool { symbol: "media-skip-backward"; label: KI18n.i18n("Previous frame"); enabled: !root.busy && frame.value>0; onClicked: root.seek(frame.value-1) }
-                    Tool {
-                        objectName: "motionPlay"
-                        symbol: root.playing ? "media-playback-pause" : "media-playback-start"
-                        label: root.playing ? KI18n.i18n("Pause") : KI18n.i18n("Play")
-                        enabled: !root.busy
-                        onClicked: root.togglePlay()
-                    }
-                    Tool { symbol: "media-skip-forward"; label: KI18n.i18n("Next frame"); enabled: !root.busy && frame.value<frame.to; onClicked: root.seek(frame.value+1) }
-                    Label { text: root.clock(root.frameCount); font.family: "monospace"; font.pixelSize: 12; color: root.muted }
                 }
             }
             Rule {}

@@ -16,6 +16,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "bin/projectfolder.h"
 #include "bin/projectitemmodel.h"
 #include "core.h"
+#include "scene3d/sceneworkspace.h"
 #include "doc/wunjodoc.h"
 #include "effects/effectstack/model/effectitemmodel.hpp"
 #include "effects/effectstack/model/effectstackmodel.hpp"
@@ -1212,6 +1213,16 @@ void parsePluginLine(const QString &line, PluginJobState &state, const std::func
 /** @brief Make every produced path absolute so callers never need the work dir. */
 QJsonObject resolveOutputs(QJsonObject result, const QString &workDir)
 {
+    auto scene = result.value(QStringLiteral("scene3d")).toObject();
+    if (!scene.isEmpty()) {
+        for (const QString &key : {QStringLiteral("source"), QStringLiteral("preview")}) {
+            const QString path = scene.value(key).toString();
+            if (!path.isEmpty() && !QDir::isAbsolutePath(path)) {
+                scene.insert(key, QDir(workDir).filePath(path));
+            }
+        }
+        result.insert(QStringLiteral("scene3d"), scene);
+    }
     const QJsonArray outputs = result.value(QStringLiteral("outputs")).toArray();
     if (outputs.isEmpty()) {
         return result;
@@ -1455,7 +1466,10 @@ QString PluginManager::runPluginJob(const QString &id, const QJsonObject &input,
         m_accountRequests.insert(id);
         connect(process, &QObject::destroyed, this, [this, id]() { m_accountRequests.remove(id); });
     }
-    if (scratch && owner != this) {
+    if (qobject_cast<SceneWorkspace *>(owner)) {
+        // Send TERM to the provider so it can stop its child renderer too.
+        connect(owner, &QObject::destroyed, process, [this, handle] { cancelPluginJob(handle); });
+    } else if (scratch && owner != this) {
         connect(owner, &QObject::destroyed, process, &QProcess::kill);
     }
     const QPointer<QObject> receiver(owner);
@@ -2383,6 +2397,16 @@ QString PluginManager::runPlugin(const QString &id, const QJsonObject &input)
             noteJobEnded(card, false, i18n("recorded '%1'", stored.name));
             return;
         }
+        QString sceneError;
+        if (result.contains(QStringLiteral("scene3d"))) {
+            const auto scene = result.value(QStringLiteral("scene3d")).toObject();
+            const bool activate = scene.value(QStringLiteral("activate")).toBool(result.value(QStringLiteral("outputs")).toArray().isEmpty());
+            auto *workspace = isCurrentProject(document) ? SceneWorkspace::current() : nullptr;
+            if (!workspace || !workspace->registerSource(id, scene, activate)) {
+                sceneError = i18n("The 3D scene was not added to the Project Bin. Check the project, plugin and source file (%1).",
+                                  scene.value(QStringLiteral("source")).toString());
+            }
+        }
         // Import produced media into the bin. "timeline"/"replace-zone" fall back
         // to the bin for now — the AI then places clips via the timeline tools.
         QStringList producedFiles;
@@ -2407,6 +2431,11 @@ QString PluginManager::runPlugin(const QString &id, const QJsonObject &input)
         }
         if (!producedFiles.isEmpty()) {
             message += QLatin1Char(' ') + i18n("Result files: %1", producedFiles.join(QStringLiteral(", ")));
+        }
+        if (!sceneError.isEmpty()) {
+            pCore->displayMessage(sceneError, ErrorMessage);
+            noteJobEnded(card, true, sceneError + QLatin1Char(' ') + message);
+            return;
         }
         pCore->displayMessage(message, OperationCompletedMessage);
         noteJobEnded(card, false, message);

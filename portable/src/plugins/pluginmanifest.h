@@ -262,6 +262,8 @@ public:
     QString license() const { return m_license; }
     QString homepage() const { return m_homepage; }
     QString kind() const { return m_kind; }
+    /** Local scene providers own the source format, preview export and final render. */
+    QJsonObject scene3d() const { return m_scene3d; }
     /** @brief "private" — the plugin's own `venv-<id>`, the only value there is. */
     QString venv() const { return m_venv; }
     /** @brief What kind of clip this plugin works on. The first of its targets,
@@ -411,6 +413,7 @@ private:
     QString m_authorEmail;
     QString m_homepage;
     QString m_kind;
+    QJsonObject m_scene3d;
     QString m_venv = QStringLiteral("private");
     QStringList m_targets;
     QString m_icon;

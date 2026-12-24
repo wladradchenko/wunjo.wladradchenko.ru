@@ -43,6 +43,7 @@ class AssetPanel;
 class AudioGraphSpectrum;
 class AutomaskHelper;
 class ChatWidget;
+class QuickPanel;
 class TaskProgress;
 class QUndoGroup;
 class ResourceWidget;
@@ -272,6 +273,7 @@ private:
     EditorDockArea *mainDockWindow{nullptr};
     EditorShell *m_shell{nullptr};
     QVariantMap m_motionSurfaces;
+    QuickPanel *m_scenePanel{nullptr};
     CommandLayout *m_layout{nullptr};
     void plugActionList(const QString &name, const QList<QAction *> &actions);
     void unplugActionList(const QString &name);
@@ -393,6 +395,7 @@ public Q_SLOTS:
     Q_SCRIPTABLE bool scriptSaveProjectAs(const QString &filePath);
     Q_SCRIPTABLE QString scriptGetProjectName();
     Q_SCRIPTABLE QString scriptGetProjectPath();
+    Q_SCRIPTABLE QString scriptScene3D(const QString &request);
     Q_SCRIPTABLE QString scriptMotion(const QString &request);
     Q_SCRIPTABLE double scriptGetProjectFps();
     Q_SCRIPTABLE int scriptGetProjectResolutionWidth();
@@ -746,6 +749,8 @@ public Q_SLOTS:
     Q_SCRIPTABLE QString scriptOnlineSearchAnswer(int request);
     Q_SCRIPTABLE int scriptOnlineImport(const QString &service, const QString &itemId, const QString &version);
     Q_SCRIPTABLE QString scriptOnlineImportAnswer(int request);
+    void activateChatInput();
+    void openSceneChat();
     /** @brief Insert an editable plugin draft without sending it. */
     void openPluginPrompt(const QString &text, const QString &hint);
     /** @brief Put the form of the generator @p pluginId in the chat and bring

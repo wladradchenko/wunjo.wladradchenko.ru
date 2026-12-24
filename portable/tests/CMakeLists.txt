@@ -33,6 +33,7 @@ set(WunjoTest_SOURCES
     markertest.cpp
     missingclipstest.cpp
     motionfilestest.cpp
+    scene3dtest.cpp
     projectcovertest.cpp
     proxywarningtest.cpp
     mixtest.cpp

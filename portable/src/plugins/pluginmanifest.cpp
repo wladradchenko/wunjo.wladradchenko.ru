@@ -380,6 +380,23 @@ PluginManifest PluginManifest::fromDir(const QString &dir, bool checkFolderName)
         m.m_generators.append(generator);
     }
 
+    if (root.contains(QStringLiteral("scene3d"))) {
+        const auto provider = root.value(QStringLiteral("scene3d")).toObject();
+        const auto extensions = provider.value(QStringLiteral("extensions")).toArray();
+        static const QRegularExpression extensionRx(QStringLiteral("^[a-z0-9]{1,24}$"));
+        if (m.m_kind != QLatin1String("local") || m.isAgent() || extensions.isEmpty()
+            || (provider.contains(QStringLiteral("import")) && !provider.value(QStringLiteral("import")).isBool())
+            || (provider.contains(QStringLiteral("receive_glb")) && !provider.value(QStringLiteral("receive_glb")).isBool())
+            || (provider.contains(QStringLiteral("open")) && !provider.value(QStringLiteral("open")).isBool())
+            || std::any_of(extensions.cbegin(), extensions.cend(), [](const QJsonValue &ext) {
+                   return !extensionRx.match(ext.toString()).hasMatch() || ext.toString() == QLatin1String("glb");
+               })) {
+            m.m_errors << i18n("Invalid local 3D scene provider or file extensions.");
+        } else {
+            m.m_scene3d = provider;
+        }
+    }
+
     const auto prompts = root.value(QStringLiteral("prompts"));
     if (!prompts.isUndefined() && !prompts.isArray()) {
         m.m_errors << i18n("'prompts' must be a list");

@@ -80,6 +80,10 @@ list(APPEND wunjo_SRCS
     theme.cpp
     mainwindow.cpp
     mainwindowscripting.cpp
+    scene3d/sceneworkspace.cpp
+    scene3d/builtinscene.cpp
+    scene3d/sceneintegration.cpp
+    scene3d/framewriter.cpp
     motion/motionworkspace.cpp
     motion/motionassets.cpp
     motion/motionfiles.cpp
@@ -137,10 +141,14 @@ ecm_target_qml_sources(wunjoLib
     qml/SetupWizardWindow.qml
     qml/InvalidClipsWindow.qml
     qml/AnimationClipWindow.qml
+    qml/SceneBin.qml
+    qml/ScenePanel.qml
+    qml/SceneViewport.qml
     qml/MotionEditor.qml
     qml/MotionImportDialog.qml
     qml/MotionBinPreview.qml
     qml/MotionRuler.qml
+    qml/PreviewTransport.qml
     qml/GeneratorWindow.qml
     qml/FormWindow.qml
     qml/TaskProgressWindow.qml
@@ -212,6 +220,7 @@ ecm_target_qml_sources(wunjoLib
     qml/TimeRemapPanel.qml
     qml/RemapGraph.qml
     qml/EditorToolBar.qml
+    qml/FloatingMonitorBar.qml
     qml/MonitorToolBarSurface.qml
     qml/CommandSettings.qml
     qml/ShortcutEditor.qml
@@ -227,6 +236,7 @@ ecm_target_qml_sources(wunjoLib
     qml/UndoHistory.qml
     qml/ProjectBinToolbar.qml
     qml/ProjectBinTags.qml
+    qml/BinGrid.qml
     qml/ProjectBinViewport.qml
     qml/ClipProperties.qml
     qml/UnderlineTabButton.qml
@@ -557,6 +567,9 @@ target_link_libraries(wunjoLib PUBLIC
     Qt${QT_MAJOR_VERSION}::Svg
     Qt${QT_MAJOR_VERSION}::Quick
     Qt${QT_MAJOR_VERSION}::QuickControls2
+    Qt${QT_MAJOR_VERSION}::Quick3D
+    Qt${QT_MAJOR_VERSION}::OpenGL
+    Qt${QT_MAJOR_VERSION}::QuickTimeline
     Qt${QT_MAJOR_VERSION}::Concurrent
     Qt${QT_MAJOR_VERSION}::Multimedia
     Qt${QT_MAJOR_VERSION}::Network
@@ -564,6 +577,7 @@ target_link_libraries(wunjoLib PUBLIC
     # Qt${QT_MAJOR_VERSION}::Test
 )
 
+target_link_libraries(wunjoLib PRIVATE Qt${QT_MAJOR_VERSION}::GuiPrivate)
 target_link_libraries(wunjoLib PUBLIC KDAB::kddockwidgets)
 
 target_link_libraries(wunjoLib PUBLIC FFmpeg::FFmpeg)

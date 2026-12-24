@@ -8,5 +8,6 @@ INSTALL (FILES
     effects.json
     logging.json
     motion.json
+    scene3d.json
 DESTINATION ${KDE_INSTALL_DATADIR}${DATA_INSTALL_PREFIX}/layouts)
 

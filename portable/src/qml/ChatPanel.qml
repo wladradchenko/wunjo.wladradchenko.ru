@@ -20,14 +20,30 @@ Control {
     enum Page { Conversation, History, Skills, Loops, Models }
     property bool hintDismissed: false
     property bool thinking: false
-    property bool motionLayout: false
-    property bool motionMode: false
+    // The workspace chooses the default. The chip controls this conversation,
+    // even when the user closes it without changing workspaces.
+    property string workspaceMode: ""
+    property string creationMode: ""
+    readonly property bool motionLayout: workspaceMode === "motion"
+    readonly property bool motionMode: creationMode === "motion"
+    readonly property bool sceneMode: creationMode === "scene3d"
+    onWorkspaceModeChanged: resetCreationMode()
+
+    function resetCreationMode() {
+        creationMode = workspaceMode
+    }
     property var motionGuides: []
     readonly property string motionGuideNames: motionGuides.join(", ")
     onMotionModeChanged: motionGuides = []
 
+    function prepareScene3D() {
+        creationMode = "scene3d"
+        showConversation()
+        composer.focusInput()
+    }
+
     function prepareMotion() {
-        motionMode = true
+        creationMode = "motion"
         showConversation()
         composer.focusInput()
     }
@@ -78,7 +94,7 @@ Control {
     }
 
     function preparePluginPrompt(text: string, hint: string) {
-        motionMode = false
+        creationMode = ""
         showConversation()
         composer.preparePluginPrompt(text, hint)
     }
@@ -238,26 +254,33 @@ Control {
             }
         }
         RowLayout {
-            visible: root.motionMode
+            visible: root.motionMode || root.sceneMode
             Layout.fillWidth: true
             SettingsActionButton {
-                objectName: "motionModeChip"
+                objectName: root.sceneMode ? "sceneModeChip" : "motionModeChip"
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 alignToStart: true
                 flat: true
                 checked: true
-                icon.name: "motion_path_animations"
-                text: KI18n.i18n("Motion Graphics")
-                onClicked: root.page = root.page === ChatPanel.Skills ? ChatPanel.Conversation : ChatPanel.Skills
+                icon.name: root.sceneMode ? "scene-3d" : "motion_path_animations"
+                accentIcon: root.sceneMode
+                text: root.sceneMode ? KI18n.i18n("3D Scene") : KI18n.i18n("Motion Graphics")
+                onClicked: {
+                    if (root.sceneMode)
+                        root.prepareScene3D()
+                    else
+                        root.page = root.page === ChatPanel.Skills ? ChatPanel.Conversation : ChatPanel.Skills
+                }
             }
             SettingsIconButton {
-                objectName: "exitMotionMode"
+                objectName: root.sceneMode ? "exitSceneMode" : "exitMotionMode"
                 symbol: "window-close"
-                label: KI18n.i18n("Exit Motion Graphics")
+                label: root.sceneMode ? KI18n.i18n("Exit 3D Scene") : KI18n.i18n("Exit Motion Graphics")
                 onClicked: {
-                    root.motionMode = false
+                    root.creationMode = ""
                     root.showConversation()
+                    composer.focusInput()
                 }
             }
         }

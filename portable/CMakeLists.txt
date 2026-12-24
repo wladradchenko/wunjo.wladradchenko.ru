@@ -110,10 +110,13 @@ ecm_set_disabled_deprecation_versions(
 # Qt targets
 find_package(Qt${QT_MAJOR_VERSION}
     REQUIRED COMPONENTS
-    Core Widgets
+    Core Widgets GuiPrivate
     Svg
     Quick
     QuickControls2
+    Quick3D
+    OpenGL
+    QuickTimeline
     Concurrent
     Multimedia
     Network

@@ -67,6 +67,8 @@ class subinfo(info.infoclass):
         for module in (
             "qtbase",
             "qtdeclarative",
+            "qtquick3d",
+            "qtquicktimeline",
             "qtsvg",
             "qtmultimedia",
             "qtnetworkauth",

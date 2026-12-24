@@ -22,6 +22,7 @@
 #include "monitor/scopes/audiographspectrum.h"
 #include "motion/motionfiles.h"
 #include "motion/motionworkspace.h"
+#include "scene3d/sceneworkspace.h"
 #include "project/dialogs/clipduration.h"
 #include "onlineresources/resourceservice.hpp"
 #include "onlineresources/resourcewidget.hpp"
@@ -51,6 +52,7 @@
 #include <QDragEnterEvent>
 #include <QItemSelectionModel>
 #include <QJsonDocument>
+#include <QKeyEvent>
 #include <QQmlExpression>
 #include <QSignalBlocker>
 #include "widgets/menumodel.h"
@@ -148,6 +150,15 @@ void checkMotionTabs(WunjoDoc &document, QQuickWindow *owner)
     REQUIRE(run(u"refresh(); selectScene(scenes[0].scene_id); !dirty && editor.text.startsWith('export')"_s));
     REQUIRE(sceneSelected.size() == 1);
     CHECK(sceneSelected.first().first().toString() == id);
+    auto *transport = view->findChild<QQuickItem *>(u"motionTransport"_s);
+    auto *ruler = view->findChild<QQuickItem *>(u"motionRuler"_s);
+    REQUIRE(transport);
+    REQUIRE(ruler);
+    REQUIRE(transport->findChild<QQuickItem *>(u"motionPlay"_s));
+    REQUIRE(QTest::qWaitFor([&] { return transport->isVisible() && transport->width() > 0; }));
+    CHECK(transport->parentItem() != ruler->parentItem());
+    CHECK(transport->y() + transport->height() <= transport->parentItem()->height());
+    CHECK(transport->mapToItem(ruler, QPointF(0, transport->height())).y() <= 0);
     REQUIRE(run(u"assets.length === 1 && assets[0].missing && assets[0].src === 'asset://poster'"_s));
     // The default 800x520 workspace leaves about 130 pixels below the Parameters title.
     auto *parameters = surfaces.value(u"motion_parameters"_s).value<QQuickItem *>();
@@ -397,6 +408,29 @@ void checkBinPreview(QQuickWindow *window, QQuickItem *bin)
     CHECK(preview->isVisible());
     CHECK(monitor->property("embedded").toBool());
     CHECK(preview->isAncestorOf(monitor));
+    {
+        SceneWorkspace scenes(QDir::tempPath(), {}, 25);
+        REQUIRE(bin->setProperty("scenes", QVariant::fromValue(&scenes)));
+        auto *sources = bin->findChild<QQuickItem *>(u"sceneSources"_s);
+        auto *media = bin->findChild<QQuickItem *>(u"binViewport"_s);
+        auto *tab = bin->findChild<QQuickItem *>(u"bin3dTab"_s);
+        REQUIRE(sources);
+        REQUIRE(media);
+        REQUIRE(tab);
+        REQUIRE(QMetaObject::invokeMethod(tab, "click"));
+        CHECK(sources->isVisible());
+        CHECK_FALSE(media->isVisible());
+        CHECK_FALSE(preview->isVisible());
+        CHECK_FALSE(monitor->property("embedded").toBool());
+        Q_EMIT scenes.fileReady(u"take.mp4"_s);
+        CHECK_FALSE(sources->isVisible());
+        CHECK(media->isVisible());
+        CHECK(preview->isAncestorOf(monitor));
+        REQUIRE(bin->setProperty("sceneMode", true));
+        CHECK(sources->isVisible());
+        REQUIRE(bin->setProperty("sceneMode", false));
+        REQUIRE(bin->setProperty("scenes", QVariant()));
+    }
     group->setProperty("binActive", false);
     CHECK_FALSE(preview->isVisible());
     CHECK(monitor->parentItem() == group.get());
@@ -488,7 +522,10 @@ void checkBin(ProjectBinPanel *bin, ProjectSortProxyModel &proxy)
     REQUIRE(model->requestAddFolder(audio, u"Audio"_s, u"-1"_s, undo, redo));
     proxy.setSourceModel(model.get());
 
+    auto *sceneSources = bin->rootObject()->findChild<QQuickItem *>(u"sceneSources"_s);
+    REQUIRE(sceneSources);
     auto *tree = bin->replaceView(false);
+    CHECK_FALSE(sceneSources->property("tiles").toBool());
     tree->setIconSize({96, 54});
     tree->setProjectModel(&proxy);
     REQUIRE(tree->rootObject());
@@ -531,6 +568,8 @@ void checkBin(ProjectBinPanel *bin, ProjectSortProxyModel &proxy)
     auto *grid = bin->replaceView(true);
     REQUIRE_FALSE(previous);
     grid->setIconSize({96, 54});
+    CHECK(sceneSources->property("tiles").toBool());
+    CHECK(sceneSources->property("thumbnailHeight").toInt() == 54);
     grid->setProjectModel(&proxy);
     REQUIRE(grid->rootObject());
     const auto first = grid->findChild<ProjectBinViewModel *>()->modelIndex(0);
@@ -601,6 +640,7 @@ void checkBin(ProjectBinPanel *bin, ProjectSortProxyModel &proxy)
     CHECK(entries->hasMotion());
     entries->setMotionSources({});
     tree = bin->replaceView(false);
+    CHECK_FALSE(sceneSources->property("tiles").toBool());
     tree->setIconSize({96, 54});
     tree->setProjectModel(&proxy);
     tree->header()->restore(columns, 96, 14);
@@ -1224,6 +1264,41 @@ TEST_CASE("Quick docks preserve project edits, column settings and panel state",
     REQUIRE(QMetaObject::invokeMethod(exitMotion, "click"));
     CHECK_FALSE(chat->rootObject()->property("motionMode").toBool());
     CHECK(motion->isVisible());
+
+    auto *panel = chat->rootObject();
+    REQUIRE(panel->setProperty("workspaceMode", u"scene3d"_s));
+    CHECK(panel->property("sceneMode").toBool());
+    CHECK_FALSE(panel->property("motionMode").toBool());
+    CHECK_FALSE(motion->isVisible());
+    CHECK_FALSE(draft->isVisible());
+    auto *chip = panel->findChild<QQuickItem *>(u"sceneModeChip"_s);
+    auto *exitScene = panel->findChild<QQuickItem *>(u"exitSceneMode"_s);
+    REQUIRE(chip);
+    REQUIRE(exitScene);
+    CHECK(chip->isVisible());
+    CHECK(panel->property("draft").toString().isEmpty());
+    REQUIRE(panel->setProperty("draft", u"Two robots"_s));
+    REQUIRE(QMetaObject::invokeMethod(exitScene, "click"));
+    CHECK_FALSE(panel->property("sceneMode").toBool());
+    CHECK_FALSE(chip->isVisible());
+    CHECK(panel->property("workspaceMode").toString() == u"scene3d");
+    REQUIRE(QMetaObject::invokeMethod(panel, "prepareMotion"));
+    CHECK(panel->property("motionMode").toBool());
+    CHECK_FALSE(panel->property("sceneMode").toBool());
+    REQUIRE(QMetaObject::invokeMethod(panel, "prepareScene3D"));
+    CHECK(panel->property("sceneMode").toBool());
+    CHECK_FALSE(panel->property("motionMode").toBool());
+    REQUIRE(panel->setProperty("workspaceMode", u"motion"_s));
+    CHECK(panel->property("motionMode").toBool());
+    CHECK_FALSE(panel->property("sceneMode").toBool());
+    REQUIRE(panel->setProperty("workspaceMode", u"scene3d"_s));
+    CHECK(panel->property("sceneMode").toBool());
+    REQUIRE(panel->setProperty("workspaceMode", QString()));
+    CHECK_FALSE(panel->property("motionMode").toBool());
+    CHECK_FALSE(panel->property("sceneMode").toBool());
+    CHECK(panel->property("draft").toString() == u"Two robots");
+    CHECK(thread->property("count").toInt() == 0);
+    REQUIRE(panel->setProperty("draft", QString()));
     REQUIRE(draft->isVisible());
     REQUIRE(QMetaObject::invokeMethod(draft, "click"));
     CHECK_FALSE(chat->rootObject()->property("draft").toString().isEmpty());
@@ -1240,6 +1315,7 @@ TEST_CASE("Quick docks preserve project edits, column settings and panel state",
     const auto preparePrompt = [&](const QString &text) {
         REQUIRE(QMetaObject::invokeMethod(chat->rootObject(), "preparePluginPrompt", Q_ARG(QString, text), Q_ARG(QString, u"Describe the action."_s)));
         CHECK_FALSE(chat->rootObject()->property("motionMode").toBool());
+        CHECK_FALSE(chat->rootObject()->property("sceneMode").toBool());
         CHECK(thread->property("count").toInt() == 0);
         return chat->rootObject()->property("draft").toString();
     };
@@ -1258,6 +1334,27 @@ TEST_CASE("Quick docks preserve project edits, column settings and panel state",
     CHECK(chatInput->property("cursorPosition").toInt() == chatInput->property("length").toInt());
     REQUIRE(chat->rootObject()->setProperty("draft", u"Edited. A chase"_s));
     CHECK(preparePrompt(u"Render."_s) == u"Render. Edited. A chase");
+    REQUIRE(chat->rootObject()->setProperty("draft", QString()));
+    // A typed name, and two independent links to the very same object.
+    const QVariantMap boxer{{u"scene_id"_s, u"scene"_s}, {u"object_id"_s, u"red"_s}, {u"name"_s, u"Red boxer"_s}};
+    const auto edit = [&](int pos, Qt::Key key) {
+        REQUIRE(chatInput->setProperty("cursorPosition", pos));
+        QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
+        QCoreApplication::sendEvent(chatInput, &event);
+        return chat->rootObject()->property("draft").toString();
+    };
+    REQUIRE(chat->rootObject()->setProperty("draft", u"Red boxer:"_s));
+    REQUIRE(chatInput->setProperty("cursorPosition", 10));
+    chat->insertSceneObject(boxer);
+    chat->insertSceneObject(boxer);
+    CHECK(panel->property("sceneMode").toBool());
+    REQUIRE(chatInput->property("text").toString() == u"Red boxer: Red boxer Red boxer");
+    CHECK(edit(30, Qt::Key_Backspace) == u"Red boxer: Red boxer ");
+    REQUIRE(QMetaObject::invokeMethod(chatInput, "undo"));
+    CHECK(edit(14, Qt::Key_Delete) == u"Red boxer:  Red boxer");
+    CHECK(edit(16, Qt::Key_Backspace) == u"Red boxer:  ");
+    CHECK(edit(1, Qt::Key_Delete) == u"Rd boxer:  ");
+    REQUIRE(QMetaObject::invokeMethod(exitScene, "click"));
     REQUIRE(chat->rootObject()->setProperty("draft", QString()));
     const QVariantMap selection{{u"selected"_s, true}, {u"name"_s, u"Scene.mp4"_s}};
     const QVariantMap chatTimeline{{u"chatContext"_s, selection}};

@@ -7,6 +7,7 @@ import org.kde.kirigami as Kirigami
 Button {
     id: button
     property bool alignToStart: false
+    property bool accentIcon: false
     implicitHeight: Math.max(34, Math.max(Math.ceil(metrics.height), implicitContentHeight) + 10)
     icon.width: 16
     icon.height: 16
@@ -41,7 +42,7 @@ Button {
                 Layout.preferredHeight: button.icon.height
                 source: button.icon.name
                 isMask: true
-                color: caption.color
+                color: button.accentIcon ? button.palette.link : caption.color
             }
             Label {
                 id: caption

@@ -8,6 +8,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "chatmessagemodel.h"
 
 #include <QHash>
+#include <QJsonArray>
 #include <QPointer>
 #include "widgets/quickpanel.h"
 #include <QUrl>
@@ -15,6 +16,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 class AbstractChatBackend;
 class ChatHistoryStore;
 class ChatPanelData;
+class SceneMentions;
 class ChatVoiceInput;
 class SpendGuard;
 class QMediaPlayer;
@@ -27,6 +29,8 @@ class ChatWidget : public QuickPanel
 public:
     explicit ChatWidget(QObject *parent = nullptr);
     ~ChatWidget() override;
+
+    void insertSceneObject(const QVariantMap &object);
 
     /** @brief Attach an assistant backend (may be nullptr). Not owned. */
     void setBackend(AbstractChatBackend *backend);
@@ -158,6 +162,8 @@ private:
     /** @brief The last thing sent, so stopping can put it back in the field to
      *  be corrected rather than retyped. */
     QString m_lastSentText;
+    SceneMentions *m_mentions{nullptr};
+    QJsonArray m_lastMentions;
 
     ChatMessageModel m_model;
     ChatHistoryStore *m_store;

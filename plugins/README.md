@@ -224,6 +224,66 @@ draft. Another selection replaces an intact starter and preserves user edits.
 Only sending the message asks the active assistant to act. Include the plugin
 name in the starter and document its `run_plugin` parameters in the plugin skills.
 
+### Local 3D scenes
+
+A local plugin can add editable project files to the **3D** tab of the Project
+Bin. Wunjo displays a binary glTF preview and keeps a reference to the original
+project. Source applications, their Python scripts and render settings belong
+to the plugin. No application-specific file reader is needed in the editor.
+
+```json
+"scene3d": {"extensions": ["example"], "import": true, "open": true}
+```
+
+Use lowercase suffixes without a dot. Wunjo reserves GLB for direct viewing.
+Set `import` to false to handle only projects the plugin creates. This lets a
+specialized plugin coexist with a general importer for the same format.
+`open` is optional and enables launching the source application.
+
+A job can include a descriptor alongside its normal media outputs.
+
+```json
+{
+    "outputs": [],
+    "place": "none",
+    "scene3d": {
+        "source": "shot.example",
+        "name": "Take 2",
+        "preview": "shot.glb",
+        "frames": 96,
+        "fps": 24,
+        "aspect": 1.77777778
+    }
+}
+```
+
+Only `source` is required to register a project. Set `activate` to true to
+open the 3D workspace when the scene is ready. Its default is true for jobs
+without media outputs. Set `preview_error` if exporting the preview failed
+so the user can still access the source and retry the export manually. Relative paths are resolved
+against the job's output directory. Wunjo remembers the plugin that provided
+the file. Keep the source and its dependencies available. An already saved
+preview can still be viewed if the plugin is uninstalled.
+
+The workspace sends the following operations in `input.action` with the
+absolute source path in `input.source`.
+
+- `scene_preview` returns the descriptor above with a new self-contained GLB.
+  Include the active camera and sample simultaneous motion as one animation.
+  An optional `verticalFov` array holds the perspective camera's vertical
+  field of view in degrees, one value per frame for animated lenses.
+  The first opening requests a missing preview. Reload requests a fresh one.
+- `scene_render` renders the saved source to a new video in `output_dir`.
+  Return one `{"type":"video","path":"clip.mp4"}` item in `outputs`. Wunjo saves
+  a unique copy in the project, adds it to the media bin and clears this job's
+  temporary directory. Never modify the input or a previous render.
+- `scene_open` opens the source in its editor and returns an empty `outputs`
+  array. Launch independently of the short-lived job and its working directory.
+
+The viewer's free camera is for inspection and PNG snapshots. Rendering uses
+the camera and timing in the source project. Playback and snapshots do not
+invoke the plugin. Dropping a source in the bin never requests a video.
+
 ### Generators (`target: generator`, since 3.1)
 
 A generator makes something from nothing: a voiceover from a text, music from a

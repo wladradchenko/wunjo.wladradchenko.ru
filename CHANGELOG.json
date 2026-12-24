@@ -5,7 +5,13 @@
             "Edit motion graphics in the new Motion workspace alongside Editing and Logging",
             "Compositions created in chat open automatically in Motion and appear in the Project Bin with thumbnails",
             "Play compositions and step through individual frames in the Project Bin before rendering",
-            "Drag a composition to the timeline to render it. After editing it in Motion, return to Editing to update all linked clips automatically"
+            "Drag a composition to the timeline to render it. After editing it in Motion, return to Editing to update all linked clips automatically",
+            "Open 3D scenes from the new 3D tab in the Project Bin. Play animations, inspect a frame from any angle and save a snapshot without rendering a video",
+            "Describe movement and camera work in chat to create an animated Wunjo 3D scene. Its source stays in the project, with independent copies and GLB export",
+            "Click an object in the 3D preview to mention it by name in chat. Delete each mention independently, even when the same object appears several times",
+            "Review a storyboard before rendering. Each render from Wunjo 3D or a compatible plugin adds a separate video to the Project Bin and leaves earlier clips and timeline edits untouched",
+            "Right-click a clip or an empty area of the timeline to find Plugins, formerly Artificial Intelligence",
+            "Plugins can now offer chat commands. Choose one to open Chat with an editable prompt and a hint about what to add. Switching commands keeps the text you typed"
         ],
         "3.3.1": [
             "Create animated titles, charts and illustrations with React and SVG in the new Wunjo Motion editor",

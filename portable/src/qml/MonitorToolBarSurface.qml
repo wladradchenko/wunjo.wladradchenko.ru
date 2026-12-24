@@ -8,10 +8,9 @@ Rectangle {
     id: surface
     property bool floating: true
     property bool stacked: false
-    readonly property bool dark: colors.window.hslLightness < 0.5
+    readonly property bool dark: palette.window.hslLightness < 0.5
     implicitHeight: stacked ? 76 : 48
-    SystemPalette { id: colors }
-    color: floating ? Qt.alpha(colors.window, 0.98) : colors.window
+    color: floating ? Qt.alpha(palette.window, 0.98) : palette.window
     radius: floating ? 10 : 0
     RectangularShadow {
         anchors.fill: parent

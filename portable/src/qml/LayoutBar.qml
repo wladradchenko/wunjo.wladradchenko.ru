@@ -11,7 +11,7 @@ ToolButton {
     required property var backend
     objectName: "layoutSwitcher"
     readonly property var symbols: ({
-        logging: "video-mlt-playlist", editing: "edit-cut", motion: "motion_path_animations", audio: "view-media-equalizer",
+        logging: "video-mlt-playlist", editing: "edit-cut", motion: "motion_path_animations", scene3d: "scene-3d", audio: "view-media-equalizer",
         effects: "show-all-effects", color: "colormanagement"
     })
     readonly property var layouts: backend.shortcuts

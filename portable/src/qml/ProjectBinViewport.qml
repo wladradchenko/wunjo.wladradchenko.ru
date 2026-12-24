@@ -308,18 +308,12 @@ FocusScope {
 
     Component {
         id: gridView
-        GridView {
+        BinGrid {
             id: grid
             readonly property real verticalGutter: verticalBar.implicitWidth + 4
             readonly property real horizontalGutter: 0
-            // Use the zoom's height as the tile size, independent of project aspect ratio.
-            readonly property real preferredCellWidth: Math.max(74, root.entries.thumbnailSize.height + 8)
-            clip: true
-            focus: true
+            thumbnailHeight: root.entries.thumbnailSize.height
             model: root.entries
-            cellWidth: Math.max(1, Math.min(width, preferredCellWidth))
-            cellHeight: Math.max(42, Math.round((cellWidth - 8) * 9 / 16)) + Math.ceil(gridFont.height) * 2 + 10
-            FontMetrics { id: gridFont }
             delegate: MediaEntry {
                 width: grid.cellWidth
                 height: grid.cellHeight

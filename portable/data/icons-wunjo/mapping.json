@@ -130,6 +130,10 @@
     "source": "lucide",
     "id": "bookmark"
   },
+  "scene-3d": {
+    "source": "custom",
+    "file": "scene-3d.svg"
+  },
   "camera-photo": {
     "source": "lucide",
     "id": "camera"

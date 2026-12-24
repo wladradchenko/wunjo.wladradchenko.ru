@@ -128,6 +128,14 @@ EditorPopup {
                     onActivated: popup.panel.prepareMotion()
                 }
                 Entry {
+                    objectName: "scene3dCommand"
+                    symbol: "scene-3d"
+                    text: KI18n.i18n("3D Scene")
+                    visible: !!popup.panel.binPanel?.scenes
+                    checked: popup.panel.sceneMode
+                    onActivated: popup.panel.prepareScene3D()
+                }
+                Entry {
                     symbol: "folder"
                     text: KI18n.i18n("External MCP…")
                     hint: KI18n.i18n("Write the folder an outside agent works in — Claude Code, Cursor, Codex — and open it")

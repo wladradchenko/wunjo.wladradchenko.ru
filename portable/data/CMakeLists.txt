@@ -13,6 +13,7 @@ add_subdirectory(lumas)
 include(TrackerModels.cmake)
 add_subdirectory(scripts)
 add_subdirectory(man)
+install(DIRECTORY scene3d DESTINATION ${KDE_INSTALL_DATADIR}${DATA_INSTALL_PREFIX} PATTERN "__pycache__" EXCLUDE)
 install(DIRECTORY motion DESTINATION ${KDE_INSTALL_DATADIR}${DATA_INSTALL_PREFIX}
         PATTERN "node_modules" EXCLUDE
         PATTERN "__pycache__" EXCLUDE

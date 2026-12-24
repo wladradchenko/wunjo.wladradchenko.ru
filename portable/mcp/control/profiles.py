@@ -81,6 +81,8 @@ CORE_TOOLS = {
     "set_clip_transform",
     "add_title",
     # Motion has a dedicated guide index outside the general skills library.
+    "scene3d_guide", "scene3d_list", "scene3d_read", "scene3d_write",
+    "scene3d_duplicate", "scene3d_board", "scene3d_render", "scene3d_status",
     "motion_skills",
     "motion_scenes",
     "motion_assets",
@@ -170,6 +172,11 @@ HOW TO WORK
   2. Make the change with one tool at a time and check the result.
   3. For anything slow (a plugin, speech recognition, a render) call
      chat_tool_start, then chat_tool_end when it finishes, so the user sees it.
+  Default to built-in Wunjo 3D Scene for new 3D animation, motion references and previs.
+  Fetch core and needed scene3d_guide topics together once. Reuse them across edits.
+  Use scene3d_list/read/write, inspect scene3d_board and wait
+  for explicit approval before scene3d_render. Check scene3d_status. Use a requested plugin
+  or an existing scene's provider instead. Installing Blender never changes the default.
   For a Wunjo Motion request, read motion_skills("motion-graphics") first.
   Use motion_scenes to find compositions and motion_frames to inspect them.
   Read motion_skills("motion-media") for Project Bin links, masks and tracking.

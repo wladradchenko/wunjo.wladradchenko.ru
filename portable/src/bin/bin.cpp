@@ -29,6 +29,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "filefilter.h"
 #include "glaxnimatelauncher.h"
 #include "motion/motionworkspace.h"
+#include "scene3d/sceneworkspace.h"
 #include "jobs/abstracttask.h"
 #include "jobs/audiolevels/audiolevelstask.h"
 #include "jobs/cachetask.h"
@@ -442,7 +443,7 @@ void Bin::abortOperations()
 
 bool Bin::handlePanelEvent(QEvent *event)
 {
-    if (!m_itemView || !m_itemView->rootObject()) {
+    if (!m_itemView || !m_itemView->rootObject() || !m_viewport->isVisible()) {
         return false;
     }
     if (event->type() == QEvent::ContextMenu) {
@@ -3315,7 +3316,21 @@ const QString Bin::slotUrlsDropped(const QList<QUrl> urls, const QModelIndex par
             parentFolder = parentItem->clipId();
         }
     }
-    const QString id = ClipCreator::createClipsFromList(urls, true, parentFolder, m_itemModel, m_readyCallBack);
+    QList<QUrl> media = urls;
+    if (auto *scenes = SceneWorkspace::current()) {
+        QList<QUrl> sources;
+        media.removeIf([&](const QUrl &url) {
+            if (!scenes->accepts(url)) {
+                return false;
+            }
+            sources.append(url);
+            return true;
+        });
+        if (!sources.isEmpty()) {
+            scenes->importFiles(sources);
+        }
+    }
+    const QString id = media.isEmpty() ? QString() : ClipCreator::createClipsFromList(media, true, parentFolder, m_itemModel, m_readyCallBack);
     m_readyCallBack = [](const QString &) {};
     if (!id.isEmpty()) {
         std::shared_ptr<AbstractProjectItem> item = m_itemModel->getItemByBinId(id);
