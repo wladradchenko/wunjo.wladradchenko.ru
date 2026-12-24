@@ -355,19 +355,24 @@ void VideoWidget::updateRulerHeight(int addedHeight)
 
 bool VideoWidget::isReady() const
 {
-    return m_consumer != nullptr;
+    return m_producer && m_consumer && m_consumer->is_valid();
 }
 
 void VideoWidget::requestSeek(int position, bool noAudioScrub)
 {
+    if (!m_producer) {
+        return;
+    }
     m_producer->seek(position);
-    if (!m_consumer) {
+    if (!isReady()) {
         return;
     }
     if (!qFuzzyIsNull(m_producer->get_speed())) {
         m_consumer->purge();
     }
-    restartConsumer();
+    if (!restartConsumer()) {
+        return;
+    }
     m_consumer->set("refresh", 1);
     if (WunjoSettings::audio_scrub() && !noAudioScrub) {
         m_consumer->set("volume", WunjoSettings::volume() / 100.0);
@@ -379,9 +384,13 @@ void VideoWidget::requestSeek(int position, bool noAudioScrub)
 
 void VideoWidget::requestRefresh(bool slowRefresh)
 {
+    // Scaling changes reach both monitors, including an unused clip monitor.
+    if (!isReady()) {
+        return;
+    }
     if (m_refreshTimer.isActive()) {
         m_refreshTimer.start(slowRefresh ? 200 : 10);
-    } else if (m_producer && qFuzzyIsNull(m_producer->get_speed())) {
+    } else if (qFuzzyIsNull(m_producer->get_speed())) {
         m_consumer->set("scrub_audio", 0);
         m_refreshTimer.start(slowRefresh ? 200 : 10);
     }
@@ -396,15 +405,14 @@ void VideoWidget::refresh()
 {
     m_refreshTimer.stop();
     QMutexLocker locker(&m_mltMutex);
-    if (m_consumer) {
-        restartConsumer();
+    if (isReady() && restartConsumer()) {
         m_consumer->set("refresh", 1);
     }
 }
 
 bool VideoWidget::checkFrameNumber(int pos, bool isPlaying)
 {
-    if (!m_producer) {
+    if (!isReady()) {
         return false;
     }
     const double speed = m_producer->get_speed();
@@ -785,7 +793,7 @@ void VideoWidget::resetDrops()
 
 void VideoWidget::stopCapture()
 {
-    if (strcmp(m_consumer->get("mlt_service"), "multi") == 0) {
+    if (isReady() && m_consumer->get("mlt_service") == QLatin1String("multi")) {
         m_consumer->set("refresh", 0);
         m_consumer->purge();
         m_consumer->stop();
@@ -797,12 +805,8 @@ int VideoWidget::reconfigure()
     int error = 0;
     // use SDL for audio, OpenGL for video
     QString serviceName = property("mlt_service").toString();
-    if ((m_consumer == nullptr) || !m_consumer->is_valid() || strcmp(m_consumer->get("mlt_service"), "multi") == 0) {
-        if (m_consumer) {
-            m_consumer->purge();
-            m_consumer->stop();
-            m_consumer.reset();
-        }
+    if (!m_consumer || !m_consumer->is_valid() || m_consumer->get("mlt_service") == QLatin1String("multi")) {
+        releaseConsumer();
         QString audioBackend = (WunjoSettings::external_display()) ? QStringLiteral("decklink:%1").arg(WunjoSettings::blackmagic_output_device())
                                                                       : WunjoSettings::audiobackend();
         if (m_consumer == nullptr || serviceName.isEmpty() || serviceName != audioBackend) {
@@ -845,11 +849,6 @@ int VideoWidget::reconfigure()
             m_colorSpace = pCore->getCurrentProfile()->colorspace();
             m_dar = pCore->getCurrentDar();
         }
-        m_threadStartEvent.reset();
-        m_threadStopEvent.reset();
-        m_threadCreateEvent.reset();
-        m_threadJoinEvent.reset();
-
         if (m_glslManager) {
             m_threadCreateEvent.reset(m_consumer->listen("consumer-thread-create", this, mlt_listener(onThreadCreate)));
             m_threadJoinEvent.reset(m_consumer->listen("consumer-thread-join", this, mlt_listener(onThreadJoin)));
@@ -959,18 +958,16 @@ void VideoWidget::resetAspect()
 
 void VideoWidget::reloadProfile()
 {
-    // The profile display aspect ratio may have changed.
-    bool existingConsumer = false;
-    if (m_consumer) {
-        // Make sure to delete and rebuild consumer to match profile
-        m_consumer->purge();
-        m_consumer->stop();
-        m_consumer.reset();
-        existingConsumer = true;
-    }
+    const bool existingConsumer = bool(m_consumer);
+    const bool showingBlack = m_producer == m_blackClip;
+    releaseConsumer();
     m_blackClip.reset(new Mlt::Producer(pCore->getProjectProfile(), "color:0"));
     m_blackClip->set("wunjo:id", "black");
     m_blackClip->set("mlt_image_format", "rgba");
+    m_blackClip->set("out", 3);
+    if (showingBlack) {
+        m_producer = m_blackClip;
+    }
     if (existingConsumer) {
         reconfigure();
     }
@@ -1104,21 +1101,36 @@ Mlt::Producer *VideoWidget::producer()
     return m_producer.get();
 }
 
-void VideoWidget::resetConsumer(bool fullReset)
+void VideoWidget::releaseConsumer()
 {
-    if (fullReset && m_consumer) {
+    // A queued refresh belongs to the old output. Stop its worker before
+    // disconnecting the MLT listeners that handle thread shutdown.
+    m_refreshTimer.stop();
+    if (m_consumer && m_consumer->is_valid()) {
         m_consumer->purge();
         m_consumer->stop();
-        m_consumer.reset();
+    }
+    m_displayEvent.reset();
+    m_threadStartEvent.reset();
+    m_threadStopEvent.reset();
+    m_threadCreateEvent.reset();
+    m_threadJoinEvent.reset();
+    m_consumer.reset();
+}
+
+void VideoWidget::resetConsumer(bool fullReset)
+{
+    if (fullReset) {
+        releaseConsumer();
     }
     reconfigure();
 }
 
-void VideoWidget::on_frame_show(mlt_consumer, VideoWidget *widget, mlt_event_data data)
+void VideoWidget::on_frame_show(mlt_consumer consumer, VideoWidget *widget, mlt_event_data data)
 {
     auto frame = Mlt::EventData(data).to_frame();
     if (frame.is_valid() && frame.get_int("rendered")) {
-        int timeout = (widget->consumer()->get_int("real_time") > 0) ? 0 : 1000;
+        const int timeout = mlt_properties_get_int(mlt_consumer_properties(consumer), "real_time") > 0 ? 0 : 1000;
         if ((widget->m_frameRenderer != nullptr) && widget->m_frameRenderer->semaphore()->tryAcquire(1, timeout)) {
             QMetaObject::invokeMethod(widget->m_frameRenderer, "showFrame", Qt::QueuedConnection, Q_ARG(Mlt::Frame, frame));
         }
@@ -1207,7 +1219,7 @@ void VideoWidget::refreshSceneLayout()
 
 bool VideoWidget::switchPlay(bool play, double speed)
 {
-    if (!m_producer || !m_consumer) {
+    if (!isReady()) {
         return false;
     }
     if (m_isZoneMode || m_isLoopMode) {
@@ -1275,6 +1287,9 @@ void VideoWidget::setProducerSpeed(double speed)
 
 bool VideoWidget::playZone(int in, int out, bool startFromIn, bool loop, bool zoneMode)
 {
+    if (!isReady()) {
+        return false;
+    }
     double current_speed = m_producer->get_speed();
     setProducerSpeed(0);
     m_loopOut = out;
@@ -1364,16 +1379,15 @@ void VideoWidget::switchRecordState(bool on)
 
 void VideoWidget::startConsumer()
 {
-    if (m_consumer == nullptr) {
+    if (!isReady()) {
         return;
     }
     if (!restartConsumer()) {
-        // ARGH CONSUMER BROKEN!!!!
+        // The error dialog processes events, so detach the failed output first.
+        releaseConsumer();
         Prompt::error(
             nullptr,
             i18n("Could not create the video preview window.\nThere is something wrong with your Wunjo install or your driver settings, please fix it."));
-        m_displayEvent.reset();
-        m_consumer.reset();
         return;
     }
     m_consumer->set("refresh", 1);

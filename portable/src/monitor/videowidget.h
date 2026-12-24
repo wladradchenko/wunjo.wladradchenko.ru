@@ -113,7 +113,7 @@ public:
     void purgeCache();
     /** @brief Show / hide monitor ruler */
     void switchRuler(bool show);
-    /** @brief Returns true if consumer is initialized */
+    /** @brief The idle monitor can have a black producer without a preview consumer. */
     bool isReady() const;
     virtual const QStringList getGPUInfo();
     /** @brief Returns the current frame as image */
@@ -248,6 +248,7 @@ private:
     static void on_gl_nosync_frame_show(mlt_consumer, VideoWidget *widget, mlt_event_data data);*/
 
     void refreshSceneLayout();
+    void releaseConsumer();
     void resetZoneMode();
     bool initGPUAccel();
     void disableGPUAccel();

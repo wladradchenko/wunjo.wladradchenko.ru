@@ -13,8 +13,8 @@ EditorMenu {
     required property var source
     required property rect availableArea
     property Item accessory
-    contentItem: MenuList { owner: root }
-    onOpened: contentItem.finishLayout()
+    contentItem: MenuList { id: rootList; owner: root }
+    onOpened: rootList.finishLayout()
     popupType: Popup.Window
     cascade: true
     padding: 5
@@ -131,7 +131,7 @@ EditorMenu {
         padding: root.padding
         margins: root.margins
         implicitWidth: root.menuWidth(branch, 180)
-        contentItem: MenuList { owner: branch }
+        contentItem: MenuList { id: branchList; owner: branch }
         delegate: Entry {}
         onAboutToShow: root.populate(branch)
         onClosed: {
@@ -145,7 +145,7 @@ EditorMenu {
             }
         }
         onOpened: {
-            contentItem.finishLayout()
+            branchList.finishLayout()
             // Entries were created after keyboard navigation entered the submenu.
             if (currentIndex < 0 && !(parent as MenuItem)?.hovered) {
                 for (let i = 0; i < count; ++i) {

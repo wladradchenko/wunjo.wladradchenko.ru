@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "catch.hpp"
+#include "core.h"
+#include "monitor/videowidget.h"
 #include "profiles/profilemodel.hpp"
 #include "project/profileconversion.h"
 #include "xml/xml.hpp"
@@ -10,6 +12,29 @@
 #include <QTemporaryDir>
 
 using namespace Qt::StringLiterals;
+
+TEST_CASE("An idle monitor accepts profile changes and late playback events before preview starts", "[profileconversion][monitor]")
+{
+    REQUIRE(pCore->setCurrentProfile(u"atsc_1080p_25"_s));
+    VideoWidget monitor(Wunjo::ProjectMonitor);
+    REQUIRE_FALSE(monitor.isReady());
+    REQUIRE(monitor.producer() != nullptr);
+
+    for (const auto &profile : {u"vertical_hd_30"_s, u"atsc_1080p_25"_s}) {
+        REQUIRE(pCore->setCurrentProfile(profile));
+        monitor.reloadProfile();
+        REQUIRE(monitor.updateScaling());
+        monitor.requestRefresh();
+        monitor.requestRefresh(true);
+        monitor.requestSeek(0);
+        CHECK_FALSE(monitor.checkFrameNumber(0, true));
+        CHECK_FALSE(monitor.loopClip({0, 10}));
+        CHECK_FALSE(monitor.switchPlay(true));
+        monitor.stopCapture();
+        CHECK_FALSE(monitor.isReady());
+        CHECK(monitor.producer() != nullptr);
+    }
+}
 
 TEST_CASE("Profile change preserves the project bin, embedded sources, tracks and guide metadata", "[profileconversion]")
 {
