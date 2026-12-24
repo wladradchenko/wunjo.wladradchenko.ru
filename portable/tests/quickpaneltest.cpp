@@ -3,7 +3,6 @@
 #include <KLocalizedString>
 #include "catch.hpp"
 #include "project/dialogs/clipjobdialog.h"
-#include "project/dialogs/mediapicker.h"
 #include "project/dialogs/projectdialog.h"
 #include "assets/assetlist/view/assetlistwidget.hpp"
 #include "dialogs/localresources.h"
@@ -529,144 +528,59 @@ TEST_CASE("Object mask offers the first mask only after setup and routes its cli
     CHECK_FALSE(button->isVisible());
 }
 
-TEST_CASE("Opening projects filters archives and keeps selection separate from import", "[quickpanel][files]")
+TEST_CASE("File operations allow the platform dialog, preserve filters and suggest new names", "[quickpanel][files]")
 {
     QTemporaryDir temp;
     REQUIRE(temp.isValid());
-    REQUIRE(QDir(temp.path()).mkdir(u"Folder"_s));
-    for (const auto &name : {u"A.wmproj"_s, u"B.wmproj"_s, u"C.zip"_s, u"D.tar.gz"_s, u"E.zip"_s, u"F.mp4"_s}) {
-        QFile file(temp.filePath(name));
-        REQUIRE(file.open(QIODevice::WriteOnly));
-    }
     QQmlEngine engine;
-    KLocalization::setupLocalizedContext(&engine);
-    QSignalSpy warnings(&engine, &QQmlEngine::warnings);
-    for (bool multiple : {false, true}) {
-        MediaPicker picker({{u"title"_s, u"Open Project"_s}, {u"opening"_s, true}, {u"multiple"_s, multiple}, {u"folder"_s, temp.path()},
-                            {u"filters"_s, QStringList{u"Project (*.wmproj)"_s, u"Archive (*.tar.gz *.zip)"_s}}});
-        auto view = ProjectDialog::createWindow(&engine, nullptr, u"MediaPickerWindow"_s, &picker);
-        REQUIRE(view);
-        view->show();
-        auto *files = view->findChild<QObject *>(u"files"_s);
-        auto *filters = view->findChild<QObject *>(u"fileFilters"_s);
-        REQUIRE(files);
-        REQUIRE(filters);
-        REQUIRE(QTest::qWaitFor([&] { return files->property("count").toInt() == 3; }));
-        REQUIRE(QMetaObject::invokeMethod(view.get(), "select", Q_ARG(int, 0), Q_ARG(int, 0)));
-        CHECK_FALSE(view->property("canSubmit").toBool());
-        REQUIRE(QMetaObject::invokeMethod(view.get(), "select", Q_ARG(int, 1), Q_ARG(int, 0)));
-        REQUIRE(view->property("canSubmit").toBool());
-        filters->setProperty("currentIndex", 1);
-        REQUIRE(QMetaObject::invokeMethod(filters, "activated", Q_ARG(int, 1)));
-        CHECK_FALSE(view->property("canSubmit").toBool());
-        const auto zip = temp.filePath(u"C.zip"_s);
-        REQUIRE(QTest::qWaitFor([&] { return files->property("count").toInt() == 4; }));
-        REQUIRE(QMetaObject::invokeMethod(view.get(), "select", Q_ARG(int, 1), Q_ARG(int, 0)));
-        REQUIRE(QMetaObject::invokeMethod(view.get(), "select", Q_ARG(int, 2), Q_ARG(int, int(Qt::ShiftModifier))));
-        REQUIRE(QMetaObject::invokeMethod(view.get(), "submit"));
-        REQUIRE(picker.result());
-        QList<QUrl> expected{QUrl::fromLocalFile(temp.filePath(u"D.tar.gz"_s))};
-        if (multiple) {
-            expected.prepend(QUrl::fromLocalFile(zip));
+    QQmlComponent component(&engine);
+    component.setData(R"(
+        import QtQuick
+        import QtQuick.Dialogs
+        import online.wunjo.make
+        LocalFileDialog {
+            readonly property bool nativeAllowed: !(options & FileDialog.DontUseNativeDialog)
+            readonly property bool singleOpen: fileMode === FileDialog.OpenFile
+            readonly property bool multiOpen: fileMode === FileDialog.OpenFiles
+            readonly property bool saveMode: fileMode === FileDialog.SaveFile
         }
-        CHECK(picker.result()->value(u"urls"_s).value<QList<QUrl>>() == expected);
+    )", QUrl());
+    INFO(component.errorString().toStdString());
+    REQUIRE(component.isReady());
+    const auto folder = QUrl::fromLocalFile(temp.path());
+    const auto suggested = QUrl::fromLocalFile(temp.filePath(u"Монтаж 01.wmproj"_s));
+    const QStringList filters{u"Project (*.wmproj)"_s, u"Archive (*.tar.gz *.zip)"_s};
+    for (const auto &mode : {"singleOpen", "multiOpen", "saveMode"}) {
+        const bool saving = QByteArrayView(mode) == "saveMode";
+        std::unique_ptr<QObject> picker(component.createWithInitialProperties({
+            {u"saving"_s, saving}, {u"multiple"_s, QByteArrayView(mode) == "multiOpen"}, {u"currentFolder"_s, folder},
+            {u"nameFilters"_s, filters}, {u"suggestedFile"_s, saving ? suggested : QUrl()}}));
+        REQUIRE(picker);
+        CHECK(picker->property("nativeAllowed").toBool());
+        CHECK(picker->property(mode).toBool());
+        CHECK(picker->property("nameFilters").toStringList() == filters);
+        CHECK(picker->property("currentFolder").toUrl() == folder);
+        if (saving) {
+            CHECK(picker->property("selectedFile").toUrl() == suggested);
+        }
     }
-    CHECK(warnings.isEmpty());
 }
 
-TEST_CASE("Media selection keeps mixed files and folders, PNG export and Cancel separate", "[quickpanel][files]")
+TEST_CASE("File menu dialogs belong to the editor after both popup windows disappear", "[quickpanel][files][menu]")
 {
-    QTemporaryDir temp;
-    REQUIRE(temp.isValid());
-    const QString file = temp.filePath(u"My clip 1.mp4"_s);
-    const QString folder = temp.filePath(u"My clips"_s);
-    REQUIRE(QDir().mkdir(folder));
-    QFile sample(file);
-    REQUIRE(sample.open(QIODevice::WriteOnly));
-    sample.close();
-    QQmlEngine engine;
-    KLocalization::setupLocalizedContext(&engine);
-    QSignalSpy warnings(&engine, &QQmlEngine::warnings);
-    const QVariantMap initial{{u"title"_s, u"Import"_s}, {u"folder"_s, temp.path()}, {u"saving"_s, false}, {u"sequence"_s, true},
-                              {u"filters"_s, QStringList{u"Clips (*.mp4)"_s}}};
-    MediaPicker import(initial);
-    auto view = ProjectDialog::createWindow(&engine, nullptr, u"MediaPickerWindow"_s, &import);
-    REQUIRE(view);
-    view->show();
-    auto *files = view->findChild<QObject *>(u"files"_s);
-    REQUIRE(files);
-    REQUIRE(QTest::qWaitFor([files]() { return files->property("count").toInt() == 2; }));
-    REQUIRE(QMetaObject::invokeMethod(view.get(), "select", Q_ARG(int, 0), Q_ARG(int, 0)));
-    REQUIRE(QMetaObject::invokeMethod(view.get(), "select", Q_ARG(int, 1), Q_ARG(int, int(Qt::ControlModifier))));
-    REQUIRE(QMetaObject::invokeMethod(view.get(), "submit"));
-    REQUIRE(import.result());
-    const auto selected = import.result()->value(u"urls"_s).value<QList<QUrl>>();
-    CHECK(selected == QList<QUrl>{QUrl::fromLocalFile(folder), QUrl::fromLocalFile(file)});
-    CHECK(import.result()->value(u"sequence"_s).toBool());
-    CHECK_FALSE(import.result()->value(u"flatten"_s).toBool());
-    view.reset();
-
-    auto attachments = initial;
-    attachments.insert(u"attachments"_s, true);
-    MediaPicker chat(attachments);
-    view = ProjectDialog::createWindow(&engine, nullptr, u"MediaPickerWindow"_s, &chat);
-    REQUIRE(view);
-    view->show();
-    files = view->findChild<QObject *>(u"files"_s);
-    REQUIRE(files);
-    REQUIRE(QTest::qWaitFor([files]() { return files->property("count").toInt() == 2; }));
-    REQUIRE(QMetaObject::invokeMethod(view.get(), "select", Q_ARG(int, 0), Q_ARG(int, 0)));
-    CHECK_FALSE(view->property("canSubmit").toBool());
-    REQUIRE(QMetaObject::invokeMethod(view.get(), "select", Q_ARG(int, 1), Q_ARG(int, int(Qt::ShiftModifier))));
-    REQUIRE(view->property("canSubmit").toBool());
-    REQUIRE(QMetaObject::invokeMethod(view.get(), "submit"));
-    REQUIRE(chat.result());
-    CHECK(chat.result()->value(u"urls"_s).value<QList<QUrl>>() == QList<QUrl>{QUrl::fromLocalFile(file)});
-    view.reset();
-
-    MediaPicker cancelled(initial);
-    view = ProjectDialog::createWindow(&engine, nullptr, u"MediaPickerWindow"_s, &cancelled);
-    REQUIRE(view);
-    view->show();
-    view->close();
-    CHECK_FALSE(cancelled.result());
-    view.reset();
-
-    MediaPicker frame({{u"title"_s, u"Save Image"_s}, {u"folder"_s, temp.path()}, {u"saving"_s, true}, {u"name"_s, u"Frame 01"_s}, {u"extensions"_s, QStringList{u"png"_s}},
-                       {u"filters"_s, QStringList{u"Images (*.png)"_s}}, {u"showSource"_s, true}, {u"source"_s, true}});
-    view = ProjectDialog::createWindow(&engine, nullptr, u"MediaPickerWindow"_s, &frame);
-    REQUIRE(view);
-    view->show();
-    REQUIRE(QMetaObject::invokeMethod(view.get(), "submit"));
-    REQUIRE(frame.result());
-    CHECK(frame.result()->value(u"path"_s).toString() == temp.filePath(u"Frame 01.png"_s));
-    CHECK(frame.result()->value(u"source"_s).toBool());
-    view.reset();
-    CHECK(warnings.isEmpty());
-}
-
-TEST_CASE("Save As shows the suggested name and returns the final path", "[quickpanel][files]")
-{
-    QTemporaryDir temp;
-    REQUIRE(temp.isValid());
-    QQmlEngine engine;
-    KLocalization::setupLocalizedContext(&engine);
-    MediaPicker project({{u"title"_s, u"Save Project"_s}, {u"folder"_s, temp.path()}, {u"saving"_s, true},
-                         {u"name"_s, u"Project copy"_s}, {u"extensions"_s, QStringList{u"wmproj"_s}}, {u"filters"_s, QStringList{u"Projects (*.wmproj)"_s}}});
-    auto view = ProjectDialog::createWindow(&engine, nullptr, u"MediaPickerWindow"_s, &project);
-    REQUIRE(view);
-    view->show();
-    auto *name = view->findChild<QQuickItem *>(u"saveFileName"_s);
-    REQUIRE(name);
-    REQUIRE(QTest::qWaitFor([name] { return name->isVisible() && name->width() > 0; }));
-    CHECK(name->property("text").toString() == u"Project copy"_s);
-    REQUIRE(QTest::qWaitForWindowExposed(view.get()));
-    name->forceActiveFocus();
-    REQUIRE(name->hasActiveFocus());
-    QTest::keyClick(view.get(), Qt::Key_Return);
-    REQUIRE(QTest::qWaitFor([&project] { return project.result().has_value(); }));
-    CHECK(project.result()->value(u"path"_s).toString() == temp.filePath(u"Project copy.wmproj"_s));
-    CHECK(project.result()->value(u"filterIndex"_s).toInt() == 0);
+    QQuickWindow editor;
+    editor.show();
+    auto menu = std::make_unique<QWindow>();
+    menu->setFlags(Qt::Popup);
+    menu->setTransientParent(&editor);
+    auto file = std::make_unique<QWindow>();
+    file->setFlags(Qt::Popup);
+    file->setTransientParent(menu.get());
+    QPointer<QWindow> parent = ProjectDialog::persistentOwner(file.get());
+    file.reset();
+    menu.reset();
+    CHECK(parent == &editor);
+    CHECK(editor.isVisible());
 }
 
 TEST_CASE("Project Bin zoom is callable from the QML controls", "[quickpanel]")
@@ -1409,6 +1323,14 @@ TEST_CASE("Quick menus refresh their commands, preserve shortcuts and deliver on
         const auto findItem = [&view] { return view->findChild<QQuickItem *>(u"listMode"_s); };
         REQUIRE(QTest::qWaitFor([&] { return findItem() && findItem()->hasActiveFocus(); }));
         QPointer<QQuickItem> current = findItem();
+        // Captions can wrap during lazy population. Reopening must release the extra rows.
+        auto *popup = current->window();
+        auto *action = submenu->actions().first();
+        const auto initialHeight = popup->height();
+        action->setText(u"List\nSecond line\nThird line"_s);
+        REQUIRE(QTest::qWaitFor([&] { return popup->height() > initialHeight; }));
+        action->setText(u"List"_s);
+        REQUIRE(QTest::qWaitFor([&] { return popup->height() == initialHeight; }));
         QTest::keyClick(current->window(), Qt::Key_Left);
         REQUIRE(QTest::qWaitFor([&] { return !current; }));
         REQUIRE(view);

@@ -36,6 +36,11 @@ Control {
     readonly property string motionGuideNames: motionGuides.join(", ")
     onMotionModeChanged: motionGuides = []
 
+    function prepareMention() {
+        showConversation()
+        composer.focusInput()
+    }
+
     function prepareScene3D() {
         creationMode = "scene3d"
         showConversation()

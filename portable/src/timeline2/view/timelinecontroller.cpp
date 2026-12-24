@@ -4380,6 +4380,21 @@ void TimelineController::focusTimelineSequence(int id)
     }
 }
 
+bool TimelineController::dropClipInChat(int id, const QPointF &global)
+{
+    if (!pCore->window()->overChatComposer(global)) {
+        return false;
+    }
+    // Wait for the drag proxy to restore the source position before resolving the range.
+    QTimer::singleShot(0, this, [this, id, model = m_model] {
+        if (model && model == m_model && model->isClip(id) && pCore->window()->getCurrentTimeline()
+            && pCore->window()->getCurrentTimeline()->model() == model) {
+            pCore->window()->mentionInChat(QStringLiteral("timeline"), {QString::number(id)});
+        }
+    });
+    return true;
+}
+
 void TimelineController::editTitleClip(int id)
 {
     if (id == -1) {

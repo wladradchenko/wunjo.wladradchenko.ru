@@ -21,7 +21,7 @@ namespace
 const QStringList optionKeys{
     u"openlastproject"_s, u"crashrecovery"_s, u"autosave_time"_s, u"autosave_ops"_s,
     u"checkfirstprojectclip"_s, u"keep_original_frame_size"_s, u"automultistreams"_s, u"autoimagesequence"_s,
-    u"use_exiftool"_s, u"use_magicLantern"_s, u"ignoresubdirstructure"_s, u"disable_effect_parameters"_s,
+    u"use_exiftool"_s, u"use_magicLantern"_s, u"ignoresubdirstructure"_s, u"disable_effect_parameters"_s, u"exportframe_usingsourceres"_s,
     u"enableBuiltInEffects"_s, u"tabposition"_s, u"preferredcomposite"_s,
     u"color_duration"_s, u"title_duration"_s, u"image_duration"_s, u"sequence_duration"_s,
     u"transition_duration"_s, u"mix_duration"_s, u"fade_duration"_s, u"subtitle_duration"_s,

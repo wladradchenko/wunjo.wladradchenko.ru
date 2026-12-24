@@ -95,6 +95,7 @@ public:
     /** @brief Edit an item's in/out points with a dialog
      */
     Q_INVOKABLE void editItemDuration();
+    Q_INVOKABLE bool dropClipInChat(int id, const QPointF &global);
     /** @brief Edit a title clip with a title widget
      */
     Q_INVOKABLE void editTitleClip(int itemId = -1);

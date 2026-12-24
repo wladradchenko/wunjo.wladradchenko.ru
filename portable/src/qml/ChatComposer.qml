@@ -136,6 +136,32 @@ ColumnLayout {
 
     Frame {
         id: inputFrame
+        objectName: "mentionDropTarget"
+        DropArea {
+            id: mentions
+            parent: inputFrame
+            anchors.fill: parent
+            z: 10
+            keys: ["text/producerslist", "text/wunjo-motion", "text/wunjo-scene3d"]
+            onDropped: drop => {
+                for (const [mime, kind] of [["text/wunjo-motion", "motion"], ["text/wunjo-scene3d", "scene3d"], ["text/producerslist", "bin"]]) {
+                    if (!drop.formats.includes(mime)) continue
+                    const ids = drop.getDataAsString(mime).split(";").filter(id => id && !id.startsWith("#"))
+                    if (ids.length) {
+                        root.panel.controller.insertReferences(kind, ids)
+                        drop.accept(Qt.CopyAction)
+                    }
+                    break
+                }
+            }
+            Rectangle {
+                anchors.fill: parent
+                visible: mentions.containsDrag
+                radius: 13
+                color: Qt.alpha(root.panel.palette.link, .12)
+                border.color: root.panel.palette.link
+            }
+        }
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         padding: 0

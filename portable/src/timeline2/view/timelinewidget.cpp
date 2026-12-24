@@ -182,6 +182,13 @@ void TimelineWidget::refreshClipMenu(MenuModel *source)
             workspace->show(editMotion->data().toString());
         }
     });
+    auto *mention = m_timelineClipMenu->addAction(QIcon::fromTheme(QStringLiteral("edit-link")), i18n("Mention in Chat"));
+    mention->setObjectName(QStringLiteral("mentionClip"));
+    connect(mention, &QAction::triggered, this, [this, mention] {
+        if (pCore->window()->getCurrentTimeline() == this) {
+            pCore->window()->mentionInChat(QStringLiteral("timeline"), {mention->data().toString()});
+        }
+    });
     m_timelineClipMenu->addActions(source->actions());
     m_timelineClipMenu->addMenu(m_favEffects);
     m_timelineClipMenu->addMenu(m_favCompositions);
@@ -202,6 +209,16 @@ void TimelineWidget::setTimelineMenu(MenuModel *clipMenu, MenuModel *composition
     m_timelineMixMenu->addAction(pCore->commands().action(QLatin1String("delete_timeline_clip")));
     m_timelineMenu = copyMenu(timelineMenu);
     m_timelineRulerMenu = copyMenu(timelineRulerMenu);
+    for (auto *menu : {m_timelineRulerMenu, m_timelineMenu}) {
+        auto *zone = menu->addAction(QIcon::fromTheme(QStringLiteral("edit-link")), i18n("Mention Zone in Chat"));
+        connect(menu, &MenuModel::aboutToShow, this, [this, zone] {
+            zone->setEnabled(timelineController.zoneIn() >= 0 && timelineController.zoneOut() > timelineController.zoneIn()
+                             && timelineController.zoneIn() < timelineController.duration());
+        });
+        connect(zone, &QAction::triggered, this, [this] {
+            if (pCore->window()->getCurrentTimeline() == this) pCore->window()->mentionInChat(QStringLiteral("zone"), {});
+        });
+    }
     m_guideMenu = guideMenu;
     m_headerMenu = headerMenu;
     m_thumbsMenu = thumbsMenu;
@@ -339,6 +356,9 @@ void TimelineWidget::showClipMenu(int cid, bool aiOnly)
     const QString binId = model()->getClipBinId(cid);
     const QList<QAction *> menuActions = m_timelineClipMenu->actions();
     for (QAction *action : menuActions) {
+        if (action->objectName() == QLatin1String("mentionClip")) {
+            action->setData(cid);
+        }
         if (action->objectName() == QLatin1String("editMotion")) {
             const auto clip = pCore->projectItemModel()->getClipByBinID(binId);
             const QString sceneId = clip ? MotionWorkspace::sceneIdFromMedia(clip->url()) : QString();

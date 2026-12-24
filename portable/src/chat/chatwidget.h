@@ -31,6 +31,8 @@ public:
     ~ChatWidget() override;
 
     void insertSceneObject(const QVariantMap &object);
+    Q_INVOKABLE void insertReferences(const QString &kind, const QStringList &ids);
+    QJsonObject mentionMedia(const QString &id, const QString &jobId);
 
     /** @brief Attach an assistant backend (may be nullptr). Not owned. */
     void setBackend(AbstractChatBackend *backend);
@@ -164,6 +166,9 @@ private:
     QString m_lastSentText;
     SceneMentions *m_mentions{nullptr};
     QJsonArray m_lastMentions;
+    QHash<QString, QJsonObject> m_sentMedia;
+    QHash<QString, QJsonObject> m_mediaJobs;
+    bool registerMentions(const QJsonArray &mentions);
 
     ChatMessageModel m_model;
     ChatHistoryStore *m_store;

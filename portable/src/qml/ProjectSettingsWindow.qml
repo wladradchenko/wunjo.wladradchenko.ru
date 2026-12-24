@@ -144,24 +144,56 @@ Rectangle {
         width: Math.min(560, root.width - 32)
         modal: true
         focus: true
-        standardButtons: Dialog.Cancel | Dialog.Ok
+        objectName: "projectConfirmation"
+        padding: 16
+        topPadding: 8
+        bottomPadding: 8
+        header: Label {
+            text: confirmation.title
+            textFormat: Text.PlainText
+            font.weight: Font.DemiBold
+            wrapMode: Text.Wrap
+            padding: 16
+            bottomPadding: 4
+        }
+        footer: Item {
+            implicitHeight: actions.implicitHeight + 24
+            RowLayout {
+                id: actions
+                anchors.right: parent.right
+                anchors.rightMargin: 15
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 6
+                SettingsActionButton {
+                    id: cancelAction
+                    objectName: "cancelChange"
+                    icon.name: "dialog-cancel"
+                    text: KI18n.i18n("Cancel")
+                    onClicked: confirmation.reject()
+                }
+                SettingsActionButton {
+                    objectName: "confirmChange"
+                    icon.name: confirmation.symbol
+                    text: confirmation.label
+                    highlighted: confirmation.symbol === "dialog-ok"
+                    onClicked: confirmation.accept()
+                }
+            }
+        }
         onOpened: {
-            standardButton(Dialog.Ok).text = label
-            standardButton(Dialog.Ok).icon.name = symbol
-            standardButton(Dialog.Cancel).forceActiveFocus()
+            cancelAction.forceActiveFocus()
             messageView.ScrollBar.vertical.position = 0
         }
         onAccepted: action.call(undefined)
         contentItem: ScrollView {
             id: messageView
-            implicitHeight: Math.min(messageText.implicitHeight + 12, root.height - 180)
+            implicitHeight: Math.min(messageText.implicitHeight, root.height - 180)
             contentWidth: availableWidth
             clip: true
             Label {
                 id: messageText
                 width: messageView.availableWidth
-                padding: 10
-                rightPadding: 20
+                rightPadding: 12
                 text: confirmation.message
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap

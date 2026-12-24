@@ -32,6 +32,7 @@ SettingsScrollView {
         use_exiftool: KI18n.i18n("Get clip metadata with ExifTool"),
         use_magicLantern: KI18n.i18n("Get clip metadata created by Magic Lantern"),
         ignoresubdirstructure: KI18n.i18n("Ignore subfolder structure on import"),
+        exportframe_usingsourceres: KI18n.i18n("Export image using source resolution"),
         disable_effect_parameters: KI18n.i18n("Disable parameters when the effect is disabled"),
         enableBuiltInEffects: KI18n.i18n("Enable Built-in Effects"),
         color_duration: KI18n.i18n("Color clips"),
@@ -255,6 +256,7 @@ SettingsScrollView {
             Layout.fillWidth: true
             spacing: 3
 
+            Option { setting: "exportframe_usingsourceres" }
             Option { setting: "disable_effect_parameters" }
             OptionWithHelp {
                 setting: "enableBuiltInEffects"

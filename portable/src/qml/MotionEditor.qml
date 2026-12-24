@@ -1469,6 +1469,12 @@ Item {
                         implicitWidth: Math.max(244, contentWidth + leftPadding + rightPadding)
                         x: parent.width - width
                         y: -height - 4
+                        MenuItem {
+                            text: KI18n.i18n("Mention in Chat")
+                            icon.name: "edit-link"
+                            enabled: !!root.sceneId && !!root.chat
+                            onTriggered: root.chat.controller.insertReferences("motion", [root.sceneId])
+                        }
                         MenuItem { text: KI18n.i18n("Save source"); icon.name: "document-save"; enabled: root.dirty; onTriggered: root.save() }
                         MenuItem {
                             text: KI18n.i18n("Reload current file")

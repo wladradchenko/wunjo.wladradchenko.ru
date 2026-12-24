@@ -8,7 +8,10 @@ description: Link Project Bin media, replace photos or videos and plan overlays 
 Call motion_assets(scene_id) for aliases, source names, UUIDs and missing links.
 Use include_bin=true to list eligible local originals. Use render_bin_frame
 to identify a candidate when available. Ask which clip to use if ambiguous.
-If the user supplies a local file, import it into the bin first with import_media.
+Reuse the bin_id if the supplied image or video is already in the bin.
+Otherwise call import_media(file_paths=[path]) with the exact supplied path.
+If it is inaccessible, ask for the file or a corrected path. Do not search
+for a similar file.
 
 Call motion_attach_asset(scene_id, bin_id, alias="dancer"). Use its exact src in
 JSX, for example `<Video src="asset://dancer" time={frame/fps} width={width} height={height}/>`.

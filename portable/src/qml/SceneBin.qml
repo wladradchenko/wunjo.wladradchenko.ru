@@ -13,6 +13,30 @@ ColumnLayout {
     required property bool grid
     required property real thumbnailHeight
     signal toggleView()
+    property var selectedIds: []
+    property int anchor: -1
+    onWorkspaceChanged: resetSelection()
+    function resetSelection() {
+        selectedIds = []
+        anchor = -1
+    }
+    function selectionFor(id: string): list<string> {
+        return selectedIds.includes(id) ? selectedIds : [id]
+    }
+    function choose(index: int, id: string, modifiers: int) {
+        if (modifiers & Qt.ShiftModifier && anchor >= 0) {
+            selectedIds = workspace.sources.slice(Math.min(index, anchor), Math.max(index, anchor)+1).map(s => s.id)
+        } else if (modifiers & (Qt.ControlModifier | Qt.MetaModifier)) {
+            const active = workspace?.scene?.id
+            const previous = !selectedIds.length && active ? [active] : selectedIds
+            selectedIds = previous.includes(id) ? previous.filter(key => key !== id) : previous.concat(id)
+            anchor = index
+        } else {
+            selectedIds = []
+            anchor = index
+            workspace.show(id)
+        }
+    }
     spacing: 4
     readonly property bool busy: workspace?.busy ?? false
     Dialogs.FileDialog {
@@ -36,15 +60,26 @@ ColumnLayout {
         buttons: Dialogs.MessageDialog.Yes | Dialogs.MessageDialog.Cancel
         onAccepted: root.workspace.remove(sceneId)
     }
-    Menu {
+    EditorMenu {
         id: options
+        objectName: "sceneOptions"
         property string sceneId
+        property bool builtin
         MenuItem {
+            text: KI18n.i18n("Mention in Chat")
+            icon.name: "edit-link"
+            onTriggered: root.workspace.scenesMentioned(root.selectionFor(options.sceneId))
+        }
+        MenuItem {
+            visible: options.builtin
+            height: visible ? implicitHeight : 0
             text: KI18n.i18n("Duplicate")
             icon.name: "edit-copy"
             onTriggered: root.workspace.duplicate(options.sceneId)
         }
         MenuItem {
+            visible: options.builtin
+            height: visible ? implicitHeight : 0
             text: KI18n.i18n("Export 3D source")
             icon.name: "document-export"
             onTriggered: {
@@ -53,6 +88,8 @@ ColumnLayout {
             }
         }
         MenuItem {
+            visible: options.builtin
+            height: visible ? implicitHeight : 0
             text: KI18n.i18n("Remove from project")
             icon.name: "edit-delete"
             onTriggered: {
@@ -99,6 +136,7 @@ ColumnLayout {
     BinGrid {
         id: files
         objectName: "sceneSources"
+        onCountChanged: root.resetSelection()
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.minimumWidth: 0
@@ -117,20 +155,32 @@ ColumnLayout {
             topInset: 0
             bottomInset: 0
             enabled: !root.busy
-            highlighted: root.workspace?.scene.id === modelData.id
+            highlighted: root.selectedIds.length ? root.selectedIds.includes(modelData.id) : root.workspace?.scene.id === modelData.id
             Accessible.name: modelData.name
             ToolTip.visible: hovered && !removeButton.hovered
             ToolTip.delay: 550
             ToolTip.text: modelData.path || modelData.name
             TapHandler {
-                enabled: !!row.modelData.builtin
                 acceptedButtons: Qt.RightButton
-                onTapped: {
+                onTapped: point => {
+                    options.builtin = !!row.modelData.builtin
                     options.sceneId = row.modelData.id
-                    options.popup()
+                    options.popup(row, point.position.x, point.position.y)
                 }
             }
-            onClicked: root.workspace.show(modelData.id)
+            property int modifiers: 0
+            PointHandler { onActiveChanged: if (active) row.modifiers = point.modifiers }
+            onClicked: {
+                root.choose(index, modelData.id, modifiers)
+                modifiers = 0
+            }
+            DragHandler {
+                target: null
+                onActiveChanged: row.Drag.active = active
+            }
+            Drag.dragType: Drag.Automatic
+            Drag.supportedActions: Qt.CopyAction
+            Drag.mimeData: ({"text/wunjo-scene3d": root.selectionFor(modelData.id).join(";")})
             background: Rectangle {
                 anchors.fill: parent
                 anchors.margins: root.grid ? 2 : 0

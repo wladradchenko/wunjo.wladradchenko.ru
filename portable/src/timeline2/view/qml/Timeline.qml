@@ -2191,7 +2191,7 @@ Rectangle {
                                     }
                                     onCanceled: {
                                     }
-                                    onReleased: {
+                                    onReleased: mouse => {
                                         root.clipBeingMovedId = -1
                                         root.blockAutoScroll = false
                                         var itemId = dragProxy.draggedItem
@@ -2201,6 +2201,18 @@ Rectangle {
 
                                         if (itemId > -1 && dragFrame > -1 && (root.controller.isClip(itemId) || root.controller.isComposition(itemId))) {
                                             var tId = root.controller.getItemTrackId(itemId)
+                                            if (!isComposition && root.timeline.dropClipInChat(itemId, mapToGlobal(mouse.x, mouse.y))) {
+                                                if (root.controller.normalEdit()) {
+                                                    root.controller.requestClipMove(itemId, sourceTrack, sourceFrame, moveMirrorTracks, true, false, false, true)
+                                                } else {
+                                                    root.controller.requestFakeClipMove(itemId, sourceTrack, sourceFrame, true, false, false)
+                                                    root.timeline.endFakeMove(itemId, sourceFrame, true, false, false)
+                                                }
+                                                root.timeline.activeTrack = sourceTrack
+                                                root.timeline.showToolTip()
+                                                root.endDrag()
+                                                return
+                                            }
                                             if (isComposition) {
                                                 if (root.controller.normalEdit()) {
                                                     // Move composition back to original position

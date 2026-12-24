@@ -42,7 +42,9 @@ def register(mcp, helpers):
 
     @mcp.tool()
     def motion_create(ctx: Context, name: str) -> str:
-        """Create a blank transparent composition. Returns scene_id and files (Scene.jsx and motion.json)."""
+        """Create a blank transparent composition. Returns scene_id and virtual files (Scene.jsx and motion.json).
+        Wunjo provides the runtime. No shell setup or package installation is needed.
+        """
         return send(ctx, "create", name=name)
 
     @mcp.tool()
@@ -87,7 +89,7 @@ def register(mcp, helpers):
 
     @mcp.tool()
     def motion_write(ctx: Context, scene_id: str, file: str, source: str, revision: str = "") -> str:
-        """Write one UTF-8 source. Pass the revision from motion_read for every existing file.
+        """Send UTF-8 source text directly to a virtual project file. Pass the revision from motion_read for every existing file.
         Use a relative path like components/Title.jsx. Omit revision for a new file.
         Scene.jsx exports a default React component returning SVG children.
         """

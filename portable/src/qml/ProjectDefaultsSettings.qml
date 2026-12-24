@@ -252,7 +252,6 @@ SettingsScrollView {
     Dialogs.FolderDialog {
         id: folderPicker
         title: KI18n.i18n("Choose project folder")
-        options: Dialogs.FolderDialog.DontUseNativeDialog
         onAccepted: root.backend.pickFolder(selectedFolder)
     }
 

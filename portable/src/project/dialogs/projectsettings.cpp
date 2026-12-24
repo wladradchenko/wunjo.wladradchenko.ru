@@ -148,8 +148,14 @@ QStringList ProjectSettings::warnings() const
         messages << i18n("You changed the timeline preview profile. This will remove all existing timeline previews for this project.\n Are you sure you want to proceed?");
     }
     if (m_doc && selectedProfile() != pCore->getCurrentProfilePath()) {
-        messages << i18n("Changing the profile of your project cannot be undone.\nIt is recommended to save your project before attempting this operation "
-                         "that might cause some corruption in transitions.\nAre you sure you want to proceed?");
+        const auto target = m_project->selectedProfile();
+        const auto name = target.value(u"name"_s).toString();
+        if (!qFuzzyCompare(pCore->getCurrentFps(), target.value(u"fps"_s).toDouble())) {
+            messages << i18n("Change the profile to %1? Wunjo will back up the current project and reopen it at the new frame rate. "
+                             "Check the timing of transitions afterwards. This change cannot be undone.", name);
+        } else {
+            messages << i18n("Change the profile to %1? Check the framing and transitions afterwards. This change cannot be undone.", name);
+        }
     }
     return messages;
 }

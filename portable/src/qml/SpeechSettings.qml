@@ -688,14 +688,12 @@ Control {
     Dialogs.FolderDialog {
         id: folderPicker
         title: KI18n.i18n("Choose models folder")
-        options: Dialogs.FolderDialog.DontUseNativeDialog
         onAccepted: root.backend.setSetting("voskFolder", root.backend.localPath(selectedFolder))
     }
     Dialogs.FileDialog {
         id: filePicker
         property string purpose: "python"
         title: purpose === "python" ? KI18n.i18n("Choose Python interpreter") : KI18n.i18n("Choose VOSK model archive")
-        options: Dialogs.FileDialog.DontUseNativeDialog
         nameFilters: purpose === "archive" ? [KI18n.i18n("Model archives (*.zip *.tar *.tar.gz *.tar.bz2 *.tar.xz *.tgz)")] : []
         onAccepted: {
             if (purpose === "python")

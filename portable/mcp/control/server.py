@@ -13,11 +13,12 @@ if _api_dir not in sys.path:
     sys.path.insert(0, _api_dir)
 
 from mcp.server.fastmcp import FastMCP
+from control import profiles
 
 # ---------------------------------------------------------------------------
 # Instructions — injected into agent context at MCP handshake (~200 tokens)
 # ---------------------------------------------------------------------------
-INSTRUCTIONS = """\
+INSTRUCTIONS = f"""\
 Wunjo Make MCP controls a running Wunjo Make instance through the editor's local IPC endpoint.
 
 MENTAL MODEL — identical to DaVinci Resolve API:
@@ -62,18 +63,8 @@ ATOMIC TOOLS (use when composite tools don't cover your case):
   get_zone, set_zone, set_zone_in, set_zone_out, extract_zone,
   get_sequences, get_active_sequence, set_active_sequence,
   add_title,
-  Default to built-in Wunjo 3D Scene for new 3D animation, motion references and previs.
-  Fetch core and needed scene3d_guide topics together once. Reuse them across edits.
-  Use scene3d_list/read/write, inspect scene3d_board and wait
-  for explicit approval before scene3d_render. Check scene3d_status. Use a requested plugin
-  or an existing scene's provider instead. Installing Blender never changes the default.
-  For Wunjo Motion compositions only, start with motion_skills("motion-graphics").
-  motion_scenes, motion_frames, motion_create, motion_duplicate, motion_delete,
-  motion_assets, motion_attach_asset, motion_replace_asset for Project Bin links.
-  motion_read, motion_write, motion_preview, motion_render, motion_status.
-  Finish animations with motion_render (position=0 for an intro). It places
-  the clip on the timeline. Check motion_status. Respect preview-only or
-  bin-only requests. Only export separate files when explicitly requested.
+{profiles.SCENE3D_INSTRUCTIONS}
+{profiles.MOTION_INSTRUCTIONS}
   get_compositions, get_composition_info, move_composition, resize_composition,
   delete_composition, get_composition_types,
   get_clip_proxy_status, set_clip_proxy, delete_clip_proxy, rebuild_clip_proxy,
@@ -100,7 +91,7 @@ AI PLUGINS (video/audio/face/generator — some bundled out of the box):
   list_plugins — ids + option schemas. ALWAYS plugin_status(id) BEFORE run_plugin:
   if not ready, tell the user IN THEIR LANGUAGE what's missing (API key on the
   plugin's settings tab / install deps via the banner / download a model).
-  run_plugin(id, {...}) launches headless; produced media lands in the project bin
+  run_plugin(id, {{...}}) launches headless; produced media lands in the project bin
   (poll get_media_pool / render_bin_frame). Generator plugins take a prompt/params
   (no clip); you write the prompts. speech_recognition runs Whisper headless.
 
@@ -168,8 +159,6 @@ async def lifespan(server: FastMCP):
     resolve = Resolve()
     yield {"resolve": resolve}
 
-
-from control import profiles
 
 # The instructions are part of the budget: the full page is written for a model
 # that can afford it, the built-in assistant gets the short version.

@@ -182,7 +182,7 @@ ecm_target_qml_sources(wunjoLib
     qml/FavoriteEffectsPopup.qml
     qml/EditorFooter.qml
     qml/ClipPropertiesHost.qml
-    qml/MediaPickerWindow.qml
+    qml/LocalFileDialog.qml
     qml/BinZoom.qml
     qml/StatusStrip.qml
     qml/RenderTaskButton.qml

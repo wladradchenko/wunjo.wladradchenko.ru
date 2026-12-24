@@ -375,6 +375,7 @@ void EditorShell::saveGeometry()
 bool EditorShell::eventFilter(QObject *watched, QEvent *event)
 {
     if (watched == m_window && event->type() == QEvent::Close) {
+        qInfo() << "Editor window close requested. Spontaneous:" << event->spontaneous();
         if (!m_controller->m_windowClosing && !m_controller->queryClose()) {
             event->ignore();
             return true;

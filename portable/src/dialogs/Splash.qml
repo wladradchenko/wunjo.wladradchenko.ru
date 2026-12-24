@@ -135,7 +135,7 @@ Window {
     readonly property string pluginLabel: KI18n.i18n("Plugins")
     readonly property var pages: [KI18n.i18n("Overview"), KI18n.i18n("My Projects"), profileLabel, pluginLabel]
     readonly property var tasks: [
-        {name: KI18n.i18n("Add Clip or Folder…"), target: "add_clip", symbol: "wunjo-add-clip",
+        {name: KI18n.i18n("Add Clip…"), target: "add_clip", symbol: "wunjo-add-clip",
          image: "falls", group: KI18n.i18n("Video, images and audio")},
         {name: KI18n.i18n("Add Title Clip…"), target: "add_text_clip", symbol: "wunjo-add-text-clip",
          image: "portrait", group: KI18n.i18n("Create a title or place text over video")},

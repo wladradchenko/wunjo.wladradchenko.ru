@@ -23,6 +23,7 @@ TEST_CASE("3D guide returns only requested sections and keeps the original full 
     };
     const auto core = query({u"core"_s});
     REQUIRE(core.value(u"guide"_s).toString().contains(u"scene3d_write"));
+    CHECK(core.value(u"guide"_s).toString().contains(u"inline_image=true"));
     CHECK_FALSE(core.contains(u"example"_s));
     CHECK(query({}) == core);
     const auto camera = query({u"camera"_s});
@@ -95,6 +96,11 @@ TEST_CASE("3D sources persist independently of rendered media and plugins", "[sc
     CHECK(relocated.scene().value(u"path"_s).toString() == source);
     SceneWorkspace restored(folder.path(), state, 25);
     CHECK(restored.scene().value(u"preview"_s).toUrl().toLocalFile() == preview);
+    const auto external = restored.request({{u"action"_s, u"read"_s}, {u"scene_id"_s, restored.scene().value(u"id"_s).toString()}});
+    CHECK(external.value(u"builtin"_s) == false);
+    CHECK(external.value(u"provider"_s).toString() == u"provider");
+    CHECK(external.value(u"path"_s).toString() == source);
+    CHECK_FALSE(external.contains(u"source"_s));
     CHECK_FALSE(restored.scene().value(u"canRender"_s).toBool());
     restored.setProviders(plugins);
     CHECK(restored.scene().value(u"canRender"_s).toBool());
@@ -237,6 +243,8 @@ TEST_CASE("Embedded 3D sources retain named object references when a project mov
     SceneWorkspace restored(folder.filePath(u"moved"_s), first.serialize(), 25);
     const QJsonObject read{{u"action"_s, u"read"_s}, {u"scene_id"_s, sceneId}};
     const auto scene = restored.request(read);
+    CHECK(scene.value(u"builtin"_s) == true);
+    CHECK_FALSE(scene.contains(u"path"_s));
     CHECK(scene.value(u"source"_s) == embedded.value(u"source"_s));
     CHECK(scene.value(u"revision"_s).toString() == revision);
     CHECK(scene.value(u"objects"_s).toObject().value(objectId).toObject() == boxer);

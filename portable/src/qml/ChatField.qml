@@ -188,7 +188,6 @@ ColumnLayout {
                 id: mediaFile
                 property string entry
                 property bool video
-                options: Dialogs.FileDialog.DontUseNativeDialog
                 title: root.field.label
                 nameFilters: [video ? KI18n.i18n("Videos (*.mp4 *.mov *.mkv *.webm *.avi)") : KI18n.i18n("Images (*.png *.jpg *.jpeg *.webp *.bmp)")]
                 onAccepted: root.card.panel.controller.chooseMedia(root.card.cardId, root.field.key, entry, "file", selectedFile)
@@ -216,7 +215,6 @@ ColumnLayout {
             Dialogs.FileDialog {
                 id: audioFile
                 title: KI18n.i18n("Upload voice")
-                options: Dialogs.FileDialog.DontUseNativeDialog
                 nameFilters: root.field.filter ? root.field.filter.split(";;") : [KI18n.i18n("Audio (*.wav *.mp3 *.m4a *.aac *.ogg *.flac)")]
                 onAccepted: root.card.panel.controller.uploadVoice(root.card.cardId, root.field.key, selectedFile)
             }

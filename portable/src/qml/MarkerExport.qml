@@ -247,7 +247,6 @@ Window {
         readonly property var filters: [KI18n.i18n("Text File (*.txt)"), KI18n.i18n("FFmpeg Metadata File (*.ffmetadata)"), KI18n.i18n("JSON File (*.json)")]
         title: KI18n.i18nc("@title:window", "Export Markers Data")
         fileMode: Dialogs.FileDialog.SaveFile
-        options: Dialogs.FileDialog.DontUseNativeDialog
         currentFolder: dialog.startFolder
         nameFilters: [filters[fileType.currentIndex]]
         defaultSuffix: ["txt", "ffmetadata", "json"][fileType.currentIndex]

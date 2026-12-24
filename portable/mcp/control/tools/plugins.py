@@ -130,7 +130,64 @@ def _paid_run(app, answer: str, what: str, retry: str) -> str:
             "what was charged and what is left — tell the user.")
 
 
+def _mention_media(app, ref: str, job_id: str = "", timeout: int = 25) -> dict:
+    """Resolve an actual chat reference in the editor. Never widen a stale range."""
+    if not ref.startswith("ref:"):
+        raise ValueError("Expected the ref from a chat mention.")
+    deadline = time.monotonic() + timeout
+    while True:
+        raw = app._call("scriptMentionMedia", ref, job_id)
+        result = json.loads(raw) if isinstance(raw, str) else raw
+        if not result or result.get("error"):
+            raise ValueError((result or {}).get("error") or "Media preparation failed.")
+        if result.get("state") == "done" and result.get("path"):
+            return result
+        if result.get("state") != "running" or not result.get("id"):
+            raise ValueError("No usable media returned for this mention.")
+        if time.monotonic() >= deadline:
+            return result
+        job_id = result["id"]
+        time.sleep(.25)
+
+
+def _ready_mention(app, ref: str) -> dict:
+    media = _mention_media(app, ref, timeout=WAIT_SECONDS)
+    if media["state"] != "done":
+        raise ValueError(f"Media still rendering. Poll prepare_mentioned_media({ref!r}, job_id={media['id']!r}).")
+    return media
+
+
+def _card_inputs(app, values: dict) -> str:
+    # Resolve only explicit markers, including inside multi-reference fields.
+    # A prompt containing a file name or ref string always stays literal text.
+    resolved = {}
+
+    def visit(value):
+        if isinstance(value, list):
+            return [visit(item) for item in value]
+        if isinstance(value, dict):
+            if set(value) == {"mention"}:
+                ref = value["mention"]
+                if ref not in resolved:
+                    resolved[ref] = _ready_mention(app, ref)["path"]
+                return resolved[ref]
+            return {key: visit(item) for key, item in value.items()}
+        return value
+
+    return json.dumps(visit(values))
+
+
 def register(mcp, helpers):
+
+    @mcp.tool()
+    def prepare_mentioned_media(ctx: Context, ref: str, job_id: str = "") -> dict:
+        """Resolve a user-sent ref:… for a generator or file input. Use the returned path as the field value.
+        Bin media returns the original. A timeline clip or subclip exports only its source range.
+        A zone renders the composite with all visible tracks. No plugin launch or timeline changes.
+        For running state poll with the same ref and returned id as job_id. Never fall back to the full source.
+        """
+        return _mention_media(helpers.get_resolve(ctx)._app, ref, job_id)
+
 
     @mcp.tool()
     def plugin_job_status(ctx: Context, job_id: str) -> str:
@@ -311,7 +368,8 @@ def register(mcp, helpers):
 
         Args:
             plugin_id: A plugin with target "generator", e.g. "voice-toolkit".
-            values: Field values by key, e.g. {"text": "...", "voice": "design",
+            values: Use {"mention": "ref:…"} as a media field value for a chat reference.
+                Other field values by key, e.g. {"text": "...", "voice": "design",
                 "design": "a calm older man"} or {"voice": "registered",
                 "set": "<preset file from list_plugin_sets>"}.
             generator: Which of the plugin's cards, by its "id" under
@@ -319,7 +377,7 @@ def register(mcp, helpers):
         """
         try:
             app = helpers.get_resolve(ctx)._app
-            card = app._call("scriptGeneratorCardCreate", plugin_id, generator or "", json.dumps(values or {}))
+            card = app._call("scriptGeneratorCardCreate", plugin_id, generator or "", _card_inputs(app, values or {}))
             if not card:
                 if generator:
                     return f"ERROR: '{plugin_id}' has no card '{generator}' under \"generate\"."
@@ -340,11 +398,11 @@ def register(mcp, helpers):
 
         Args:
             card_id: From generator_cards or generator_card_create.
-            values: Only the fields to change.
+            values: Only changed fields. For a mentioned media input use {"mention": "ref:…"} as its value.
         """
         try:
             app = helpers.get_resolve(ctx)._app
-            ok = app._call("scriptGeneratorCardSet", card_id, json.dumps(values or {}))
+            ok = app._call("scriptGeneratorCardSet", card_id, _card_inputs(app, values or {}))
             return "Updated." if ok else f"ERROR: no card {card_id} in this chat."
         except Exception as e:  # noqa: BLE001
             return f"ERROR: {e}"
@@ -549,7 +607,7 @@ def register(mcp, helpers):
 
         Args:
             plugin_id: Plugin id from list_plugins.
-            clip: Bin id of the clip to work on (from get_media_pool). Several
+            clip: Bin id (from get_media_pool) or a ref:… from chat for the exact requested range. Several
                 ids separated by commas when the plugin takes more than one —
                 its manifest says so with "input": {"multiple": true}, and
                 that is how one reel is cut from several sources. Leave empty
@@ -594,6 +652,11 @@ def register(mcp, helpers):
                 # starts, finds no input and dies without saying why.
                 job["clips"] = []
                 for one in wanted:
+                    if one.startswith("ref:"):
+                        media = _ready_mention(app, one)
+                        job["clips"].append({"bin_id": media.get("bin_id", ""), "path": media["path"],
+                                             "in": 0, "out": max(0, int(media["frames"]) - 1)})
+                        continue
                     properties = app.get_clip_properties(one) or {}
                     path = properties.get("url") or properties.get("resource") or ""
                     if not path:

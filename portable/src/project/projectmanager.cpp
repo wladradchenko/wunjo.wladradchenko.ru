@@ -5,6 +5,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "layouts/editorcommands.h"
 #include "projectmanager.h"
+#include "profileconversion.h"
 #include <QQuickItem>
 #include "dialogs/userprompt.h"
 #include "bin/bin.h"
@@ -31,7 +32,6 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "timeline2/model/timelineitemmodel.hpp"
 #include "utils/qstringutils.h"
 #include "utils/thumbnailcache.hpp"
-#include "xml/xml.hpp"
 #include <audiomixer/mixermanager.hpp>
 #include <bin/clipcreator.hpp>
 #include <lib/localeHandling.h>
@@ -60,13 +60,13 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QAction>
 #include <QCryptographicHash>
 #include "project/dialogs/filepicker.h"
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
+#include <QTemporaryDir>
+#include <algorithm>
 #include <QLocale>
 #include <QMimeDatabase>
 #include <QMimeType>
 #include <QSaveFile>
+#include <QScopedValueRollback>
 #include <QTimeZone>
 #include <QUndoGroup>
 
@@ -420,6 +420,13 @@ bool ProjectManager::testSaveFileAs(const QString &outputFileName)
 
 bool ProjectManager::closeCurrentDocument(bool saveChanges, bool quit)
 {
+    // The picker and confirmation prompts run nested event loops. A close
+    // may initiate a save, but a save must never tear down its own document.
+    if (m_saving || m_closingDocument) {
+        qWarning() << "Ignoring nested project close, saving:" << m_saving << "quit:" << quit;
+        return false;
+    }
+    QScopedValueRollback<bool> closing(m_closingDocument, true);
     // Check if we have a running mask task
     bool guiConstructed = pCore->window() != nullptr;
     if (guiConstructed && pCore->window()->hasRunningTask()) {
@@ -471,7 +478,7 @@ bool ProjectManager::closeCurrentDocument(bool saveChanges, bool quit)
             pCore->monitorManager()->projectMonitor()->setProducer(QUuid(), nullptr);
             Q_EMIT pCore->window()->clearAssetPanel();
         }
-        qDebug() << ":::::CLOSING PROJECT, DISCARDING TASKS... CLOSING: " << m_project->closing;
+        qInfo() << "Closing project, discarding tasks. Quit:" << quit << "saveChanges:" << saveChanges;
         pCore->taskManager.slotCancelJobs(true);
         qDebug() << ":::::CLOSING PROJECT, DISCARDING TASKS...DONE";
         if (m_activeTimelineModel) {
@@ -515,6 +522,15 @@ bool ProjectManager::closeCurrentDocument(bool saveChanges, bool quit)
 }
 
 bool ProjectManager::saveFileAs(const QString &outputFileName, bool saveOverExistingFile, bool saveACopy)
+{
+    if (m_saving || !m_project || m_project->closing) {
+        return false;
+    }
+    QScopedValueRollback<bool> saving(m_saving, true);
+    return writeProject(outputFileName, saveOverExistingFile, saveACopy);
+}
+
+bool ProjectManager::writeProject(const QString &outputFileName, bool saveOverExistingFile, bool saveACopy)
 {
     if (auto *motion = m_project->findChild<MotionWorkspace *>(); motion && !motion->saveDraft()) {
         return false;
@@ -632,6 +648,7 @@ bool ProjectManager::saveFileAs(const QString &outputFileName, bool saveOverExis
             }
         }
     }
+    qInfo() << "Project saved. Copy:" << saveACopy << "closing:" << m_closingDocument;
     return true;
 }
 
@@ -644,9 +661,14 @@ void ProjectManager::saveRecentFiles()
 
 bool ProjectManager::saveFileAs(bool saveACopy)
 {
+    if (m_saving || !m_project || m_project->closing) {
+        return false;
+    }
+    QScopedValueRollback<bool> saving(m_saving, true);
     const auto initial = m_project->url().isValid() ? m_project->url().toLocalFile() : WunjoSettings::defaultprojectfolder();
     const auto title = saveACopy ? i18nc("@title:window", "Save Copy") : i18nc("@title:window", "Save Project");
-    QString outputFile = FilePicker::save(title, initial, getProjectNameFilters(false), {QStringLiteral("wmproj")});
+    auto *owner = pCore->window() ? pCore->window()->editorWindow() : nullptr;
+    QString outputFile = FilePicker::save(title, initial, getProjectNameFilters(false), {QStringLiteral("wmproj")}, owner);
     if (outputFile.isEmpty()) {
         return false;
     }
@@ -658,7 +680,7 @@ bool ProjectManager::saveFileAs(bool saveACopy)
         file.open(QIODevice::ReadWrite | QIODevice::Text);
         file.close();
     }
-    return saveFileAs(outputFile, false, saveACopy);
+    return writeProject(outputFile, false, saveACopy);
 }
 
 bool ProjectManager::saveFile()
@@ -1861,211 +1883,110 @@ const QDir ProjectManager::cacheDir(bool audio, bool *ok) const
 
 void ProjectManager::saveWithUpdatedProfile(const QString &updatedProfile)
 {
-    // First backup current project with fps appended
-    bool saveInTempFile = false;
-    qDebug() << "::: INIT PROJECT CHANGE....";
-    if (!m_project) {
-        Q_EMIT pCore->displayBinMessage(i18n("Project profile change aborted"), KMessageWidget::Information);
+    using namespace Qt::StringLiterals;
+    auto aborted = [] { Q_EMIT pCore->displayBinMessage(i18n("Project profile change aborted"), KMessageWidget::Information); };
+    if (!m_project || m_project->isBusy() || !m_activeTimelineModel || !ProfileRepository::get()->profileExists(updatedProfile)) {
+        aborted();
         return;
     }
-    qDebug() << "::: INIT PROJECT CHANGE....STEP 2: " << m_project->url();
-    if (m_project && m_project->isModified()) {
-        // Save the project in a tmp file to convert
-        if (!m_project->url().isEmpty()) {
-            switch (Prompt::chooseOrCancel(nullptr,
-                                           i18n("The project <b>\"%1\"</b> has been changed.\nDo you want to save your changes?", m_project->url().fileName()),
-                                           {}, i18n("Save"), i18n("Do Not Save"))) {
-            case Prompt::Primary:
-                // save document here. If saving fails, return false;
-                if (!saveFile()) {
-                    Q_EMIT pCore->displayBinMessage(i18n("Project profile change aborted"), KMessageWidget::Information);
-                    return;
-                }
-                break;
-            default:
-                saveInTempFile = true;
-                break;
-            }
-        } else {
-            saveInTempFile = true;
-        }
-    }
-    QString currentFile = m_project->url().toLocalFile();
-
-    // Now update to new profile
-    auto &newProfile = ProfileRepository::get()->getProfile(updatedProfile);
-    QString convertedFile = QStringUtils::appendToFilename(currentFile, QStringLiteral("-%1").arg(int(newProfile->fps() * 100)));
-    QString saveFolder =
-        m_project->url().isEmpty() ? QDir::tempPath() : m_project->url().adjusted(QUrl::RemoveFilename | QUrl::StripTrailingSlash).toLocalFile();
-    QTemporaryFile tmpFile(saveFolder + "/wunjo-XXXXXX.mlt");
-    QTemporaryFile tmpFile2(saveFolder + "/wunjo-XXXXXX.mlt");
-    if (saveInTempFile && m_project->url().isEmpty()) {
-        if (!tmpFile2.open()) {
-            // Something went wrong
-            Q_EMIT pCore->displayBinMessage(i18n("Project profile change aborted"), KMessageWidget::Information);
-            return;
-        }
-        convertedFile = tmpFile2.fileName();
-    }
-    if (saveInTempFile) {
-        // Save current playlist in tmp file
-        if (!tmpFile.open()) {
-            // Something went wrong
-            Q_EMIT pCore->displayBinMessage(i18n("Project profile change aborted"), KMessageWidget::Information);
-            return;
-        }
-        prepareSave();
-        QString scene = projectSceneList(saveFolder).first;
-        if (!m_replacementPattern.isEmpty()) {
-            QMapIterator<QString, QString> i(m_replacementPattern);
-            while (i.hasNext()) {
-                i.next();
-                scene.replace(i.key(), i.value());
-            }
-        }
-        tmpFile.write(scene.toUtf8());
-        if (tmpFile.error() != QFile::NoError) {
-            tmpFile.close();
-            return;
-        }
-        tmpFile.close();
-        currentFile = tmpFile.fileName();
-        // Don't ask again to save
-        m_project->setModified(false);
-    }
-
-    QDomDocument doc;
-    if (!Xml::docContentFromFile(doc, currentFile, false)) {
-        Prompt::error(nullptr, i18n("Cannot read file %1", currentFile));
+    if (auto *motion = m_project->findChild<MotionWorkspace *>(); motion && !motion->saveDraft()) {
+        aborted();
         return;
     }
-
-    QDomElement mltProfile = doc.documentElement().firstChildElement(QStringLiteral("profile"));
-    if (!mltProfile.isNull()) {
-        mltProfile.setAttribute(QStringLiteral("frame_rate_num"), newProfile->frame_rate_num());
-        mltProfile.setAttribute(QStringLiteral("frame_rate_den"), newProfile->frame_rate_den());
-        mltProfile.setAttribute(QStringLiteral("display_aspect_num"), newProfile->display_aspect_num());
-        mltProfile.setAttribute(QStringLiteral("display_aspect_den"), newProfile->display_aspect_den());
-        mltProfile.setAttribute(QStringLiteral("sample_aspect_num"), newProfile->sample_aspect_num());
-        mltProfile.setAttribute(QStringLiteral("sample_aspect_den"), newProfile->sample_aspect_den());
-        mltProfile.setAttribute(QStringLiteral("colorspace"), newProfile->colorspace());
-        mltProfile.setAttribute(QStringLiteral("progressive"), newProfile->progressive());
-        mltProfile.setAttribute(QStringLiteral("description"), newProfile->description());
-        mltProfile.setAttribute(QStringLiteral("width"), newProfile->width());
-        mltProfile.setAttribute(QStringLiteral("height"), newProfile->height());
-    }
-    QDomNodeList playlists = doc.documentElement().elementsByTagName(QStringLiteral("playlist"));
-    double fpsRatio = newProfile->fps() / pCore->getCurrentFps();
-    for (int i = 0; i < playlists.count(); ++i) {
-        QDomElement e = playlists.at(i).toElement();
-        if (e.attribute(QStringLiteral("id")) == QLatin1String("main_bin")) {
-            Xml::setXmlProperty(e, QStringLiteral("wunjo:docproperties.profile"), updatedProfile);
-            break;
-        }
-    }
-    QDomNodeList tractors = doc.documentElement().elementsByTagName(QStringLiteral("tractor"));
-    // Update guides
-    for (int i = 0; i < tractors.count(); ++i) {
-        QDomElement e = tractors.at(i).toElement();
-        const QString &guidesData = Xml::getXmlProperty(e, QStringLiteral("wunjo:sequenceproperties.guides"));
-        if (!guidesData.isEmpty()) {
-            // Update guides position
-            auto json = QJsonDocument::fromJson(guidesData.toUtf8());
-
-            QJsonArray updatedList;
-            if (json.isArray()) {
-                auto list = json.array();
-                for (const auto &entry : std::as_const(list)) {
-                    if (!entry.isObject()) {
-                        qDebug() << "Warning : Skipping invalid marker data";
-                        continue;
-                    }
-                    auto entryObj = entry.toObject();
-                    if (!entryObj.contains(QLatin1String("pos"))) {
-                        qDebug() << "Warning : Skipping invalid marker data (does not contain position)";
-                        continue;
-                    }
-                    int pos = qRound(double(entryObj[QLatin1String("pos")].toInt()) * fpsRatio);
-                    QJsonObject currentMarker;
-                    currentMarker.insert(QLatin1String("pos"), QJsonValue(pos));
-                    currentMarker.insert(QLatin1String("comment"), entryObj[QLatin1String("comment")]);
-                    currentMarker.insert(QLatin1String("type"), entryObj[QLatin1String("type")]);
-                    updatedList.push_back(currentMarker);
-                }
-                QJsonDocument updatedJSon(updatedList);
-                Xml::setXmlProperty(e, QStringLiteral("wunjo:sequenceproperties.guides"), QString::fromUtf8(updatedJSon.toJson()));
-            }
-        }
-    }
-
-    QDomNodeList producers = doc.documentElement().elementsByTagName(QStringLiteral("producer"));
-    for (int i = 0; i < producers.count(); ++i) {
-        QDomElement e = producers.at(i).toElement();
-        bool ok;
-        if (Xml::getXmlProperty(e, QStringLiteral("mlt_service")) == QLatin1String("qimage")) {
-            // Slideshow, duration is frame based, should be calculated again
-            const QString resource = Xml::getXmlProperty(e, QStringLiteral("resource"));
-            if (resource.contains(QLatin1Char('%')) || resource.contains(QStringLiteral("/.all.")) || resource.contains(QStringLiteral("\\.all."))) {
-                Xml::setXmlProperty(e, QStringLiteral("length"), QStringLiteral("0"));
-                Xml::removeXmlProperty(e, QStringLiteral("wunjo:duration"));
-                e.setAttribute(QStringLiteral("out"), -1);
-                continue;
-            }
-        }
-        int length = Xml::getXmlProperty(e, QStringLiteral("length")).toInt(&ok);
-        if (ok && length > 0) {
-            // calculate updated length
-            Xml::setXmlProperty(e, QStringLiteral("length"), pCore->window()->getCurrentTimeline()->controller()->framesToClock(length));
-        }
-    }
-    QDomNodeList chains = doc.documentElement().elementsByTagName(QStringLiteral("chain"));
-    for (int i = 0; i < chains.count(); ++i) {
-        QDomElement e = chains.at(i).toElement();
-        bool ok;
-        if (Xml::getXmlProperty(e, QStringLiteral("mlt_service")) == QLatin1String("qimage")) {
-            // Slideshow, duration is frame based, should be calculated again
-            const QString resource = Xml::getXmlProperty(e, QStringLiteral("resource"));
-            if (resource.contains(QLatin1Char('%')) || resource.contains(QStringLiteral("/.all.")) || resource.contains(QStringLiteral("\\.all."))) {
-                Xml::setXmlProperty(e, QStringLiteral("length"), QStringLiteral("0"));
-                Xml::removeXmlProperty(e, QStringLiteral("wunjo:duration"));
-                e.setAttribute(QStringLiteral("out"), -1);
-                continue;
-            }
-        }
-        int length = Xml::getXmlProperty(e, QStringLiteral("length")).toInt(&ok);
-        if (ok && length > 0) {
-            // calculate updated length
-            Xml::setXmlProperty(e, QStringLiteral("length"), pCore->window()->getCurrentTimeline()->controller()->framesToClock(length));
-        }
-    }
-    QFile file(convertedFile);
-    bool temporaryProjectFile = QFileInfo(file).dir() == QDir::temp();
-    if (!temporaryProjectFile && file.exists()) {
-        if (Prompt::choose(nullptr, i18n("Output file %1 already exists.\nDo you want to overwrite it?", convertedFile), {}, i18n("Overwrite"),
-                           i18n("Cancel")) != Prompt::Primary) {
+    const QUrl originalUrl = m_project->url();
+    const bool untitled = originalUrl.isEmpty();
+    if (!untitled && m_project->isModified()) {
+        const auto answer = Prompt::chooseOrCancel(nullptr,
+            i18n("The project <b>\"%1\"</b> has been changed.\nDo you want to save your changes?", originalUrl.fileName()),
+            {}, i18n("Save"), i18n("Do Not Save"));
+        if (answer == Prompt::Cancel || (answer == Prompt::Primary && !saveFile())) {
+            aborted();
             return;
         }
     }
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        Prompt::error(nullptr, i18n("Cannot write to file %1", convertedFile));
+    const auto &newProfile = ProfileRepository::get()->getProfile(updatedProfile);
+    QTemporaryDir temporary;
+    if (untitled && !temporary.isValid()) {
+        aborted();
         return;
     }
-    QTextStream out(&file);
-    out << doc.toString();
-    if (file.error() != QFile::NoError) {
-        Prompt::error(nullptr, i18n("Cannot write to file %1", convertedFile));
-        file.close();
+    const auto convertedFile = untitled ? temporary.filePath(u"converted.wmproj"_s)
+        : QStringUtils::appendToFilename(originalUrl.toLocalFile(), u"-%1"_s.arg(int(newProfile->fps() * 100)));
+    if (QFileInfo::exists(convertedFile)
+        && Prompt::choose(nullptr, i18n("Output file %1 already exists.\nDo you want to overwrite it?", convertedFile), {}, i18n("Overwrite"),
+                          i18n("Cancel")) != Prompt::Primary) {
         return;
     }
-    file.close();
-    // Copy subtitle file if any
-    if (QFile::exists(currentFile + QStringLiteral(".ass"))) {
-        QFile(currentFile + QStringLiteral(".ass")).copy(convertedFile + QStringLiteral(".ass"));
+
+    // Keep a recoverable copy of the live document, including unsaved scenes.
+    // BackupCatalog recognises the document id and minute stamp at the end.
+    const auto data = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    QDir backups(data + u"/.backup"_s);
+    if (data.isEmpty() || !backups.mkpath(u"."_s)) {
+        aborted();
+        return;
     }
-    openFile(QUrl::fromLocalFile(convertedFile));
-    if (temporaryProjectFile) {
-        m_project->setUrl(QUrl());
+    const auto name = untitled ? u"Untitled"_s : QFileInfo(originalUrl.toLocalFile()).completeBaseName();
+    const auto stamp = QDateTime::currentDateTime().toString(u"yyyy-MM-dd-HH-mm"_s);
+    const auto suffix = u"-%1-%2.wmproj"_s.arg(QString::number(m_project->getDocumentProperty(u"documentid"_s).toLongLong()), stamp);
+    auto backup = backups.filePath(name + suffix);
+    if (QFileInfo::exists(backup)) {
+        backup = backups.filePath(name + u'-' + QUuid::createUuid().toString(QUuid::Id128) + suffix);
     }
+    const auto uuid = m_project->uuid();
+    const auto autosave = m_project->m_autosave ? m_project->m_autosave->managedFile() : QUrl();
+    const auto originalClips = pCore->projectItemModel()->getAllClipIds();
+    const auto originalFps = pCore->getCurrentFps();
+    const auto *controller = pCore->window()->getCurrentTimeline()->controller();
+    prepareSave();
+    m_project->updateWorkFilesBeforeSave(backup);
+    // Absolute media paths keep the snapshot usable in both destination directories.
+    auto scene = projectSceneList(QString()).first;
+    m_project->updateWorkFilesAfterSave();
+    for (auto it = m_replacementPattern.cbegin(); it != m_replacementPattern.cend(); ++it) {
+        scene.replace(it.key(), it.value());
+    }
+    auto doc = m_project->xmlSceneList(scene);
+    if (!ProfileConversion::write(doc, backup)
+        || !ProfileConversion::apply(doc, *newProfile, updatedProfile, originalFps, [controller](int frames) { return controller->framesToClock(frames); })
+        || !ProfileConversion::write(doc, convertedFile)) {
+        aborted();
+        return;
+    }
+    m_project->updateWorkFilesBeforeSave(convertedFile);
+    m_project->updateWorkFilesAfterSave();
+
+    // The normal open-file dispatcher may treat arbitrary XML as an imported clip.
+    // Only close after both project files have been written and verified.
+    if (!closeCurrentDocument(false)) {
+        aborted();
+        return;
+    }
+    const auto load = [this, uuid, &originalClips](const QString &path) {
+        const auto url = QUrl::fromLocalFile(path);
+        doOpenFile(url, nullptr);
+        if (!m_project || m_project->isBusy() || m_project->url() != url || m_project->uuid() != uuid) return false;
+        return std::all_of(originalClips.begin(), originalClips.end(), [](const QString &id) {
+            return pCore->projectItemModel()->getClipByBinID(id) != nullptr;
+        });
+    };
+    const auto restoreIdentity = [this, &originalUrl, &autosave] {
+        if (m_project->m_autosave && !autosave.isEmpty()) m_project->m_autosave->setManagedFile(autosave);
+        m_project->setUrl(originalUrl);
+        m_project->setModified(true);
+        m_fileRevert->setEnabled(!originalUrl.isEmpty());
+    };
+    if (!load(convertedFile) || pCore->getCurrentProfilePath() != updatedProfile) {
+        // A failed open can leave a new blank document. Never replace a different
+        // project the user chose via the recovery dialog.
+        if (!pCore->closing && (!m_project || m_project->url() == QUrl::fromLocalFile(convertedFile)
+                               || (m_project->url().isEmpty() && !m_project->isModified()))) {
+            if ((!m_project || closeCurrentDocument(false)) && load(backup)) restoreIdentity();
+        }
+        Prompt::error(nullptr, i18n("Could not change the project profile. The original project was backed up to %1.", backup));
+        return;
+    }
+    if (untitled) restoreIdentity();
     Q_EMIT pCore->displayBinMessage(i18n("Project profile changed"), KMessageWidget::Information);
 }
 

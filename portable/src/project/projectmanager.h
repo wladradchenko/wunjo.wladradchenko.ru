@@ -94,9 +94,7 @@ public:
 
     virtual const QDir cacheDir(bool audio, bool *ok) const;
 
-    /** @brief This will create a backup file with fps appended to project name,
-     *  and save the project with an updated profile info, then reopen it.
-     */
+    /** @brief Back up the current project, change its frame rate and reload the verified copy. */
     void saveWithUpdatedProfile(const QString &updatedProfile);
 
     /** @brief Get the number of tracks in this project (video, audio).
@@ -288,6 +286,9 @@ protected:
     bool m_prompting{true};
 
 private:
+    bool m_saving{false};
+    bool m_closingDocument{false};
+    bool writeProject(const QString &outputFileName, bool saveOverExistingFile, bool saveACopy);
     static bool isSupportedArchive(const QUrl &url);
 
     /** @brief checks if autoback files exists, recovers from it if user says yes, returns true if files were recovered. */

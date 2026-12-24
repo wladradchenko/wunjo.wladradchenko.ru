@@ -9931,6 +9931,23 @@ msgctxt "@title:window"
 msgid "Add Clip or Folder"
 msgstr "Добавить клип или папку"
 
+#: src/bin/bin.cpp src/dialogs/Splash.qml
+msgid "Add Clip…"
+msgstr "Добавить клип…"
+
+#: src/bin/bin.cpp
+msgid "Add Directory…"
+msgstr "Добавить директорию…"
+
+#: src/dialogs/clipcreationdialog.cpp
+msgctxt "@title:window"
+msgid "Add Directory"
+msgstr "Добавить директорию"
+
+#: src/project/dialogs/filepicker.cpp
+msgid "Choose a file format"
+msgstr "Выберите формат файла"
+
 #: src/dialogs/Splash.qml
 msgid "Search plugin catalog"
 msgstr "Искать в каталоге плагинов"
@@ -54151,3 +54168,115 @@ msgstr "Неизвестный раздел справки по 3D. Доступ
 #, kde-format
 msgid "Could not read the 3D guide section %1."
 msgstr "Не удалось прочитать раздел %1 справки по 3D."
+
+#: src/bin/bin.cpp src/qml/MotionEditor.qml src/qml/SceneBin.qml src/timeline2/view/timelinewidget.cpp
+msgid "Mention in Chat"
+msgstr "Упомянуть в чате"
+
+#: src/timeline2/view/timelinewidget.cpp
+msgid "Mention Zone in Chat"
+msgstr "Упомянуть участок в чате"
+
+#: src/qml/MediaPickerWindow.qml
+msgid "Search by name"
+msgstr "Поиск по названию"
+
+#: src/qml/MediaPickerWindow.qml
+msgid "Sort by"
+msgstr "Сортировать по"
+
+#: src/qml/MediaPickerWindow.qml
+msgid "Modified"
+msgstr "Дата изменения"
+
+#: src/qml/MediaPickerWindow.qml
+msgid "Reverse sort order"
+msgstr "Обратный порядок сортировки"
+
+#: src/qml/MediaPickerWindow.qml
+msgid "Select a file to preview"
+msgstr "Выберите файл для просмотра"
+
+#: src/qml/MediaPickerWindow.qml
+msgid "Attach"
+msgstr "Прикрепить"
+
+#: src/chat/chatreferences.cpp
+#, kde-format
+msgid "The source or cut for %1 has changed. Mention it again."
+msgstr "Исходник или границы «%1» изменились. Упомяните этот элемент ещё раз."
+
+#: src/chat/chatreferences.cpp
+msgid "This mention is no longer current. Mention the item again."
+msgstr "Упоминание устарело. Упомяните этот элемент ещё раз."
+
+#: src/chat/chatreferences.cpp
+msgid "This clip has variable or altered speed. Mention its timeline zone to include retiming."
+msgstr "Скорость клипа изменена. Чтобы сохранить изменение скорости, упомяните участок таймлайна."
+
+#: src/chat/chatreferences.cpp
+msgid "This item has no local media file. Use a timeline zone for a composite."
+msgstr "У этого элемента нет локального медиафайла. Чтобы получить результат монтажа, упомяните участок таймлайна."
+
+#: src/chat/chatreferences.cpp
+msgid "Cannot prepare the timeline for rendering."
+msgstr "Не удалось подготовить таймлайн к рендеру."
+
+#: src/chat/chatreferences.cpp
+msgid "Cannot create the media cache."
+msgstr "Не удалось создать кэш медиафайлов."
+
+#: src/chat/chatreferences.cpp
+msgid "Could not export this range. Check the source and renderer."
+msgstr "Не удалось экспортировать участок. Проверьте исходник и средство рендеринга."
+
+#: src/chat/chatreferences.cpp
+msgid "Chat is unavailable."
+msgstr "Чат недоступен."
+
+#: src/chat/chatreferences.cpp
+msgid "Unknown media preparation job."
+msgstr "Задача подготовки медиафайла не найдена."
+
+#: src/chat/chatreferences.cpp
+msgid "Invalid media range."
+msgstr "Некорректные границы фрагмента."
+
+#: src/chat/chatreferences.cpp
+msgid "Source clip not found."
+msgstr "Исходный клип не найден."
+
+msgid "Could not change the project profile. The original project was backed up to %1."
+msgstr "Не удалось изменить профиль проекта. Резервная копия исходного проекта сохранена в %1."
+
+#, kde-format
+msgid "Change the profile to %1? Wunjo will back up the current project and reopen it at the new frame rate. Check the timing of transitions afterwards. This change cannot be undone."
+msgstr "Изменить профиль на «%1»? Wunjo сохранит резервную копию проекта и откроет его с новой частотой кадров. После этого проверьте длительность переходов. Отменить изменение нельзя."
+
+#, kde-format
+msgid "Change the profile to %1? Check the framing and transitions afterwards. This change cannot be undone."
+msgstr "Изменить профиль на «%1»? После этого проверьте кадрирование и переходы. Отменить изменение нельзя."
+
+msgid "Any scan type"
+msgstr "Любая развёртка"
+
+msgid "Search profiles…"
+msgstr "Поиск профилей…"
+
+msgid "Project folder"
+msgstr "Папка проекта"
+
+msgid "Custom project folder"
+msgstr "Другая папка проекта"
+
+msgid "Timeline preview"
+msgstr "Предпросмотр на таймлайне"
+
+msgid "Audio channels"
+msgstr "Каналы звука"
+
+msgid "Frame rate filter"
+msgstr "Частота кадров"
+
+msgid "Scanning filter"
+msgstr "Тип развёртки"

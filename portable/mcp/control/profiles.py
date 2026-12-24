@@ -133,6 +133,7 @@ CORE_TOOLS = {
     "install_plugin",
     "plugin_status",
     "run_plugin",
+    "prepare_mentioned_media",
     "list_plugin_sets",
     "generate_effect",
     "plugin_job_status",
@@ -163,7 +164,29 @@ CORE_TOOLS = {
     "chat_tool_end",
 }
 
-CORE_INSTRUCTIONS = """\
+SCENE3D_INSTRUCTIONS = """\
+  Default to built-in Wunjo 3D Scene for new 3D animation, motion references and previs.
+  Honor explicit plugin requests. For edits use scene3d_list and scene3d_read.
+  For external scenes use the supplied path and provider. Installing Blender never changes the default.
+  Author built-in scenes through scene3d_* only. Skip shell commands, directory searches,
+  scratch files and runtime checks. Fetch missing scene3d_guide topics together.
+  Pass source text to scene3d_write and fix errors from its response. Inspect scene3d_board
+  (inline_image=true if needed). Wait for explicit approval before scene3d_render. Check scene3d_status."""
+
+MOTION_INSTRUCTIONS = """\
+  For Wunjo Motion read motion_skills("motion-graphics") first. Wunjo stores virtual
+  files and runs React/SVG. Author through motion_* without shell commands, directory
+  searches, scratch files, Node checks or package installs. Use motion_scenes to find
+  compositions, motion_create for new ones, motion_read and motion_write for source text.
+  Read motion_skills("motion-media") for Project Bin links, masks or tracking. Reuse
+  images and videos from motion_assets(scene_id, include_bin=true) or import supplied paths with import_media.
+  Link by bin_id with motion_attach_asset. Inspect motion_frames (inline_image=true
+  if needed). Stop for preview-only or source-only requests. For final renders use
+  motion_render (position=0 for an intro, add_to_timeline=false for bin-only video)
+  and check motion_status.
+  Only export separate files when explicitly requested."""
+
+CORE_INSTRUCTIONS = f"""\
 You drive Wunjo Make, a video editor, for the person talking to you in its chat.
 
 HOW TO WORK
@@ -172,16 +195,8 @@ HOW TO WORK
   2. Make the change with one tool at a time and check the result.
   3. For anything slow (a plugin, speech recognition, a render) call
      chat_tool_start, then chat_tool_end when it finishes, so the user sees it.
-  Default to built-in Wunjo 3D Scene for new 3D animation, motion references and previs.
-  Fetch core and needed scene3d_guide topics together once. Reuse them across edits.
-  Use scene3d_list/read/write, inspect scene3d_board and wait
-  for explicit approval before scene3d_render. Check scene3d_status. Use a requested plugin
-  or an existing scene's provider instead. Installing Blender never changes the default.
-  For a Wunjo Motion request, read motion_skills("motion-graphics") first.
-  Use motion_scenes to find compositions and motion_frames to inspect them.
-  Read motion_skills("motion-media") for Project Bin links, masks and tracking.
-  Finish with motion_render (position=0 for an intro) and check motion_status.
-  It places the clip on the timeline. Respect preview-only or bin-only requests.
+{SCENE3D_INSTRUCTIONS}
+{MOTION_INSTRUCTIONS}
 
 KNOWING WHAT THE FOOTAGE IS
   File names tell you nothing, so look before you choose.

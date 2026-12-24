@@ -62,7 +62,6 @@ ColumnLayout {
     Dialogs.FileDialog {
         id: documentsDialog
         fileMode: Dialogs.FileDialog.OpenFiles
-        options: Dialogs.FileDialog.DontUseNativeDialog
         title: root.loops ? KI18n.i18n("Import Loops") : KI18n.i18n("Import Skills")
         nameFilters: [KI18n.i18n("Text documents (*.md *.txt)")]
         onAccepted: {

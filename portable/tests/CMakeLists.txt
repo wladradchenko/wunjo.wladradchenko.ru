@@ -35,6 +35,7 @@ set(WunjoTest_SOURCES
     motionfilestest.cpp
     scene3dtest.cpp
     projectcovertest.cpp
+    profileconversiontest.cpp
     proxywarningtest.cpp
     mixtest.cpp
     modeltest.cpp

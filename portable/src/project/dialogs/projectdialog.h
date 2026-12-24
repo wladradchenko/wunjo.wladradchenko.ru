@@ -12,6 +12,7 @@ class QWindow;
 
 namespace ProjectDialog
 {
+QWindow *persistentOwner(QWindow *window);
 std::unique_ptr<QWindow> createWindow(QQmlEngine *engine, QWindow *owner, const QString &type, QObject *backend);
 
 // The window owns its backend until it closes. The callback runs before either is released.

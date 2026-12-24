@@ -408,7 +408,6 @@ Control {
     Dialogs.FileDialog {
         id: pythonPicker
         title: KI18n.i18n("Choose Python interpreter")
-        options: Dialogs.FileDialog.DontUseNativeDialog
         onAccepted: root.backend.choosePython(selectedFile)
     }
 }

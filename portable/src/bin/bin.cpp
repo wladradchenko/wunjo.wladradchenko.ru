@@ -589,11 +589,11 @@ void Bin::slotZoomView(bool zoomIn)
     slotSetIconSize(m_zoom + progress);
 }
 
-void Bin::slotAddClip()
+void Bin::slotAddClip(bool directory)
 {
     // Check if we are in a folder
     const QString parentFolder = getCurrentFolder();
-    ClipCreationDialog::createClipsCommand(m_doc, parentFolder, m_itemModel, m_readyCallBack, m_suggestedDuration);
+    ClipCreationDialog::createClipsCommand(m_doc, parentFolder, m_itemModel, directory, m_readyCallBack);
     m_readyCallBack = [](const QString &) {};
     m_suggestedDuration = -1;
     pCore->window()->raiseBin();
@@ -1902,6 +1902,20 @@ void Bin::contextMenuEvent(QContextMenuEvent *event)
         const QPointF position = m_viewport->mapFromGlobal(event->globalPos());
         if (m_viewport->contains(position)) {
             clickInView = true;
+            const auto motion = m_itemView->motionAt(position.toPoint());
+            if (!motion.isEmpty()) {
+                event->accept();
+                if (!m_motionMenu) {
+                    m_motionMenu = new MenuModel(this);
+                    auto *mention = m_motionMenu->addAction(QIcon::fromTheme(QStringLiteral("edit-link")), i18n("Mention in Chat"));
+                    connect(mention, &QAction::triggered, this, [this]() {
+                        pCore->window()->mentionInChat(QStringLiteral("motion"), {m_motionMenu->property("sceneId").toString()});
+                    });
+                }
+                m_motionMenu->setProperty("sceneId", motion);
+                QuickMenu::popup(m_motionMenu, rootObject(), event->globalPos());
+                return;
+            }
             QModelIndex idx = m_itemView->indexAt(position.toPoint());
             if (idx.isValid()) {
                 // User right clicked on a clip
@@ -2412,6 +2426,10 @@ void Bin::setupGeneratorMenu()
         m_menu->addMenu(addMenu);
         addMenu->setEnabled(false);
     }
+    m_menu->addAction(QIcon::fromTheme(QStringLiteral("edit-link")), i18n("Mention in Chat"), this, [this]() {
+        const auto ids = selectedClipsIds(true, false);
+        pCore->window()->mentionInChat(QStringLiteral("bin"), QStringList(ids.begin(), ids.end()));
+    });
     m_menu->addAction(m_editAction);
     m_menu->addAction(m_openAction);
     m_menu->addAction(m_renameAction);
@@ -2466,12 +2484,17 @@ void Bin::setupMenu()
     auto *addClipMenu = new MenuModel(this);
 
     m_addClip =
-        addBinAction(QStringLiteral("add_clip"), i18n("Add Clip or Folder…"), QIcon::fromTheme(QStringLiteral("wunjo-add-clip")), QStringLiteral("addclip"));
+        addBinAction(QStringLiteral("add_clip"), i18n("Add Clip…"), QIcon::fromTheme(QStringLiteral("wunjo-add-clip")), QStringLiteral("addclip"));
     m_addClip->setWhatsThis(xi18nc("@info:whatsthis", "Main dialog to add source material to your project bin (videos, images, audio, titles, animations).<nl/>"
                                                       "Click on the down-arrow icon to get a list of source types to select from.<nl/>"
                                                       "Click on the media icon to open a window to select source files."));
     addClipMenu->addAction(m_addClip);
-    connect(m_addClip, &QAction::triggered, this, &Bin::slotAddClip);
+    connect(m_addClip, &QAction::triggered, this, [this] { slotAddClip(); });
+
+    auto *addDirectory = addBinAction(QStringLiteral("add_directory"), i18n("Add Directory…"), QIcon::fromTheme(QStringLiteral("folder-open")),
+                                      QStringLiteral("addclip"));
+    addClipMenu->addAction(addDirectory);
+    connect(addDirectory, &QAction::triggered, this, [this] { slotAddClip(true); });
 
     setupAddClipAction(addClipMenu, ClipType::Color, QStringLiteral("add_color_clip"), i18n("Add Color Clip…"),
                        QIcon::fromTheme(QStringLiteral("wunjo-add-color-clip")));

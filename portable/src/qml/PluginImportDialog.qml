@@ -21,7 +21,6 @@ Item {
         id: archivePicker
         title: KI18n.i18n("Select a plugin file")
         nameFilters: [KI18n.i18n("Wunjo plugins (*.wmplugin *.zip)")]
-        options: Dialogs.FileDialog.DontUseNativeDialog
         onAccepted: root.inspect(selectedFile)
     }
     EditorDialog {

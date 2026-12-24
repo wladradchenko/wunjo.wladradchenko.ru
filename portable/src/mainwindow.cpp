@@ -2539,21 +2539,16 @@ void MainWindow::slotEditProjectSettings(int ix)
             }
         }
         if (pCore->getCurrentProfile()->path() != profile || project->profileChanged(profile)) {
-            if (!qFuzzyCompare(pCore->getCurrentProfile()->fps() - ProfileRepository::get()->getProfile(profile)->fps(), 0.)) {
-                // Fps was changed, we save the project to an xml file with updated profile and reload project
-                // Check if blank project
-                if ((project->url().fileName().isEmpty() && !project->isModified()) || !pCore->bin()->hasUserClip()) {
-                    // Trying to switch project profile from an empty project
-                    pCore->setCurrentProfile(profile);
-                    pCore->projectManager()->newFile(profile, false);
-                    return;
-                }
+            const auto &target = ProfileRepository::get()->getProfile(profile);
+            if (!qFuzzyCompare(pCore->getCurrentFps(), target->fps())) {
+                // A project with only Motion or 3D sources can have an empty media bin.
                 pCore->projectManager()->saveWithUpdatedProfile(profile);
             } else {
-                bool darChanged = !qFuzzyCompare(pCore->getCurrentProfile()->dar(), ProfileRepository::get()->getProfile(profile)->dar());
-                pCore->setCurrentProfile(profile);
-                pCore->projectManager()->slotResetProfiles(darChanged);
-                slotUpdateDocumentState(true);
+                const bool darChanged = !qFuzzyCompare(pCore->getCurrentProfile()->dar(), target->dar());
+                if (pCore->setCurrentProfile(profile)) {
+                    pCore->projectManager()->slotResetProfiles(darChanged);
+                    project->setModified(true);
+                }
             }
         } else if (modified) {
             project->setModified();
@@ -2737,6 +2732,9 @@ void MainWindow::connectDocument()
     auto *scenes = SceneWorkspace::current();
     if (scenes && m_scenePanel->rootObject()) {
         m_scenePanel->rootObject()->setProperty("workspace", QVariant::fromValue(scenes));
+        connect(scenes, &SceneWorkspace::scenesMentioned, this, [this, scenes](const QStringList &ids) {
+            if (scenes == SceneWorkspace::current()) mentionInChat(QStringLiteral("scene3d"), ids);
+        });
         connect(scenes, &SceneWorkspace::objectMentioned, this, [this, scenes](const QVariantMap &object) {
             if (m_chatWidget && scenes == SceneWorkspace::current()) {
                 activateChatInput();

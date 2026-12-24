@@ -44,13 +44,14 @@ def register(mcp, helpers):
 
     @mcp.tool()
     def scene3d_read(ctx: Context, scene_id: str) -> dict:
-        """Read source, params, object UUIDs with keys and names, and revision. Use the provider for external scenes."""
+        """Read embedded source, params, object UUIDs, keys, names and revision. For external scenes use the returned path and provider."""
         return run(ctx,"read",scene_id=scene_id)
 
     @mcp.tool()
     def scene3d_write(ctx: Context, source: str | None = None, name: str | None = None, seconds: float | None = None,
                       params: dict | None = None, scene_id: str = "", revision: str = "") -> dict:
-        """Create a Wunjo 3D scene from Scene.js, or update an existing scene by scene_id AND revision.
+        """Pass Scene.js source text directly to create a built-in scene or update it by scene_id AND revision.
+        Wunjo runs the source and manages files. No shell or runtime setup is needed.
         Use scene3d_guide for missing topics. Existing source stays intact on error. Omit unchanged fields.
         Stage interactions with world targets and contact() on solved positions. Review reach_warnings
         and camera_warnings. Inspect scene3d_board before requesting approval. Opens the preview without producing video.
@@ -67,7 +68,9 @@ def register(mcp, helpers):
 
     @mcp.tool()
     def scene3d_board(ctx: Context, scene_id: str, inline_image: bool = False):
-        """Inspect a storyboard of up to nine time-labeled frames of a built-in 3D scene. No video or media import."""
+        """Inspect up to nine time-labeled frames of a built-in scene without rendering video or importing media.
+        Use inline_image=true to receive the image directly if local paths are inaccessible.
+        """
         job = run(ctx,"board",scene_id=scene_id)
         if job.get("state") != "done":
             return "Still preparing. Check scene3d_status."

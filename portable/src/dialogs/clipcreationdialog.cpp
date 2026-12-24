@@ -28,7 +28,6 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "project/dialogs/clipjobdialog.h"
 #include "xml/xml.hpp"
 
-#include "project/dialogs/mediapicker.h"
 #include <KFileItem>
 #include <KLocalizedString>
 #include <KRecentDirs>
@@ -266,28 +265,28 @@ void ClipCreationDialog::createTitleTemplateClip(WunjoDoc *doc, const QString &p
 }
 
 
-void ClipCreationDialog::createClipsCommand(WunjoDoc *doc, const QString &parentFolder, const std::shared_ptr<ProjectItemModel> &model,
-                                            const std::function<void(const QString &)> &readyCallBack, int suggestedDuration)
+void ClipCreationDialog::createClipsCommand(WunjoDoc *doc, const QString &parentFolder, const std::shared_ptr<ProjectItemModel> &model, bool directory,
+                                            const std::function<void(const QString &)> &readyCallBack)
 {
     QString clipFolder = KRecentDirs::dir(QStringLiteral(":WunjoClipFolder"));
     if (!QFileInfo::exists(clipFolder)) {
         clipFolder = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
     }
-    const auto filters = FileFilter::Builder().defaultCategories().toQFilter().split(QStringLiteral(";;"));
-    MediaPicker picker({{QStringLiteral("title"), i18nc("@title:window", "Add Clip or Folder")},
-                        {QStringLiteral("folder"), clipFolder}, {QStringLiteral("filters"), filters}, {QStringLiteral("saving"), false},
-                        {QStringLiteral("sequence"), WunjoSettings::autoimagesequence()}, {QStringLiteral("flatten"), WunjoSettings::ignoresubdirstructure()}});
-    if (!picker.run(pCore->bin()->ownerWindow())) {
+    auto *owner = pCore->bin()->ownerWindow();
+    QList<QUrl> list;
+    if (directory) {
+        const auto folder = FilePicker::folder(i18nc("@title:window", "Add Directory"), clipFolder, owner);
+        if (!folder.isEmpty()) {
+            list.append(QUrl::fromLocalFile(folder));
+        }
+    } else {
+        list = FilePicker::openUrls(i18n("Add Clip"), clipFolder, FileFilter::Builder().defaultCategories().toQFilter(), owner);
+    }
+    if (list.isEmpty()) {
         return;
     }
-    const auto &result = *picker.result();
-    WunjoSettings::setAutoimagesequence(result.value(QStringLiteral("sequence")).toBool());
-    WunjoSettings::setIgnoresubdirstructure(result.value(QStringLiteral("flatten")).toBool());
-    auto list = result.value(QStringLiteral("urls")).value<QList<QUrl>>();
-    if (!list.isEmpty()) {
-        KRecentDirs::add(QStringLiteral(":WunjoClipFolder"), list.constFirst().adjusted(QUrl::RemoveFilename).toLocalFile());
-    }
-    if (WunjoSettings::autoimagesequence() && list.count() >= 1) {
+    KRecentDirs::add(QStringLiteral(":WunjoClipFolder"), list.constFirst().adjusted(QUrl::RemoveFilename).toLocalFile());
+    if (!directory && WunjoSettings::autoimagesequence() && list.size() == 1) {
         // Check for image sequence
         const QUrl &url = list.at(0);
         QString fileName = url.fileName().section(QLatin1Char('.'), 0, -2);

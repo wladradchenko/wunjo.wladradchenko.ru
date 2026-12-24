@@ -11,7 +11,7 @@ ColumnLayout {
 
     required property var backend
     required property int fieldHeight
-    readonly property bool compact: width < 470
+    readonly property bool compact: width < Math.max(470, filters.implicitWidth + 172)
     readonly property var selection: backend.selectedProfile
     property var groups: []
 
@@ -37,7 +37,7 @@ ColumnLayout {
         columnSpacing: 8
         rowSpacing: 5
 
-        TextField {
+        SettingsField {
             id: search
             Layout.fillWidth: true
             Layout.columnSpan: picker.compact ? 2 : 1
@@ -49,12 +49,15 @@ ColumnLayout {
         }
 
         RowLayout {
+            id: filters
+            Layout.fillWidth: picker.compact
             Layout.columnSpan: picker.compact ? 2 : 1
             spacing: 6
 
             Label { text: KI18n.i18n("FPS") }
             EditorComboBox {
                 id: fps
+                implicitContentWidthPolicy: ComboBox.WidestText
                 implicitHeight: picker.fieldHeight
                 textRole: "label"
                 valueRole: "value"
@@ -66,6 +69,9 @@ ColumnLayout {
             }
             EditorComboBox {
                 id: scanning
+                objectName: "profileScanFilter"
+                implicitContentWidthPolicy: ComboBox.WidestText
+                Layout.fillWidth: picker.compact
                 implicitHeight: picker.fieldHeight
                 model: [KI18n.i18n("Any scan type"), KI18n.i18n("Interlaced"), KI18n.i18n("Progressive")]
                 currentIndex: picker.backend.scanningFilter

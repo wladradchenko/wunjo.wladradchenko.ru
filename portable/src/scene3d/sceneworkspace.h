@@ -60,6 +60,7 @@ public:
 
 Q_SIGNALS:
     void sourcesChanged();
+    void scenesMentioned(const QStringList &ids);
     void objectMentioned(const QVariantMap &object);
     void sceneChanged();
     void providersChanged();

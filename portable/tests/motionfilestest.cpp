@@ -22,6 +22,12 @@ TEST_CASE("Motion skills are private to the engine and read by exact name", "[Mo
         CHECK(MotionFiles::guidance(root, name).value(u"source"_s).toString().contains(name));
         CHECK_FALSE(QFile::exists(root + u"/../guidance/skills/"_s + name + u".md"_s));
     }
+    const auto graphics = MotionFiles::guidance(root, u"motion-graphics"_s).value(u"source"_s).toString();
+    CHECK(graphics.contains(u"motion_write"));
+    CHECK(graphics.contains(u"inline_image=true"));
+    const auto media = MotionFiles::guidance(root, u"motion-media"_s).value(u"source"_s).toString();
+    CHECK(media.contains(u"import_media(file_paths="));
+    CHECK(media.contains(u"motion_attach_asset"));
     CHECK(MotionFiles::guidance(root, u"../motion-graphics"_s).contains(u"error"_s));
 }
 

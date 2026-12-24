@@ -58,7 +58,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "KLocalizedString"
 #include <KColorScheme>
 #include <KDualAction>
-#include "project/dialogs/mediapicker.h"
+#include "project/dialogs/filepicker.h"
 #include "widgets/quickpanel.h"
 #include <KRecentDirs>
 #include <KSelectAction>
@@ -1500,108 +1500,101 @@ void Monitor::slotExtractCurrentFrame(QString frameName, bool addToProject, bool
     if (framesFolder.isEmpty()) {
         framesFolder = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
     }
-    const bool showSource = m_id == Wunjo::ClipMonitor && m_controller && m_controller->clipType() != ClipType::Text
-        && m_controller->getFrameSize() != pCore->getCurrentFrameSize();
     const auto title = addToProject ? i18nc("@title:window", "Save Image to Project") : i18nc("@title:window", "Save Image");
-    MediaPicker picker({{QStringLiteral("title"), title}, {QStringLiteral("folder"), framesFolder}, {QStringLiteral("name"), frameName}, {QStringLiteral("extensions"), QStringList{QStringLiteral("png")}},
-                        {QStringLiteral("filters"), QStringList{i18n("PNG Image (*.png)")}}, {QStringLiteral("saving"), true},
-                        {QStringLiteral("showSource"), showSource}, {QStringLiteral("source"), WunjoSettings::exportframe_usingsourceres()}});
-    if (picker.run(m_workspace->ownerWindow())) {
-        const QString selectedFile = picker.result()->value(QStringLiteral("path")).toString();
-        const bool useSourceResolution = showSource && picker.result()->value(QStringLiteral("source")).toBool();
-        if (!selectedFile.isEmpty()) {
-            if (showSource) {
-                WunjoSettings::setExportframe_usingsourceres(useSourceResolution);
+    const auto selectedFile = FilePicker::save(title, QDir(framesFolder).filePath(frameName), i18n("PNG Image (*.png)"), {QStringLiteral("png")},
+                                               m_workspace->ownerWindow());
+    if (selectedFile.isEmpty()) {
+        return;
+    }
+    const bool useSourceResolution = m_id == Wunjo::ClipMonitor && m_controller && m_controller->clipType() != ClipType::Text
+        && m_controller->getFrameSize() != pCore->getCurrentFrameSize() && WunjoSettings::exportframe_usingsourceres();
+    KRecentDirs::add(QStringLiteral(":WunjoFramesFolder"), QUrl::fromLocalFile(selectedFile).adjusted(QUrl::RemoveFilename).toLocalFile());
+    // check if we are using a proxy
+    if ((m_controller != nullptr) && !m_controller->getProducerProperty(QStringLiteral("wunjo:proxy")).isEmpty() &&
+        m_controller->getProducerProperty(QStringLiteral("wunjo:proxy")) != QLatin1String("-")) {
+        // Clip monitor, using proxy. Use original clip url to get frame
+        QTemporaryFile src(QDir::temp().absoluteFilePath(QStringLiteral("XXXXXX.mlt")));
+        if (src.open()) {
+            src.setAutoRemove(false);
+            m_controller->cloneProducerToFile(src.fileName());
+            const QStringList pathInfo = {src.fileName(), selectedFile, pCore->bin()->getCurrentFolder()};
+            (void)QtConcurrent::run(&MonitorProxy::extractFrameToFile, m_glMonitor->getControllerProxy(), m_glMonitor->getCurrentPos(), pathInfo,
+                                    addToProject, useSourceResolution);
+        } else {
+            // TODO: warn user, cannot open tmp file
+            qDebug() << "Could not create temporary file";
+        }
+        return;
+    } else {
+        if (m_id == Wunjo::ProjectMonitor) {
+            // Disable monitor preview scaling if any
+            int previewScale = WunjoSettings::previewScaling();
+            if (previewScale > 0) {
+                WunjoSettings::setPreviewScaling(0);
+                m_glMonitor->updateScaling();
             }
-            KRecentDirs::add(QStringLiteral(":WunjoFramesFolder"), QUrl::fromLocalFile(selectedFile).adjusted(QUrl::RemoveFilename).toLocalFile());
-            // check if we are using a proxy
-            if ((m_controller != nullptr) && !m_controller->getProducerProperty(QStringLiteral("wunjo:proxy")).isEmpty() &&
-                m_controller->getProducerProperty(QStringLiteral("wunjo:proxy")) != QLatin1String("-")) {
-                // Clip monitor, using proxy. Use original clip url to get frame
+            // Check if we have proxied clips at position
+            QStringList proxiedClips = pCore->window()->getCurrentTimeline()->model()->getProxiesAt(m_glMonitor->getCurrentPos());
+            // Temporarily disable proxy on those clips
+            QMap<QString, QString> existingProxies;
+            if (!proxiedClips.isEmpty()) {
+                existingProxies = pCore->currentDoc()->proxyClipsById(proxiedClips, false);
+            }
+            disconnect(m_glMonitor, &VideoWidget::analyseFrame, this, &Monitor::frameUpdated);
+            bool analysisStatus = m_glMonitor->sendFrameForAnalysis;
+            m_glMonitor->sendFrameForAnalysis = true;
+            if (m_captureConnection) {
+                QObject::disconnect(m_captureConnection);
+            }
+            m_captureConnection =
+                connect(m_glMonitor, &VideoWidget::analyseFrame, this,
+                        [this, proxiedClips, selectedFile, existingProxies, addToProject, analysisStatus, previewScale](const QImage &img) {
+                            m_glMonitor->sendFrameForAnalysis = analysisStatus;
+                            m_glMonitor->releaseAnalyse();
+                            if (pCore->getCurrentSar() != 1.) {
+                                QImage scaled = img.scaled(pCore->getCurrentFrameDisplaySize());
+                                scaled.save(selectedFile);
+                            } else {
+                                img.save(selectedFile);
+                            }
+                            if (previewScale > 0) {
+                                WunjoSettings::setPreviewScaling(previewScale);
+                                m_glMonitor->updateScaling();
+                            }
+                            // Re-enable proxy on those clips
+                            if (!proxiedClips.isEmpty()) {
+                                pCore->currentDoc()->proxyClipsById(proxiedClips, true, existingProxies);
+                            }
+                            QObject::disconnect(m_captureConnection);
+                            connect(m_glMonitor, &VideoWidget::analyseFrame, this, &Monitor::frameUpdated);
+                            KRecentDirs::add(QStringLiteral(":WunjoFramesFolder"),
+                                             QUrl::fromLocalFile(selectedFile).adjusted(QUrl::RemoveFilename).toLocalFile());
+                            if (addToProject) {
+                                QString folderInfo = pCore->bin()->getCurrentFolder();
+                                QMetaObject::invokeMethod(pCore->bin(), "droppedUrls", Qt::QueuedConnection,
+                                                          Q_ARG(QList<QUrl>, {QUrl::fromLocalFile(selectedFile)}), Q_ARG(QString, folderInfo));
+                            }
+                        });
+            if (proxiedClips.isEmpty()) {
+                // If there is a proxy, replacing it in timeline will trigger the monitor once replaced
+                refreshMonitor();
+            }
+            return;
+        } else {
+            QStringList pathInfo;
+            if (useSourceResolution) {
+                // Create a producer with the original clip
                 QTemporaryFile src(QDir::temp().absoluteFilePath(QStringLiteral("XXXXXX.mlt")));
                 if (src.open()) {
                     src.setAutoRemove(false);
                     m_controller->cloneProducerToFile(src.fileName());
-                    const QStringList pathInfo = {src.fileName(), selectedFile, pCore->bin()->getCurrentFolder()};
-                    (void)QtConcurrent::run(&MonitorProxy::extractFrameToFile, m_glMonitor->getControllerProxy(), m_glMonitor->getCurrentPos(), pathInfo,
-                                            addToProject, useSourceResolution);
-                } else {
-                    // TODO: warn user, cannot open tmp file
-                    qDebug() << "Could not create temporary file";
+                    pathInfo = QStringList({src.fileName(), selectedFile, pCore->bin()->getCurrentFolder()});
                 }
-                return;
             } else {
-                if (m_id == Wunjo::ProjectMonitor) {
-                    // Disable monitor preview scaling if any
-                    int previewScale = WunjoSettings::previewScaling();
-                    if (previewScale > 0) {
-                        WunjoSettings::setPreviewScaling(0);
-                        m_glMonitor->updateScaling();
-                    }
-                    // Check if we have proxied clips at position
-                    QStringList proxiedClips = pCore->window()->getCurrentTimeline()->model()->getProxiesAt(m_glMonitor->getCurrentPos());
-                    // Temporarily disable proxy on those clips
-                    QMap<QString, QString> existingProxies;
-                    if (!proxiedClips.isEmpty()) {
-                        existingProxies = pCore->currentDoc()->proxyClipsById(proxiedClips, false);
-                    }
-                    disconnect(m_glMonitor, &VideoWidget::analyseFrame, this, &Monitor::frameUpdated);
-                    bool analysisStatus = m_glMonitor->sendFrameForAnalysis;
-                    m_glMonitor->sendFrameForAnalysis = true;
-                    if (m_captureConnection) {
-                        QObject::disconnect(m_captureConnection);
-                    }
-                    m_captureConnection =
-                        connect(m_glMonitor, &VideoWidget::analyseFrame, this,
-                                [this, proxiedClips, selectedFile, existingProxies, addToProject, analysisStatus, previewScale](const QImage &img) {
-                                    m_glMonitor->sendFrameForAnalysis = analysisStatus;
-                                    m_glMonitor->releaseAnalyse();
-                                    if (pCore->getCurrentSar() != 1.) {
-                                        QImage scaled = img.scaled(pCore->getCurrentFrameDisplaySize());
-                                        scaled.save(selectedFile);
-                                    } else {
-                                        img.save(selectedFile);
-                                    }
-                                    if (previewScale > 0) {
-                                        WunjoSettings::setPreviewScaling(previewScale);
-                                        m_glMonitor->updateScaling();
-                                    }
-                                    // Re-enable proxy on those clips
-                                    if (!proxiedClips.isEmpty()) {
-                                        pCore->currentDoc()->proxyClipsById(proxiedClips, true, existingProxies);
-                                    }
-                                    QObject::disconnect(m_captureConnection);
-                                    connect(m_glMonitor, &VideoWidget::analyseFrame, this, &Monitor::frameUpdated);
-                                    KRecentDirs::add(QStringLiteral(":WunjoFramesFolder"),
-                                                     QUrl::fromLocalFile(selectedFile).adjusted(QUrl::RemoveFilename).toLocalFile());
-                                    if (addToProject) {
-                                        QString folderInfo = pCore->bin()->getCurrentFolder();
-                                        QMetaObject::invokeMethod(pCore->bin(), "droppedUrls", Qt::QueuedConnection,
-                                                                  Q_ARG(QList<QUrl>, {QUrl::fromLocalFile(selectedFile)}), Q_ARG(QString, folderInfo));
-                                    }
-                                });
-                    if (proxiedClips.isEmpty()) {
-                        // If there is a proxy, replacing it in timeline will trigger the monitor once replaced
-                        refreshMonitor();
-                    }
-                    return;
-                } else {
-                    QStringList pathInfo;
-                    if (useSourceResolution) {
-                        // Create a producer with the original clip
-                        QTemporaryFile src(QDir::temp().absoluteFilePath(QStringLiteral("XXXXXX.mlt")));
-                        if (src.open()) {
-                            src.setAutoRemove(false);
-                            m_controller->cloneProducerToFile(src.fileName());
-                            pathInfo = QStringList({src.fileName(), selectedFile, pCore->bin()->getCurrentFolder()});
-                        }
-                    } else {
-                        pathInfo = QStringList({QString(), selectedFile, pCore->bin()->getCurrentFolder()});
-                    }
-                    (void)QtConcurrent::run(&MonitorProxy::extractFrameToFile, m_glMonitor->getControllerProxy(), m_glMonitor->getCurrentPos(), pathInfo,
-                                            addToProject, useSourceResolution);
-                }
+                pathInfo = QStringList({QString(), selectedFile, pCore->bin()->getCurrentFolder()});
             }
+            (void)QtConcurrent::run(&MonitorProxy::extractFrameToFile, m_glMonitor->getControllerProxy(), m_glMonitor->getCurrentPos(), pathInfo,
+                                    addToProject, useSourceResolution);
         }
     }
 }

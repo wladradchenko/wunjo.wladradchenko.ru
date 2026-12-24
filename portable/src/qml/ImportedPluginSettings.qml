@@ -391,7 +391,6 @@ SettingsScrollView {
     Dialogs.FileDialog {
         id: parameterFile
         title: KI18n.i18n("Select file")
-        options: Dialogs.FileDialog.DontUseNativeDialog
         onAccepted: root.backend.chooseFile(root.fileKey, selectedFile)
     }
 

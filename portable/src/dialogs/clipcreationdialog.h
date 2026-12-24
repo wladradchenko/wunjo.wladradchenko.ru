@@ -37,9 +37,8 @@ void createTitleClip(
 void createTitleTemplateClip(
     WunjoDoc *doc, const QString &parentFolder, std::shared_ptr<ProjectItemModel> model,
     const std::function<void(const QString &)> &readyCallBack = [](const QString &) {}, int suggestedDuration = -1);
-void createClipsCommand(
-    WunjoDoc *doc, const QString &parentFolder, const std::shared_ptr<ProjectItemModel> &model,
-    const std::function<void(const QString &)> &readyCallBack = [](const QString &) {}, int suggestedDuration = -1);
+void createClipsCommand(WunjoDoc *doc, const QString &parentFolder, const std::shared_ptr<ProjectItemModel> &model, bool directory,
+                        const std::function<void(const QString &)> &readyCallBack);
 const QString createPlaylistClip(
     const QString &name, std::pair<int, int> tracks, const QString &parentFolder, std::shared_ptr<ProjectItemModel> model,
     const std::function<void(const QString &)> &readyCallBack = [](const QString &) {}, int suggestedDuration = -1);

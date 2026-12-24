@@ -7,8 +7,19 @@
 #include <QScreen>
 #include <memory>
 
+QWindow *ProjectDialog::persistentOwner(QWindow *owner)
+{
+    // A command can run while focus still belongs to a closing submenu.
+    // Its popup window is destroyed independently of the document.
+    while (owner && owner->type() == Qt::Popup) {
+        owner = owner->transientParent();
+    }
+    return owner;
+}
+
 std::unique_ptr<QWindow> ProjectDialog::createWindow(QQmlEngine *engine, QWindow *owner, const QString &type, QObject *backend)
 {
+    owner = persistentOwner(owner);
     QQmlComponent component(engine);
     component.loadFromModule(QStringLiteral("online.wunjo.make"), type);
     std::unique_ptr<QObject> object(component.createWithInitialProperties({{QStringLiteral("backend"), QVariant::fromValue(backend)}}));
@@ -42,7 +53,7 @@ void ProjectDialog::open(QQmlEngine *engine, QWindow *owner, QObject *project, c
         return;
     }
     window->setModality(modality);
-    window->QObject::setParent(project ? project : owner);
+    window->QObject::setParent(project ? project : window->transientParent());
     backend.release()->setParent(window.get());
     auto *view = window.release();
     QObject::connect(view, &QWindow::visibleChanged, view, [view, closed = std::move(closed)](bool visible) {

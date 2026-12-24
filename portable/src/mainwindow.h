@@ -751,6 +751,9 @@ public Q_SLOTS:
     Q_SCRIPTABLE QString scriptOnlineImportAnswer(int request);
     void activateChatInput();
     void openSceneChat();
+    void mentionInChat(const QString &kind, const QStringList &ids);
+    bool overChatComposer(const QPointF &global) const;
+    Q_SCRIPTABLE QString scriptMentionMedia(const QString &id, const QString &jobId);
     /** @brief Insert an editable plugin draft without sending it. */
     void openPluginPrompt(const QString &text, const QString &hint);
     /** @brief Put the form of the generator @p pluginId in the chat and bring

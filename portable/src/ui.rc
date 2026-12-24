@@ -56,6 +56,7 @@
       <Menu name="add_media">
         <text>Add Media</text>
         <Action name="add_clip"/>
+        <Action name="add_directory"/>
         <Action name="add_color_clip"/>
         <Action name="add_slide_clip"/>
         <Action name="add_text_clip"/>

@@ -283,7 +283,7 @@ public Q_SLOTS:
     const QString slotUrlsDropped(const QList<QUrl> urls, const QModelIndex parent);
 
 private Q_SLOTS:
-    void slotAddClip();
+    void slotAddClip(bool directory = false);
     /** @brief Reload clip from disk */
     void slotReloadClip();
     /** @brief Insert Clip at metadata Timecode */
@@ -454,6 +454,7 @@ private:
     int m_zoom{0};
     QIcon m_blankThumb;
     MenuModel *m_menu{nullptr};
+    MenuModel *m_motionMenu{nullptr};
     MenuModel *m_folderContextMenu{nullptr};
     QAction *m_openAction{nullptr};
     QAction *m_editAction{nullptr};

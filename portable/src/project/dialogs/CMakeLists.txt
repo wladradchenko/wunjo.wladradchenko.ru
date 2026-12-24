@@ -5,7 +5,6 @@ set(wunjo_SRCS
   ${wunjo_SRCS}
   project/dialogs/projectdialog.cpp
   project/dialogs/filepicker.cpp
-  project/dialogs/mediapicker.cpp
   project/dialogs/archivecontroller.cpp
   project/dialogs/archivejob.cpp
   project/dialogs/archiveplan.cpp

@@ -3,6 +3,11 @@ name: motion-graphics
 description: Create or edit animated titles, charts and vector overlays as React and SVG motion scenes in Wunjo.
 ---
 
+Wunjo stores virtual files in the project and runs React/SVG for you.
+Author through motion_* tools. Skip shell commands, directory searches,
+temporary files, Node checks and package installation. Pass source text
+directly to motion_write and use tool errors to correct the composition.
+
 Start with motion_scenes() to inspect all compositions, project size and fps.
 Use scene_id, seconds, frame_count, preview_frame and linked bin_ids to
 identify candidates. If timing is missing, inspect motion.json for errors.

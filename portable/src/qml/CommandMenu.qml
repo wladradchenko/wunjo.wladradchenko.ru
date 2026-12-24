@@ -14,7 +14,7 @@ EditorMenu {
     required property rect availableArea
     property Item accessory
     contentItem: MenuList { owner: root }
-    onOpened: fitWindow(root)
+    onOpened: contentItem.finishLayout()
     popupType: Popup.Window
     cascade: true
     padding: 5
@@ -49,6 +49,15 @@ EditorMenu {
         interactive: contentHeight > height
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar { width: 7 }
+
+        // A reopened submenu may still have the width of its empty list when
+        // Qt lays out wrapped captions. Measure again once the rows settle.
+        function finishLayout() {
+            if (!owner.opened) return
+            root.measure(owner)
+            root.fitWindow(owner)
+        }
+        onContentHeightChanged: if (owner?.opened) Qt.callLater(finishLayout)
     }
 
     // Submenus populate lazily. Size every level before Qt positions its
@@ -63,8 +72,6 @@ EditorMenu {
     }
 
     function fitWindow(branch: Menu) {
-        // A lazy submenu can still report only its padding on opening.
-        // The native popup already has the size calculated in populate().
         const win = branch.contentItem.Window.window
         if (!win || (win.flags & Qt.WindowType_Mask) !== Qt.Popup) return
         const area = root.availableArea
@@ -138,7 +145,7 @@ EditorMenu {
             }
         }
         onOpened: {
-            root.fitWindow(branch)
+            contentItem.finishLayout()
             // Entries were created after keyboard navigation entered the submenu.
             if (currentIndex < 0 && !(parent as MenuItem)?.hovered) {
                 for (let i = 0; i < count; ++i) {

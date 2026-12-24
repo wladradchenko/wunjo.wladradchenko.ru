@@ -8,6 +8,7 @@ set(wunjo_SRCS
   project/invaliddialog.cpp
   #project/projectcommands.cpp
   project/projectmanager.cpp
+  project/profileconversion.cpp
   project/notesplugin.cpp
   project/transcodeseek.cpp
   PARENT_SCOPE)

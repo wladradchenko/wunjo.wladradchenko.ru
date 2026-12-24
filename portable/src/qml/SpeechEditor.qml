@@ -678,7 +678,6 @@ Control {
         id: playlistDialog
         title: KI18n.i18n("Enter new playlist path")
         fileMode: Dialogs.FileDialog.SaveFile
-        options: Dialogs.FileDialog.DontUseNativeDialog
         nameFilters: [KI18n.i18n("Wunjo Make Project (*.wmproj)")]
         defaultSuffix: "wmproj"
         onAccepted: {
