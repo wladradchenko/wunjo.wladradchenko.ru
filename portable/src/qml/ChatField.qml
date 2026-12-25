@@ -178,7 +178,7 @@ ColumnLayout {
             onChoose: (entry, accept, source) => {
                 if (source === "file") {
                     mediaFile.entry = entry
-                    mediaFile.video = accept === "video"
+                    mediaFile.kind = accept
                     mediaFile.open()
                 } else {
                     panel.controller.chooseMedia(root.card.cardId, root.field.key, entry, source, "")
@@ -187,9 +187,11 @@ ColumnLayout {
             Dialogs.FileDialog {
                 id: mediaFile
                 property string entry
-                property bool video
+                property string kind
                 title: root.field.label
-                nameFilters: [video ? KI18n.i18n("Videos (*.mp4 *.mov *.mkv *.webm *.avi)") : KI18n.i18n("Images (*.png *.jpg *.jpeg *.webp *.bmp)")]
+                nameFilters: [kind === "audio" ? KI18n.i18n("Audio (*.wav *.mp3 *.m4a *.aac *.ogg *.flac)")
+                              : kind === "video" ? KI18n.i18n("Videos (*.mp4 *.mov *.mkv *.webm *.avi)")
+                              : KI18n.i18n("Images (*.png *.jpg *.jpeg *.webp *.bmp)")]
                 onAccepted: root.card.panel.controller.chooseMedia(root.card.cardId, root.field.key, entry, "file", selectedFile)
             }
             onRemove: name => {

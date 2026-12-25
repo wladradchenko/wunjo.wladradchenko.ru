@@ -317,7 +317,8 @@ PluginManifest PluginManifest::fromDir(const QString &dir, bool checkFolderName)
             field.placeholder = obj.value(QStringLiteral("placeholder")).toString();
             field.compact = obj.value(QStringLiteral("compact")).toBool();
             field.kind = obj.value(QStringLiteral("kind")).toString();
-            const QJsonObject showIf = obj.value(QStringLiteral("show_if")).toObject();
+            field.hideIfMatch = obj.contains(QStringLiteral("hide_if"));
+            const QJsonObject showIf = obj.value(field.hideIfMatch ? QStringLiteral("hide_if") : QStringLiteral("show_if")).toObject();
             if (!showIf.isEmpty()) {
                 field.showIfKey = showIf.constBegin().key();
                 field.showIfValue = showIf.constBegin().value().toVariant().toString();

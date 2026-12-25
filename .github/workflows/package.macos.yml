@@ -54,12 +54,8 @@ jobs:
           xcodebuild -version
           echo "CRAFT_CACHE_PREFIX=craft-$CRAFT_ABI-macos${version%%.*}-target$WUNJO_MACOS_TARGET-" >> "$GITHUB_ENV"
 
-      # GitHub cache entries are immutable: saving under a key that already
-      # exists is refused with a warning, not an overwrite. So skipping the
-      # restore is only half a rebuild — without dropping the old entries the
-      # save at the end is a no-op and the next run reads back exactly the tree
-      # this one was meant to replace. --key matches by prefix, which is also
-      # what restore-keys falls back to, so every stale entry has to go.
+      # The rebuild option removes existing keys so GitHub can save the new
+      # installation even when the recipes have the same hash.
       - name: Drop the Craft cache
         if: ${{ inputs.rebuild-deps }}
         env:
@@ -73,17 +69,21 @@ jobs:
             gh cache delete "$id" --repo "$GITHUB_REPOSITORY"
           done
 
+      # Cache top-level entries separately. Passing the entire root to tar
+      # also archives the excluded work trees. Craft needs the image directories
+      # for packaging after a restore.
       - name: Restore Craft cache
         if: ${{ !inputs.rebuild-deps }}
         uses: actions/cache/restore@v4
         id: craft-cache
         with:
-          path: |
-            ${{ env.CRAFT_ROOT }}
+          path: &craft-paths |
+            ${{ env.CRAFT_ROOT }}/*
             !${{ env.CRAFT_ROOT }}/build
             !${{ env.CRAFT_ROOT }}/download
-          key: ${{ env.CRAFT_CACHE_PREFIX }}${{ hashFiles('portable/packaging/craft/blueprints/apps/wunjo/wunjo.py') }}
-          restore-keys: ${{ env.CRAFT_CACHE_PREFIX }}
+            ${{ env.CRAFT_ROOT }}/build/**/image-*
+            !${{ env.CRAFT_ROOT }}/build/**/work/**
+          key: &craft-key ${{ env.CRAFT_CACHE_PREFIX }}deps-${{ hashFiles('portable/packaging/craft/blueprints/**/*.py', 'portable/packaging/craft/blueprints/**/*.list') }}
 
       # CraftBootstrap.py takes no --target: it asks for platform, architecture
       # and compiler interactively. --use-defaults answers those prompts, and on
@@ -164,16 +164,28 @@ jobs:
       - name: Build dependencies
         run: |
           source "$CRAFT_ROOT/craft/craftenv.sh"
-          craft --ci-mode --install-deps \
+          craft --ci-mode --install-deps --options "[ContinuousIntegration]ClearBuildFolder=True" \
                 --options "/.buildTests=False" \
                 --options "wunjo.srcDir=$GITHUB_WORKSPACE/portable" wunjo
           if [ -x "$CRAFT_ROOT/bin/qmake" ]; then
             echo "Craft Qt version: $("$CRAFT_ROOT/bin/qmake" -query QT_VERSION)"
           fi
 
-      # Craft's own binary cache covers all but one package, so the tree is
-      # mostly downloaded rather than compiled — but pulseaudio does build from
-      # source, and a runner that fills its disk fails without saying so.
+      - name: Check 3D scene playback
+        env:
+          QT_QUICK_BACKEND: software
+        run: |
+          source "$CRAFT_ROOT/craft/craftenv.sh"
+          "$CRAFT_ROOT/bin/qmltestrunner" -platform offscreen -input "$GITHUB_WORKSPACE/tests/craft"
+
+      # Save only complete dependencies, before building the application.
+      - name: Save Craft cache
+        if: steps.craft-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: *craft-paths
+          key: *craft-key
+
       - name: Report disk space
         if: always()
         run: df -h / "$CRAFT_ROOT" 2>/dev/null || df -h
@@ -355,13 +367,3 @@ jobs:
           name: wunjo-macos-arm64
           path: packages/
           retention-days: 14
-
-      - name: Save Craft cache
-        if: always() && steps.craft-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ${{ env.CRAFT_ROOT }}
-            !${{ env.CRAFT_ROOT }}/build
-            !${{ env.CRAFT_ROOT }}/download
-          key: ${{ env.CRAFT_CACHE_PREFIX }}${{ hashFiles('portable/packaging/craft/blueprints/apps/wunjo/wunjo.py') }}

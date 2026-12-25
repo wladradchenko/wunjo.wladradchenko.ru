@@ -67,8 +67,6 @@ class subinfo(info.infoclass):
         for module in (
             "qtbase",
             "qtdeclarative",
-            "qtquick3d",
-            "qtquicktimeline",
             "qtsvg",
             "qtmultimedia",
             "qtnetworkauth",
@@ -76,6 +74,10 @@ class subinfo(info.infoclass):
             "qtimageformats",
         ):
             self.runtimeDependencies[f"libs/qt6/{module}"] = None
+
+        # RuntimeLoader needs Quick 3D built with Quick Timeline to animate GLBs.
+        self.runtimeDependencies["qt-libs/qtquicktimeline"] = None
+        self.runtimeDependencies["qt-libs/wunjoquick3d"] = None
 
         # KDE Frameworks 6 — see find_package(KF6 …) in CMakeLists.txt.
         # Craft resolves dependencies by exact path, and its KF6 recipes are

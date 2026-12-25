@@ -339,17 +339,20 @@ def validate(plugin_dir):
                 errors.append("card '%s', field '%s': type must be one of %s" % (cid, field["key"], ", ".join(sorted(field_types))))
             if field.get("type") == "enum" and field.get("labels") and len(field["labels"]) != len(field.get("options", [])):
                 errors.append("card '%s', field '%s': 'labels' must name every option" % (cid, field["key"]))
-            show_if = field.get("show_if")
-            if show_if is not None and (not isinstance(show_if, dict) or len(show_if) != 1 or next(iter(show_if)) not in keys):
-                errors.append("card '%s', field '%s': 'show_if' must name one other field" % (cid, field["key"]))
+            if "show_if" in field and "hide_if" in field:
+                errors.append("card '%s', field '%s': choose either 'show_if' or 'hide_if'" % (cid, field["key"]))
+            for condition in ("show_if", "hide_if"):
+                rule = field.get(condition)
+                if rule is not None and (not isinstance(rule, dict) or len(rule) != 1 or next(iter(rule)) not in keys):
+                    errors.append("card '%s', field '%s': '%s' must name one other field" % (cid, field["key"], condition))
             if field.get("type") == "media" and field.get("accept", "image") not in ("image", "video"):
                 errors.append("card '%s', field '%s': 'accept' must be image or video" % (cid, field["key"]))
             if field.get("type") == "media_list":
                 items = field.get("items")
                 if not isinstance(items, list) or not items or not all(
-                        isinstance(i, dict) and re.match(r"^[a-z][a-z0-9]*$", str(i.get("key", ""))) and i.get("accept", "image") in ("image", "video")
+                        isinstance(i, dict) and re.match(r"^[a-z][a-z0-9]*$", str(i.get("key", ""))) and i.get("accept", "image") in ("image", "video", "audio")
                         and isinstance(i.get("max", 1), int) and i.get("max", 1) >= 1 for i in items):
-                    errors.append("card '%s', field '%s': 'items' must list {key, accept: image|video, max}" % (cid, field["key"]))
+                    errors.append("card '%s', field '%s': 'items' must list {key, accept: image|video|audio, max}" % (cid, field["key"]))
                 for item in items if isinstance(items, list) else []:
                     max_by = item.get("max_by") if isinstance(item, dict) else None
                     if max_by is None:

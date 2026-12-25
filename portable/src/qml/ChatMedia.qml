@@ -84,7 +84,12 @@ ColumnLayout {
                 icon.name: modelData.name ? "list-add" : video ? "video-x-generic" : "insert-image"
                 width: Math.min(implicitWidth, sources.width)
                 text: modelData.label
-                onClicked: menu.popup()
+                onClicked: {
+                    if (modelData.accept === "audio")
+                        root.choose(modelData.name, modelData.accept, "file")
+                    else
+                        menu.popup()
+                }
                 EditorMenu {
                     id: menu
                     MenuItem {

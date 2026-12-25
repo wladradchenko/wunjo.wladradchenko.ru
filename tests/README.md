@@ -1,12 +1,13 @@
 # Tests
 
-Checks that need no build system and no test framework: each file is a script
-that prints what it looked at and exits non-zero when something is wrong.
+These checks run independently of the editor build. The 3D playback test
+uses Qt's `qmltestrunner`.
 
 ```
 tests/
   agent/check_platform.py    process handling on whichever OS runs it
   agent/check_chat.py        the assistant's chat, without a graphics card
+  craft/tst_quick3d.qml      can Qt seek an imported 3D animation
   mcp/check_socket.py        can an agent outside the editor find it
   macos/check_abi.py         does the bundle ask macOS for too much
   macos/check_identity.py    is the bundle the application it claims to be
@@ -14,7 +15,7 @@ tests/
   macos/check_plugin_gpu.py  what Metal can run, and whether the plugins know
 ```
 
-Run any of them directly:
+Run the Python checks directly from the repository root.
 
 ```
 python3 tests/agent/check_platform.py
@@ -24,11 +25,19 @@ python3 tests/macos/check_abi.py path/to/wunjo.app
 python3 tests/macos/check_plugin_gpu.py           # source half runs anywhere
 ```
 
-## One of these is load-bearing
+## Packaging checks
 
-`macos/check_abi.py` runs inside `.github/workflows/package.macos.yml` and fails
-the build when it finds something. **Deleting this directory breaks the macOS
-release.** The others are safe to remove; that one has to move rather than go.
+The Linux, macOS and Windows Craft workflows run `craft/tst_quick3d.qml` before
+saving dependencies, including on builds that restore a cache. To run it locally
+from the repository root in a Craft shell, use
+`qmltestrunner -platform offscreen -input tests/craft` with
+`QT_QUICK_BACKEND=software`.
+
+Qt Quick 3D can load static geometry even when built without Quick Timeline.
+The test loads a triangle that moves two units in one second, seeks to its
+midpoint and checks that rewinding restores its original position.
+
+The macOS workflow also runs the bundle checks in `macos/`.
 
 ## Why check_abi.py exists, and why starting the application is not enough
 

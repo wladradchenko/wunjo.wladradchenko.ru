@@ -40,12 +40,6 @@ jobs:
         with:
           python-version: '3.13'
 
-      # GitHub cache entries are immutable: saving under a key that already
-      # exists is refused with a warning, not an overwrite. So skipping the
-      # restore is only half a rebuild — without dropping the old entries the
-      # save at the end is a no-op and the next run reads back exactly the tree
-      # this one was meant to replace. --key matches by prefix, which is also
-      # what restore-keys falls back to, so every stale entry has to go.
       # Craft names three things on this image as breaking its configuration and
       # asks for them to be taken off PATH: gcc from C:\mingw64\bin, gcc from
       # Strawberry Perl, and sh.exe from Git's bin directory.
@@ -74,6 +68,8 @@ jobs:
           }
           Write-Host ("  git  " + (Get-Command git -ErrorAction SilentlyContinue).Source)
 
+      # The rebuild option removes existing keys so GitHub can save the new
+      # installation even when the recipes have the same hash.
       - name: Drop the Craft cache
         if: ${{ inputs.rebuild-deps }}
         # bash, not pwsh: the gh invocation is the same on every runner.
@@ -89,17 +85,20 @@ jobs:
             gh cache delete "$id" --repo "$GITHUB_REPOSITORY"
           done
 
-      # The NSIS packager reads each dependency's build/.../image-* tree.
-      # Keep those images with the installation database, omit the work dirs.
+      # Cache top-level entries separately. Passing the entire root to tar
+      # also archives the excluded work trees. Craft needs the image directories
+      # for packaging after a restore.
       - name: Restore Craft cache
         if: ${{ !inputs.rebuild-deps }}
         uses: actions/cache/restore@v4
         id: craft-cache
         with:
           path: &craft-paths |
-            ${{ env.CRAFT_ROOT }}
-            !${{ env.CRAFT_ROOT }}/build/**/work
+            ${{ env.CRAFT_ROOT }}/*
+            !${{ env.CRAFT_ROOT }}/build
             !${{ env.CRAFT_ROOT }}/download
+            ${{ env.CRAFT_ROOT }}/build/**/image-*
+            !${{ env.CRAFT_ROOT }}/build/**/work/**
           key: &craft-key craft-${{ env.CRAFT_ABI }}-deps-${{ hashFiles('portable/packaging/craft/blueprints/**/*.py', 'portable/packaging/craft/blueprints/**/*.list') }}
 
       # Use the bootstrap from the same checkout as the recipes. --localDev
@@ -288,7 +287,17 @@ jobs:
           # there is no screen here to clear.
           function Clear-Host {}
           & "$env:CRAFT_ROOT\craft\craftenv.ps1"
-          craft --ci-mode --install-deps --options "wunjo.srcDir=$env:GITHUB_WORKSPACE\portable" wunjo
+          craft --ci-mode --install-deps --options "[ContinuousIntegration]ClearBuildFolder=True" `
+                --options "wunjo.srcDir=$env:GITHUB_WORKSPACE\portable" wunjo
+
+      - name: Check 3D scene playback
+        shell: pwsh
+        env:
+          QT_QUICK_BACKEND: software
+        run: |
+          function Clear-Host {}
+          & "$env:CRAFT_ROOT\craft\craftenv.ps1"
+          & "$env:CRAFT_ROOT\bin\qmltestrunner.exe" -platform offscreen -input "$env:GITHUB_WORKSPACE\tests\craft"
 
       - name: Report disk space
         if: always()

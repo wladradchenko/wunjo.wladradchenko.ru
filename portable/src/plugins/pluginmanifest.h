@@ -146,7 +146,7 @@ struct PluginParam {
 /** @brief One kind of file a `media_list` field takes: images, say, up to three. */
 struct PluginMediaKind {
     QString key;    ///< the entries are named key + number: image1, image2…
-    QString accept; ///< "image" or "video"
+    QString accept; ///< "image", "video" or "audio"
     QString label;  ///< what its add button says
     int max = 1;    ///< the most ever, and the names go up to it
     /** @brief `max_by`: the most depends on another field of the card (the
@@ -173,6 +173,11 @@ struct PluginField {
     /** @brief Shown only while another field has a given value: {key, value}. */
     QString showIfKey;
     QString showIfValue;
+    bool hideIfMatch = false;
+    bool visibleFor(const QJsonObject &values) const
+    {
+        return showIfKey.isEmpty() || (values.value(showIfKey).toVariant().toString() == showIfValue) != hideIfMatch;
+    }
     /** @brief For number: the range and the step. A range with min equal to max
      *  means none was declared. */
     double min = 0;

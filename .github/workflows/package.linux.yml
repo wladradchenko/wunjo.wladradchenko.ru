@@ -124,12 +124,8 @@ jobs:
 
       - uses: actions/checkout@v4
 
-      # GitHub cache entries are immutable: saving under a key that already
-      # exists is refused with a warning, not an overwrite. So skipping the
-      # restore is only half a rebuild — without dropping the old entries the
-      # save at the end is a no-op and the next run reads back exactly the tree
-      # this one was meant to replace. The key filter is a prefix, which is also
-      # what restore-keys falls back to, so every stale entry has to go.
+      # The rebuild option removes existing keys so GitHub can save the new
+      # installation even when the recipes have the same hash.
       #
       # Done over the REST API rather than with `gh`, which the macOS and
       # Windows jobs use: the GitHub CLI is not in this image and is not worth a
@@ -148,23 +144,21 @@ jobs:
             curl -sS -X DELETE "${auth[@]}" "$api?key=$key" >/dev/null
           done
 
-      # The whole Craft tree, dependencies included. Keyed on the blueprint so a
-      # dependency change invalidates it; restore-keys let an unrelated change
-      # start from the last good tree instead of from nothing. build/ and
-      # download/ are excluded: they hold source and object trees that are not
-      # needed to reuse an installed prefix, and they are what would push the
-      # entry past GitHub's 10 GB per-repository limit.
+      # Cache top-level entries separately. Passing the entire root to tar
+      # also archives the excluded work trees. Craft needs the image directories
+      # for packaging after a restore.
       - name: Restore Craft cache
         if: ${{ !inputs.rebuild-deps }}
         uses: actions/cache/restore@v4
         id: craft-cache
         with:
-          path: |
-            ${{ env.CRAFT_ROOT }}
+          path: &craft-paths |
+            ${{ env.CRAFT_ROOT }}/*
             !${{ env.CRAFT_ROOT }}/build
             !${{ env.CRAFT_ROOT }}/download
-          key: craft-${{ env.CRAFT_BASE }}-${{ env.CRAFT_ABI }}-${{ hashFiles('portable/packaging/craft/blueprints/apps/wunjo/wunjo.py') }}
-          restore-keys: craft-${{ env.CRAFT_BASE }}-${{ env.CRAFT_ABI }}-
+            ${{ env.CRAFT_ROOT }}/build/**/image-*
+            !${{ env.CRAFT_ROOT }}/build/**/work/**
+          key: &craft-key craft-${{ env.CRAFT_BASE }}-${{ env.CRAFT_ABI }}-deps-${{ hashFiles('portable/packaging/craft/blueprints/**/*.py', 'portable/packaging/craft/blueprints/**/*.list') }}
 
       # CraftBootstrap.py takes no --target: it asks for platform, architecture
       # and compiler interactively. --use-defaults answers those prompts, and on
@@ -206,12 +200,25 @@ jobs:
       - name: Build dependencies
         run: |
           source "$CRAFT_ROOT/craft/craftenv.sh"
-          craft --ci-mode --install-deps --options "wunjo.srcDir=$GITHUB_WORKSPACE/portable" wunjo
+          # Free Qt's intermediate objects before compiling the editor.
+          craft --ci-mode --install-deps --options "[ContinuousIntegration]ClearBuildFolder=True" \
+                --options "wunjo.srcDir=$GITHUB_WORKSPACE/portable" wunjo
 
-      # Craft's binary cache covers all but one package, so the tree is mostly
-      # downloaded rather than compiled — but pulseaudio sets disableBinaryCache
-      # in its recipe and always builds from source, and a runner that fills its
-      # disk fails without saying so.
+      - name: Check 3D scene playback
+        env:
+          QT_QUICK_BACKEND: software
+        run: |
+          source "$CRAFT_ROOT/craft/craftenv.sh"
+          "$CRAFT_ROOT/bin/qmltestrunner" -platform offscreen -input "$GITHUB_WORKSPACE/tests/craft"
+
+      # Save only complete dependencies, before building the application.
+      - name: Save Craft cache
+        if: steps.craft-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: *craft-paths
+          key: *craft-key
+
       - name: Report disk space
         if: always()
         run: df -h / "$CRAFT_ROOT" 2>/dev/null || df -h
@@ -292,13 +299,3 @@ jobs:
           name: wunjo-linux-x86_64
           path: packages/
           retention-days: 14
-
-      - name: Save Craft cache
-        if: always() && steps.craft-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ${{ env.CRAFT_ROOT }}
-            !${{ env.CRAFT_ROOT }}/build
-            !${{ env.CRAFT_ROOT }}/download
-          key: craft-${{ env.CRAFT_BASE }}-${{ env.CRAFT_ABI }}-${{ hashFiles('portable/packaging/craft/blueprints/apps/wunjo/wunjo.py') }}

@@ -42,7 +42,7 @@ int ChatGeneratorRules::allowed(const PluginMediaKind &kind, const QJsonObject &
 QString ChatGeneratorRules::missing(const PluginGenerator &generator, const QJsonObject &values)
 {
     for (const PluginField &field : generator.fields) {
-        if (!field.showIfKey.isEmpty() && values.value(field.showIfKey).toVariant().toString() != field.showIfValue) {
+        if (!field.visibleFor(values)) {
             continue;
         }
         if (field.type == QLatin1String("media_list")) {

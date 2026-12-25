@@ -80,6 +80,27 @@ TEST_CASE("Only a successful quote for the current generator values opens Genera
     CHECK(state(24).value(u"gate"_s).toString() == u"quote"_s);
 }
 
+TEST_CASE("A fixed model hides the unused field and skips its required check", "[chat]")
+{
+    PluginGenerator generator;
+    PluginField field;
+    field.key = u"option"_s;
+    field.label = u"Option"_s;
+    field.type = u"text"_s;
+    field.required = true;
+    field.showIfKey = u"model"_s;
+    field.showIfValue = u"fixed"_s;
+    field.hideIfMatch = true;
+    generator.fields = {field};
+    QJsonObject values{{u"model"_s, u"fixed"_s}};
+    const auto visible = [&] { return ChatPanelData::evaluateGenerator(generator, values, {}).value(u"visible"_s).toMap().value(field.key).toBool(); };
+    CHECK_FALSE(visible());
+    CHECK(ChatGeneratorRules::missing(generator, values).isEmpty());
+    values.insert(u"model"_s, u"custom"_s);
+    CHECK(visible());
+    CHECK_FALSE(ChatGeneratorRules::missing(generator, values).isEmpty());
+}
+
 TEST_CASE("Generator media caps follow the model without renumbering references", "[chat]")
 {
     PluginGenerator generator;

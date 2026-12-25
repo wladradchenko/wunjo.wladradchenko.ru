@@ -447,7 +447,7 @@ QVariantMap ChatPanelData::evaluateGenerator(const PluginGenerator &generator, c
     QString summary;
     bool firstText = true;
     for (const auto &field : generator.fields) {
-        visible.insert(field.key, field.showIfKey.isEmpty() || values.value(field.showIfKey).toVariant().toString() == field.showIfValue);
+        visible.insert(field.key, field.visibleFor(values));
         if (field.type == u"media" || field.type == u"media_list") {
             media.insert(field.key, mediaOptions(field, values));
         } else if (firstText && field.type == u"text") {

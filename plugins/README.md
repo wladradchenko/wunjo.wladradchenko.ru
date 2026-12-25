@@ -333,7 +333,11 @@ A card with `"place": "bin"` makes material rather than part of the edit (a
 picture to use as a reference): its result goes into the bin only, never onto
 the timeline, whoever presses Generate.
 
+An item in a `media_list` can use `"accept": "audio"` to select an audio file.
+
 `show_if` shows a field only while another field has the given value.
+`hide_if` hides it while that value is selected. Use one condition per field.
+Hidden values remain on the card, so the plugin should ignore them when they do not apply.
 `required` keeps Generate shut while the field is empty; `text` and `set`
 fields are required unless they say `false`, a `media` field only when it says
 `true`. Title, labels, placeholders and action labels go through the
