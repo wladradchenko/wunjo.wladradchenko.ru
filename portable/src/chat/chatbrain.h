@@ -72,6 +72,7 @@ inline const QString AcpPrefix() { return QStringLiteral("acp:"); }
 
 /** @brief Workspace for an embedded ACP session, separate from the external agent. */
 QString prepareChatAgentFolder(QString *errorOut);
+QString replyInstructions();
 QString chatAgentInstructions(bool forCodex);
 
 /** @brief The editor's MCP server as an ACP session takes it:

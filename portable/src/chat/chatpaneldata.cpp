@@ -15,9 +15,13 @@
 
 #include <KActionCollection>
 #include <KLocalizedString>
+#include <QClipboard>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QImageReader>
+#include <QRegularExpression>
+#include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocumentFragment>
 #include <QTimer>
@@ -56,22 +60,9 @@ QString originHint(Guidance::Origin origin, const QString &plugin)
         return {};
     }
 }
-}
 
-ChatPanelData::ChatPanelData(ChatHistoryStore &history, QObject *parent)
-    : QObject(parent)
-    , m_history(history)
+void setReplyMarkdown(QTextDocument *document, const QString &source)
 {
-    connect(&PluginManager::instance(), &PluginManager::setsChanged, this, &ChatPanelData::voicesChanged);
-    connect(&PluginManager::instance(), &PluginManager::pluginsChanged, this, &ChatPanelData::documentsChanged);
-}
-
-void ChatPanelData::formatReply(QQuickTextDocument *target, const QString &source) const
-{
-    if (!target || !target->textDocument()) {
-        return;
-    }
-    auto *document = target->textDocument();
     document->setIndentWidth(22);
     constexpr auto features = QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub) | QTextDocument::MarkdownNoHTML;
     if (!source.contains(u"![")) {
@@ -97,6 +88,78 @@ void ChatPanelData::formatReply(QQuickTextDocument *target, const QString &sourc
     QTextCursor cursor(document);
     cursor.select(QTextCursor::Document);
     cursor.insertFragment(QTextDocumentFragment(&draft));
+}
+
+void removeReplyDecorations(QTextDocument *document)
+{
+    // Filter prose after parsing so code samples and link targets stay intact.
+    static const QRegularExpression decoration(uR"((?x)
+        (?:
+            [0-9#*]\x{FE0F}?\x{20E3}                                      # keycaps
+          | (?:\p{Emoji_Presentation}|\p{Extended_Pictographic}\x{FE0F}|[\x{2639}\x{263A}\x{2764}])
+            [\x{FE0F}\x{200D}\x{E0020}-\x{E007F}]*                        # selectors, joiners and flag tags
+          | (?<!\S)[:;=]-?[()DPp]+(?=\s|$)                                # standalone smileys
+        )+
+    )"_s);
+    auto match = document->find(decoration);
+    while (!match.isNull()) {
+        if (!match.blockFormat().hasProperty(QTextFormat::BlockCodeLanguage) && !match.charFormat().fontFixedPitch()) {
+            const int start = match.selectionStart();
+            const int end = match.selectionEnd();
+            if (document->characterAt(end) == u' ' && (start == match.block().position() || document->characterAt(start - 1) == u' ')) {
+                match.movePosition(QTextCursor::NextCharacter, QTextCursor::KeepAnchor);
+            } else if (end == match.block().position() + match.block().length() - 1 && start > 0 && document->characterAt(start - 1) == u' ') {
+                match.setPosition(end);
+                match.setPosition(start - 1, QTextCursor::KeepAnchor);
+            }
+            match.removeSelectedText();
+        }
+        match = document->find(decoration, match);
+    }
+}
+}
+
+ChatPanelData::ChatPanelData(ChatHistoryStore &history, QObject *parent)
+    : QObject(parent)
+    , m_history(history)
+{
+    connect(&PluginManager::instance(), &PluginManager::setsChanged, this, &ChatPanelData::voicesChanged);
+    connect(&PluginManager::instance(), &PluginManager::pluginsChanged, this, &ChatPanelData::documentsChanged);
+}
+
+void ChatPanelData::formatReply(QQuickTextDocument *target, const QString &source) const
+{
+    auto *document = target ? target->textDocument() : nullptr;
+    if (!document) {
+        return;
+    }
+    setReplyMarkdown(document, source);
+    QTextCursor edit(document);
+    edit.beginEditBlock();
+    // Qt marks fenced code as non-breakable even when the TextEdit wraps.
+    for (auto block = document->begin(); block.isValid(); block = block.next()) {
+        auto format = block.blockFormat();
+        if (format.nonBreakableLines()) {
+            format.setNonBreakableLines(false);
+            if (block.previous().isValid() && !block.previous().blockFormat().hasProperty(QTextFormat::BlockCodeFence)) {
+                format.setTopMargin(6);
+            }
+            if (block.next().isValid() && !block.next().blockFormat().hasProperty(QTextFormat::BlockCodeFence)) {
+                format.setBottomMargin(12);
+            }
+            QTextCursor(block).setBlockFormat(format);
+        }
+    }
+
+    removeReplyDecorations(document);
+    edit.endEditBlock();
+}
+
+void ChatPanelData::copyReply(QQuickTextDocument *target) const
+{
+    if (target && target->textDocument()) {
+        QGuiApplication::clipboard()->setText(target->textDocument()->toPlainText());
+    }
 }
 
 QVariantList ChatPanelData::sessions() const

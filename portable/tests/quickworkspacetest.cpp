@@ -48,6 +48,7 @@
 
 #include <KConfigGroup>
 #include <KSharedConfig>
+#include <QClipboard>
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QItemSelectionModel>
@@ -61,6 +62,7 @@
 #include <QQmlEngine>
 #include <QQuickTextDocument>
 #include <QQuickWindow>
+#include <QTextBlock>
 #include <QTextCursor>
 #include <QQmlContext>
 #include <QScopeGuard>
@@ -1382,8 +1384,24 @@ TEST_CASE("Quick docks preserve project edits, column settings and panel state",
     CHECK(reply->find(u"First Light"_s).charFormat().fontWeight() == QFont::Bold);
     CHECK(reply->find(u"Duration"_s).currentList() != nullptr);
     CHECK(message->property("sourceText").toString() == markdown);
+    const QString token(256, u'x');
+    const QString prompt = u"### 1. 🥊 Последний раунд\n\n00:03 👩‍💻 16:9 :-)\n\n```text\n"_s + token + u"\n  :-)\n```"_s;
+    chat->externalStreamAssistant(prompt);
+    const QString plain = u"1. Последний раунд\n00:03 16:9\n"_s + token + u"\n  :-)"_s;
+    REQUIRE(QTest::qWaitFor([&] { return reply->toPlainText() == plain; }));
+    CHECK(message->property("sourceText").toString() == prompt);
+    CHECK_FALSE(reply->find(token).blockFormat().nonBreakableLines());
+    CHECK(reply->size().width() <= message->width() + 1);
+    CHECK(reply->find(token).block().layout()->lineCount() > 1);
+    auto *copy = message->parentItem()->findChild<QQuickItem *>(u"chatCopyReply"_s);
+    REQUIRE(copy);
+    REQUIRE(copy->isVisible());
+    REQUIRE(QMetaObject::invokeMethod(copy, "click"));
+    CHECK(QGuiApplication::clipboard()->text() == plain);
     chat->externalStreamAssistant(u"![Caption](https://example.invalid/clip.png) <b>literal</b>"_s);
     REQUIRE(QTest::qWaitFor([&] { return reply->toPlainText() == u"Caption <b>literal</b>"; }));
+    REQUIRE(QMetaObject::invokeMethod(copy, "click"));
+    CHECK(QGuiApplication::clipboard()->text() == reply->toPlainText());
     chat->startNewSession();
     REQUIRE(chat->rootObject()->setProperty("draft", u"Where does the interview start?"_s));
     auto *subtitles = new SubtitleEdit(surfaces.value(u"subtitles"_s));

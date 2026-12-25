@@ -407,7 +407,7 @@ QString prepareAgentFolder(QString *errorOut)
     root.insert(QStringLiteral("mcpServers"), servers);
     const QString registration = QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Indented));
 
-    const QString instructions = instructionsDocument();
+    const QString instructions = instructionsDocument() + replyInstructions();
     // The same server for each agent, where that agent looks for it: Claude
     // Code reads .mcp.json, Cursor .cursor/mcp.json in the same format, Codex
     // .codex/config.toml once the user trusts the folder.
@@ -435,9 +435,15 @@ QString launchCommand()
     return QStringLiteral("cd \"%1\" && claude").arg(agentFolder());
 }
 
+QString replyInstructions()
+{
+    return QStringLiteral("\nAnswer briefly and directly in the user's language. Give the requested result first and keep all necessary details. "
+                          "Skip greetings, restatements, unsolicited advice and closing offers. Never use emojis or emoticons.\n");
+}
+
 QString chatAgentInstructions(bool forCodex)
 {
-    const QString instructions = instructionsDocument(true);
+    const QString instructions = instructionsDocument(true) + replyInstructions();
     return forCodex ? codexInstructionsDocument(instructions) : instructions;
 }
 
@@ -450,8 +456,9 @@ QString prepareChatAgentFolder(QString *errorOut)
     }
     // Earlier releases put these exact templates in the embedded workspace.
     // Leave personal files and symlinks for the agent's usual discovery.
-    const QByteArray base = chatAgentInstructions(false).toUtf8();
-    const QByteArray codex = chatAgentInstructions(true).toUtf8();
+    const QString legacy = instructionsDocument(true);
+    const QByteArray base = legacy.toUtf8();
+    const QByteArray codex = codexInstructionsDocument(legacy).toUtf8();
     for (const QString &name : {QStringLiteral("CLAUDE.md"), QStringLiteral("AGENTS.md")}) {
         QFile file(QDir(folder).filePath(name));
         const QFileInfo info(file);

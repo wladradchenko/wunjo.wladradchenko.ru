@@ -123,13 +123,13 @@ ONLINE FILES (stock libraries and the files plugins keep in their clouds):
   run was lost when the editor closed. For stock, tell the user the author and
   license (the credit also goes into the project notes).
 
-NARRATE INTO THE CHAT (do this on every task, in the USER'S LANGUAGE):
-  The user does not see your reasoning — mirror it into the app's Chat dock so
-  they know what is happening. Tools: chat_user (echo their request),
+CHAT (when the chat_* tools are available):
+  Use the app's Chat dock for the answer and progress on long tasks.
+  Tools: chat_user (echo their request),
   chat_thinking(on/off), chat_assistant / chat_assistant_stream (your reply),
   chat_tool_start/progress/end (a live card for any long op — plugin, whisper,
-  render: "running… / waiting…"). Always write these messages in the user's
-  language. This is feedback only; it never blocks editing.
+  render: "running… / waiting…"). This is feedback only; it never blocks editing.
+{profiles.REPLY_INSTRUCTIONS}
 
 RULES:
   - Wunjo Make must be running and its scripting endpoint must be reachable.

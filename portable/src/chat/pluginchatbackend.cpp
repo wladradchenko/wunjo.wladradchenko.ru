@@ -5,6 +5,7 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "pluginchatbackend.h"
 
+#include "chatbrain.h"
 #include "plugins/pluginmanager.h"
 
 #include <KLocalizedString>
@@ -48,7 +49,8 @@ void PluginChatBackend::sendMessage(const QString &text)
 
     QJsonObject input;
     input.insert(QStringLiteral("action"), QStringLiteral("chat"));
-    input.insert(QStringLiteral("message"), text);
+    const QString prompt = ChatBrain::replyInstructions().trimmed() + QStringLiteral("\n\n") + text;
+    input.insert(QStringLiteral("message"), prompt);
     input.insert(QStringLiteral("session"), m_sessionId);
 
     Q_EMIT busyChanged(true);

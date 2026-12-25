@@ -246,7 +246,7 @@ Item {
                     id: bubbleBody
                     readonly property bool user: row.author === 0
                     readonly property bool error: row.author === 2
-                    implicitHeight: message.implicitHeight + (user || error ? 20 : 8)
+                    implicitHeight: message.implicitHeight + (user || error ? 20 : 8) + (copyReply.visible ? copyReply.height : 0)
                     Rectangle {
                         id: bubbleBackground
                         visible: bubbleBody.user || bubbleBody.error
@@ -269,7 +269,7 @@ Item {
                         onSourceTextChanged: Qt.callLater(formatReply)
                         width: bubbleBody.user ? Math.max(0, parent.width * 0.9 - 26) : Math.max(0, parent.width - (bubbleBody.error ? 26 : 8))
                         x: bubbleBody.user ? bubbleBackground.x + 13 : bubbleBody.error ? 13 : 4
-                        anchors.verticalCenter: parent.verticalCenter
+                        y: reply ? 4 : 10
                         text: reply ? "" : sourceText
                         color: root.panel.palette.windowText
                         selectedTextColor: root.panel.palette.highlightedText
@@ -282,6 +282,23 @@ Item {
                         }
                         selectByMouse: true
                         wrapMode: TextEdit.Wrap
+                    }
+                    SettingsActionButton {
+                        id: copyReply
+                        objectName: "chatCopyReply"
+                        visible: message.reply && message.length > 0
+                        anchors.top: message.bottom
+                        anchors.topMargin: 4
+                        flat: true
+                        horizontalPadding: 4
+                        alignToStart: true
+                        icon.name: copied.running ? "dialog-ok-apply" : "edit-copy"
+                        text: copied.running ? KI18n.i18n("Copied") : KI18n.i18n("Copy")
+                        onClicked: {
+                            root.panel.backend.copyReply(message.textDocument)
+                            copied.restart()
+                        }
+                        Timer { id: copied; interval: 1500 }
                     }
                 }
             }
