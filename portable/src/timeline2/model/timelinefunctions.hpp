@@ -40,6 +40,10 @@ struct TimelineFunctions
     /** Place a generated clip with undo. An overlay must stay above overlapping footage. */
     static bool placeGeneratedClip(const QUuid &uuid, int frame, const QString &binId, bool overlay = false);
 
+    /** Place a file-manager selection in order without moving existing clips.
+     * Returns the exclusive end frame, or -1 after rolling back the placement. */
+    static int placeDroppedClips(const std::shared_ptr<TimelineItemModel> &timeline, const QStringList &binIds, int trackId, int frame, Fun &undo, Fun &redo);
+
     static bool requestClipCut(std::shared_ptr<TimelineItemModel> timeline, int clipId, int position);
     /** @brief This is the same function, except that it accumulates undo/redo */
     static bool requestClipCut(const std::shared_ptr<TimelineItemModel> &timeline, int clipId, int position, Fun &undo, Fun &redo);

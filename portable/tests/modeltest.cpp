@@ -8,10 +8,114 @@
 // test specific headers
 #include "doc/wunjodoc.h"
 #include "transitions/transitionsrepository.hpp"
+#include <QScopeGuard>
 #include <QUndoGroup>
 
 using namespace fakeit;
 std::default_random_engine g(42);
+
+TEST_CASE("File drops preserve order, original footage and the drop frame", "[filedrop]")
+{
+    const auto bin = pCore->projectItemModel();
+    auto stack = std::make_shared<DocUndoStack>(nullptr);
+    WunjoDoc document(stack);
+    pCore->projectManager()->testSetDocument(&document);
+    const auto close = qScopeGuard([] { pCore->projectManager()->closeCurrentDocument(false, false); });
+    auto timeline = WunjoTests::createTimelineModel(document.uuid(), stack);
+    WunjoTests::finishTimelineConstruct(timeline);
+    pCore->projectManager()->testSetActiveTimeline(timeline);
+    const auto first = WunjoTests::createProducer(pCore->getProjectProfile(), "red", bin, 10);
+    const auto second = WunjoTests::createProducer(pCore->getProjectProfile(), "blue", bin, 15);
+    const auto original = WunjoTests::createProducer(pCore->getProjectProfile(), "green", bin, 20);
+    const int v1 = TrackModel::construct(timeline);
+    const int v2 = TrackModel::construct(timeline);
+    int existing = -1;
+    REQUIRE(timeline->requestClipInsertion(original, v1, 35, existing, true, true, false));
+    Fun undo = [] { return true; };
+    Fun redo = undo;
+    int source = v1;
+    int destination = v1;
+    int start = 10;
+    int tracks = 2;
+    SECTION("The final frame directly before another clip is free") {}
+    SECTION("A locked track is skipped even when the range is empty")
+    {
+        timeline->setTrackProperty(v1, QStringLiteral("wunjo:locked_track"), QStringLiteral("1"));
+        destination = v2;
+    }
+    SECTION("Dropping on an unpaired audio track reuses available video space")
+    {
+        for (int i = 0; i < 3; ++i) {
+            source = TrackModel::construct(timeline, -1, 0, QString(), true);
+        }
+        REQUIRE(timeline->getMirrorTrackId(source) == -1);
+        tracks = 5;
+    }
+    SECTION("Only the last frame overlaps and the entire selection moves up")
+    {
+        start = 11;
+        destination = v2;
+    }
+    SECTION("When both tracks are full a single new track is created")
+    {
+        start = 30;
+        int top = -1;
+        REQUIRE(timeline->requestClipInsertion(original, v2, 30, top, true, true, false));
+        destination = -1;
+        tracks = 3;
+    }
+    SECTION("A busy audio track does not silence the video or move the picture")
+    {
+        const int a1 = TrackModel::construct(timeline, -1, 0, QString(), true);
+        const auto av = WunjoTests::createProducerWithSound(pCore->getProjectProfile(), bin, 10);
+        WunjoTests::setAudioTargets(timeline, {{1, QStringLiteral("stream1")}});
+        int sound = -1;
+        REQUIRE(timeline->requestClipInsertion(QStringLiteral("A") + av, a1, 12, sound, true, true, false));
+        REQUIRE(TimelineFunctions::placeDroppedClips(timeline, {first, av}, v1, 0, undo, redo) == 20);
+        const auto checkAudio = [&] {
+            const auto audio = timeline->getTracksIds(true);
+            REQUIRE(audio.size() == 2);
+            CHECK(timeline->getClipByPosition(a1, 12) == sound);
+            const int picture = timeline->getClipByStartPosition(v1, 10);
+            const int voice = timeline->getClipByStartPosition(audio.last(), 10);
+            REQUIRE(picture >= 0);
+            REQUIRE(voice >= 0);
+            CHECK(WunjoTests::groupsModel(timeline)->getSplitPartner(picture) == voice);
+            CHECK(timeline->checkConsistency());
+        };
+        checkAudio();
+        REQUIRE(undo());
+        CHECK(timeline->getTracksIds(true).size() == 1);
+        CHECK(timeline->getClipByPosition(a1, 12) == sound);
+        REQUIRE(redo());
+        checkAudio();
+        return;
+    }
+    const int previousTracks = timeline->getTracksCount();
+    REQUIRE(TimelineFunctions::placeDroppedClips(timeline, {first, second}, source, start, undo, redo) == start + 25);
+    if (destination < 0) {
+        destination = timeline->getTracksIds(false).first();
+    }
+    const auto check = [&] {
+        REQUIRE(timeline->getTracksCount() == tracks);
+        REQUIRE(timeline->getClipByPosition(v1, 35) == existing);
+        REQUIRE(timeline->getClipPosition(existing) == 35);
+        const int a = timeline->getClipByStartPosition(destination, start);
+        const int b = timeline->getClipByStartPosition(destination, start + 10);
+        REQUIRE(a >= 0);
+        REQUIRE(b >= 0);
+        CHECK(timeline->getClipBinId(a) == first);
+        CHECK(timeline->getClipBinId(b) == second);
+        CHECK(timeline->checkConsistency());
+    };
+    check();
+    REQUIRE(undo());
+    CHECK(timeline->getTracksCount() == previousTracks);
+    CHECK(timeline->getClipByPosition(v1, 35) == existing);
+    CHECK(timeline->getClipByPosition(v1, start) == -1);
+    REQUIRE(redo());
+    check();
+}
 
 TEST_CASE("Basic creation/deletion of a track", "[TrackModel]")
 {

@@ -546,6 +546,9 @@ void ProjectBinView::setProjectModel(ProjectSortProxyModel *model)
     connect(m_panel->controls(), &ProjectBinControls::mediaTypeChanged, this, &ProjectBinView::applyMediaTypeFilter);
     setInitialProperties({{QStringLiteral("entries"), QVariant::fromValue(m_viewModel)}});
     loadFromModule(QStringLiteral("online.wunjo.make"), QStringLiteral("ProjectBinViewport"));
+    if (auto *view = rootObject()) {
+        view->setFlag(QQuickItem::ItemAcceptsDrops);
+    }
     m_panel->rootObject()->setProperty("entries", QVariant::fromValue(m_viewModel));
     applySearch();
     applyMediaTypeFilter();
@@ -797,27 +800,54 @@ void ProjectBinView::updateHover(QMouseEvent *event)
     pCore->setWidgetKeyBinding(i18n("<b>Shift+seek</b> over thumbnail to set default thumbnail, <b>F2</b> to rename selected item"));
 }
 
-bool ProjectBinView::acceptsDrop(const QMimeData *mimeData) const
+bool ProjectBinView::acceptDrop(QDropEvent *event) const
 {
-    if (!m_model) {
+    const auto *mime = event->mimeData();
+    if (!m_model || !mime) {
         return false;
     }
-    const auto types = m_model->mimeTypes();
-    return std::any_of(types.begin(), types.end(), [mimeData](const QString &type) { return mimeData->hasFormat(type); });
-}
-
-void ProjectBinView::dragEnterEvent(QDragEnterEvent *event)
-{
-    if (acceptsDrop(event->mimeData())) {
+    if (mime->hasUrls()) {
+        // Import references to the files. A move would let the file manager delete the originals.
+        if (!event->possibleActions().testFlag(Qt::CopyAction)) {
+            return false;
+        }
+        event->setDropAction(Qt::CopyAction);
+        event->accept();
+    } else {
+        const auto types = m_model->mimeTypes();
+        if (std::none_of(types.begin(), types.end(), [mime](const QString &type) { return mime->hasFormat(type); })) {
+            return false;
+        }
         event->acceptProposedAction();
     }
+    return event->isAccepted();
 }
 
-void ProjectBinView::dragMoveEvent(QDragMoveEvent *event)
+bool ProjectBinView::handlePanelEvent(QEvent *event)
 {
-    if (acceptsDrop(event->mimeData())) {
-        invoke("dragPosition", rootObject()->mapFromScene(event->position()));
-        event->acceptProposedAction();
+    // Qt Quick delivers drag events directly to the accepting item, in its local coordinates.
+    switch (event->type()) {
+    case QEvent::DragEnter:
+    case QEvent::DragMove: {
+        auto *drag = static_cast<QDropEvent *>(event);
+        if (acceptDrop(drag)) {
+            invoke("dragPosition", drag->position());
+        } else {
+            rootObject()->setProperty("dropRow", -2);
+            drag->ignore();
+        }
+        return true;
+    }
+    case QEvent::DragLeave:
+        rootObject()->setProperty("dropRow", -2);
+        event->accept();
+        return true;
+    case QEvent::Drop:
+        rootObject()->setProperty("dropRow", -2);
+        dropEvent(static_cast<QDropEvent *>(event));
+        return true;
+    default:
+        return false;
     }
 }
 
@@ -825,14 +855,16 @@ void ProjectBinView::dropEvent(QDropEvent *event)
 {
     auto project = pCore->projectItemModel();
     project->dropBinSource.clear();
-    if (!acceptsDrop(event->mimeData())) {
+    if (!acceptDrop(event)) {
+        event->ignore();
         return;
     }
-    auto target = indexAt(rootObject()->mapFromScene(event->position()).toPoint());
+    auto target = indexAt(event->position().toPoint());
     const auto *mime = event->mimeData();
     const auto producers = mime->data(QStringLiteral("text/producerslist"));
     if (!producers.isEmpty() && !producers.contains('/')) {
         if (m_grid && !target.isValid() && mime->data(QStringLiteral("text/rootId")) == rootIndex().data(AbstractProjectItem::DataId).toByteArray()) {
+            event->ignore();
             return;
         }
         project->dropBinSource = m_panel->dockName();
@@ -840,9 +872,7 @@ void ProjectBinView::dropEvent(QDropEvent *event)
     if (!target.isValid()) {
         target = rootIndex();
     }
-    if (m_model->dropMimeData(mime, event->proposedAction(), -1, -1, target.siblingAtColumn(0))) {
-        event->acceptProposedAction();
-    }
+    event->setAccepted(m_model->dropMimeData(mime, event->dropAction(), -1, -1, target.siblingAtColumn(0)));
 }
 
 bool ProjectBinView::forwardEvent(QEvent *event)
@@ -864,15 +894,6 @@ bool ProjectBinView::forwardEvent(QEvent *event)
         event->ignore();
         mouseMoveEvent(static_cast<QMouseEvent *>(event));
         return event->isAccepted();
-    case QEvent::DragEnter:
-        dragEnterEvent(static_cast<QDragEnterEvent *>(event));
-        return true;
-    case QEvent::DragMove:
-        dragMoveEvent(static_cast<QDragMoveEvent *>(event));
-        return true;
-    case QEvent::Drop:
-        dropEvent(static_cast<QDropEvent *>(event));
-        return true;
     default:
         break;
     }

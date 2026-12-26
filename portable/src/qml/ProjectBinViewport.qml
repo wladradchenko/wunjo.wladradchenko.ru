@@ -16,6 +16,7 @@ FocusScope {
     required property Wunjo.ProjectBinViewModel entries
     property int editRow: -1
     property int editColumn: -1
+    property int dropRow: -2 // -2 outside, -1 empty space, otherwise the row under the pointer
     property bool hasMedia: true
     readonly property var activeView: content.item
     readonly property real verticalGutter: activeView?.verticalGutter ?? 0
@@ -119,6 +120,8 @@ FocusScope {
             else if (y >= view.height - 24)
                 view.contentY = Math.min(view.originY + Math.max(0, view.contentHeight - view.height), view.contentY + 14)
         }
+        const target = hit(position)
+        dropRow = target.length ? target[0] : -1
         return 0
     }
 
@@ -272,6 +275,13 @@ FocusScope {
         }
     }
 
+    Rectangle {
+        anchors.fill: parent
+        visible: root.dropRow >= -1
+        border.color: colors.accent
+        color: Qt.alpha(border.color, 0.08)
+    }
+
     component BinVerticalScrollBar: ScrollBar {
         parent: viewFrame
         width: implicitWidth
@@ -407,6 +417,8 @@ FocusScope {
             anchors.fill: parent
             anchors.margins: entry.gridLayout ? 2 : 0
             radius: entry.gridLayout ? 6 : 0
+            border.width: entry.folder && root.dropRow === entry.index ? 2 : 0
+            border.color: colors.accent
             color: entry.gridLayout ? Qt.alpha(colors.accent, entry.selected ? 0.15 : hover.hovered ? 0.065 : 0)
                   : entry.selected ? colors.highlight : entry.index % 2 === 0 ? colors.window : colors.alternateBase
         }

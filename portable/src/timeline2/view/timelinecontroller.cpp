@@ -24,6 +24,7 @@
 #include "dialogs/speechdialog.h"
 #include "dialogs/timeremap.h"
 #include "doc/wunjodoc.h"
+#include "doc/docundostack.hpp"
 #include "effects/effectsrepository.hpp"
 #include "effects/effectstack/model/effectstackmodel.hpp"
 #include "glaxnimatelauncher.h"
@@ -5440,20 +5441,112 @@ void TimelineController::switchRecording(int trackId, bool record)
     }
 }
 
-void TimelineController::urlDropped(QStringList droppedFile, int frame, int tid)
+bool TimelineController::urlDropped(const QList<QUrl> &urls, int frame, int tid)
 {
-    if (droppedFile.isEmpty()) {
-        // Empty url passed, abort
-        return;
+    const QPointer<WunjoDoc> document = pCore->currentDoc();
+    if (!document || document->closing || !m_model || !m_model->normalEdit() || frame < 0) {
+        return false;
     }
-    qDebug() << "=== GOT DROPPED FILED: " << droppedFile << "\n======";
-    if (droppedFile.first().endsWith(QLatin1String(".ass")) || droppedFile.first().endsWith(QLatin1String(".srt"))) {
-        // Subtitle dropped, import
+    QStringList media;
+    QStringList subtitles;
+    for (const auto &url : urls) {
+        const QFileInfo file(url.toLocalFile());
+        if (!url.isLocalFile() || !file.isFile()) {
+            continue;
+        }
+        const auto extension = file.suffix().toLower();
+        if (extension == QLatin1String("ass") || extension == QLatin1String("srt")) {
+            subtitles << file.absoluteFilePath();
+        } else {
+            media << file.absoluteFilePath();
+        }
+    }
+    const QPointer<TimelineController> controller(this);
+    const std::weak_ptr<TimelineItemModel> target = m_model;
+    const auto current = [controller, document, target] {
+        return controller && document && !document->closing && document == pCore->currentDoc()
+            && controller->m_model && controller->m_model == target.lock();
+    };
+    for (const auto &path : std::as_const(subtitles)) {
         pCore->window()->showSubtitleTrack();
-        importSubtitle(QUrl(droppedFile.first()).toLocalFile());
-    } else {
-        addAndInsertFile(QUrl(droppedFile.first()).toLocalFile(), tid, {frame, -1}, false, true);
+        importSubtitle(path);
+        if (!current()) {
+            return true;
+        }
     }
+    if (media.isEmpty() || !m_model->isTrack(tid)) {
+        return !subtitles.isEmpty();
+    }
+
+    // The bin is populated synchronously. Producers finish loading in arbitrary
+    // order, so only the last completion places the batch in its original order.
+    struct Drop {
+        QStringList binIds;
+        int pending = 1; // also wait for the import loop to finish
+        int undoIndex = -1;
+        bool cancelled = false;
+        Fun undo = [] { return true; };
+        Fun redo = [] { return true; };
+    };
+    const auto drop = std::make_shared<Drop>();
+    const auto loaded = [drop, current, target, tid, frame](const QString &) {
+        if (--drop->pending != 0 || drop->cancelled || !current()) {
+            return;
+        }
+        const auto timeline = target.lock();
+        const auto bin = pCore->projectItemModel();
+        drop->binIds.removeIf([&](const QString &id) {
+            const auto clip = bin->getClipByBinID(id);
+            return !clip || !clip->statusReady();
+        });
+        if (drop->binIds.isEmpty()) {
+            return;
+        }
+
+        pCore->monitorManager()->pauseActiveMonitor();
+        Fun undo = [] { return true; };
+        Fun redo = undo;
+        const int end = TimelineFunctions::placeDroppedClips(timeline, drop->binIds, tid, frame, undo, redo);
+        if (end < 0) {
+            pCore->displayMessage(i18n("Could not place the clips on the timeline. The files are in the Project Bin."), ErrorMessage);
+            return;
+        }
+        // A save or another edit during loading must keep its original position in history.
+        if (pCore->undoIndex() == drop->undoIndex && !pCore->undoStack()->isClean()) {
+            drop->undo = std::move(undo);
+            drop->redo = std::move(redo);
+        } else {
+            pCore->pushUndo(undo, redo, i18n("Insert Clips"));
+        }
+        pCore->activeBin()->selectClipById(drop->binIds.last());
+        pCore->window()->seekIfCurrent(timeline->uuid(), end);
+    };
+
+    Fun binUndo = [] { return true; };
+    Fun binRedo = binUndo;
+    const auto bin = pCore->projectItemModel();
+    const auto folder = bin->getRootFolder()->clipId();
+    for (const auto &path : std::as_const(media)) {
+        const QString id = ClipCreator::createClipFromFile(path, folder, bin, binUndo, binRedo, loaded, drop->binIds.isEmpty());
+        if (!current()) {
+            return false;
+        }
+        if (id != QLatin1String("-1")) {
+            drop->binIds << id;
+            ++drop->pending;
+        }
+    }
+    if (drop->binIds.isEmpty()) {
+        return !subtitles.isEmpty();
+    }
+    pCore->pushUndo([drop, binUndo] {
+        drop->cancelled = true;
+        return drop->undo() && binUndo();
+    }, [drop, binRedo] { return binRedo() && drop->redo(); }, i18np("Insert Clip", "Insert Clips", drop->binIds.size()));
+    drop->undoIndex = pCore->undoIndex();
+    pCore->window()->raiseBin();
+    loaded({});
+    return true;
 }
 
 void TimelineController::finishRecording(const QString &recordedFile)

@@ -511,6 +511,48 @@ void checkEscapePriority(QQuickWindow *window, QQuickItem *panel)
     CHECK(escape.count() == 1);
 }
 
+void checkBinDrop(ProjectBinView *view, const QPoint &local, const QModelIndex &destination)
+{
+    auto *item = view->rootObject();
+    auto *window = item->window();
+    const auto point = item->mapToScene(local).toPoint();
+    QSignalSpy imported(pCore->projectItemModel().get(), &ProjectItemModel::urlsDropped);
+    QMimeData files;
+    files.setUrls({QUrl::fromLocalFile(u"/tmp/Second clip.mp4"_s), QUrl::fromLocalFile(u"/tmp/Первый кадр.png"_s)});
+    const auto actions = Qt::CopyAction | Qt::MoveAction;
+    QDragEnterEvent enter(point, actions, &files, Qt::LeftButton, Qt::ShiftModifier);
+    QCoreApplication::sendEvent(window, &enter);
+    REQUIRE(enter.isAccepted());
+    QDragMoveEvent move(point, actions, &files, Qt::LeftButton, Qt::ShiftModifier);
+    QCoreApplication::sendEvent(window, &move);
+    REQUIRE(move.isAccepted());
+    CHECK(item->property("dropRow").toInt() >= -1);
+    QDropEvent drop(point, actions, &files, Qt::LeftButton, Qt::ShiftModifier);
+    QCoreApplication::sendEvent(window, &drop);
+    REQUIRE(drop.isAccepted());
+    CHECK(drop.dropAction() == Qt::CopyAction);
+    CHECK(item->property("dropRow").toInt() == -2);
+    REQUIRE(imported.size() == 1);
+    CHECK(imported.front().at(0).value<QList<QUrl>>() == files.urls());
+    CHECK(imported.front().at(1).toModelIndex() == destination);
+
+    QDragEnterEvent again(point, actions, &files, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(window, &again);
+    REQUIRE(again.isAccepted());
+    QDragLeaveEvent leave;
+    QCoreApplication::sendEvent(window, &leave);
+    CHECK(item->property("dropRow").toInt() == -2);
+    CHECK(imported.size() == 1);
+
+    QDragEnterEvent moveOnly(point, Qt::MoveAction, &files, Qt::LeftButton, Qt::ShiftModifier);
+    QCoreApplication::sendEvent(window, &moveOnly);
+    CHECK(item->property("dropRow").toInt() == -2);
+    QDropEvent refused(point, Qt::MoveAction, &files, Qt::LeftButton, Qt::ShiftModifier);
+    QCoreApplication::sendEvent(window, &refused);
+    CHECK_FALSE(refused.isAccepted());
+    CHECK(imported.size() == 1);
+}
+
 void checkBin(ProjectBinPanel *bin, ProjectSortProxyModel &proxy)
 {
     auto model = pCore->projectItemModel();
@@ -538,6 +580,7 @@ void checkBin(ProjectBinPanel *bin, ProjectSortProxyModel &proxy)
     REQUIRE(entries->modelIndex(1).data().toString() == u"Interviews"_s);
     const auto childIndex = entries->modelIndex(1);
     REQUIRE(QTest::qWaitFor([&] { return !tree->visualRect(childIndex).isEmpty(); }));
+    checkBinDrop(tree, tree->visualRect(childIndex).center(), proxy.mapToSource(childIndex));
     const auto point = tree->rootObject()->mapToScene(tree->visualRect(childIndex).center());
     QTest::mouseClick(tree->rootObject()->window(), Qt::LeftButton, Qt::NoModifier, point.toPoint());
     REQUIRE(proxy.selectionModel()->isSelected(childIndex));
@@ -570,10 +613,10 @@ void checkBin(ProjectBinPanel *bin, ProjectSortProxyModel &proxy)
     auto *grid = bin->replaceView(true);
     REQUIRE_FALSE(previous);
     grid->setIconSize({96, 54});
-    CHECK(sceneSources->property("tiles").toBool());
-    CHECK(sceneSources->property("thumbnailHeight").toInt() == 54);
     grid->setProjectModel(&proxy);
     REQUIRE(grid->rootObject());
+    CHECK(sceneSources->property("tiles").toBool());
+    CHECK(sceneSources->property("thumbnailHeight").toInt() == 54);
     const auto first = grid->findChild<ProjectBinViewModel *>()->modelIndex(0);
     REQUIRE(QTest::qWaitFor([&] { return !grid->visualRect(first).isEmpty(); }));
     const QRect cell = grid->visualRect(first);
@@ -581,6 +624,8 @@ void checkBin(ProjectBinPanel *bin, ProjectSortProxyModel &proxy)
     REQUIRE(grid->inViewport(gap));
     REQUIRE_FALSE(grid->indexAt(gap).isValid());
     REQUIRE(grid->indexAt(cell.center()) == first);
+    checkBinDrop(grid, cell.center(), proxy.mapToSource(first));
+    checkBinDrop(grid, gap, {});
     QSignalSpy clicks(grid, &ProjectBinView::itemClicked);
     const auto pointer = [grid](QEvent::Type type, QPoint pos) {
         const QPointF scene = grid->rootObject()->mapToScene(pos);

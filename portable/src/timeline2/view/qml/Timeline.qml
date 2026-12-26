@@ -639,7 +639,9 @@ Rectangle {
     }
 
     onViewActiveTrackChanged: {
-        if (root.timeline.activeTrack === -1 || scrollView.height <= 0) {
+        // Keep a partly visible track under the cursor while dragging files.
+        // Edge scrolling is handled by continuousScrolling().
+        if (fileDropArea.containsDrag || root.timeline.activeTrack === -1 || scrollView.height <= 0) {
             return
         }
 
@@ -1135,9 +1137,8 @@ Rectangle {
         }
     }
     DropArea { //Drop area for urls (direct drop from file manager)
-        /** @brief local helper function to handle the insertion of multiple dragged items */
-        property int fakeFrame: -1
-        property var droppedUrls: []
+        id: fileDropArea
+        objectName: "timelineFileDrop"
         enabled: !clipDropArea.containsDrag && !compoArea.containsDrag
         width: root.width - root.headerWidth
         height: root.height - ruler.height
@@ -1145,15 +1146,13 @@ Rectangle {
         x: root.headerWidth
         keys: ['text/uri-list']
         onEntered: drag => {
-            drag.accepted = true
-            droppedUrls.length = 0
+            drag.accepted = drag.hasUrls && (drag.supportedActions & Qt.CopyAction) !== 0 && root.controller.normalEdit()
+            if (!drag.accepted)
+                return
             if (dragProxy.draggedItem > -1) {
                 root.endDrag()
             }
-            for(var i in drag.urls){
-                var url = drag.urls[i]
-                droppedUrls.push(Qt.resolvedUrl(url))
-            }
+            drag.accept(Qt.CopyAction)
         }
         onExited:{
             if (root.clipBeingDroppedId != -1) {
@@ -1162,6 +1161,7 @@ Rectangle {
             root.clearDropData()
         }
         onPositionChanged: drag => {
+            drag.accept(Qt.CopyAction)
             var frame = Math.floor((drag.x + scrollView.contentX) / root.timeScale)
             root.updateTimelineMousePos(frame, root.timeline.duration)
             if (root.clipBeingMovedId == -1) {
@@ -1176,12 +1176,14 @@ Rectangle {
                 }
             }
         }
-        onDropped: drag => {
-            var frame = Math.floor((drag.x + scrollView.contentX) / root.timeScale)
-            var track = root.timeline.activeTrack
-            if (root.controller.normalEdit()) {
-                root.timeline.urlDropped(droppedUrls, frame, track)
-            }
+        onDropped: drop => {
+            const frame = Math.max(0, Math.floor((drop.x + scrollView.contentX) / root.timeScale))
+            const y = drop.y + scrollView.contentY - (root.showSubtitles ? subtitleTrack.height : 0)
+            const track = Logic.getTrackIdFromPos(y)
+            if ((drop.supportedActions & Qt.CopyAction) !== 0 && root.timeline.urlDropped(drop.urls, frame, track))
+                drop.accept(Qt.CopyAction)
+            else
+                drop.accepted = false
             root.clearDropData()
         }
     }

@@ -526,7 +526,7 @@ public:
     Q_INVOKABLE void alignAudio(int clipId = -1);
     Q_INVOKABLE void setTimecodeRef(int clipId = -1);
     Q_INVOKABLE void alignTimecode(int clipId = -1);
-    Q_INVOKABLE void urlDropped(QStringList droppedFile, int frame, int tid);
+    Q_INVOKABLE bool urlDropped(const QList<QUrl> &urls, int frame, int tid);
 
     Q_INVOKABLE bool endFakeMove(int clipId, int position, bool updateView, bool logUndo, bool invalidateTimeline);
     Q_INVOKABLE int getItemMovingTrack(int itemId) const;

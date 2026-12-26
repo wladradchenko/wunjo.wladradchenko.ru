@@ -37,6 +37,8 @@ SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include <QDebug>
 
 #include <QSemaphore>
+#include <algorithm>
+#include <limits>
 #include <unordered_map>
 
 #ifdef CRASH_AUTO_TEST
@@ -162,6 +164,143 @@ bool TimelineFunctions::placeGeneratedClip(const QUuid &uuid, int frame, const Q
     undo();
     tractor->unlock();
     return false;
+}
+
+int TimelineFunctions::placeDroppedClips(const std::shared_ptr<TimelineItemModel> &timeline, const QStringList &binIds, int trackId, int frame, Fun &undo, Fun &redo)
+{
+    if (!timeline || !timeline->normalEdit() || !timeline->isTrack(trackId) || frame < 0 || binIds.isEmpty()) {
+        return -1;
+    }
+    struct Part {
+        QString id;
+        int start;
+        int length;
+        bool video;
+        int streams;
+    };
+    QList<Part> parts;
+    int end = frame;
+    bool needsVideo = false;
+    int audioCount = 0;
+    for (const auto &id : binIds) {
+        const auto clip = pCore->projectItemModel()->getClipByBinID(id);
+        if (!clip || !clip->statusReady()) {
+            return -1;
+        }
+        const int length = clip->getFramePlaytime();
+        if (length <= 0 || length > std::numeric_limits<int>::max() - end) {
+            return -1;
+        }
+        const bool video = clip->clipType() != ClipType::Audio;
+        const int streams = (!video || clip->hasAudioAndVideo()) ? std::max(1, int(clip->activeStreams().size())) : 0;
+        parts.append({id, end, length, video, streams});
+        needsVideo |= video;
+        audioCount = std::max(audioCount, streams);
+        end += length;
+    }
+
+    // Check every occupied interval before placing the first clip. An audio-only
+    // file leaves a gap on the video track and a still leaves a gap in the audio.
+    const auto available = [&](int track, bool audio, int stream = 0) {
+        const int hidden = timeline->getTrackProperty(track, QStringLiteral("hide")).toInt();
+        if (timeline->trackIsLocked(track) || (hidden & (audio ? 2 : 1))) {
+            return false;
+        }
+        return std::all_of(parts.cbegin(), parts.cend(), [&](const Part &part) {
+            return (audio ? part.streams <= stream : !part.video) || timeline->trackIsAvailable(track, part.start, part.length, -1);
+        });
+    };
+    Fun localUndo = [] { return true; };
+    Fun localRedo = localUndo;
+    const auto addTrack = [&](bool audio) {
+        int id = -1;
+        auto *tractor = timeline->tractor();
+        tractor->lock();
+        const bool added = timeline->requestTrackInsertion(audio ? 0 : -1, id, QString(), audio, localUndo, localRedo);
+        tractor->unlock();
+        return added ? id : -1;
+    };
+    const bool audioDrop = timeline->isAudioTrack(trackId);
+    int videoTrack = -1;
+    if (needsVideo) {
+        const auto videos = timeline->getTracksIds(false); // V3, V2, V1
+        const int target = audioDrop ? timeline->getMirrorTrackId(trackId) : trackId;
+        // A project can have more audio tracks than video tracks.
+        const int first = target < 0 ? int(videos.size()) - 1 : int(videos.indexOf(target));
+        for (int i = first; i >= 0; --i) {
+            if (available(videos.at(i), false)) {
+                videoTrack = videos.at(i);
+                break;
+            }
+        }
+        if (videoTrack < 0) {
+            videoTrack = addTrack(false);
+            if (videoTrack < 0) {
+                return -1;
+            }
+        }
+    }
+
+    int audioTrack = -1;
+    if (audioCount > 0) {
+        auto audio = timeline->getTracksIds(true); // A1, A2, A3
+        const int target = audioDrop ? trackId : timeline->getMirrorTrackId(needsVideo ? videoTrack : trackId);
+        // Streams need consecutive tracks. Prefer the matching audio track if it
+        // fits, then another free range, adding only missing tracks at the bottom.
+        int best = int(audio.size());
+        int missing = audioCount;
+        for (int i = 0; i < audio.size(); ++i) {
+            int count = 0;
+            while (count < audioCount && i + count < audio.size() && available(audio.at(i + count), true, count)) {
+                ++count;
+            }
+            if (count < audioCount && i + count < audio.size()) {
+                continue;
+            }
+            if (audioCount - count < missing || (audioCount - count == missing && audio.at(i) == target)) {
+                best = i;
+                missing = audioCount - count;
+                if (missing == 0 && audio.at(i) == target) {
+                    break;
+                }
+            }
+        }
+        for (int i = 0; i < missing; ++i) {
+            const int id = addTrack(true);
+            if (id < 0) {
+                localUndo();
+                return -1;
+            }
+            audio.append(id);
+        }
+        audioTrack = audio.at(best);
+    }
+
+    for (const auto &part : std::as_const(parts)) {
+        const auto insert = [&](const QString &id, int track, int &clip) {
+            return timeline->requestClipInsertion(id, track, part.start, clip, true, true, false, localUndo, localRedo)
+                && timeline->getClipPosition(clip) == part.start && timeline->getItemPlaytime(clip) == part.length;
+        };
+        int video = -1;
+        int audio = -1;
+        bool placed;
+        if (part.video && part.streams > 0 && timeline->getMirrorTrackId(videoTrack) == audioTrack) {
+            // Normal insertion already splits and groups a clip on matching tracks.
+            placed = insert(part.id, videoTrack, video);
+        } else {
+            placed = (!part.video || insert(QStringLiteral("V") + part.id, videoTrack, video))
+                && (!part.streams || insert(QStringLiteral("A") + part.id, audioTrack, audio));
+            if (placed && video >= 0 && audio >= 0) {
+                placed = timeline->requestClipsGroup({video, audio}, localUndo, localRedo, GroupType::AVSplit) >= 0;
+            }
+        }
+        if (!placed) {
+            localUndo();
+            return -1;
+        }
+    }
+    UPDATE_UNDO_REDO_NOLOCK(localRedo, localUndo, undo, redo);
+    return end;
 }
 
 bool TimelineFunctions::cloneClip(const std::shared_ptr<TimelineItemModel> &timeline, int clipId, int &newId, PlaylistState::ClipState state, int audioStream,

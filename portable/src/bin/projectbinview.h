@@ -12,8 +12,6 @@
 #include "projectbincolumns.h"
 #include "widgets/quickpanel.h"
 class QDropEvent;
-class QDragMoveEvent;
-class QDragEnterEvent;
 class QMouseEvent;
 class QFocusEvent;
 #include <QSet>
@@ -151,20 +149,19 @@ Q_SIGNALS:
     void performDrag(const QModelIndexList &indexes);
 
 protected:
+    bool handlePanelEvent(QEvent *event) override;
     void focusInEvent(QFocusEvent *event);
     void leaveEvent(QEvent *event);
     void mousePressEvent(QMouseEvent *event);
     void mouseReleaseEvent(QMouseEvent *event);
     void mouseMoveEvent(QMouseEvent *event);
-    void dragEnterEvent(QDragEnterEvent *event);
-    void dragMoveEvent(QDragMoveEvent *event);
     void dropEvent(QDropEvent *event);
 
 private:
     QVariant invoke(const char *method, const QVariant &argument = {}, const QVariant &second = {}) const;
     void endHover();
     void updateHover(QMouseEvent *event);
-    bool acceptsDrop(const QMimeData *mimeData) const;
+    bool acceptDrop(QDropEvent *event) const;
 
     ProjectBinViewModel *const m_viewModel;
     ProjectBinPanel *const m_panel;
