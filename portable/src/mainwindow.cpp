@@ -2269,6 +2269,8 @@ void MainWindow::setupActions()
     // Timeline hamburger menu
     auto tlsettings = new MenuModel(this);
     tlsettings->menuAction()->setIcon(QIcon::fromTheme(QStringLiteral("application-menu")));
+    tlsettings->addAction(actionCollection()->action(QStringLiteral("add_playlist_clip")));
+    tlsettings->addSeparator();
     tlsettings->addAction(m_compositeAction);
     tlsettings->addAction(disableEffects);
     tlsettings->addSeparator();

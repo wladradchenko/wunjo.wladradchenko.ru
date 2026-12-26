@@ -247,14 +247,19 @@ int main(int argc, char *argv[])
 
     Application app(argc, argv);
 
-    // Wunjo: force the bundled monochrome outline icon theme (installed to
-    // share/icons/wunjo, see data/icons-wunjo/). Unmapped names fall back to
-    // the runtime's breeze-dark via the theme's Inherits and the Qt fallback.
+    // Use the bundled monochrome outline icon theme (see data/icons-wunjo/).
     // Must run AFTER the QApplication constructor: KIconTheme::initTheme()
     // registers a pre-routine that re-applies breeze during app construction
     // and would overwrite an earlier setThemeName. KIconLoader (file and
     // mimetype icons in Bin/Media Browser) follows KIconTheme::current()
     // rather than QIcon::themeName, hence the extra force call.
+#ifdef Q_OS_WIN
+    // Craft installs both Wunjo themes in bin/data/icons. Qt only probes
+    // bin/icons and its built-in resources on Windows.
+    auto iconPaths = QIcon::themeSearchPaths();
+    iconPaths.prepend(QCoreApplication::applicationDirPath() + QStringLiteral("/data/icons"));
+    QIcon::setThemeSearchPaths(iconPaths);
+#endif
 #ifdef Q_OS_MACOS
     // Qt asks the platform theme where icon themes live, and the Cocoa one has
     // nothing to say — there is no XDG icon directory on macOS. So the only
@@ -282,14 +287,11 @@ int main(int argc, char *argv[])
     // up. Linux installs both as files and the darker one is the right choice
     // there.
     QIcon::setFallbackThemeName(QStringLiteral("breeze"));
-
-    QIcon::setThemeName(QStringLiteral("wunjo"));
-    KIconTheme::forceThemeForTests(QStringLiteral("wunjo"));
 #else
     QIcon::setFallbackThemeName(QStringLiteral("breeze-dark"));
+#endif
     QIcon::setThemeName(QStringLiteral("wunjo"));
     KIconTheme::forceThemeForTests(QStringLiteral("wunjo"));
-#endif
 
     // Keep the same controls across desktops, including hosts which export
     // their platform style through QT_QUICK_CONTROLS_STYLE.
